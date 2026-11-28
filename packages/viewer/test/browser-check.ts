@@ -8809,8 +8809,8 @@ await check('automation', async () => {
 });
 // The address follows the model opened (automation.ts): at start the address's own model, its view and options left as
 // they are; a local file opened (as1.glb's bytes as local.glb): no model=, the view gone, the page's options kept,
-// and after About's Reload (ui.reload) no model, the status saying to open local.glb again, the name not kept for
-// another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
+// and after About's Reload (ui.reload) no model, a dialog saying to open local.glb again, its Open file... pressing
+// File's (closed by it, as by Cancel), the name not kept for another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
 // it had (a part hidden, the camera); a URL's model after a local file: the local file's name dropped.
 await check('address follows the model', async () => {
   type Seen = { search: string; hash: string; model?: string; status: string; kept: string | null;
@@ -8844,6 +8844,21 @@ await check('address follows the model', async () => {
       return evaluate(`cadViewer.ready.then(() => cadViewer.idle()).then(() => ${seen})`) as Promise<Seen>;
     };
     const afterLocal = await reloaded();
+    // The dialog: its text and buttons; Open file... presses File's (its function stood in for: no file picker here).
+    const reminder = await evaluate(`(async () => {
+      const d = [...document.querySelectorAll('dialog.cv-dialog')].find((x) => x.open);
+      if (!d) return null;
+      const out = { modal: d.matches(':modal'), title: d.querySelector('h2 span')?.textContent,
+        text: d.querySelector('p')?.textContent, buttons: [...d.querySelectorAll('button')].map((b) => b.textContent) };
+      const c = ui.gui.controllersRecursive().find((x) => x.parent._title === 'File' && x._name === 'Open file...');
+      const was = c.object.open;
+      let pressed = 0;
+      c.object.open = () => { pressed++; };
+      [...d.querySelectorAll('button')].find((b) => b.textContent === 'Open file...').click();
+      await new Promise((res) => setTimeout(res, 50));
+      c.object.open = was;
+      return { ...out, pressed, closed: !d.open && !d.isConnected };
+    })()`);
     const url = await evaluate(`(async () => {
       viewer.flightMs = 0;
       sessionStorage.setItem('cad-viewer.localFile', 'local.glb');
@@ -8856,16 +8871,21 @@ await check('address follows the model', async () => {
       setTimeout(() => ui.reload(), 0);
       return s;
     })()`) as Seen;
-    return { afterLocal, url, afterUrl: await reloaded() };
-  } }) as { after: { start: Seen; local: Seen }; then: { afterLocal: Seen; url: Seen; afterUrl: Seen } };
-  const { start, local } = r.after, { afterLocal, url, afterUrl } = r.then;
+    return { afterLocal, reminder, url, afterUrl: await reloaded() };
+  } }) as { after: { start: Seen; local: Seen }; then: { afterLocal: Seen; reminder: any; url: Seen;
+    afterUrl: Seen } };
+  const { start, local } = r.after, { afterLocal, reminder, url, afterUrl } = r.then;
   const j = JSON.stringify({ ...r.after, ...r.then });
   expect(start.search === '?model=as1.stp&check' && start.hash === '#ao=0' && start.model === 'as1.stp',
     `at start, the address as it was: ${j}`);
   expect(local.search === '?check' && local.hash === '' && local.model === 'local.glb' && local.kept === 'local.glb',
     `a local file: no model=, the view gone, its name kept: ${j}`);
   expect(afterLocal.search === '?check' && afterLocal.model === undefined && afterLocal.kept === null
-    && afterLocal.status.includes('local.glb was open from this computer'), `reloaded: no model, said: ${j}`);
+    && !afterLocal.status.includes('local.glb'), `reloaded: no model: ${j}`);
+  expect(reminder?.modal && reminder.title === 'Open the file again' &&
+    reminder.text?.startsWith('local.glb was open from this computer before the page reloaded') &&
+    JSON.stringify(reminder.buttons) === '["\u00D7","Open file...","Cancel"]' && reminder.pressed === 1 &&
+    reminder.closed, `reloaded: a dialog to open local.glb again, its Open file... File's: ${j}`);
   // (Named by its path in the content root, content/ beside the page: in a build, served at /viewer/, /content/ isn't
   // in it, so its path on the server.)
   const named = `?model=${process.env.BUILD ? encodeURIComponent('/content/as1.stp') : 'as1.stp'}&check`;
