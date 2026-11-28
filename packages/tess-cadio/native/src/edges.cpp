@@ -1990,6 +1990,26 @@ struct EdgeMesh::Impl {
     return shared > 0;
   }
 
+  /**
+   * Whether face f is loose: a face item no shell uses (a geometric set's curve-bounded surface), whose one loop's
+   * direction says its side as Part 42 has it (healing's looseSide gives the loop the side its neighbours say).
+   */
+  bool looseFace(int f) const {
+    if (loose.empty()) {
+      loose.assign(m.faces(), 0);
+      for (int k = 0; k < m.rows(CBR_ITEM_KIND); k++) {
+        const int g = m.i32(CBR_ITEM_REF)[k];
+        if (m.u8(CBR_ITEM_KIND)[k] == CBR_ITEM_FACE && g >= 0 && g < m.faces()) loose[g] = 1;
+      }
+      for (int j = 0; j < m.rows(CBR_FACE_USE_FACE); j++) {
+        const int g = m.i32(CBR_FACE_USE_FACE)[j];
+        if (g >= 0 && g < m.faces()) loose[g] = 0;
+      }
+    }
+    return loose[f] != 0;
+  }
+  mutable std::vector<char> loose;
+
   /** Face f's unit normal by its sense at its surface's foot of p; false where there's none. */
   bool normalAt(int f, Vec3 p, Vec3& n) const {
     if (!faces[f].s) return false;
@@ -2268,11 +2288,12 @@ struct EdgeMesh::Impl {
       // VW #2446's ten); else it can't be meshed as bounded. One such loop alone is a hole too where it's a plain
       // closed curve, no edge in it twice (a seam's two sides) and no point on a pole line or a cut, on a closed
       // surface (a sphere's or a torus's natural extent: a ball with a flat, the bicycle's #1486: the sphere less
-      // its cap, the loop's direction against the face's sense saying so, its size not); otherwise it is either a
-      // hole or a loop against a face turned in the source, as a seam use's side can say (againstSense): meshed
-      // as the loop has it, the face's sense, healing's to settle.
+      // its cap, the loop's direction against the face's sense saying so, its size not), where the face is oriented
+      // as its neighbours or is loose (Part 42's side: healing's looseSide settles a loose face's loop by its
+      // neighbours); otherwise it is either a hole or a loop against a face turned in the source, as a seam use's
+      // side can say (againstSense): meshed as the loop has it, the face's sense, healing's to settle.
       bool holes = chains.size() >= 2 ||
-        (chains.size() == 1 && plainLoop(chains[0]) && orientedAsNeighbours(f));
+        (chains.size() == 1 && plainLoop(chains[0]) && (looseFace(f) || orientedAsNeighbours(f)));
       std::vector<Range> spans[2];
       for (const Chain& c : chains) {
         double A = 0;
