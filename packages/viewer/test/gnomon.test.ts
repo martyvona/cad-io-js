@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { axisSymbol, axisView, backingColour, Gnomon, GNOMON_EXTENT, gnomonShown, LABEL_BOX, layoutLabels,
-  NUDGE_SPEED, TOUCH_REACH, nudgesOf, project, sameTurn, stepNudges, SYMBOL }
+import { AXIS_PIXELS, axisSymbol, axisView, backingColour, bandSpan, besideSide, CUBE_GAP, CUBE_REACH, CUBE_SIZE,
+  cubeFaces, cubeFeatureAt, Gnomon, GNOMON_EXTENT, gnomonShown, hull, LABEL_BOX, LABEL_GAP, labelsLayout,
+  layoutLabels, MAX_CUBE_NUDGE, NUDGE_SPEED, nudgesOf, project, sameTurn, stepNudges, SYMBOL, TOUCH_REACH }
   from '../src/gnomon.ts';
 
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-12, `${what}: ${a} vs ${b}`);
@@ -64,6 +65,64 @@ test('the gnomon starts shown, unless remembered hidden; off in check and shot p
   assert.equal(gnomonShown('?controls=1', null), true);
   assert.equal(gnomonShown('?check&gnomon=1', '0'), true);
   assert.equal(gnomonShown('?gnomon=0', '1'), false);
+  // The view cube's the same way, by ?cube.
+  assert.equal(gnomonShown('', null, 'cube'), true);
+  assert.equal(gnomonShown('', '0', 'cube'), false);
+  assert.equal(gnomonShown('?check', null, 'cube'), false);
+  assert.equal(gnomonShown('?check&cube=1&gnomon=0', null, 'cube'), true);
+  assert.equal(gnomonShown('?cube=0', '1', 'cube'), false);
+});
+
+test("the view cube's corners and edges: within CUBE_REACH of where they're drawn, either side, seen ones alone",
+  () => {
+  // Looking down Z (its high face toward the viewer alone), the cube a 20-pixel square: the corners at z = 1 over those
+  // at z = 0, which are behind.
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => ({ x: (c & 1) * 20, y: (c >> 1 & 1) * 20 }));
+  const front = [false, false, false, false, false, true];
+  const at = (x: number, y: number) => cubeFeatureAt({ x, y }, corners, front);
+  // A corner: the seen one (z = 1), inside the cube or outside it alike.
+  assert.deepEqual(at(0, 0), [-1, -1, 1]);
+  assert.deepEqual(at(3, 3), [-1, -1, 1]);
+  assert.deepEqual(at(-4, -4), [-1, -1, 1]);
+  assert.deepEqual(at(20 + CUBE_REACH.corner - 0.5, 20), [1, 1, 1]);
+  // An edge: along X at y = 0 (z = 1), either side of it; along Y at x = 20.
+  assert.deepEqual(at(10, 3), [0, -1, 1]);
+  assert.deepEqual(at(10, -3), [0, -1, 1]);
+  assert.deepEqual(at(10, -CUBE_REACH.edge + 0.1), [0, -1, 1]);
+  assert.deepEqual(at(23, 10), [1, 0, 1]);
+  // Neither: a face's middle, or beyond reach.
+  assert.equal(at(10, 10), undefined);
+  assert.equal(at(10, -CUBE_REACH.edge - 0.1), undefined);
+  assert.equal(at(-6, -6), undefined);
+  // Nothing seen (every face away): nothing.
+  assert.equal(cubeFeatureAt({ x: 0, y: 0 }, corners, front.map(() => false)), undefined);
+});
+
+test("the view cube's faces: each lettered for the world's view facing it, upright as that view has it", () => {
+  const key = (m: Map<string, { view: string; up: THREE.Vector3 }>) => Object.fromEntries([...m].map(([k, v]) =>
+    [k, `${v.view} ${v.up.toArray().map((x) => Math.round(x) || 0).join(',')}`]));
+  // The world's axes: front looks along +Y, so its face is -Y; top and bottom have Y up and down.
+  assert.deepEqual(key(cubeFaces(new THREE.Matrix4())), { '1-': 'front 0,0,1', '1+': 'back 0,0,1',
+    '0-': 'left 0,0,1', '0+': 'right 0,0,1', '2+': 'top 0,1,0', '2-': 'bottom 0,-1,0' });
+  // A Y-up file (X -> X, Y -> Z, Z -> -Y): the world's -Y its +Z, the world's up its +Y.
+  const yUp = new THREE.Matrix4().fromArray([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(key(cubeFaces(yUp)), { '2+': 'front 0,1,0', '2-': 'back 0,1,0', '0-': 'left 0,1,0',
+    '0+': 'right 0,1,0', '1+': 'top 0,0,-1', '1-': 'bottom 0,0,1' });
+  const g = new Gnomon();
+  g.set(yUp.toArray(), new THREE.Matrix4());
+  assert.equal(g.cubeView([0, 0, 1]), 'front');
+  assert.equal(g.cubeView([0, -1, 0]), 'bottom');
+  assert.equal(g.cubeView([1, 0, 1]), undefined);
+  assert.equal(g.cubeView([1, 1, 1]), undefined);
+  g.set(undefined, new THREE.Matrix4());
+  assert.equal(g.cubeView([0, -1, 0]), 'front');
+  assert.equal(g.cubeView([0, 0, -1]), 'bottom');
+});
+
+test('the view cube clear of an axis\'s symbol where the axes meet, looking along that axis', () => {
+  // Its nearest corner CUBE_GAP along each other axis: past the symbol's ring and its stroke's outer half.
+  assert.ok(CUBE_GAP * AXIS_PIXELS > SYMBOL.ring + SYMBOL.stroke / 2 + 1);
+  assert.ok(CUBE_GAP + CUBE_SIZE < 1 + LABEL_GAP);
 });
 
 /**
@@ -91,19 +150,39 @@ function sampledTurns(): THREE.Matrix4[] {
   return turns.flatMap((t) => [t, t.clone().multiply(new THREE.Matrix4().makeScale(-1, 1, 1))]);
 }
 
-test('the labels: no two boxes overlap, the origin\'s never moved, every layout inside GNOMON_EXTENT', () => {
+test('the labels: no two boxes overlap, nor the view cube (a label it would move far hidden), the origin\'s never '
+  + 'moved, every layout inside GNOMON_EXTENT', () => {
   const reach = { left: 0, right: 0, down: 0, up: 0 };
-  let overlap = 0, rose = 0;
-  for (const t of sampledTurns()) {
-    const { tips, placements, origin } = project(t);
-    const labels = layoutLabels(placements, origin, LABEL_BOX);
+  let overlap = 0, rose = 0, onCube = 0, moved = 0, hiddenTurns = 0;
+  for (const t of sampledTurns()) for (const withCube of [false, true]) {
+    const p = project(t), { tips, placements, origin, cube } = p;
+    const { nudges, hidden } = labelsLayout(p, undefined, withCube);
+    const without = layoutLabels(placements, origin, LABEL_BOX);
+    // (The labels shown; a hidden one counts nowhere.)
+    const labels = placements.flatMap((q, k) => hidden[k] ? [] : [{ x: q.x + nudges[k]!.x, y: q.y + nudges[k]!.y,
+      k }]);
+    if (hidden.some(Boolean)) hiddenTurns++;
+    assert.ok(withCube || !hidden.some(Boolean), 'a label hidden without the cube');
+    for (const l of labels) moved = Math.max(moved, Math.hypot(l.x - without[l.k]!.x, l.y - without[l.k]!.y));
     const all = [...labels, origin];
-    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    if (withCube) {
+      for (const l of labels) {
+        const span = bandSpan(cube, l.y - LABEL_BOX / 2, l.y + LABEL_BOX / 2);
+        if (span) onCube = Math.max(onCube, Math.min(l.x + LABEL_BOX / 2 - span.lo, span.hi - (l.x - LABEL_BOX / 2)));
+      }
+      for (const p of cube) {
+        reach.left = Math.max(reach.left, -p.x);
+        reach.right = Math.max(reach.right, p.x);
+        reach.down = Math.max(reach.down, -p.y);
+        reach.up = Math.max(reach.up, p.y);
+      }
+    }
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
       overlap = Math.max(overlap, Math.min(LABEL_BOX - Math.abs(all[i]!.x - all[j]!.x),
         LABEL_BOX - Math.abs(all[i]!.y - all[j]!.y)));
     }
     // (Labels only move sideways.)
-    for (const [k, l] of labels.entries()) rose = Math.max(rose, Math.abs(l.y - placements[k]!.y));
+    for (const l of labels) rose = Math.max(rose, Math.abs(l.y - placements[l.k]!.y));
     // The lines' ends and origin with their width, the boxes' edges.
     for (const [p, r] of [...[...tips, origin].map((q) => [q, 1] as const), ...labels.map((q) =>
       [q, LABEL_BOX / 2] as const)]) {
@@ -115,6 +194,9 @@ test('the labels: no two boxes overlap, the origin\'s never moved, every layout 
   }
   console.log('reach', reach);
   assert.ok(overlap <= 1e-6, `boxes overlap by ${overlap}`);
+  assert.ok(onCube <= 1e-6, `a label overlaps the cube by ${onCube}`);
+  // No label shown moved far by the cube; some hidden for it.
+  assert.ok(moved <= MAX_CUBE_NUDGE + 1e-6 && hiddenTurns > 0, `moved ${moved}, hidden in ${hiddenTurns} turns`);
   assert.equal(rose, 0, 'labels moved up or down');
   for (const k of ['left', 'right', 'down', 'up'] as const) {
     assert.ok(reach[k] <= GNOMON_EXTENT[k], `${k}: ${reach[k]} past ${GNOMON_EXTENT[k]}`);
@@ -136,6 +218,57 @@ test('the labels: a pair nudged apart evenly, the way their points lie; one off 
   assert.deepEqual([p!.x, p!.y], [14, 1]);
   const [q] = layoutLabels([{ x: 0, y: 0 }, { x: -50, y: 0 }, { x: 50, y: 0 }], { x: 0, y: 0 }, 14);
   assert.equal(q!.x, -14);
+});
+
+test('the labels: beside the symbol, the side farthest from the other two, however its point lies', () => {
+  const o = { x: 0, y: 0 };
+  // z's point a little right of the origin, x's label off to the right, y's up: the old way right, now left.
+  const pts = [{ x: 44, y: 0 }, { x: 0, y: 44 }, { x: 2, y: 1 }];
+  assert.equal(layoutLabels(pts, o, 14)[2]!.x, 14);
+  assert.equal(besideSide(pts, o, 14, 2), -1);
+  assert.deepEqual(layoutLabels(pts, o, 14, 2)[2], { x: -14, y: 1 });
+  // Mirrored: x's to the left, z's point a little left: right.
+  const mirrored = [{ x: -44, y: 0 }, { x: 0, y: 44 }, { x: -2, y: 1 }];
+  assert.deepEqual(layoutLabels(mirrored, o, 14, 2)[2], { x: 14, y: 1 });
+  // By the nearer of the two: x's far right, y's near on the left: right, away from y, though x is farther from the
+  // left side.
+  assert.equal(besideSide([{ x: 300, y: 0 }, { x: -20, y: 20 }, { x: 0, y: 0 }], o, 14, 2), 1);
+  // A tie (the two level either side): as the point lies.
+  const level = [{ x: -44, y: 0 }, { x: 44, y: 0 }, { x: 2, y: 1 }];
+  assert.equal(besideSide(level, o, 14, 2), 0);
+  assert.equal(layoutLabels(level, o, 14, 2)[2]!.x, 14);
+  // Only the label beside: another on the origin's box keeps the way its point lies.
+  assert.equal(layoutLabels([{ x: 2, y: 1 }, { x: 0, y: 44 }, { x: 60, y: 60 }], o, 14, 2)[0]!.x, 14);
+  // Only from the origin's box: overlapping another label, the label beside parts the way their points lie.
+  const [p0, , p2] = layoutLabels([{ x: 30, y: 0 }, { x: 0, y: 44 }, { x: 33, y: 0 }], { x: -100, y: -100 }, 14, 2);
+  assert.ok(p2!.x > p0!.x, JSON.stringify([p0, p2]));
+  const [q0, q1] = layoutLabels([{ x: 33, y: 0 }, { x: 30, y: 0 }, { x: 0, y: 44 }], { x: -100, y: -100 }, 14, 0);
+  assert.ok(q0!.x > q1!.x, JSON.stringify([q0, q1]));
+});
+
+test('the gnomon: the label beside a fading symbol away from the others, whichever way the axis leans', () => {
+  // From the top, Y up (x's label right, y's up, z at the origin), tilted 6 degrees either way: the symbol partly
+  // shown; z's label left of it both ways (the way its tip lies would flip it).
+  for (const lean of [-0.1, 0.1]) {
+    const g = new Gnomon();
+    g.set(undefined, new THREE.Matrix4());
+    g.advance(looking([lean, 0, 1], [0, 1, 0]), { now: 0 });
+    const [x, , z, origin] = g.layout;
+    assert.ok(g.symbol?.axis === 2 && g.symbol.opacity > 0 && g.symbol.opacity < 1, JSON.stringify(g.symbol));
+    assert.ok(x!.x > origin!.x && Math.abs(z!.x - (origin!.x - LABEL_BOX)) < 1e-6, `${lean}: ${JSON.stringify(
+      g.layout)}`);
+  }
+});
+
+test('the gnomon: a flight\'s destination laid out with its symbol\'s label beside it, as settled there', () => {
+  for (const lean of [-0.1, 0.1]) {
+    const to = looking([lean, 0, 1], [0, 1, 0]);
+    const g = new Gnomon();
+    g.set(undefined, new THREE.Matrix4());
+    g.advance(ISO, { now: 0 });
+    g.advance(to, { now: 16, flight: { id: {}, to, s: 1 } });
+    assert.ok(far(g.layout, settled(to)) < 1e-9, `${lean}: ${JSON.stringify([g.layout, settled(to)])}`);
+  }
 });
 
 test('the labels: nudged again until nothing overlaps (a pair pushed onto the origin\'s box)', () => {
@@ -268,6 +401,10 @@ test('hits: a drawn box for a mouse, TOUCH_REACH for a finger, the nearest centr
   const [, y, z, o] = g.layout as { x: number; y: number }[];
   // Inside the drawn box, or just off it.
   assert.equal(g.hit(z!.x + 6, z!.y + 6), 'z');
+  // A label hidden (the view cube in its way): no click on it.
+  g.hiddenLabels = [false, false, true];
+  assert.notEqual(g.hit(z!.x, z!.y), 'z');
+  g.hiddenLabels = [false, false, false];
   assert.equal(g.hit(z!.x, z!.y + 8), undefined);
   // A finger reaches further, but not past TOUCH_REACH.
   assert.equal(g.hit(z!.x, z!.y + 8, TOUCH_REACH), 'z');
@@ -303,4 +440,25 @@ test('an axis along the line of sight: a ringed dot at the viewer, a cross away,
   assert.deepEqual(g.symbol, { axis: 1, head: false, opacity: 1 });
   g.advance(ISO, { now: 0 });
   assert.equal(g.symbol, undefined);
+});
+
+test("an obstacle (the view cube's outline): its hull, its span between two heights, labels pushed off it sideways",
+  () => {
+  // A diamond, its hull in order (the inner point dropped).
+  const diamond = hull([{ x: 0, y: -10 }, { x: 10, y: 0 }, { x: 0, y: 10 }, { x: -10, y: 0 }, { x: 1, y: 1 }]);
+  assert.equal(diamond.length, 4);
+  assert.ok(!diamond.some((p) => p.x === 1 && p.y === 1));
+  assert.deepEqual(bandSpan(diamond, -1, 1), { lo: -10, hi: 10 });
+  assert.deepEqual(bandSpan(diamond, 5, 20), { lo: -5, hi: 5 });
+  assert.equal(bandSpan(diamond, 11, 20), undefined);
+  // A label on it goes to the side its point lies; one clear of it stays.
+  const far = { x: 500, y: 500 };
+  const [a, b, c] = layoutLabels([{ x: 1, y: 5 }, { x: -1, y: -5 }, { x: 40, y: 0 }], far, 14, undefined, diamond);
+  assert.deepEqual([a!.x, b!.x, c!.x], [10 + 7, -10 - 7, 40]);
+  // Level with the origin's box, the side it clears that box to, though its point lies the other side of the middle.
+  const [d] = layoutLabels([{ x: -1, y: 0 }, far, { x: 600, y: 600 }], { x: -30, y: 0 }, 14, undefined, diamond);
+  assert.equal(d!.x, 10 + 7);
+  // A pair, one against it: the other moves the whole way.
+  const [e, f] = layoutLabels([{ x: 18, y: 0 }, { x: 20, y: 0 }, far], far, 14, undefined, diamond);
+  assert.deepEqual([e!.x, f!.x], [18, 32]);
 });

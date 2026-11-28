@@ -426,6 +426,68 @@ for (const extra of process.env.EXTRA?.split(',') ?? []) {
     return undefined;
   });
 }
+// The tree's spinners: while the bicycle loads (without the cache), and while it's meshed again, a part's row has
+// one (its `loading` class, its tooltip saying still meshing) exactly while its part is still to be meshed (judged
+// apart from the viewer's own record: its mesh not yet in the scene graph, or for Mesh again not yet replaced), and
+// an assembly's while it holds such a part (compared once the rows have caught up: two frames with no part done);
+// none once it's done.
+await check('tree spinners', async () => {
+  const r = await page('?check', `(async () => {
+    const v = globalThis.viewer;
+    v.settings.cache = false;
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const watch = async (run, again) => {
+      const out = { compared: 0, busy: 0, wrong: [], titled: 0 };
+      let done = false;
+      // (Each part's mesh as Mesh again starts: replaced once it's meshed again.)
+      const before = again ? new Map([...v.graph.meshed].map(([i, m]) => [i, m.mesh])) : undefined;
+      const waiting = (i) => before ? v.graph?.meshed.get(i)?.mesh === before.get(i) : !v.graph?.meshed.has(i);
+      const p = run().then(() => { done = true; });
+      while (!done) {
+        const at = v.pendingVersion;
+        await frame();
+        await frame();
+        const panel = ui.panel();
+        if (done || !panel || v.pendingVersion !== at) continue;
+        panel.expandAll?.();
+        const m = panel.model;
+        out.compared++;
+        if ([...m.nodes].some((x) => x.kind === 'part' && x.object?.userData.cad === 'part'
+          && waiting(x.object.userData.part))) out.busy++;
+        for (const row of document.querySelectorAll('.tree-row')) {
+          if (row.style.display === 'none' || row.dataset.id === undefined) continue;
+          const n = m.nodes[+row.dataset.id];
+          let want = false;
+          const isPart = (x) => x.kind === 'part' && x.object?.userData.cad === 'part';
+          const holds = (k) => { const x = m.nodes[k]; return isPart(x) ? waiting(x.object.userData.part)
+            : (x.children ?? []).some(holds); };
+          if (n.kind === 'part' || n.kind === 'assembly') want = holds(n.id);
+          const has = row.classList.contains('loading');
+          if (has !== want) out.wrong.push([n.kind, n.name, has, want]);
+          if (has && row.title.endsWith('(still meshing)')) out.titled++;
+        }
+      }
+      await p;
+      await cadViewer.idle();
+      await frame();
+      out.after = document.querySelectorAll('.tree-row.loading').length;
+      return out;
+    };
+    const load = await watch(() => ui.openUrl('/content/bicycle.stp'));
+    const again = ui.gui.controllersRecursive().find((c) => c._name === 'Mesh again');
+    const remesh = await watch(() => again.getValue().call(again.object), true);
+    return { load, remesh };
+  })()`) as { after: Record<string, { compared: number; busy: number; wrong: unknown[]; titled: number;
+    after: number }> };
+  const j = JSON.stringify(r.after);
+  for (const k of ['load', 'remesh']) {
+    const a = r.after[k]!;
+    expect(a.busy >= 3 && a.wrong.length === 0 && a.titled > 0, `${k}: spinners on the parts still to mesh and `
+      + `what holds them, only: ${j}`);
+    expect(a.after === 0, `${k}: none once done: ${j}`);
+  }
+  return undefined;
+});
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
 // once: the workers are stopped), the GLB shown alone, and STEP meshes again after (a new pool), from the cache (the
 // assembly was meshed above); and with truck, then SMLib, when that's the backend chosen.
@@ -801,7 +863,8 @@ if (fs.existsSync(vwGlb)) await check('edges off the page', async () => {
     viewer.display.traverse((o) => {
       if (!o.isMesh || o.userData.faceRanges === undefined) return;
       parts++;
-      const e = o.children.find((c) => c.name === 'edges');
+      // (Found edges: the line object beside the B-rep edges, which a GLB without edges has none of.)
+      const e = o.children.find((c) => c.name === 'detectedEdges');
       if (e) { withEdges++; segments += e.geometry.getAttribute('position').count / 2; }
     });
     return { ms, longest: Math.max(0, ...tasks), tasks: tasks.length, parts, withEdges, segments,
@@ -932,7 +995,7 @@ await check('hide others and transparency', async () => {
 // and replayed in a fresh page with the same overrides.
 // The tree's context menu ends with Selection's actions: what's before them (else the whole menu, so it doesn't match).
 const SELECT_ITEMS = ['Select parent', 'Select children', 'Select none', 'Select all', 'Invert selection',
-  'Select by ID...'];
+  'Select by ID...', 'Hide selected', 'Show selected', 'Reveal selected'];
 // (A node's problems item, last where it has any, healing's warnings among them, left out too.)
 const ownItems = (all: string[]) => {
   const items = /^\d+ Errors?, \d+ Warnings?\.\.\.$/.test(all.at(-1) ?? '') ? all.slice(0, -1) : all;
@@ -1072,7 +1135,8 @@ await check('override appearance', async () => {
   const j = JSON.stringify({ ...a, rec: undefined });
   type Read = { title: string; visibility: string; opacity: string; edges: string; options: string[];
     disabled: boolean; value: string; buttons: string[] };
-  expect(JSON.stringify(ownItems(a.items as string[])) === '["Hide","Show","Override Appearance..."]' && !!a.closed,
+  expect(JSON.stringify(ownItems(a.items as string[])) === '["Hide","Show","Reveal","Hide others",' +
+      '"Show others","Show all","Override Appearance..."]' && !!a.closed,
     `the menu: ${j}`);
   const first = a.first as Read;
   expect(first.visibility === 'inherit' && first.opacity === 'inherit' && first.edges === 'inherit' &&
@@ -1100,7 +1164,8 @@ await check('override appearance', async () => {
   expect(!!a.xClosed && !!a.escClosed, `closed: ${j}`);
   // (The child has an override of its own by then.)
   expect(JSON.stringify(ownItems(a.pressed as string[])) ===
-    '["Hide","Show","Override Appearance...","Remove Appearance Override"]',
+    '["Hide","Show","Reveal","Hide others",' +
+        '"Show others","Show all","Override Appearance...","Remove Appearance Override"]',
     `a long press: ${j}`);
   // Recorded once each change was made (the box's input not, its change yes), Hide and Show selected as buttons.
   expect(a.rec.events.filter((e) => e.type === 'appearance').length === 7, `recorded: ${JSON.stringify(
@@ -1124,6 +1189,334 @@ await check('override appearance', async () => {
 // rest of it kept), the open panel following; Remove only for a node with an override; on the whole selection when
 // the node right-clicked is in it with others (Override Appearance... still on that node alone); the focus moved to the
 // row right-clicked; recorded and replayed.
+// The tree's context menu's Hide others, Show others and Show all (after Show) do what Selection's buttons do (Hide
+// and Show others on the node right-clicked, or the selection it's in), and Hide selected and Show selected (last of
+// the selection's actions) on the selection, whatever was right-clicked; recorded, replayed with the same overrides.
+await check('tree menu others and selected', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const m = ui.panel().model;
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    ui.panel().setExpanded(m.nodes.filter((n) => n.kind === 'assembly').map((n) => n.id));
+    await frame();
+    const [p1, p2, p3] = m.nodes.filter((n) => n.kind === 'part').map((n) => n.id);
+    const menu = async (id, choose) => {
+      ui.panel().scrollToRow(id, 0);
+      await frame();
+      const row = [...document.querySelectorAll('#tree .tree-row')].find((x) => +x.dataset.id === id);
+      const b = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20,
+        clientY: b.top + 5 }));
+      const items = [...document.querySelectorAll('.cv-menu button')].map((x) => x.textContent);
+      [...document.querySelectorAll('.cv-menu button')].find((x) => x.textContent === choose).click();
+      await frame();
+      const st = cadViewer.state();
+      return { items, hidden: [...st.hidden].sort(), shown: [...st.shown].sort() };
+    };
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    // What Selection's buttons do from no overrides, with those ids selected.
+    const button = (ids, name) => {
+      control('Show all').$button.click();
+      ui.select(ids);
+      control(name).$button.click();
+      const st = cadViewer.state();
+      return { hidden: [...st.hidden].sort(), shown: [...st.shown].sort() };
+    };
+    cadViewer.record(true);
+    // (Through the interface, which replay makes again.)
+    cadViewer.select([p1, p2].map((p) => m.pathOf(p)));
+    const out = {};
+    out.othersSel = await menu(p1, 'Hide others');
+    out.showOthers = await menu(p2, 'Show others');
+    out.all = await menu(p1, 'Show all');
+    // Outside the selection: the node right-clicked alone.
+    out.othersOne = await menu(p3, 'Hide others');
+    await menu(p3, 'Show all');
+    // Hide selected and Show selected: the selection's, not p3's.
+    out.hideSel = await menu(p3, 'Hide selected');
+    out.showSel = await menu(p3, 'Show selected');
+    // Hide others then Show others, with no Show all after it (so the overrides Show others removes must be recorded),
+    // then Hide others on a sibling (which hides p3, not itself: a replay without either recording differs).
+    const sib = m.children(m.nodes[p3].parent).find((c) => c !== p3 && m.nodes[c].kind === 'part');
+    await menu(p3, 'Hide others');
+    await menu(p3, 'Show others');
+    await menu(sib, 'Hide others');
+    out.sib = sib !== undefined;
+    out.final = cadViewer.state();
+    out.rec = cadViewer.record(false);
+    // The buttons' (after the recording).
+    out.want = { othersSel: button([p1, p2], 'Hide others'), othersOne: button([p3], 'Hide others'),
+      hideSel: button([p1, p2], 'Hide selected') };
+    button([p1, p2], 'Hide others');
+    control('Show others').$button.click();
+    out.want.showOthers = { hidden: [...cadViewer.state().hidden].sort(), shown: [...cadViewer.state().shown].sort() };
+    out.paths = [p1, p2, p3].map((p) => m.pathOf(p));
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, rec: undefined });
+  const same = (x: { hidden: string[]; shown: string[] }, y: { hidden: string[]; shown: string[] }) =>
+    JSON.stringify([x.hidden, x.shown]) === JSON.stringify([y.hidden, y.shown]);
+  const items = a.othersSel.items as string[];
+  expect(JSON.stringify(items.slice(0, 6)) === '["Hide 2","Show 2","Reveal 2","Hide others",' +
+      '"Show others","Show all"]' &&
+    JSON.stringify(items.slice(-3)) === '["Hide selected","Show selected","Reveal selected"]' &&
+    items.at(-4) === 'Select by ID...',
+  `the items: ${j}`);
+  expect(same(a.othersSel, a.want.othersSel) && a.othersSel.hidden.length > 0 &&
+    !a.othersSel.hidden.some((p: string) => a.paths.slice(0, 2).includes(p)), `Hide others on the selection: ${j}`);
+  expect(same(a.showOthers, a.want.showOthers), `Show others: ${j}`);
+  expect(a.all.hidden.length === 0 && a.all.shown.length === 0, `Show all: ${j}`);
+  expect(same(a.othersOne, a.want.othersOne) && a.othersOne.hidden.includes(a.paths[0]) &&
+    !a.othersOne.hidden.includes(a.paths[2]), `Hide others outside the selection: that node's: ${j}`);
+  expect(same(a.hideSel, a.want.hideSel) && a.hideSel.hidden.includes(a.paths[0]) &&
+    !a.hideSel.hidden.includes(a.paths[2]), `Hide selected: the selection's: ${j}`);
+  // (Nothing above them hidden: their hiding cleared, no shown override needed.)
+  expect(!a.showSel.hidden.some((p: string) => a.paths.slice(0, 2).some((q: string) => q.startsWith(p))),
+  `Show selected: the selection's: ${j}`);
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    const st = cadViewer.state();
+    return { divergences: report.divergences, hidden: [...st.hidden].sort(), shown: [...st.shown].sort() };
+  })()`) as { after: { divergences: string[]; hidden: string[]; shown: string[] } };
+  const b = replayed.after;
+  expect(a.sib && b.divergences.length === 0 && JSON.stringify([b.hidden, b.shown]) === JSON.stringify([
+    [...a.final.hidden].sort(), [...a.final.shown].sort()]), `replayed: ${JSON.stringify(b)}`);
+  return undefined;
+});
+// Reveal (model.ts): the tree's and the view's menus' Reveal (after Show), greyed where it would change nothing (Hide
+// on what's hidden, itself or inherited; Show on what's shown; Reveal on what's revealed); Hide taking a reveal away
+// first; Hide others, Show others and Show all taking every reveal away. Drawn: what's revealed as it is, the rest
+// (ghosts) blending only their nearest layer at Reveal alpha: at 0.5, each pixel the even mix (in linear colour) of the
+// revealed drawn alone (the rest hidden) and the nearest ghost drawn opaque (Reveal alpha 1), with ambient occlusion
+// and without; no caps for a ghost. Override Appearance's Reveal pulldown; Reveal alpha in Rendering; in a link;
+// recorded and replayed.
+await check('reveal', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const m = ui.panel().model;
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    ui.panel().setExpanded(m.nodes.filter((n) => n.kind === 'assembly').map((n) => n.id));
+    await frame();
+    const rod = m.nodes.find((n) => n.name.startsWith('rod')).id;
+    const parts = m.nodes.filter((n) => n.kind === 'part').map((n) => n.id);
+    const others = parts.filter((p) => p !== rod && m.nodes[p].parent !== rod);
+    // A node's menu (the tree's): its items, greyed or not; one chosen.
+    const menu = async (id, choose) => {
+      ui.panel().onContextMenu(id, 100, 100);
+      const items = [...document.querySelectorAll('.cv-menu button')].map((b) => (b.disabled ? '-' : '') +
+        b.textContent);
+      if (choose) [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === choose).click();
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await frame();
+      await cadViewer.idle();
+      return items.slice(0, 4);
+    };
+    const out = { alpha: control('Reveal alpha')?.getValue() };
+    cadViewer.record(true);
+    out.plain = await menu(rod);
+    out.revealIt = await menu(rod, 'Reveal');
+    out.revealed = { revealing: m.revealing, own: m.ownOverride(rod) ?? null };
+    out.again = await menu(rod);
+    // Inherited: a part of the rod's assembly (if it is one) revealed through it; a part hidden through its parent.
+    const child = m.children(rod).find((c) => m.nodes[c].kind === 'part');
+    out.child = child === undefined ? null : await menu(child);
+    // Drawn: pixels at Reveal alpha 0.5, the revealed alone, and the ghosts opaque.
+    const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
+    const grab = () => {
+      viewer.draw();
+      const px = new Uint8Array(4 * canvas.width * canvas.height);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const srgb = (c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+    out.mix = [];
+    // (Where the revealed is nearest, without AO: the frame drawn as usual, nothing revealed, the same as it alone.)
+    let front;
+    for (const ao of [false, true]) {
+      ui.setRender({ ao, smaa: false, revealAlpha: 0.5 });
+      ui.setOverride(rod, {});
+      await cadViewer.idle();
+      const N = grab();
+      ui.setOverride(rod, { reveal: true });
+      await cadViewer.idle();
+      const M = grab();
+      ui.setRender({ revealAlpha: 1 });
+      const G = grab();
+      for (const p of others) ui.setOverride(p, { ...m.ownOverride(p), hidden: true });
+      await cadViewer.idle();
+      const R = grab();
+      for (const p of others) { const { hidden, ...o } = m.ownOverride(p) ?? {}; ui.setOverride(p, o); }
+      ui.setRender({ revealAlpha: 0.5 });
+      await cadViewer.idle();
+      const same = (P, Q, i) => [0, 1, 2].every((c) => Math.abs(P[i + c] - Q[Q.length === 4 ? c : i + c]) <= 1);
+      if (!ao) {
+        front = new Uint8Array(M.length / 4);
+        for (let i = 0; i < M.length; i += 4) front[i / 4] = same(N, R, i) ? 1 : 0;
+      }
+      let ghosted = 0, wrong = 0, worst = 0, unlike = 0, covered = 0, fronts = 0, shift = 0;
+      for (let i = 0; i < M.length; i += 4) {
+        // The revealed where it's nearest: the ghosts change nothing there.
+        // (The revealed's own pixels: not the background's, the first pixel's.)
+        const rodPixel = front[i / 4] && !same(R, R.subarray(0, 4), i);
+        if (rodPixel) fronts++;
+        // (Its colour as the frame drawn as usual has it, but for AO from what's hidden: the same on average.)
+        if (rodPixel) shift += [0, 1, 2].reduce((t, c) => t + Math.abs(R[i + c] - N[i + c]), 0) / 3;
+        if (rodPixel && !same(G, R, i)) covered++;
+        if ([0, 1, 2].every((c) => G[i + c] === R[i + c])) continue;
+        ghosted++;
+        const d = Math.max(...[0, 1, 2].map((c) => Math.abs(M[i + c] - srgb((lin(R[i + c]) + lin(G[i + c])) / 2))));
+        worst = Math.max(worst, d);
+        if (d > 3) wrong++;
+        // Without AO, opaque ghosts are what's drawn as usual where a ghost is nearest (lit alike; their edges not).
+        if (!ao && !same(G, N, i)) unlike++;
+      }
+      out.mix.push({ ao, ghosted, wrong, worst: Math.round(worst), unlike, covered, fronts,
+        shift: Math.round(shift / fronts * 100) / 100 });
+    }
+    ui.setRender({ ao: true, smaa: true, revealAlpha: 0.25 });
+    // Caps: none for a ghost.
+    const capped = () => { viewer.sections.invalidate(); viewer.draw(); return viewer.sections.caps.length; };
+    ui.setSections({ ...viewer.sections.get(), z: { on: true, at: 20, flip: false } });
+    out.caps = { revealed: capped() };
+    ui.setOverride(rod, {});
+    out.caps.plain = capped();
+    ui.setOverride(rod, { reveal: true });
+    ui.setSections({ ...viewer.sections.get(), z: { on: false, at: 20, flip: false } });
+    // The link carries it; a page opened with it reveals the same.
+    out.link = cadViewer.link();
+    // Override Appearance...: its Reveal pulldown.
+    await menu(others[0], 'Override Appearance...');
+    const panel = document.querySelector('dialog.cv-dialog.floating');
+    const select = [...panel.querySelectorAll('label')].find((l) => l.textContent.startsWith('Reveal'))
+      ?.querySelector('select');
+    out.pulldown = select ? [...select.options].map((o) => o.textContent) : null;
+    select.value = 'none';
+    select.dispatchEvent(new Event('change'));
+    out.none = m.ownOverride(others[0]) ?? null;
+    select.value = 'reveal';
+    select.dispatchEvent(new Event('change'));
+    out.revealPulldown = m.ownOverride(others[0]) ?? null;
+    panel.querySelector('button.close').click();
+    // Hide takes the reveal away; Show greyed then not; Hide greyed once hidden.
+    out.hideMenu = await menu(others[0], 'Hide');
+    out.hidden = m.ownOverride(others[0]) ?? null;
+    out.hiddenMenu = await menu(others[0]);
+    // Show all, Hide others, Show others: every reveal gone.
+    const clears = {};
+    for (const item of ['Show all', 'Hide others', 'Show others']) {
+      ui.setOverride(rod, { reveal: true });
+      await menu(others[1], item);
+      clears[item] = m.revealing;
+    }
+    out.clears = clears;
+    // Reveal selected (the menu's, as Selection's button): the selection revealed, whatever was right-clicked; a
+    // part inside a revealed assembly revealed already (no override of its own).
+    ui.select([others[1], others[2]]);
+    await menu(rod, 'Reveal selected');
+    out.revealSelected = [others[1], others[2]].map((p) => m.ownOverride(p)?.reveal ?? null);
+    out.rodAlone = m.ownOverride(rod)?.reveal ?? null;
+    ui.showAll();
+    const asm = m.nodes.find((n) => n.kind === 'assembly' && n.parent >= 0 && m.children(n.id).some((c) =>
+      m.nodes[c].kind === 'part')).id;
+    const inner = m.children(asm).find((c) => m.nodes[c].kind === 'part');
+    ui.setOverride(asm, { reveal: true });
+    ui.select([inner]);
+    control('Reveal selected').$button.click();
+    out.inner = m.ownOverride(inner) ?? null;
+    ui.showAll();
+    ui.select([]);
+    // Picking faces with one revealed (the rest of its part and everything else ghosts): each click on it selects it
+    // and the next takes it out, as often as asked (the highlight and triangle edges it had gone, its face still drawn
+    // for picking: geometries borrowing its attributes disposed without freeing them, items.ts's disposeBorrowing).
+    {
+      // (Through the controls, which the recording keeps.)
+      const set = (name, v) => { control(name).setValue(v); control(name)._callOnFinishChange(); };
+      set('Multi-select', false);
+      set('Pick', 'detail');
+      set('Faces, edges, curves, vertices', true);
+      // (The selection's triangle edges too, made again at each click from the face's own triangles.)
+      set('Triangle edges', 'selected');
+      const canvas2 = viewer.renderer.domElement, rect = canvas2.getBoundingClientRect();
+      let spot;
+      for (let i = 2; i < 18 && !spot; i++) for (let jj = 2; jj < 18 && !spot; jj++) {
+        const p = cadViewer.pickAt(i / 20, jj / 20);
+        if (p && !p.cap && /face#/.test(p.path)) spot = { x: rect.left + i / 20 * rect.width, y: rect.top + jj / 20 *
+          rect.height, id: m.find(p.path) };
+      }
+      ui.setOverride(spot.id, { reveal: true });
+      await cadViewer.idle();
+      const send = (type, o) => canvas2.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+        isPrimary: true, pointerType: 'mouse', clientX: spot.x, clientY: spot.y, ...o }));
+      out.faceClicks = [];
+      for (let k = 0; k < 4; k++) {
+        send('pointerdown', { button: 0, buttons: 1 });
+        send('pointerup', { button: 0, buttons: 0 });
+        await cadViewer.idle();
+        await frame();
+        out.faceClicks.push(ui.selected().includes(spot.id));
+      }
+      ui.setOverride(spot.id, {});
+      ui.select([]);
+      set('Pick', 'part');
+      set('Triangle edges', 'off');
+    }
+    ui.setOverride(rod, { reveal: true });
+    control('Reveal alpha').setValue(0.3);
+    control('Reveal alpha')._callOnFinishChange();
+    out.final = cadViewer.state();
+    out.rec = cadViewer.record(false);
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, rec: undefined, final: undefined });
+  expect(a.alpha === 0.25, `Reveal alpha, 0.25 at first: ${j}`);
+  expect(JSON.stringify(a.revealSelected) === '[true,true]' && a.rodAlone === null && a.inner === null,
+    `Reveal selected: ${j}`);
+  expect(JSON.stringify(a.faceClicks) === '[true,false,true,false]', `a revealed face picked, again and again: ${j}`);
+  expect(JSON.stringify(a.plain) === '["Hide","-Show","Reveal","Hide others"]' &&
+    JSON.stringify(a.again) === '["Hide","-Show","-Reveal","Hide others"]' && a.revealed.revealing &&
+    a.revealed.own?.reveal === true, `the menu's Reveal, greyed once revealed: ${j}`);
+  expect(a.child === null || JSON.stringify(a.child) === '["Hide","-Show","-Reveal","Hide others"]',
+    `revealed through its parent: ${j}`);
+  for (const x of a.mix) {
+    expect(x.ghosted > 1000 && x.wrong === 0, `one ghost layer blended (ao ${x.ao}): ${JSON.stringify(x)}`);
+    expect(x.ao || x.unlike < x.ghosted * 0.1, `ghosts at alpha 1 drawn as usual: ${JSON.stringify(x)}`);
+    // (With AO, what's hidden darkens it a little when drawn as usual: about 4 in 255 on average; twice over the gamma
+    // correction, about 30.)
+    expect(x.shift < 10, `the revealed's colours as usual (ao ${x.ao}): ${JSON.stringify(x)}`);
+    // (A few pixels where the rod meets a bracket's hole, at nearly one depth, either way.)
+    expect(x.fronts > 200 && x.covered <= x.fronts * 0.01, `nothing over the revealed where it's nearest (ao ${
+      x.ao}): ${JSON.stringify(x)}`);
+  }
+  expect(a.caps.revealed > 0 && a.caps.revealed < a.caps.plain, `no caps for ghosts: ${j}`);
+  expect(/[?&#]reveal=/.test(a.link), `in the link: ${a.link}`);
+  expect(JSON.stringify(a.pulldown) === '["Inherit","Reveal","None"]' && a.none?.reveal === false &&
+    a.revealPulldown?.reveal === true, `Override Appearance's Reveal: ${j}`);
+  expect(JSON.stringify(a.hideMenu) === '["Hide","-Show","-Reveal","Hide others"]' && a.hidden?.hidden === true &&
+    a.hidden.reveal === undefined && JSON.stringify(a.hiddenMenu) === '["-Hide","Show","Reveal","Hide others"]',
+  `Hide takes the reveal away; then greyed, Show not: ${j}`);
+  expect(Object.values(a.clears).every((x) => x === false), `every reveal gone: ${j}`);
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    const st = cadViewer.state();
+    return { divergences: report.divergences, revealed: st.revealed, alpha: st.render.revealAlpha,
+      revealing: viewer.nodes.revealing };
+  })()`) as { after: { divergences: string[]; revealed: string[]; alpha: number; revealing: boolean } };
+  const b = replayed.after;
+  expect(b.divergences.length === 0 && JSON.stringify(b.revealed) === JSON.stringify(a.final.revealed) &&
+    b.alpha === 0.3 && b.revealing, `replayed: ${JSON.stringify(b)}`);
+  const u = new URL(a.link);
+  const linked = await page(`${u.search}&check${u.hash}`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    return { revealing: viewer.nodes?.revealing, revealed: cadViewer.state().revealed };
+  })()`) as { after: { revealing: boolean; revealed: string[] } };
+  expect(linked.after.revealing && linked.after.revealed.length > 0, `a link's: ${JSON.stringify(linked.after)}`);
+  return undefined;
+});
 await check('tree menu hide and show', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&record`, `(async () => {
     const m = ui.panel().model;
@@ -1178,22 +1571,26 @@ await check('tree menu hide and show', async () => {
     drawn: boolean; panel?: string }> & { overrides: unknown; rec: { events: { type: string }[] }; multi: unknown } };
   const a = r.after;
   const j = JSON.stringify({ ...a, rec: undefined });
-  expect(JSON.stringify(ownItems(a.plain!.items)) === '["Hide","Show","Override Appearance..."]' && !a.plain!.open &&
+  expect(JSON.stringify(ownItems(a.plain!.items)) === '["Hide","Show","Reveal","Hide others",' +
+      '"Show others","Show all","Override Appearance..."]' && !a.plain!.open &&
     JSON.stringify(a.plain!.own) === '{"hidden":true}' && a.plain!.hidden && !a.plain!.drawn, `Hide: ${j}`);
   expect(JSON.stringify(ownItems(a.shown!.items)) ===
-    '["Hide","Show","Override Appearance...","Remove Appearance Override"]' &&
+    '["Hide","Show","Reveal","Hide others",' +
+        '"Show others","Show all","Override Appearance...","Remove Appearance Override"]' &&
     JSON.stringify(a.shown!.own) === '{"hidden":false}' && !a.shown!.hidden && a.shown!.drawn, `Show: ${j}`);
   expect(JSON.stringify(a.hidden!.own) === '{"transparent":true,"alpha":0.5,"triangleEdges":true,"hidden":true}' &&
     a.hidden!.panel === 'hide', `Hide keeping the rest, the panel following: ${j}`);
   expect(a.removed!.own === null && !a.removed!.hidden && a.removed!.drawn && a.removed!.panel === 'inherit',
     `removed: ${j}`);
-  expect(JSON.stringify(ownItems(a.after!.items)) === '["Hide","Show","Override Appearance..."]',
+  expect(JSON.stringify(ownItems(a.after!.items)) === '["Hide","Show","Reveal","Hide others",' +
+      '"Show others","Show all","Override Appearance..."]',
     `no Remove without: ${j}`);
   type Several = { items: string[]; open: boolean; owns: unknown[]; selected: number[]; focused: number };
   const mu = a.multi as unknown as { hide: Several; show: Several; remove: Several; outside: Several; opened: Several;
     panel: string; name: string; p: number[] };
   // (How many, on several: Remove's those with an override, one of the two at first.)
-  const all = '["Hide 2","Show 2","Override Appearance...","Remove Appearance Override 1"]';
+  const all = '["Hide 2","Show 2","Reveal 2","Hide others",' +
+      '"Show others","Show all","Override Appearance...","Remove Appearance Override 1"]';
   const both = JSON.stringify(mu.p.slice(0, 2));
   expect(JSON.stringify(ownItems(mu.hide.items)) === all && JSON.stringify(mu.hide.owns) ===
     '[{"hidden":true},{"transparent":true,"alpha":0.5,"hidden":true},null]' && JSON.stringify(mu.hide.selected) ===
@@ -1201,10 +1598,12 @@ await check('tree menu hide and show', async () => {
   expect(JSON.stringify(mu.show.owns) === '[{"hidden":false},{"transparent":true,"alpha":0.5,"hidden":false},null]',
     `Show on the selection: ${j}`);
   expect(mu.panel === `Override Appearance: ${mu.name}`, `Override Appearance... on the one clicked: ${j}`);
-  expect(JSON.stringify(ownItems(mu.remove.items)) === '["Hide 2","Show 2","Override Appearance...",' +
+  expect(JSON.stringify(ownItems(mu.remove.items)) === '["Hide 2","Show 2","Reveal 2","Hide others",' +
+      '"Show others","Show all","Override Appearance...",' +
     '"Remove Appearance Override 2"]' && JSON.stringify(mu.remove.owns) === '[null,null,null]',
     `Remove on the selection: ${j}`);
-  expect(JSON.stringify(ownItems(mu.outside.items)) === '["Hide","Show","Override Appearance..."]' &&
+  expect(JSON.stringify(ownItems(mu.outside.items)) === '["Hide","Show","Reveal","Hide others",' +
+      '"Show others","Show all","Override Appearance..."]' &&
     JSON.stringify(mu.outside.owns) === '[null,null,{"hidden":true}]' && JSON.stringify(mu.outside.selected) === both,
     `outside the selection, that one alone: ${j}`);
   // The focus (the outlined row) moved to each row right-clicked, the selection kept.
@@ -1233,6 +1632,8 @@ await check('view context menu', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
     await cadViewer.idle();
+    // (Multi-select off: its clicks are checked as they are then; 'multi-select' checks it on.)
+    ui.selection.multi = false;
     const m = viewer.nodes, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
     const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
     const send = (type, x, y, o = {}) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
@@ -1324,9 +1725,268 @@ await check('view context menu', async () => {
     a.detail.selected.length === 0, `at the detail level: ${j}`);
   return undefined;
 });
+// The view's menu's Pick... (above Select parent, starting its group; not in the tree's menu) opens a movable panel,
+// not modal (the view under the pointer while it's open, a click there selecting, the list's rows following), one at a
+// time (asked for again, the same panel, where it was, the new list in it),
+// listing everything along the line of sight at the point right-clicked, nearest first: as many as hiding the nearest
+// part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
+// The cursor on the first row from the start, outlined and in the alert colour, its node alerted in the view; the
+// arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
+// its node as the tree's row does. Clicks, shift-clicks and Space select as the tree's rows do, the rows drawn
+// selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no highlight.
+// Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
+await check('pick list', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    ui.selection.multi = false;
+    const m = viewer.nodes, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const send = (type, x, y, o = {}) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+      isPrimary: true, pointerType: 'mouse', clientX: x, clientY: y, ...o }));
+    // What's along the line of sight at a point (fractions of the view), by hiding the nearest and picking again.
+    const peel = async (fx, fy) => {
+      const ids = [];
+      for (let k = 0; k < 20; k++) {
+        await frame();
+        const path = cadViewer.pickAt(fx, fy)?.path;
+        if (!path) break;
+        const id = m.find(path);
+        if (ids.includes(id)) break;
+        ids.push(id);
+        ui.setOverride(id, { hidden: true });
+      }
+      for (const id of ids) ui.setOverride(id, {});
+      await cadViewer.idle();
+      await frame();
+      return ids;
+    };
+    let spot;
+    for (const [fx, fy] of [[0.5, 0.5], [0.45, 0.5], [0.55, 0.5], [0.5, 0.45], [0.5, 0.55], [0.4, 0.4], [0.6, 0.6],
+      [0.4, 0.6], [0.6, 0.4], [0.35, 0.5], [0.65, 0.5]]) {
+      const ids = await peel(fx, fy);
+      if (!spot || ids.length > spot.ids.length) spot = { fx, fy, ids, x: rect.left + fx * rect.width,
+        y: rect.top + fy * rect.height };
+      if (spot.ids.length >= 3) break;
+    }
+    const out = { peeled: spot.ids };
+    const items = () => [...document.querySelectorAll('.cv-menu button')].map((b) => ({ text: b.textContent,
+      divider: b.classList.contains('divider') }));
+    // The tree's menu: no Pick....
+    ui.panel().onContextMenu(spot.ids[0], 100, 100);
+    out.treeMenu = items().map((i) => i.text);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // The colours the list's rows take: Rendering's (not the page's defaults).
+    ui.setRender({ highlightColor: '#1f3fff', alertColor: '#20a040' });
+    await frame();
+    cadViewer.record(true);
+    send('pointerdown', spot.x, spot.y, { button: 2, buttons: 2 });
+    send('pointerup', spot.x, spot.y, { button: 2, buttons: 0 });
+    await frame();
+    out.viewMenu = items();
+    [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === 'Pick...').click();
+    await frame();
+    await frame();
+    const dialog = document.querySelector('dialog.cv-dialog[open]');
+    let scroller = dialog.querySelector('.pick-list .tree-scroller');
+    const rows = () => [...dialog.querySelectorAll('.tree-row')].filter((x) => x.style.display !== 'none')
+      .sort((a, b) => +a.dataset.index - +b.dataset.index);
+    const state = () => {
+      const all = rows();
+      const cls = (c) => all.filter((x) => x.classList.contains(c)).map((x) => +x.dataset.index);
+      const h = viewer.highlights.highlight;
+      return { focused: cls('focused'), alert: cls('alert'), hovered: cls('hovered'), selected: cls('selected'),
+        alerted: [...viewer.alerted], picked: [...ui.selected()], outline: h.outline.length + h.marks.length,
+        treeSelected: [...document.querySelectorAll('#tree .tree-row.selected')].map((x) => +x.dataset.id),
+        cursorBg: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
+          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller };
+    };
+    out.title = dialog.querySelector('h2 span').textContent;
+    out.modal = dialog.matches(':modal');
+    out.drag = dialog.querySelector('h2').classList.contains('drag');
+    out.rows = rows().map((x) => ({ id: +x.dataset.id, name: x.querySelector('.tree-name').textContent,
+      icon: x.querySelector('.tree-icon')?.outerHTML }));
+    out.names = out.rows.map((x) => m.nodes[x.id].name);
+    // The tree's own rows' icons, for the same nodes.
+    out.treeIcons = [];
+    for (const x of out.rows) {
+      ui.panel().setFocus(x.id);
+      await frame();
+      out.treeIcons.push(document.querySelector('#tree .tree-row[data-id="' + x.id + '"] .tree-icon')?.outerHTML);
+    }
+    out.start = state();
+    const key = (k, o = {}) => scroller.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true,
+      cancelable: true, ...o }));
+    const n = out.rows.length;
+    key('ArrowDown');
+    await frame();
+    out.down = state();
+    for (let i = 0; i < n + 2; i++) key('ArrowDown');
+    await frame();
+    out.bottom = state();
+    for (let i = 0; i < n + 2; i++) key('ArrowUp');
+    await frame();
+    out.top = state();
+    const rowAt = (i) => rows().find((x) => +x.dataset.index === i);
+    const over = async (i) => {
+      const b = rowAt(i).getBoundingClientRect();
+      scroller.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: b.left + 30,
+        clientY: b.top + b.height / 2, pointerType: 'mouse' }));
+      await frame();
+    };
+    await over(1);
+    out.hover = state();
+    out.hoverBg = getComputedStyle(rowAt(1)).backgroundColor;
+    const click = async (i, o = {}) => {
+      rowAt(i).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...o }));
+      await frame();
+    };
+    await click(1);
+    out.click = state();
+    await click(n - 1, { shiftKey: true });
+    out.shiftClick = state();
+    key('ArrowUp');
+    await frame();
+    key(' ');
+    await frame();
+    out.space = state();
+    key('ArrowUp');
+    await frame();
+    key(' ', { shiftKey: true });
+    await frame();
+    out.shiftSpace = state();
+    await click(0, { ctrlKey: true });
+    out.ctrlClick = state();
+    scroller.dispatchEvent(new PointerEvent('pointerleave', { clientX: 0, clientY: 0, pointerType: 'mouse' }));
+    await frame();
+    out.left = state();
+    out.final = [...ui.selected()];
+    // Not modal: the view under the pointer, not made inert (its drags turn it, as the browser's own input reaches it);
+    // a click on the view selecting what's there, the list's row drawn selected.
+    // (Points of the view outside the panel: one at least the view's own, not the panel's backdrop.)
+    const panelBox = dialog.getBoundingClientRect();
+    let hits = 0;
+    for (let fx = 0.05; fx < 1; fx += 0.1) for (let fy = 0.05; fy < 1; fy += 0.1) {
+      const x = rect.left + fx * rect.width, y = rect.top + fy * rect.height;
+      if (x >= panelBox.left && x <= panelBox.right && y >= panelBox.top && y <= panelBox.bottom) continue;
+      if (document.elementFromPoint(x, y) === canvas) hits++;
+    }
+    out.reachable = { hit: hits > 0, inert: !!canvas.closest('[inert]'), open: dialog.open };
+    ui.select([]);
+    send('pointerdown', spot.x, spot.y, { button: 0, buttons: 1 });
+    send('pointerup', spot.x, spot.y, { button: 0, buttons: 0 });
+    await cadViewer.idle();
+    await frame();
+    out.viewClick = state();
+    // Pick... again: the same panel, where it was moved to, the list anew (the cursor on the first row).
+    dialog.style.translate = '30px 40px';
+    await click(1);
+    send('pointerdown', spot.x, spot.y, { button: 2, buttons: 2 });
+    send('pointerup', spot.x, spot.y, { button: 2, buttons: 0 });
+    await frame();
+    [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === 'Pick...').click();
+    await frame();
+    await frame();
+    out.again = { panels: document.querySelectorAll('dialog.cv-dialog[open]').length, same: document.querySelector(
+      'dialog.cv-dialog[open]') === dialog, moved: dialog.style.translate, connected: dialog.isConnected,
+      ...state() };
+    // (The new list's own.)
+    scroller = dialog.querySelector('.pick-list .tree-scroller');
+    out.selectedAtEnd = [...ui.selected()];
+    // Closed with the mouse over a row: its highlight gone.
+    await over(1);
+    out.hoverBeforeClose = state().outline;
+    dialog.querySelector('button.close').click();
+    await frame();
+    out.closed = { open: !!document.querySelector('dialog.cv-dialog[open]'), alerted: [...viewer.alerted],
+      outline: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length };
+    out.rec = cadViewer.record(false);
+    if (${!process.env.BUILD}) {
+      // A long list, through the module: only the rows in view drawn, the last reached by scrolling.
+      const { showPickList } = await import('${base}src/pick-list.ts');
+      const parts = m.nodes.filter((x) => x.kind === 'part').map((x) => x.id);
+      const ids = Array.from({ length: 200000 }, (_, i) => parts[i % parts.length]);
+      const t0 = performance.now();
+      let cursor;
+      showPickList({ model: m, ids, selected: () => [], multi: () => false, onSelect: () => {}, onHover: () => {},
+        onCursor: (c) => { cursor = c; }, onClose: () => {} });
+      await frame();
+      const big = document.querySelector('dialog.cv-dialog[open]');
+      const sc = big.querySelector('.tree-scroller');
+      out.big = { ms: Math.round(performance.now() - t0), rows: big.querySelectorAll('.tree-row').length,
+        height: sc.scrollHeight };
+      sc.scrollTop = sc.scrollHeight;
+      await frame();
+      await frame();
+      const shown = [...big.querySelectorAll('.tree-row')].filter((x) => x.style.display !== 'none')
+        .map((x) => +x.dataset.index);
+      out.big.last = Math.max(...shown);
+      out.big.drawn = shown.length;
+      out.big.cursor = cursor;
+      big.querySelector('button.close').click();
+      await frame();
+    }
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, rec: undefined });
+  const ids = (x: number[]) => JSON.stringify(x);
+  const menu = a.viewMenu as { text: string; divider: boolean }[];
+  const at = menu.findIndex((i) => i.text === 'Pick...');
+  expect(at > 0 && menu[at + 1]?.text === 'Select parent' && menu[at]!.divider && !menu[at + 1]!.divider &&
+    !(a.treeMenu as string[]).includes('Pick...'), `the menus: ${j}`);
+  const rows = a.rows as { id: number; name: string; icon: string }[];
+  const n = rows.length;
+  expect(a.peeled.length >= 3 && ids(rows.map((x) => x.id)) === ids(a.peeled), `the rows, nearest first: ${j}`);
+  expect(a.title === `Pick: ${n} items` && !a.modal && a.drag &&
+    rows.every((x, i) => x.name === a.names[i] && !!x.icon && x.icon === a.treeIcons[i]), `the dialog, the rows as the tree's: ${j}`);
+  const green = 'rgb(32, 160, 64)';
+  const s = (o: any, cursor: number) => ids(o.focused) === ids([cursor]) && ids(o.alert) === ids([cursor]) &&
+    ids(o.alerted) === ids([rows[cursor]!.id]);
+  expect(s(a.start, 0) && a.start.cursorBg === green && a.start.active && a.start.selected.length === 0,
+    `the cursor at first: ${j}`);
+  expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
+  expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && a.hoverBg === 'rgb(31, 63, 255)' && s(a.hover, 0),
+    `hovered: ${j}`);
+  const sel = (from: number, to: number) => ids(rows.slice(from, to + 1).map((x) => x.id));
+  expect(s(a.click, 1) && ids(a.click.picked) === sel(1, 1) && ids(a.click.selected) === '[1]' &&
+    ids(a.click.treeSelected) === sel(1, 1), `a click: ${j}`);
+  expect(s(a.shiftClick, n - 1) && ids([...a.shiftClick.picked].sort()) === ids(rows.slice(1).map((x) => x.id)
+    .sort()), `a shift-click: ${j}`);
+  // (Space on a selected row: it comes out; shift-space there: the span from the anchor, row 1, comes out.)
+  const cur = n - 2;
+  expect(s(a.space, cur) && !a.space.picked.includes(rows[cur]!.id) && a.space.picked.length === n - 2,
+    `space: ${j}`);
+  // (Up a row, shift-space: the rows from there to the anchor, the row Space clicked, in place of the selection.)
+  const spanned = rows.slice(cur - 1, cur + 1).map((x) => x.id);
+  expect(s(a.shiftSpace, cur - 1) && ids([...a.shiftSpace.picked].sort()) === ids([...spanned].sort()),
+    `shift-space: ${j}`);
+  const toggled = spanned.includes(rows[0]!.id) ? spanned.filter((x) => x !== rows[0]!.id) : [...spanned, rows[0]!.id];
+  expect(s(a.ctrlClick, 0) && ids([...a.ctrlClick.picked].sort()) === ids(toggled.sort()), `a ctrl-click: ${j}`);
+  expect(a.left.hovered.length === 0, `the mouse gone: ${j}`);
+  expect(a.reachable.hit && !a.reachable.inert && a.reachable.open, `the view reached while it's open: ${j}`);
+  expect(ids(a.viewClick.picked) === ids([rows[0]!.id]) && ids(a.viewClick.selected) === '[0]',
+    `a click in the view: the list's row drawn selected: ${j}`);
+  expect(a.again.panels === 1 && a.again.same && a.again.connected && a.again.moved === '30px 40px' &&
+    s(a.again, 0), `Pick... again: the same panel, where it was, the cursor on the first row: ${j}`);
+  expect(!a.closed.open && a.closed.alerted.length === 0 && a.hoverBeforeClose > 0 && a.closed.outline === 0,
+    `closed: ${j}`);
+  if (!process.env.BUILD) {
+    expect(a.big.rows < 80 && a.big.last === 199999 && a.big.drawn < 80 && a.big.height >= 199999 * 18 &&
+      a.big.ms < 1000, `a long list: ${JSON.stringify(a.big)}`);
+  }
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    return { divergences: report.divergences, selected: [...ui.selected()] };
+  })()`) as { after: { divergences: string[]; selected: number[] } };
+  expect(replayed.after.divergences.length === 0 && ids(replayed.after.selected) === ids(a.selectedAtEnd),
+    `replayed: ${JSON.stringify(replayed.after)} ${j}`);
+  return undefined;
+});
 // The tree's arrow keys move its focus through the structure: up and down to the previous and next sibling, past
 // the first to the parent, past the last to the next sibling of the parent; right to the first child, unfolding it;
-// left to the parent; with the focus cleared, nowhere. As1's tree, by name.
+// left to the parent; with the focus cleared, nowhere. Space and shift-space click and shift-click the focused row.
+// As1's tree, by name.
 await check('tree arrow keys', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -1360,8 +2020,31 @@ await check('tree arrow keys', async () => {
     p.setFocus(undefined);
     await frame();
     seq.push(['ArrowRight', await key('ArrowRight')]);
-    return { seq, selected: ui.selected().length };
-  })()`) as { after: { seq: [string, string][]; selected: number } };
+    const selected = ui.selected().length;
+    // Space and shift-space click and shift-click the focused row (selecting and deselecting as clicks do); with the
+    // focus cleared, nothing.
+    const press = async (shift) => {
+      const t = focused() ?? document.querySelector('#tree .tree-row');
+      const ev = (type, k, code) => t.dispatchEvent(new KeyboardEvent(type, { key: k, code, shiftKey: shift,
+        bubbles: true, cancelable: true }));
+      if (shift) ev('keydown', 'Shift', 'ShiftLeft');
+      const allowed = ev('keydown', ' ', 'Space');
+      ev('keyup', ' ', 'Space');
+      if (shift) ev('keyup', 'Shift', 'ShiftLeft');
+      await frame();
+      return ui.selected().map((i) => m.pathOf(i).replace('as1/', '')).join() + (allowed ? ' (default)' : '');
+    };
+    const space = [await press(false)];
+    p.setFocus(m.find('as1/rod-assembly_1'));
+    await frame();
+    space.push(await press(false));
+    await key('ArrowDown');
+    await key('ArrowDown');
+    space.push(await press(true), await press(false));
+    await key('ArrowUp');
+    space.push(await press(true));
+    return { seq, selected, space };
+  })()`) as { after: { seq: [string, string][]; selected: number; space: string[] } };
   const got = r.after.seq.map(([k, v]) => `${k}: ${v}`);
   const lb2 = 'as1/l-bracket-assembly_2';
   const want = ['start: as1/rod-assembly_1', 'ArrowDown: as1/l-bracket-assembly_1', `ArrowDown: ${lb2}`,
@@ -1373,6 +2056,9 @@ await check('tree arrow keys', async () => {
   const diff = want.map((w, i) => (w === got[i] ? '' : `step ${i}: ${got[i]}, not ${w}`)).filter(Boolean);
   expect(!diff.length && got.length === want.length, `the moves: ${diff.join('; ')} (${got.join(' | ')})`);
   expect(r.after.selected === 0, `the selection unchanged: ${r.after.selected}`);
+  const space = ['', 'rod-assembly_1', 'rod-assembly_1,l-bracket-assembly_1,l-bracket-assembly_2',
+    'rod-assembly_1,l-bracket-assembly_1', 'rod-assembly_1'];
+  expect(r.after.space.join(' | ') === space.join(' | '), `space and shift-space: ${r.after.space.join(' | ')}`);
   return undefined;
 });
 // Dialogs dragged by their title: Override Appearance... moved by a mouse drag of its title, as far as the drag, a
@@ -1681,6 +2367,8 @@ await check('replaced while meshing', async () => {
 // placement is hidden in every placement of its part; show all shows everything again.
 await check('tree', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    // (Multi-select off: its clicks are checked as they are then; 'multi-select' checks it on.)
+    ui.selection.multi = false;
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     const p = ui.panel(), m = p.model;
     const rows = () => [...document.querySelectorAll('.tree-row')].filter((r) => r.style.display !== 'none')
@@ -1692,7 +2380,8 @@ await check('tree', async () => {
     p.expandAll();
     await frame();
     const all = spacerRows(), nodes = m.nodes.length;
-    const click = (row, ctrlKey = false) => row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey }));
+    const click = (row, ctrlKey = false, shiftKey = false) => row.dispatchEvent(new MouseEvent('click',
+      { bubbles: true, ctrlKey, shiftKey }));
     const display = getComputedStyle(rows()[0]).display;
     const label = rows()[0].getAttribute('aria-label');
     // (A part's row brought into view first: the first part's detail, every edge and vertex a row, fills the panel.)
@@ -1716,6 +2405,36 @@ await check('tree', async () => {
     // placement).
     ui.showAll();
     await frame();
+    // Shift-click: from the row last clicked; with nothing selected (cleared from elsewhere), that row alone.
+    click(await rowOf(partIds[2]), false, true);
+    await frame();
+    const range = [...p.selected()];
+    p.select([], false);
+    await frame();
+    click(await rowOf(partIds[2]), false, true);
+    await frame();
+    const fromNone = [...p.selected()];
+    click(await rowOf(partIds[3]), false, true);
+    await frame();
+    const fromThat = [...p.selected()];
+    // Clicks on selected rows: a plain click takes the row out, a shift-click the rows from it to the row last
+    // clicked; the 3D view's selection the same, told once a click.
+    click(await rowOf(partIds[1]));
+    await frame();
+    click(await rowOf(partIds[3]), false, true);
+    await frame();
+    const all3 = [...p.selected()];
+    let told = 0;
+    const onSelect = p.onSelect;
+    p.onSelect = (ids) => { told++; onSelect(ids); };
+    click(await rowOf(partIds[2]));
+    await frame();
+    const lessOne = [...p.selected()];
+    click(await rowOf(partIds[3]), false, true);
+    await frame();
+    const lessSpan = [...p.selected()], inView = [...ui.selected()];
+    p.onSelect = onSelect;
+    const shift = { range, fromNone, fromThat, parts: partIds.slice(1, 4), all3, lessOne, lessSpan, inView, told };
     const face = rows().find((r) => m.nodes[+r.dataset.id].kind === 'face');
     const faceNode = m.nodes[+face.dataset.id];
     click(face);
@@ -1744,8 +2463,10 @@ await check('tree', async () => {
       o.geometry.groups.filter((g) => !o.material[g.materialIndex].visible).length; });
     return { initial, all, nodes, selected: selected.length, hiddenObjects, greyed, same: same.length, sameHidden,
       invisibleGroups, invisibleAfter, greyAfter: rows().filter((r) => r.classList.contains('hidden')).length,
-      display, label, afterClicks, picked, collapsed };
-  })()`) as { after?: { initial: string[]; all: number; nodes: number; selected: number; hiddenObjects: number;
+      display, label, afterClicks, picked, collapsed, shift };
+  })()`) as { after?: { shift: { range: number[];
+    fromNone: number[]; fromThat: number[]; parts: number[];
+    all3: number[]; lessOne: number[]; lessSpan: number[]; inView: number[]; told: number }; initial: string[]; all: number; nodes: number; selected: number; hiddenObjects: number;
     greyed: number; same: number; sameHidden: number; invisibleGroups: number; invisibleAfter: number;
     greyAfter: number; display: string; label: string; afterClicks: number; picked: boolean; collapsed: number } };
   const a = r.after!;
@@ -1758,6 +2479,18 @@ await check('tree', async () => {
   // Clicks select; they don't expand or collapse.
   expect(a.afterClicks === a.all, `rows after clicks: ${j}`);
   expect(a.picked && a.collapsed === 1, `selecting from elsewhere, collapsing: ${j}`);
+  // (Rows between parts are their detail: a range from part 1 to part 2 is more than the two.)
+  const sh = a.shift, [p1, p2, p3] = sh.parts;
+  expect(sh.range.length > 2 && sh.range.includes(p1!) && sh.range.includes(p2!) && !sh.range.includes(p3!),
+    `shift-click, a range from the row last clicked: ${JSON.stringify(sh)}`);
+  expect(sh.fromNone.join() === String(p2), `shift-click with nothing selected, the row alone: ${JSON.stringify(sh)}`);
+  expect(sh.fromThat.length > 2 && sh.fromThat.includes(p2!) && sh.fromThat.includes(p3!) &&
+    !sh.fromThat.includes(p1!), `shift-click after it, from that row: ${JSON.stringify(sh)}`);
+  const upTo2 = sh.all3.slice(0, sh.all3.indexOf(p2!));
+  expect(sh.all3[0] === p1 && sh.all3.at(-1) === p3 && sh.lessOne.join() === sh.all3.filter((i) => i !== p2).join(),
+    `a click on a selected row: ${JSON.stringify(sh)}`);
+  expect(upTo2.length > 1 && sh.lessSpan.join() === upTo2.join() && sh.inView.join() === upTo2.join() &&
+    sh.told === 2, `a shift-click on a selected row: ${JSON.stringify(sh)}`);
   expect(a.selected === 2 && a.hiddenObjects === 2, `selection and hiding: ${j}`);
   // Each hidden part greys itself and its detail rows (its faces and edges).
   expect(a.greyed > 2, `greyed rows: ${j}`);
@@ -1770,6 +2503,8 @@ await check('tree', async () => {
 // level a click picks a face (or the edges on it); all instances tints the part's other placements.
 await check('picking', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    // (Multi-select off: its clicks are checked as they are then; 'multi-select' checks it on.)
+    ui.selection.multi = false;
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     const m = ui.panel().model, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
     const click = (x, y, ctrlKey = false) => {
@@ -1808,10 +2543,14 @@ await check('picking', async () => {
     click(spots[1].x, spots[1].y, true);
     await frame();
     const two = [...ui.selected()];
+    // A plain click on what's selected takes it out.
+    click(spots[0].x, spots[0].y);
+    await frame();
+    const removed = [...ui.selected()];
     click(rect.left + 2, rect.top + 2);
     await frame();
     const none = [...ui.selected()];
-    // Multi-select (touch): taps toggle without keys; select parent: the selection's parents.
+    // Multi-select: taps toggle without keys; select parent: the selection's parents.
     ui.selection.multi = true;
     click(spots[0].x, spots[0].y);
     click(spots[1].x, spots[1].y);
@@ -1848,8 +2587,8 @@ await check('picking', async () => {
       x.emissive.getHex() !== 0)).length;
     return { spots: spots.map((s) => s.id), first, tinted, rowSelected, detailsText, two, none, centred, detailKind,
       placements: placements.length, lit, unlit, toggled, parent, parentExpected: [m.nodes[spots[1].id].parent],
-      dragged };
-  })()`) as { after?: { spots: number[]; first: number[]; tinted: boolean; rowSelected: boolean;
+      dragged, removed };
+  })()`) as { after?: { removed: number[]; spots: number[]; first: number[]; tinted: boolean; rowSelected: boolean;
     detailsText: string; two: number[]; none: number[]; centred: boolean; detailKind: string; placements: number;
     lit: number; unlit: number; toggled: number[]; parent: number[]; parentExpected: number[]; dragged: number[] } };
   const a = r.after!;
@@ -1859,6 +2598,7 @@ await check('picking', async () => {
   expect(/Placement \d+ of \d+|The only placement/.test(a.detailsText) && /Triangles: /.test(a.detailsText),
     `details: ${j}`);
   expect(a.two.join() === a.spots.join() && a.none.length === 0, `ctrl-click, empty space: ${j}`);
+  expect(a.removed.join() === String(a.spots[1]), `a click on what's selected: ${j}`);
   expect(a.toggled.join() === String(a.spots[1]) && a.parent.join() === a.parentExpected.join(),
     `multi-select, select parent: ${j}`);
   expect(a.centred, `zoom selected: ${j}`);
@@ -2366,14 +3106,20 @@ await check('item errors and warnings', async () => {
   for (const [file, face] of [['broken.stp', false], ['face-failed.stp', true], ['as1.stp', false],
     ['warned.stp', false]] as const) {
     const a = await see(file, face), j = JSON.stringify(a);
-    const name = (e: Entry) => e.path.split('/').at(-1)!.replace(/^face#/, 'face #');
+    // (A face named for its surface where its B-rep says: `plane #12` for the path's `face#12`.)
+    const named = (e: Entry, text: string, after: string) => {
+      const tail = e.path.split('/').at(-1)!;
+      if (!tail.startsWith('face#')) return text.startsWith(`${tail}${after}`);
+      const m = text.match(/^([A-Za-z -]+) #(\d+)(.*)$/s);
+      return !!m && m[2] === tail.slice(5) && m[3]!.startsWith(after);
+    };
     for (const e of a.nodes) {
       expect(e.got === e.want && !e.header, `${file} ${e.path}: ${e.got} for ${e.want}: ${j}`);
       if (!e.got) continue;
       const [, ne, nw] = e.got.match(/^(\d+) Errors?, (\d+) Warnings?/)!.map(Number);
-      expect(!!e.dialog && e.dialog.errors === ne && e.dialog.warnings === nw && e.dialog.title.startsWith(`${
-        name(e)}: `) && e.dialog.intro.startsWith(`Those of ${name(e)}${e.kind === 'face' ? ', from'
-        : ' and everything in it'}`),
+      expect(!!e.dialog && e.dialog.errors === ne && e.dialog.warnings === nw && named(e, e.dialog.title, ': ') &&
+        e.dialog.intro.startsWith('Those of ') && named(e, e.dialog.intro.slice(9), e.kind === 'face' ? ', from'
+        : ' and everything in it'),
       `${file} ${e.path}'s dialog: ${JSON.stringify(e)}`);
     }
     // The top nodes hold every error and warning; a file without has no item anywhere.
@@ -2748,8 +3494,12 @@ await check('failed faces', async () => {
     const m = viewer.nodes, parts = m.nodes.filter((n) => n.kind === 'part');
     const outlines = [];
     viewer.display.traverse((o) => { if (o.name === 'outline') outlines.push(o); });
+    // The outlines drawn as nothing in the model, by the alerts over everything, in the alert colour.
+    const alertLines = viewer.alerts.group.children;
     const out = { failedCount: viewer.model.parts.failed, total: viewer.model.parts.total, outlines: outlines.length,
-      red: outlines.every((o) => o.material.color.getHex() === 0xe02020),
+      red: outlines.every((o) => o.material.colorWrite === false) && alertLines.length === outlines.length &&
+        alertLines.every((o) => o.material.color.getHex() === 0xff0000 && !o.material.depthTest &&
+        !o.material.depthWrite),
       partsFailed: parts.filter((n) => m.failure(n.id) === 'failed').length, parts: parts.length,
       // (Placed parts with triangles drawn, the rest.)
       meshed: parts.filter((n) => { let t = false; n.object?.traverse((o) => { t ||= !!o.isMesh
@@ -2768,12 +3518,31 @@ await check('failed faces', async () => {
     out.row = row ? { failed: row.classList.contains('failed'), broken: !!row.querySelector('.tree-icon.broken'),
       colour: getComputedStyle(row).color } : null;
     out.details = ui.details();
+    // The Alert colour; any node alerted (its lines: a part's edges, curves and outlines), then none but the failed.
+    // (Rendering's controls: Alert colour; no Depth offset, its setting 0.)
+    const controls = ui.gui.controllersRecursive();
+    controls.find((c) => c._name === 'Alert colour').setValue('#00c000');
+    out.green = viewer.alerts.line.color.getHex() === 0x00c000 && viewer.alerts.dots.color.getHex() === 0x00c000 &&
+      !controls.some((c) => /^Depth offset/.test(c._name)) && viewer.render.depthOffset === 0;
+    controls.find((c) => c._name === 'Alert colour').setValue('#ff0000');
+    // (Every part may have failed: its outlines alerted again with it.)
+    const one = parts.find((n) => m.failure(n.id) !== 'failed') ?? parts[0];
+    let lines = 0;
+    one.object.traverse((o) => { if (o.isLineSegments) lines++; });
+    viewer.alertNodes([one.id]);
+    viewer.draw();
+    out.alerted = [viewer.alerts.count - outlines.length, lines];
+    viewer.alertNodes([]);
+    viewer.draw();
+    out.cleared = viewer.alerts.count === outlines.length;
     return out;
   })()`) as { after: { failedCount: number; total: number; outlines: number; red: boolean; partsFailed: number;
     parts: number; meshed: number; picked: string[]; row: { failed: boolean; broken: boolean; colour: string } | null;
-    details: string[] } };
+    details: string[]; green: boolean; alerted: number[]; cleared: boolean } };
   const a = r.after, j = JSON.stringify(a);
   expect(a.total > 0 && a.failedCount > 0 && a.outlines > 0 && a.red, `the failed parts outlined in red: ${j}`);
+  expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.cleared,
+    `the alert colour; a node alerted, then none: ${j}`);
   expect(a.partsFailed > 0 && a.partsFailed + a.meshed === a.parts, `every part not meshed marked failed: ${j}`);
   expect(a.picked.length === 1 && a.picked[0] === 'face:failed', `an outline picks its face: ${j}`);
   // (Red in either theme: #d32f2f light, #ff6b6b dark, as the system prefers.)
@@ -2803,8 +3572,8 @@ await check('failed faces', async () => {
       rows.push(!!row && row.classList.contains('failed') && !!row.querySelector('.tree-icon.broken'));
     }
     const rowsRed = rows.filter((x) => x).length;
-    // The outlines drawn red over the black edges along the same B-rep edges (depth-bias.ts), thin and fat: each
-    // outline seen close, the pixels at its segments' midpoints read back.
+    // The outlines drawn red by the alerts over everything (the black edges along the same B-rep edges, the faces in
+    // front), thin and fat: each outline seen close, the pixels at its segments' midpoints read back.
     const gl = viewer.renderer.getContext(), canvas = viewer.renderer.domElement;
     const frames = (n) => new Promise((r) => { const f = () => (n-- > 0 ? requestAnimationFrame(f) : r()); f(); });
     const lines = [];
@@ -2851,11 +3620,10 @@ await check('failed faces', async () => {
   expect(b.rows > 0 && b.rowsRed === b.rows, `broken rows not all red: ${b.rowsRed} of ${b.rows}`);
   expect(b.outlines > 0 && b.partly > 0 && b.faces >= b.partly && b.red > 0 && b.failedParts === 0,
     `the bicycle's failed faces: ${JSON.stringify(b)}`);
-  // Black where the red outline should be, at its midpoints (OCCT's meshes, its measures replaced by the area
-  // oracle's where they disagree): without the bias 242 fat and 110 thin of 2,011; with it 6 and 12 (thin lines lose
-  // more to the faces beside them, behind which the file's curve can lie).
-  expect(b.fat.all > 1000 && b.fat.black <= b.fat.all / 250 && b.thin.black <= b.thin.all / 50,
-    `outlines under the black edges: ${JSON.stringify({ thin: b.thin, fat: b.fat })}`);
+  // Red at the outlines' midpoints (OCCT's meshes, its measures replaced by the area oracle's where they disagree):
+  // over everything, 2,005 thin and 2,006 fat of 2,011, none black (a few midpoints off the view's pixels).
+  expect(b.fat.all > 1000 && b.fat.red >= 0.99 * b.fat.all && b.thin.red >= 0.99 * b.thin.all && b.fat.black === 0 &&
+    b.thin.black === 0, `outlines not drawn over everything: ${JSON.stringify({ thin: b.thin, fat: b.fat })}`);
   return undefined;
 });
 // B-Rep Meshing's Timeout: a limit too short for most parts (a millisecond) fails them, timed out (said in the
@@ -3847,9 +4615,9 @@ await check('link to this view', async () => {
 // from the address (linearDeflection=: custom, in meshedWith, in the page's link), face=77 (a face cadio fails by
 // construction there, at its point cap): selected, the tree's detail on, revealed and zoomed to (the camera nearer than
 // the whole model's), its Details saying it failed and why (tess-cadio's cause), the problems dialog (check=dialogs)
-// its cause in a third column; with keepFailing=1 and heal=1 the same link selects the face meshed (triangles, no
-// cause); part=12 the part; an id matching nothing, one that isn't an id, and a profile= that names none, said in the
-// address's problems.
+// with no error for it (kept with its defect, a warning); with keepFailing=1 and heal=1 the same link selects the
+// face meshed (triangles, no cause); part=12 the part; an id matching nothing, one that isn't an id, and a profile=
+// that names none, said in the address's problems.
 await check('go to a face', async () => {
   const look = `(async () => {
     await cadViewer.idle();
@@ -4251,6 +5019,559 @@ await check('triangle edges on a selected face', async () => {
 // cycles triangle edges (selected or all to off; off to selected with a selection, else all). None in a text field,
 // with a modifier, or repeated; recorded as the controls they press. Each control shows its key, greyed, after its
 // name, whole (the names themselves, which recordings use, unchanged).
+// Multi-select (on by default, its control so named): in the tree a click adds a row and a click on a selected row
+// takes it out, a shift-click adds the span from the row last clicked to what's selected and a shift-click on a
+// selected row takes the span out; in the 3D view a click adds what's under it, a click on it again takes it out, a
+// click on nothing leaves the selection; Escape (on the tree, on the view) selects nothing, recorded as Select none.
+// With it off, a plain click selects the row alone and a shift-click the span alone.
+await check('multi-select', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const p = ui.panel(), m = p.model;
+    const control = ui.gui.controllersRecursive().find((c) => c.property === 'multi' && c.object === ui.selection);
+    const named = control?._name, on = control?.getValue();
+    const rows = () => [...document.querySelectorAll('.tree-row')].filter((r) => r.style.display !== 'none');
+    p.expandAll();
+    await frame();
+    const click = (row, shiftKey = false) => row.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
+    const parts = m.nodes.filter((n) => n.kind === 'part').map((n) => n.id);
+    const rowOf = async (id) => {
+      p.scrollToRow(id, 0);
+      await frame();
+      return rows().find((r) => +r.dataset.id === id);
+    };
+    // The parts' rows in the tree's order, so a span between two is known.
+    const order = rows().map((r) => +r.dataset.id);
+    const between = (a, b) => order.slice(Math.min(order.indexOf(a), order.indexOf(b)),
+      Math.max(order.indexOf(a), order.indexOf(b)) + 1);
+    const sel = () => [...ui.selected()].sort((a, b) => a - b);
+    const sorted = (x) => [...x].sort((a, b) => a - b);
+    const out = { named, on };
+    const [a, b, c, d] = parts;
+    click(await rowOf(a));
+    await frame();
+    out.one = sel();
+    click(await rowOf(b));
+    await frame();
+    out.two = sel();
+    click(await rowOf(a));
+    await frame();
+    out.removed = sel();
+    // (The row last clicked without shift: a.)
+    click(await rowOf(d), true);
+    await frame();
+    out.span = sel();
+    out.spanExpected = sorted(new Set([b, ...between(a, d)]));
+    click(await rowOf(c), true);
+    await frame();
+    out.spanOut = sel();
+    out.spanOutExpected = sorted(out.span.filter((x) => !between(a, c).includes(x)));
+    // Escape on the tree's focused row.
+    const key = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true,
+      cancelable: true }));
+    cadViewer.record(true);
+    key(document.activeElement ?? document.body);
+    const rec = cadViewer.record(false);
+    out.escTree = sel();
+    out.recorded = rec.events.filter((e) => e.type === 'control').map((e) => e.path);
+    // The 3D view: two parts' centres, clicked.
+    const canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
+    const spots = [];
+    for (let y = 0.2; y < 0.85 && spots.length < 2; y += 0.05) for (let x = 0.2; x < 0.85 && spots.length < 2;
+      x += 0.05) {
+      const px = rect.left + x * rect.width, py = rect.top + y * rect.height;
+      if (!viewer.pickAt(px, py)) continue;
+      ui.select([]);
+      ui.pickAt(px, py, false);
+      const got = ui.selected()[0];
+      if (got !== undefined && !spots.some((s) => s.id === got)) spots.push({ x: px, y: py, id: got });
+    }
+    ui.select([]);
+    const pick = (s) => ui.pickAt(s.x, s.y, false);
+    pick(spots[0]);
+    pick(spots[1]);
+    out.view2 = sel();
+    pick(spots[0]);
+    out.viewRemoved = sel();
+    ui.pickAt(rect.left + 2, rect.top + 2, false);
+    out.viewNothing = sel();
+    pick(spots[0]);
+    key(canvas);
+    out.escView = sel();
+    out.spots = sorted(spots.map((s) => s.id));
+    // Off: the row alone, the span alone, the view's pick alone.
+    control.setValue(false);
+    click(await rowOf(a));
+    click(await rowOf(b));
+    await frame();
+    out.offOne = sel();
+    click(await rowOf(d), true);
+    await frame();
+    out.offSpan = sel();
+    out.offSpanExpected = sorted(between(b, d));
+    pick(spots[0]);
+    pick(spots[1]);
+    out.offView = sel();
+    return out;
+  })()`) as { after: Record<string, unknown> };
+  const a = r.after as Record<string, number[]> & { named: string; on: boolean; recorded: string[] };
+  const j = JSON.stringify(a);
+  const same = (x: number[], y: number[]) => JSON.stringify(x) === JSON.stringify(y);
+  expect(a.named === 'Multi-select' && a.on === true, `named Multi-select, on by default: ${j}`);
+  expect(a.one!.length === 1 && a.two!.length === 2 && a.removed!.length === 1 && !a.removed!.includes(a.one![0]!),
+    `tree: a click adds, a click on a selected row takes it out: ${j}`);
+  expect(same(a.span!, a.spanExpected!) && a.span!.length >= 3, `tree: a shift-click adds the span: ${j}`);
+  expect(same(a.spanOut!, a.spanOutExpected!) && a.spanOut!.length < a.span!.length,
+    `tree: a shift-click on a selected row takes the span out: ${j}`);
+  expect(a.escTree!.length === 0 && same(a.recorded as unknown as number[], ['Selection/Select none'] as unknown as
+    number[]), `Escape in the tree: nothing selected, recorded as Select none: ${j}`);
+  expect(a.spots!.length === 2 && same(a.view2!, a.spots!) && a.viewRemoved!.length === 1
+    && same(a.viewNothing!, a.viewRemoved!) && a.escView!.length === 0,
+    `the view: a click adds, again takes out, on nothing leaves it; Escape clears: ${j}`);
+  expect(a.offOne!.length === 1 && same(a.offSpan!, a.offSpanExpected!) && a.offView!.length === 1,
+    `off: the row, the span, the pick alone: ${j}`);
+  return undefined;
+});
+// Mesh edge detection... (Rendering): a panel that doesn't block the page, starting from the defaults; Selection only
+// with nothing selected said; with a part selected, only that part's placements get detected edges, beside their
+// B-rep edges (kept), the tree's "detected mesh edges" right after the edges group; unchecked, every part; a smaller
+// angle (5 degrees, remembered in the browser as it's changed) more segments (as1's cylinders' facets meet at under
+// 10); a later GLB without edges detected with the remembered values (more segments than with the defaults);
+// Defaults back to them; Escape closes it.
+await check('mesh edge detection', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    localStorage.removeItem('cad-viewer.edgeDetection');
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const control = ui.gui.controllersRecursive().find((c) => c._name === 'Mesh edge detection...');
+    const folder = control?.parent._title;
+    control.$button.click();
+    await frame();
+    const d = document.querySelector('dialog.edge-detection');
+    const input = (n) => d.querySelector('input[name=' + n + ']');
+    const detect = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Detect');
+    const defaults = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Defaults');
+    const result = () => d.querySelector('p.result').textContent;
+    const run = async () => {
+      detect.click();
+      for (let t = 0; t < 200 && (detect.disabled || result() === 'Detecting...'); t++) await frame();
+      await frame();
+      return result();
+    };
+    const detectedObjects = () => { let n = 0, segs = 0; viewer.display.traverse((o) => {
+      if (o.name === 'detectedEdges') { n++; segs += o.geometry.index.count / 2; } }); return { n, segs }; };
+    const brepEdges = () => { let n = 0; viewer.display.traverse((o) => { if (o.name === 'edges') n++; }); return n; };
+    const out = { folder, open: d.open, modal: d.matches(':modal'), angle: input('angle').value,
+      grid: input('grid').value, brep: brepEdges() };
+    // (The tree's detail made before any run: a run makes it again.)
+    ui.panel().model.setDetail(true);
+    ui.panel().model.children(ui.panel().model.nodes.find((n) => n.kind === 'part').id);
+    input('selection').checked = true;
+    ui.select([]);
+    out.none = await run();
+    const m = ui.panel().model;
+    const part = m.nodes.find((n) => n.kind === 'part' && n.object.userData.cad === 'part');
+    const placements = m.nodes.filter((n) => n.kind === 'part' && n.object.userData.part === part.object.userData.part)
+      .length;
+    ui.select([part.id]);
+    out.one = { text: await run(), objects: detectedObjects().n, placements, brep: brepEdges() };
+    // The tree: right after the edges group.
+    const kids = m.children(part.id).map((k) => m.nodes[k].name);
+    out.kids = kids;
+    // An assembly selected: every part below it.
+    ui.select([m.roots[0]]);
+    out.assembly = await run();
+    input('selection').checked = false;
+    // A run started while another goes: the first stopped.
+    const first = viewer.detectEdges(undefined, { angle: 10, grid: 0.001 });
+    const second = viewer.detectEdges([part.object.userData.part], { angle: 10, grid: 0.001 });
+    out.superseded = [await first, await second];
+    out.all = { text: await run(), ...detectedObjects(), brep: brepEdges() };
+    input('angle').value = '5';
+    input('angle').dispatchEvent(new Event('change'));
+    out.stored = localStorage.getItem('cad-viewer.edgeDetection');
+    out.wide = { text: await run(), ...detectedObjects() };
+    // Not a number: said, not remembered.
+    input('grid').value = '-1';
+    input('grid').dispatchEvent(new Event('change'));
+    out.bad = { said: result(), stored: localStorage.getItem('cad-viewer.edgeDetection') };
+    input('grid').value = '0.001';
+    input('grid').dispatchEvent(new Event('change'));
+    return out;
+  })()`, { asIs: true, then: async (sessionId) => {
+    const evaluate = async (expression: string) => ((await send('Runtime.evaluate', { expression,
+      returnByValue: true, awaitPromise: true }, sessionId)) as { result: { value: unknown } }).result.value;
+    // The GLB without edges in this page (the values remembered), then with the defaults.
+    const glb = (reset: boolean) => evaluate(`(async () => {
+      ${reset ? `document.querySelector('dialog.edge-detection button:not(.close):not(.primary)').click();` : ''}
+      await ui.openUrl('/content/as1-noedges.glb');
+      await cadViewer.idle();
+      await new Promise((r) => setTimeout(r, 300));
+      await cadViewer.idle();
+      return { segments: viewer.stats().segments, stored: localStorage.getItem('cad-viewer.edgeDetection') };
+    })()`);
+    const remembered = await glb(false), reset = await glb(true);
+    const closed = await evaluate(`(async () => {
+      const d = document.querySelector('dialog.edge-detection');
+      const v = [d.querySelector('input[name=angle]').value, d.querySelector('input[name=grid]').value];
+      d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 50));
+      localStorage.removeItem('cad-viewer.edgeDetection');
+      return { values: v, gone: !document.querySelector('dialog.edge-detection') };
+    })()`);
+    return { remembered, reset, closed };
+  } }) as { after: Record<string, unknown> & { one: { text: string; objects: number; placements: number;
+    brep: number }; all: { text: string; n: number; segs: number; brep: number }; wide: { text: string; n: number;
+    segs: number }; bad: { said: string; stored: string | null } }; then: { remembered: { segments: number;
+    stored: string | null }; reset: { segments: number; stored: string | null }; closed: { values: string[];
+    gone: boolean } } };
+  const a = r.after, t = r.then, j = JSON.stringify({ a, t });
+  expect(a.folder === 'Rendering' && a.open === true && a.modal === false && a.angle === '10' && a.grid === '0.001',
+    `the panel, not modal, from the defaults: ${j}`);
+  expect(a.none === 'Nothing selected.', `selection only, nothing selected: ${j}`);
+  expect(/^Detected [\d,]+ edge segments on 1 part\.$/.test(a.one.text) && a.one.objects === a.one.placements
+    && a.one.brep === a.brep, `selection only: that part's placements, B-rep edges kept: ${j}`);
+  const kids = a.kids as string[];
+  expect(kids.indexOf('detected mesh edges') === kids.indexOf('edges') + 1 && kids.indexOf('edges') >= 0,
+    `the tree: after the edges group: ${j}`);
+  expect(/on [2-9]\d* parts\.$/.test(a.all.text) && a.all.n > a.one.objects && a.all.brep === a.brep,
+    `every part: ${j}`);
+  const sup = a.superseded as { parts: number; stopped?: boolean }[];
+  expect(sup[0]!.stopped === true && !sup[1]!.stopped && sup[1]!.parts === 1, `a run stopped by a later one: ${j}`);
+  expect(String(a.assembly).endsWith(a.all.text.slice(a.all.text.indexOf(' on '))), `an assembly: its parts: ${j}`);
+  expect(JSON.parse(String(a.stored)).angle === 5 && a.wide.segs > a.all.segs && a.wide.n === a.all.n,
+    `a smaller angle remembered, more segments: ${j}`);
+  expect(/^Not remembered: the weld tolerance/.test(a.bad.said) && JSON.parse(String(a.bad.stored)).grid === 0.001,
+    `a bad value said, not remembered: ${j}`);
+  expect(t.reset.segments > 0 && t.remembered.segments > t.reset.segments
+    && JSON.parse(String(t.reset.stored)).angle === 10, `a later load detects with the remembered values: ${j}`);
+  expect(t.closed.values.join() === '10,0.001' && t.closed.gone, `Defaults, then Escape: ${j}`);
+  // A new page: the values read back from the browser at start, its load detecting with them.
+  const segmentsWith = async (stored?: string) => ((await page(`?url=${encodeURIComponent('/content/as1-noedges.glb')}`
+    + '&check', `cadViewer.idle().then(() => ({ s: viewer.stats().segments, d: viewer.edgeDetection }))`,
+  { asIs: true, first: stored ? `localStorage.setItem('cad-viewer.edgeDetection', '${stored}');`
+    : `localStorage.removeItem('cad-viewer.edgeDetection');` })) as { after: { s: number; d: unknown } }).after;
+  const stored = await segmentsWith('{"angle":5,"grid":0.001}'), plain = await segmentsWith();
+  expect(JSON.stringify(stored.d) === '{"angle":5,"grid":0.001}' && stored.s > plain.s && plain.s > 0,
+    `a new page: the values remembered, used: ${JSON.stringify({ stored, plain })}`);
+  await page('?check', `(localStorage.removeItem('cad-viewer.edgeDetection'), 0)`);
+  return undefined;
+});
+// Mesh edge detection recorded and replayed: the values set (each change, Defaults) and each Detect (its values,
+// Selection only, and what it said once done), the states' values; replayed in another page whose browser remembers
+// other values: the first state's set before the load (a GLB without edges detected as recorded), each run made
+// again with the same outcome, the panel showing them, the end's values the same; a run that said otherwise, and
+// values at the end otherwise, reported.
+await check('mesh edge detection recorded', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1-noedges.glb')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const detected = () => { let segs = 0; viewer.display.traverse((o) => {
+      if (o.name === 'detectedEdges') segs += o.geometry.index.count / 2; }); return segs; };
+    const out = { loaded: detected() };
+    // The model as it loaded, alone.
+    cadViewer.record(true);
+    out.rec0 = cadViewer.record(false);
+    cadViewer.record(true);
+    ui.gui.controllersRecursive().find((c) => c._name === 'Mesh edge detection...').$button.click();
+    await frame();
+    const d = document.querySelector('dialog.edge-detection');
+    const input = (n) => d.querySelector('input[name=' + n + ']');
+    const button = (t) => [...d.querySelectorAll('button')].find((b) => b.textContent === t);
+    const result = () => d.querySelector('p.result').textContent;
+    const run = async () => {
+      button('Detect').click();
+      for (let t = 0; t < 200 && (button('Detect').disabled || result() === 'Detecting...'); t++) await frame();
+      await frame();
+      return result();
+    };
+    const set = (n, v) => {
+      input(n).value = v;
+      input(n).dispatchEvent(new Event('change'));
+    };
+    set('angle', '20');
+    out.all = await run();
+    cadViewer.select([cadViewer.nodes().find((n) => n.kind === 'part').path]);
+    input('selection').checked = true;
+    set('angle', '5');
+    out.one = await run();
+    out.segments = detected();
+    button('Defaults').click();
+    out.rec = cadViewer.record(false);
+    localStorage.removeItem('cad-viewer.edgeDetection');
+    return out;
+  })()`, { asIs: true, first: `localStorage.setItem('cad-viewer.edgeDetection', '{"angle":5,"grid":0.001}');` }) as
+    { after: { loaded: number; one: string; all: string; segments: number; rec0: { events: Record<string,
+      unknown>[] }; rec: { events: Record<string, unknown>[] } } };
+  const a = r.after;
+  const ours = a.rec.events.filter((e) => e.type === 'detection' || e.type === 'detect')
+    .map(({ t: _, ...e }) => e);
+  const want = [{ type: 'detection', detection: { angle: 20, grid: 0.001 } },
+    { type: 'detect', detection: { angle: 20, grid: 0.001 }, selectionOnly: false, result: a.all },
+    { type: 'detection', detection: { angle: 5, grid: 0.001 } },
+    { type: 'detect', detection: { angle: 5, grid: 0.001 }, selectionOnly: true, result: a.one },
+    { type: 'detection', detection: { angle: 10, grid: 0.001 } }];
+  const states = a.rec.events.filter((e) => e.type === 'state').map((e) => (e.state as { edgeDetection: unknown })
+    .edgeDetection);
+  expect(JSON.stringify(ours) === JSON.stringify(want) && /on 1 part\.$/.test(a.one) && /on [2-9]\d* parts\.$/
+    .test(a.all) && JSON.stringify(states) === '[{"angle":5,"grid":0.001},{"angle":10,"grid":0.001}]',
+  `recorded: ${JSON.stringify({ ours, want, states })}`);
+  const tampered = structuredClone(a.rec);
+  const last = tampered.events.findLast((e) => e.type === 'detect')!;
+  last.result = 'Detected 1 edge segments on 1 part.';
+  // The end's values otherwise: the last change left out.
+  const ended = structuredClone(a.rec);
+  ended.events.splice(ended.events.findLastIndex((e) => e.type === 'detection'), 1);
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const detected = () => { let segs = 0; viewer.display.traverse((o) => {
+      if (o.name === 'detectedEdges') segs += o.geometry.index.count / 2; }); return segs; };
+    const first = await cadViewer.replay(${JSON.stringify(a.rec0)});
+    const loaded = { divergences: first.divergences, segments: detected(), d: viewer.edgeDetection };
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    const d = document.querySelector('dialog.edge-detection');
+    const out = { loaded, divergences: report.divergences, steps: report.steps, applied: report.applied,
+      segments: detected(), stored: localStorage.getItem('cad-viewer.edgeDetection'),
+      panel: d && { angle: d.querySelector('input[name=angle]').value, said: d.querySelector('p.result').textContent,
+        only: d.querySelector('input[name=selection]').checked } };
+    out.tampered = (await cadViewer.replay(${JSON.stringify(tampered)})).divergences;
+    out.ended = (await cadViewer.replay(${JSON.stringify(ended)})).divergences;
+    localStorage.removeItem('cad-viewer.edgeDetection');
+    return out;
+  })()`, { asIs: true, first: `localStorage.setItem('cad-viewer.edgeDetection', '{"angle":30,"grid":0.001}');` }) as
+    { after: { loaded: { divergences: string[]; segments: number; d: unknown }; divergences: string[];
+      steps: number; applied: number; segments: number; stored: string | null; panel: { angle: string; said: string;
+      only: boolean } | null; tampered: string[]; ended: string[] } };
+  const b = replayed.after, j = JSON.stringify({ b, a: { loaded: a.loaded, one: a.one, all: a.all,
+    segments: a.segments } });
+  expect(b.loaded.divergences.length === 0 && b.loaded.segments === a.loaded && a.loaded > 0
+    && JSON.stringify(b.loaded.d) === '{"angle":5,"grid":0.001}', `the first state's values before the load: ${j}`);
+  expect(b.divergences.length === 0 && b.applied === b.steps && b.segments === a.segments
+    && b.stored === '{"angle":10,"grid":0.001}', `replayed as recorded, the values remembered: ${j}`);
+  expect(b.panel?.angle === '10' && b.panel.said === a.one && b.panel.only === true, `the panel follows: ${j}`);
+  expect(b.tampered.length === 1 && b.tampered[0]!.includes(`${a.one}, recorded Detected 1 edge segments`),
+    `a run that said otherwise: ${j}`);
+  expect(b.ended.length === 1 && b.ended[0]!.startsWith('the end: edgeDetection is {"angle":5'),
+    `the end's values otherwise: ${j}`);
+  return undefined;
+});
+// Look Along an Axis with Fit (first in its folder, on by default) and View's Look and fit (three steps by default):
+// a view fits the selection, else the model, as it turns, ending where zoom selected (zoom all) from that direction
+// would; in steps, frame by frame, a zoom out alone (the view's centre and direction kept, the height growing), an
+// orbit alone (the height kept), a zoom in alone; all at once, frames turning and zooming together. Fit off: the turn
+// alone; a shift-click the other way round from Fit. The four isos look down on the top from above its corners, Z up;
+// a Y-up file's the same (the world's), its gnomon's origin asking for the first. Recorded (Fit and Look and fit in
+// the states, shift-clicks marked) and replayed with nothing diverging; an older recording's Iso and Iso Z (no Fit
+// then) replayed as Iso (top, front, right), turning alone.
+await check('look along an axis and fit', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const ctl = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    const folder = ui.gui.foldersRecursive().find((f) => f._title === 'Look Along an Axis');
+    const out = { order: folder.controllers.map((c) => c._name), fit: ctl('Fit').getValue(),
+      motion: ctl('Look and fit').getValue(), motionIn: ctl('Look and fit').parent._title,
+      options: [...ctl('Look and fit').$select.options].map((o) => o.textContent) };
+    const press = (name, shiftKey = false) => ctl(name).$button.dispatchEvent(new MouseEvent('click',
+      { bubbles: true, cancelable: true, shiftKey }));
+    const cam = () => viewer.cameraState();
+    const dirOf = (s) => { const d = s.position.map((x, i) => x - s.target[i]); const n = Math.hypot(...d);
+      return d.map((x) => x / n); };
+    const far = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
+    // The view's up as drawn (perpendicular to its direction).
+    const upOf = (s) => { const d = dirOf(s), k = s.up.reduce((t, x, i) => t + x * d[i], 0);
+      const u = s.up.map((x, i) => x - k * d[i]), n = Math.hypot(...u); return u.map((x) => x / n); };
+    // A flight's frames, each said as what changed from the last: z a zoom alone, o a turn or move alone, b both (a
+    // frame across two steps' boundary also says b: left out between two others).
+    const fly = async (go) => {
+      viewer.flightMs = 1500;
+      const frames = [cam()], layouts = [JSON.stringify(viewer.gnomon.layout)];
+      go();
+      for (let n = 0; viewer.flight && n < 500; n++) {
+        await new Promise((r) => requestAnimationFrame(r));
+        frames.push(cam());
+        layouts.push(JSON.stringify(viewer.gnomon.layout));
+      }
+      viewer.flightMs = 0;
+      await cadViewer.idle();
+      frames.push(cam());
+      const labels = [''];
+      for (let k = 1; k < frames.length; k++) {
+        const [a, b] = [frames[k - 1], frames[k]];
+        const zoom = Math.abs(b.height / a.height - 1) > 1e-9;
+        const turn = far(dirOf(a), dirOf(b)) > 1e-9 || far(upOf(a), upOf(b)) > 1e-9 || far(a.target, b.target) >
+          1e-9 * a.height;
+        labels.push(zoom && turn ? 'b' : zoom ? 'z' : turn ? 'o' : '');
+      }
+      let said = '';
+      for (const c of labels) if (c && said[said.length - 1] !== c) said += c;
+      said = said.replace(/(?<=[zo])b(?=[zo])/g, '').replace(/(.)\\1+/g, '$1');
+      return { said, labels, end: cam(), first: frames[0], frames, layouts };
+    };
+    // The same direction's zoom selected (or zoom all), at once: where a fit should end.
+    const zoomed = (selectedOnes) => { if (selectedOnes) ui.zoomSelected(); else viewer.zoomAll(); return cam(); };
+    const same = (a, b) => far(a.target, b.target) < 1e-6 * b.height && Math.abs(a.height / b.height - 1) < 1e-9 &&
+      far(dirOf(a), dirOf(b)) < 1e-9 && far(a.up, b.up) < 1e-9;
+    const part = viewer.nodes.nodes.find((n) => n.kind === 'part');
+    // Zoomed in close, off to the side, from iso: then Front with the part selected.
+    viewer.setView('iso', { instant: true });
+    viewer.zoomAll();
+    viewer.setCamera({ ...cam(), height: cam().height / 20 });
+    ui.select([part.id]);
+    // (The gnomon's labels settled first: they glide after a turn.)
+    await cadViewer.idle();
+    await new Promise((r) => setTimeout(r, 500));
+    await cadViewer.idle();
+    let f = await fly(() => press('Front'));
+    // (In the three steps: the zoom out's frames keep the centre and the direction, growing; the orbit's keep the
+    // height; the zoom in's shrink to the end.)
+    // (The zoom out's: the frames saying z before any says otherwise, frames drawn twice left out.)
+    // (The gnomon's labels still meanwhile: they follow the turn, which hasn't begun.)
+    const outFrames = [], outLayouts = new Set();
+    for (let k = 1; k < f.frames.length && f.labels[k] !== 'b' && f.labels[k] !== 'o'; k++) {
+      if (f.labels[k] === 'z') outFrames.push(f.frames[k]);
+      outLayouts.add(f.layouts[k]);
+    }
+    out.steps = { said: f.said, dir: dirOf(f.end), up: f.end.up,
+      outKept: outFrames.every((c, k) => far(c.target, f.first.target) < 1e-9 * c.height &&
+        far(dirOf(c), dirOf(f.first)) < 1e-9 && (!k || c.height > outFrames[k - 1].height)),
+      outFrames: outFrames.length, fitted: same(f.end, zoomed(true)), gnomonStill: outLayouts.size === 1 };
+    // Nothing selected: the model.
+    ui.select([]);
+    viewer.setCamera({ ...cam(), height: cam().height / 3 });
+    f = await fly(() => press('Top'));
+    out.model = { said: f.said, dir: dirOf(f.end), fitted: same(f.end, zoomed(false)) };
+    // Fit off: the turn alone; shifted, a fit.
+    ctl('Fit').setValue(false);
+    let before = cam();
+    f = await fly(() => press('Left'));
+    out.off = { said: f.said, kept: far(f.end.target, before.target) < 1e-9 * before.height &&
+      f.end.height === before.height, dir: dirOf(f.end) };
+    viewer.setCamera({ ...cam(), height: cam().height / 4 });
+    f = await fly(() => press('Right', true));
+    out.offShifted = { said: f.said, fitted: same(f.end, zoomed(false)), dir: dirOf(f.end) };
+    ctl('Fit').setValue(true);
+    before = cam();
+    f = await fly(() => press('Back', true));
+    out.onShifted = { said: f.said, kept: far(f.end.target, before.target) < 1e-9 * before.height &&
+      f.end.height === before.height };
+    // Simultaneous: turning and zooming together, to the same end.
+    ctl('Look and fit').setValue('together');
+    ui.select([part.id]);
+    viewer.setCamera({ ...cam(), height: cam().height / 20 });
+    f = await fly(() => press('Bottom'));
+    out.together = { said: f.said, fitted: same(f.end, zoomed(true)), dir: dirOf(f.end) };
+    ctl('Look and fit').setValue('steps');
+    // The iso views, at once.
+    out.isos = ['Iso (top, front, right)', 'Iso (top, right, back)', 'Iso (top, back, left)', 'Iso (top, left, front)']
+      .map((v) => { press(v); return { up: upOf(cam()), dir: dirOf(cam()) }; });
+    // Recorded: a fit, a shifted press, Look and fit changed, another fit; then an older kind's Iso (Fit off).
+    viewer.setView('iso', { instant: true });
+    viewer.setCamera({ ...cam(), height: cam().height / 5 });
+    cadViewer.record(true);
+    press('Front');
+    await cadViewer.idle();
+    // (As the user changes it: setValue isn't a finished change, which recordings keep.)
+    const select = ctl('Look and fit').$select;
+    select.selectedIndex = [...select.options].findIndex((o) => o.textContent === 'Simultaneous');
+    select.dispatchEvent(new Event('change'));
+    press('Top');
+    await cadViewer.idle();
+    // (Last, so the end's camera says whether it was replayed shifted, from a camera a fit would change: a call,
+    // which recordings keep.)
+    cadViewer.apply({ camera: { ...cam(), height: cam().height * 3 } });
+    press('Iso (top, right, back)', true);
+    await cadViewer.idle();
+    out.rec = cadViewer.record(false);
+    ctl('Look and fit').setValue('steps');
+    ctl('Fit').setValue(false);
+    viewer.setView('front', { instant: true });
+    cadViewer.record(true);
+    press('Iso (top, front, right)');
+    await cadViewer.idle();
+    out.old = cadViewer.record(false);
+    ctl('Fit').setValue(true);
+    return out;
+  })()`) as { after: Record<string, unknown> & { rec: { events: Record<string, unknown>[] };
+    old: { events: Record<string, unknown>[] } } };
+  const a = r.after as Record<string, any>, j = JSON.stringify({ ...a, rec: undefined, old: undefined });
+  const near = (x: number[], y: number[]) => x.every((v, i) => Math.abs(v - y[i]!) < 1e-9);
+  const s3 = 1 / Math.sqrt(3);
+  expect(a.order.join() === 'Fit,Front,Back,Left,Right,Top,Bottom,Iso (top, front, right),Iso (top, right, back),' +
+    'Iso (top, back, left),Iso (top, left, front)' && a.fit === true &&
+    a.motion === 'steps' && a.motionIn === 'View' && a.options.join() === 'Sequential,Simultaneous',
+  `the controls: ${j}`);
+  expect(a.steps.said === 'zoz' && a.steps.outKept && a.steps.outFrames > 1 && a.steps.fitted && a.steps.gnomonStill &&
+    near(a.steps.dir, [0, -1, 0]), `three steps: out, orbit, in, ending as zoom selected: ${j}`);
+  expect(a.model.fitted && near(a.model.dir, [0, 0, 1]) && /o/.test(a.model.said), `nothing selected: the model: ${j}`);
+  expect(a.off.said === 'o' && a.off.kept && near(a.off.dir, [-1, 0, 0]), `Fit off: the turn alone: ${j}`);
+  expect(a.offShifted.fitted && near(a.offShifted.dir, [1, 0, 0]), `Fit off, shifted: fitted: ${j}`);
+  expect(a.onShifted.said === 'o' && a.onShifted.kept, `Fit on, shifted: the turn alone: ${j}`);
+  expect(a.together.said.includes('b') && a.together.fitted && near(a.together.dir, [0, 0, -1]),
+    `all at once: turning and zooming together, the same end: ${j}`);
+  // (Up as drawn: Z less its part along the view, (-x, -y, 2) / sqrt 6 seen from (x, y, 1).)
+  const s6 = 1 / Math.sqrt(6);
+  expect([[1, -1], [1, 1], [-1, 1], [-1, -1]].every(([x, y], i) => near(a.isos[i].dir, [x! * s3, y! * s3, s3]) &&
+    near(a.isos[i].up, [-x! * s6, -y! * s6, 2 * s6])), `the isos: from above the top's corners, Z up: ${j}`);
+  const controls = a.rec.events.filter((e: Record<string, unknown>) => e.type === 'control').map((e:
+    Record<string, unknown>) => `${e.path}${e.value === undefined ? '' : '=' + e.value}${e.shift ? ' shift' : ''}`);
+  const states = a.rec.events.filter((e: Record<string, unknown>) => e.type === 'state').map((e:
+    Record<string, any>) => e.state.views);
+  expect(controls.join('|') === 'View/Look Along an Axis/Front|View/Look and fit=together|' +
+    'View/Look Along an Axis/Top|View/Look Along an Axis/Iso (top, right, back) shift' && JSON.stringify(states) ===
+    '[{"fit":true,"motion":"steps"},{"fit":true,"motion":"together"}]',
+  `recorded: ${JSON.stringify({ controls, states })}`);
+  // Older recordings: their Iso, and Iso Z, no Fit or Look and fit in their states.
+  const older = (button: string) => {
+    const old = structuredClone(a.old);
+    for (const e of old.events) {
+      if (e.type === 'control') e.path = `View/Look Along an Axis/${button}`;
+      if (e.type === 'state') delete (e.state as Record<string, unknown>).views;
+    }
+    return old;
+  };
+  const old = older('Iso'), oldZ = older('Iso Z');
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    const views = ui.views();
+    const legacy = await cadViewer.replay(${JSON.stringify(old)});
+    const legacyViews = ui.views();
+    const legacyZ = await cadViewer.replay(${JSON.stringify(oldZ)});
+    // The end's Fit otherwise: said.
+    const ended = ${JSON.stringify(a.rec)};
+    ended.events.findLast((e) => e.type === 'state').state.views.fit = false;
+    const tampered = (await cadViewer.replay(ended)).divergences;
+    return { report, views, legacy, legacyViews, legacyZ, tampered };
+  })()`) as { after: Record<string, any> };
+  const b = replayed.after, k = JSON.stringify(b);
+  expect(b.report.divergences.length === 0 && b.report.applied === b.report.steps && b.views.motion === 'together',
+    `replayed: ${k}`);
+  expect(b.legacy.divergences.length === 0 && b.legacyViews.fit === false && b.legacyZ.divergences.length === 0 &&
+    b.legacyZ.applied === b.legacyZ.steps, `older recordings' Iso and Iso Z: ${k}`);
+  expect(b.tampered.length === 1 && b.tampered[0].startsWith('the end: views is {"fit":true'),
+    `the end's Fit otherwise: ${k}`);
+  // A Y-up file: the isos the world's, the first what the gnomon's origin asks for.
+  const glb = await page(`?url=${encodeURIComponent('/content/as1.glb')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    viewer.setView('front', { instant: true });
+    const asked = viewer.gnomonView('iso');
+    ui.gui.controllersRecursive().find((c) => c._name === 'Fit').setValue(false);
+    ui.gui.controllersRecursive().find((c) => c._name === 'Iso (top, front, right)').$button.click();
+    const s = viewer.cameraState();
+    const d = s.position.map((x, i) => x - s.target[i]), n = Math.hypot(...d);
+    return { asked, dir: d.map((x) => x / n), up: s.up };
+  })()`) as { after: { asked: string; dir: number[]; up: number[] } };
+  // (Fit off: the view's up as given, not made perpendicular.)
+  expect(glb.after.asked === 'isoFrontRight' && near(glb.after.dir, [s3, -s3, s3]) && near(glb.after.up, [0, 0, 1]),
+    `a Y-up file: the world's iso: ${JSON.stringify(glb.after)}`);
+  return undefined;
+});
 await check('keyboard shortcuts', async () => {
   // (Other checks' keys forgotten first, before the page's scripts: they're in the same browser, and the hints must
   // show here for the mouse alone.)
@@ -4262,6 +5583,8 @@ await check('keyboard shortcuts', async () => {
     viewer.zoomAll = function (...a) { calls.push('all'); return zoomAll.apply(this, a); };
     ui.zoomSelected = function (...a) { calls.push('selected'); return zoomSelected.apply(this, a); };
     viewer.setView = function (v, ...a) { calls.push(v); return setView.call(this, v, ...a); };
+    const lookAlong = viewer.lookAlong;
+    viewer.lookAlong = function (v, ...a) { calls.push('fit ' + v); return lookAlong.call(this, v, ...a); };
     // A key pressed on what has the focus (else the page): whether its default was prevented.
     const key = (k, o = {}, on = document.activeElement ?? document.body) => !on.dispatchEvent(new KeyboardEvent(
       'keydown', { key: k, bubbles: true, cancelable: true, ...o }));
@@ -4287,10 +5610,19 @@ await check('keyboard shortcuts', async () => {
     out.f = [key('f'), take()];
     ui.select([part.id]);
     out.fSelected = [key('f'), take()];
-    out.views = ['1', '2', '3', '4', '5', '6', '7', '8', '0'].map((k) => key(k));
+    out.views = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => key(k));
     out.viewCalls = take();
+    // Shift with a digit: Fit the other way (its key's code; the character is shifted); Fit off, the other way again.
+    out.shifted = [key('!', { code: 'Digit1', shiftKey: true }), key('(', { code: 'Digit9', shiftKey: true }),
+      key(')', { code: 'Digit0', shiftKey: true })];
+    control('Fit').setValue(false);
+    out.shifted.push(key('@', { code: 'Digit2', shiftKey: true }), key('3'));
+    control('Fit').setValue(true);
+    out.shiftedCalls = take();
     out.h = [key('h'), hidden()];
     out.s = [key('s'), hidden()];
+    out.escape = [key('Escape'), ui.selected().length];
+    ui.select([part.id]);
     const tree0 = control('Show the tree').getValue();
     key('t');
     const tree1 = control('Show the tree').getValue();
@@ -4302,6 +5634,16 @@ await check('keyboard shortcuts', async () => {
     ui.select([]);
     for (let i = 0; i < 2; i++) { key('g'); out.g.push(edges()); }
     out.control = control('Triangle edges').getValue();
+    // e: picking faces, edges, curves and vertices, the tree's detail and Vertices on; again, parts, both off; from
+    // the assembly level, the detail level again.
+    const detail = () => [ui.selection.level, control('Faces, edges, curves, vertices').getValue(),
+      viewer.render.vertices, ui.tree().detail].join(' ');
+    out.e = [detail()];
+    for (let i = 0; i < 2; i++) { key('e'); out.e.push(detail()); }
+    ui.setPickLevel('assembly');
+    key('e');
+    out.e.push(detail());
+    key('e');
     // Left alone: a text field's, modified, shifted, repeated.
     const input = document.createElement('input');
     document.body.append(input);
@@ -4312,40 +5654,57 @@ await check('keyboard shortcuts', async () => {
     // Recorded as the controls they press.
     cadViewer.record(true);
     key('1');
+    key('!', { code: 'Digit1', shiftKey: true });
     key('t');
     key('t');
     key('g');
     key('g');
+    key('e');
+    key('e');
     const rec = cadViewer.record(false);
     out.recorded = rec.events.filter((e) => e.type === 'control').map((e) => e.path + (e.value === undefined ? ''
-      : '=' + e.value));
+      : '=' + e.value) + (e.shift ? ' shift' : ''));
     take();
     viewer.zoomAll = zoomAll;
     ui.zoomSelected = zoomSelected;
     viewer.setView = setView;
+    viewer.lookAlong = lookAlong;
     // (The keyboard these keys said there is forgotten: later pages start without it.)
     localStorage.removeItem('cad-viewer.keyboard');
     return out;
   })()`, { first: `localStorage.removeItem('cad-viewer.keyboard');` }) as { after: { f: [boolean, string[]];
-    fSelected: [boolean, string[]]; views: boolean[]; viewCalls: string[];
-    h: [boolean, boolean]; s: [boolean, boolean]; tree: boolean[]; g: string[]; control: string; ignored: boolean[];
+    fSelected: [boolean, string[]]; views: boolean[]; viewCalls: string[]; shifted: boolean[];
+    shiftedCalls: string[]; e: string[];
+    h: [boolean, boolean]; s: [boolean, boolean]; escape: [boolean, number]; tree: boolean[]; g: string[];
+    control: string; ignored: boolean[];
     ignoredCalls: string[]; recorded: string[]; hints: [string, string, boolean, boolean, boolean][] } };
   const a = r.after, j = JSON.stringify(a);
   expect(a.f[0] && a.f[1].join() === 'all' && a.fSelected[0] && a.fSelected[1].join() === 'selected',
     `f: zoom all with nothing selected, zoom selected with something: ${j}`);
-  expect(a.views.join() === 'true,true,true,true,true,true,true,false,false'
-    && a.viewCalls.join() === 'front,back,left,right,top,bottom,iso', `1 to 7: the views, in order: ${j}`);
+  expect(a.views.join() === 'true,true,true,true,true,true,true,true,true,true' && a.viewCalls.join() ===
+    'fit front,fit back,fit left,fit right,fit top,fit bottom,fit isoFrontRight,fit isoRightBack,fit isoBackLeft,' +
+    'fit isoLeftFront', `1 to 9 then 0: the views, in order, fitting: ${j}`);
+  expect(a.shifted.join() === 'true,true,true,true,true' && a.shiftedCalls.join() ===
+    'front,isoBackLeft,isoLeftFront,fit back,left', `shift: Fit the other way: ${j}`);
   expect(a.h.join() === 'true,true' && a.s.join() === 'true,false', `h hides the selection, s shows it: ${j}`);
+  expect(a.escape.join() === 'true,0', `Escape: nothing selected: ${j}`);
   expect(a.tree[0] !== a.tree[1] && a.tree[0] === a.tree[2], `t: the tree shown or not: ${j}`);
   expect(a.g.join() === 'off,selected,off,all,off' && a.control === 'off',
     `g: off to selected with a selection, to all without; back to off: ${j}`);
+  expect(a.e.join() === 'part false false false,detail true true true,part false false false,detail true true true',
+    `e: the detail level, the tree's detail and Vertices, or back to parts: ${j}`);
   expect(a.ignored.every((x) => !x) && a.ignoredCalls.length === 0,
     `none in a text field, with a modifier, repeated, or unbound: ${j}`);
   expect(a.hints.map((h) => h.slice(0, 2).join(' ')).join() === 'Zoom all f,Zoom selected f,Front 1,Back 2,Left 3,'
-    + 'Right 4,Top 5,Bottom 6,Iso 7,Show the tree t,Hide selected h,Show selected s,Triangle edges g'
+    + 'Right 4,Top 5,Bottom 6,Iso (top, front, right) 7,Iso (top, right, back) 8,Iso (top, back, left) 9,'
+    + 'Iso (top, left, front) 0,Show the tree t,Faces, edges, curves, vertices e,Pick e,'
+    + 'Select none Esc,Hide selected h,Show selected s,Vertices e,Triangle edges g'
     && a.hints.every((h) => h[2] && h[3] && h[4]), `each control's key shown, greyed, after its name (whole): ${j}`);
-  expect(a.recorded.join('|') === 'View/Look Along an Axis/Front|Tree/Show the tree=false|Tree/Show the tree=true|'
-    + 'Rendering/Triangle edges=all|Rendering/Triangle edges=off', `recorded as their controls: ${j}`);
+  expect(a.recorded.join('|') === 'View/Look Along an Axis/Front|View/Look Along an Axis/Front shift|'
+    + 'Tree/Show the tree=false|Tree/Show the tree=true|'
+    + 'Rendering/Triangle edges=all|Rendering/Triangle edges=off|Selection/Pick=detail|'
+    + 'Tree/Faces, edges, curves, vertices=true|Rendering/Vertices=true|Selection/Pick=part|'
+    + 'Tree/Faces, edges, curves, vertices=false|Rendering/Vertices=false', `recorded as their controls: ${j}`);
   return undefined;
 });
 // The keys' hints on a touch screen with no mouse or trackpad (an emulated phone): hidden, until a key is pressed
@@ -4385,6 +5744,31 @@ await check('key hints on touch screens', async () => {
 // zooms, Axes and the views alone; Selection, after picking and selecting, Details, hiding and showing, transparency;
 // Rendering ends with Custom background and its picker. The fullscreen button says which way it goes: pressed (as a
 // user's gesture), the page full screen and the button Exit fullscreen; pressed again, back, Enter fullscreen.
+// Every pulldown's every choice shown whole in it (lil-gui's display wraps a choice too wide out of sight: Pick's
+// "Face, edge, curve, vertex" lost "vertex"), each control's name whole too, on a desktop and on a phone.
+await check('pulldowns fit', async () => {
+  const look = `(async () => {
+    await cadViewer.ready;
+    for (const f of ui.gui.foldersRecursive()) f.open();
+    await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const out = [];
+    for (const c of ui.gui.controllersRecursive()) {
+      if (!c.$select || !c.$display || c.domElement.offsetParent === null) continue;
+      const was = c.$display.textContent;
+      for (const o of c.$select.options) {
+        c.$display.textContent = o.textContent;
+        if (c.$display.scrollHeight > c.$display.clientHeight + 1) out.push(c._name + ': ' + o.textContent);
+      }
+      c.$display.textContent = was;
+      if (c.$name.scrollWidth > c.$name.clientWidth + 1) out.push(c._name + ' (its name)');
+    }
+    return out;
+  })()`;
+  const desktop = (await page('?check', look)).after as string[];
+  const phone = (await page('?check', look, { phone: true })).after as string[];
+  expect(desktop.length === 0 && phone.length === 0, `cut off: ${JSON.stringify({ desktop, phone })}`);
+  return undefined;
+});
 await check('control folders', async () => {
   const evaluate = async (sessionId: string, expression: string) => ((await send('Runtime.evaluate', { expression,
     returnByValue: true, awaitPromise: true, userGesture: true }, sessionId)) as { result: { value: unknown } })
@@ -4418,9 +5802,11 @@ await check('control folders', async () => {
       shown: string } } };
   const a = r.after, t = r.then, j = JSON.stringify({ a, t });
   expect(a.file.join() === 'Open file...,Load URL...,Save original...,Export...,Screenshot...,Link to this view...,'
-    + 'Enter fullscreen,Theme,About...', `File: ${j}`);
-  expect(a.view.join() === 'Zoom all,Zoom selected,Axes', `View: its zooms and Axes (and the views' folder): ${j}`);
-  expect(a.selection.slice(-9).join() === 'Details,Hide selected,Show selected,Hide others,Show others,Show all,'
+    + 'Enter fullscreen,About...,Theme', `File: ${j}`);
+  expect(a.view.join() === 'Zoom all,Zoom selected,Axes,Cube,Look and fit',
+    `View: its zooms, Axes, Cube and Look and fit (and the views' folder): ${j}`);
+  expect(a.selection.slice(-10).join() === 'Details,Hide selected,Show selected,Reveal selected,Hide others,' +
+    'Show others,Show all,'
     + 'Opacity,Make transparent,Restore opacity' && a.selection[0] === 'Pick', `Selection: ${j}`);
   expect(a.rendering.join() === 'Custom background,Background', `Rendering ends with the background: ${j}`);
   expect(a.enabled && t.on.full && t.on.label === 'Exit fullscreen' && t.on.shown === 'Exit fullscreen'
@@ -4698,7 +6084,9 @@ await check('about', async () => {
     ui.gui.controllersRecursive().find((c) => c._name === 'About...').$button.click();
     const d = await new Promise((res) => { const f = () => { const e = document.querySelector('dialog.cv-dialog[open]');
       if (e) res(e); else setTimeout(f, 50); }; f(); });
-    const links = [...d.querySelectorAll('a')].map((a) => ({ href: a.href, target: a.target, rel: a.rel }));
+    // (Links that act in the page, as Client details, apart.)
+    const links = [...d.querySelectorAll('a')].filter((a) => a.getAttribute('href') !== '#').map((a) => ({
+      href: a.href, target: a.target, rel: a.rel }));
     const licenses = links.find((l) => /licenses\.md$/.test(l.href));
     const status = licenses ? (await fetch(licenses.href)).status : undefined;
     const pdfs = links.filter((l) => /\.pdf$/.test(l.href));
@@ -4734,6 +6122,69 @@ await check('about', async () => {
   expect(a.closed, `closed: ${j}`);
   return undefined;
 });
+// Client details (About's link, client-info.ts): this browser, device and GPU as text to copy, what a recording carries
+// too (its `client`): the device class, the browser read from the user agent, the screen and window, input, WebGL's
+// version, GPU and limits, features; nothing identifying (no language, time zone or address); Copy copies it (the
+// clipboard stubbed).
+await check('client details', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    cadViewer.record(true);
+    const rec = cadViewer.record(false);
+    const frame = () => new Promise((res) => setTimeout(res, 50));
+    const open = async () => { for (let t = 0; t < 100; t++) { const all = document.querySelectorAll(
+      'dialog.cv-dialog[open]'); if (all.length) return all[all.length - 1]; await frame(); } };
+    ui.gui.controllersRecursive().find((c) => c._name === 'About...').$button.click();
+    const about = await open();
+    [...about.querySelectorAll('a')].find((a) => a.textContent === 'Client details').click();
+    await frame();
+    const d = await open();
+    const area = d.querySelector('textarea.client-info');
+    const copy = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Copy');
+    // (The clipboard stubbed: a headless page has no gesture to grant it.)
+    let copied;
+    navigator.clipboard.writeText = async (t) => { copied = t; };
+    copy.click();
+    for (let t = 0; t < 40 && copy.textContent !== 'Copied'; t++) await frame();
+    const out = { title: d.querySelector('h2 span')?.textContent, text: area?.value, readOnly: area?.readOnly,
+      copied: copy.textContent, copiedText: copied, client: rec.client, language: navigator.language,
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ua: navigator.userAgent, dpr: devicePixelRatio,
+      threads: navigator.hardwareConcurrency, device: viewer.detectedDevice,
+      gl2: viewer.renderer.getContext() instanceof WebGL2RenderingContext, page: location.href };
+    d.querySelector('button.close').click();
+    await frame();
+    about.querySelector('.buttons button').click();
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, text: undefined });
+  const lines = new Map((a.text as string).split('\n').filter((l) => !l.startsWith('  ')).map((l) => {
+    const k = l.indexOf(': ');
+    return [l.slice(0, k), l.slice(k + 2)] as const;
+  }));
+  const want: Record<string, string> = { 'device.detected': a.device, 'device.inUse': a.device,
+    'browser.name': 'Chrome', 'browser.engine': 'Blink', 'browser.userAgent': a.ua, 'screen.pixelRatio': String(a.dpr),
+    'hardware.threads': String(a.threads), 'webgl.version': a.gl2 ? 'WebGL 2.0' : 'WebGL 1.0',
+    'features.webAssembly': 'true' };
+  const wrong = Object.entries(want).filter(([k, v]) => !(lines.get(k) ?? '').startsWith(v));
+  expect(a.title === 'Client details' && a.readOnly && wrong.length === 0 && /^webgl\.limits\.maxTextureSize: \d+$/m
+    .test(a.text) && /^webgl\.extensions: \(\d+\)$/m.test(a.text) && /^webgl\.renderer: \S/m.test(a.text) &&
+    /^webgl\.gpu: \S/m.test(a.text) &&
+    /^screen\.width: \d+$/m.test(a.text) && /^input\.pointer: /m.test(a.text), `the dialog: ${JSON.stringify(wrong)} ${
+    a.text}`);
+  expect(a.copied === 'Copied' && a.copiedText === a.text, `copied: ${j}`);
+  // The recording's: the same fields.
+  const c = a.client;
+  expect(!!c && c.device?.detected === a.device && c.browser?.name === 'Chrome' && c.webgl?.version ===
+    lines.get('webgl.version') && c.webgl?.renderer === lines.get('webgl.renderer') && c.hardware?.threads ===
+    a.threads && Array.isArray(c.webgl?.extensions) && c.webgl.extensions.length > 0, `the recording's: ${j}`);
+  // Nothing identifying: no language, time zone or address, in either.
+  const json = JSON.stringify(c);
+  const keyed = /"(languages?|timeZone|timezone|locale)"/i.test(json) || /(^|\.)(languages?|timeZone|locale): /im
+    .test(a.text);
+  expect(!keyed && !json.includes(a.zone) && !a.text.includes(a.zone) && !json.includes(a.page) && !/[?&]/.test(json),
+    `nothing identifying: ${j}`);
+  return undefined;
+});
 // Model Details (About's details link): the author after the file's name (a placeholder not), the file's metadata
 // over About as rows, read-only (no fields, nothing editable, no button but its x), its text selected by dragging the
 // mouse (the dialog not moved); closed by its x or Escape, About still open; nothing but the format said so.
@@ -4750,8 +6201,10 @@ await check('model details', async () => {
     const about = await wait(() => document.querySelector('dialog.cv-dialog[open]'));
     const file = [...about.querySelectorAll('tr')].find((r) => r.cells[0].textContent === 'File')?.cells[1]
       .textContent;
-    const lead = [...about.querySelectorAll('p')].find((p) => p.querySelector('a[href="#"]'));
-    const l = lead.querySelector('a').getBoundingClientRect();
+    // (The model's line: its details link, not Client details.)
+    const link = [...about.querySelectorAll('a[href="#"]')].find((x) => x.textContent === 'details');
+    const lead = link.closest('p');
+    const l = link.getBoundingClientRect();
     window.details = { about, href: location.href };
     return { file, lead: lead.textContent, link: { x: (l.left + l.right) / 2, y: (l.top + l.bottom) / 2 } };
   })()`;
@@ -5232,16 +6685,101 @@ await check('fat edges', async () => {
   expect(a.tint === true && a.hidden === true && a.edgesOff === false, `selection, hiding, edges off: ${j}`);
   return undefined;
 });
-// Hover highlights (outline.ts): the mouse over a part outlines it in the highlight's blue, outside the part (nothing
+// Hovering in the tree: the row under the mouse in the highlight's colour (text dark on yellow, light on blue), its
+// node highlighted in the 3D view as hovering there would (a part outlined, a face outlined by its ranges, an edge
+// marked, an edges group marked whole); rows scrolled under a still mouse; none once the mouse leaves.
+await check('tree hover', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 20)));
+    const p = ui.panel(), m = p.model, scroller = document.querySelector('#tree .tree-scroller');
+    p.setDetail(true);
+    p.expandAll();
+    await frame();
+    const rowOf = async (id) => {
+      p.scrollToRow(id, 0);
+      await frame();
+      return [...document.querySelectorAll('#tree .tree-row')].find((x) => +x.dataset.id === id);
+    };
+    const move = (x, y, pointerType = 'mouse') => scroller.dispatchEvent(new PointerEvent('pointermove',
+      { bubbles: true, clientX: x, clientY: y, pointerType }));
+    const over = async (id) => {
+      const b = (await rowOf(id)).getBoundingClientRect();
+      move(b.left + 10, b.top + b.height / 2);
+      await frame();
+    };
+    const state = () => {
+      const rows = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none');
+      const h = viewer.highlights.highlight;
+      const part = (o) => { let n = m.nodeOf(o); while (n !== undefined && m.nodes[n].kind !== 'part')
+        n = m.nodes[n].parent; return n; };
+      return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
+        fg: rows[0] && getComputedStyle(rows[0]).color,
+        outline: h.outline.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })),
+        marks: h.marks.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })) };
+    };
+    const kind = (k) => m.nodes.find((n) => n.kind === k).id;
+    const partId = kind('part'), face = kind('face'), edge = kind('edge'), edges = kind('edges');
+    const out = { partId, face, edge, edges, faceOf: m.partOf(face), edgeOf: m.partOf(edge), edgesOf: m.partOf(edges) };
+    await over(partId);
+    out.part = state();
+    await over(face);
+    out.faceRow = state();
+    await over(edge);
+    out.edgeRow = state();
+    await over(edges);
+    out.edgesRow = state();
+    // Scrolled a row under the still mouse: the next row hovered.
+    scroller.scrollTop += 18;
+    await frame();
+    await frame();
+    out.scrolled = state();
+    ui.setRender({ highlightColor: '#1f3fff' });
+    await frame();
+    out.blue = state();
+    ui.setRender({ highlightColor: '#ffe100' });
+    scroller.dispatchEvent(new PointerEvent('pointerleave', { clientX: 0, clientY: 0, pointerType: 'mouse' }));
+    await frame();
+    out.left = state();
+    // A touch moving over the tree: no hover.
+    const b = (await rowOf(partId)).getBoundingClientRect();
+    move(b.left + 10, b.top + b.height / 2, 'touch');
+    await frame();
+    out.touch = state();
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after;
+  const j = (o: unknown) => JSON.stringify(o);
+  const one = (s: { rows: number[] }, id: number) => s.rows.length === 1 && s.rows[0] === id;
+  expect(one(a.part, a.partId) && a.part.bg === 'rgb(255, 225, 0)' && a.part.fg === 'rgb(17, 17, 17)' &&
+    a.part.outline.length > 0 && a.part.outline.every((x: { part: number; ranges: number }) => x.part === a.partId &&
+    x.ranges === 0) && a.part.marks.length === 0, `a part's row: ${j(a.part)}`);
+  expect(one(a.faceRow, a.face) && a.faceRow.outline.length === 1 && a.faceRow.outline[0].part === a.faceOf &&
+    a.faceRow.outline[0].ranges > 0 && a.faceRow.marks.length === 0, `a face's row: ${j(a.faceRow)}`);
+  expect(one(a.edgeRow, a.edge) && a.edgeRow.outline.length === 0 && a.edgeRow.marks.length === 1 &&
+    a.edgeRow.marks[0].part === a.edgeOf && a.edgeRow.marks[0].ranges === 1, `an edge's row: ${j(a.edgeRow)}`);
+  expect(one(a.edgesRow, a.edges) && a.edgesRow.outline.length === 0 && a.edgesRow.marks.length > 0 &&
+    a.edgesRow.marks.every((x: { part: number; ranges: number }) => x.part === a.edgesOf && x.ranges === 0),
+    `the edges group's row: ${j(a.edgesRow)}`);
+  expect(a.scrolled.rows.length === 1 && a.scrolled.rows[0] !== a.edges && a.scrolled.marks.length +
+    a.scrolled.outline.length > 0 && j(a.scrolled.marks) !== j(a.edgesRow.marks), `scrolled: ${j(a.scrolled)}`);
+  expect(a.blue.bg === 'rgb(31, 63, 255)' && a.blue.fg === 'rgb(255, 255, 255)', `blue: ${j(a.blue)}`);
+  expect(a.left.rows.length === 0 && a.left.outline.length === 0 && a.left.marks.length === 0,
+    `the mouse gone: ${j(a.left)}`);
+  expect(a.touch.rows.length === 0 && a.touch.outline.length === 0, `touch: ${j(a.touch)}`);
+  return undefined;
+});
+// Hover highlights (outline.ts): the mouse over a part outlines it in the highlight's colour, outside the part (nothing
 // strong over its own pixels), dim where another part is in front (an x-ray: the bracket's outline behind the rod); at
 // the detail level a face outlined, an edge marked (thin and fat edges), a vertex marked (Vertices on); a drag, or the
 // mouse gone, nothing.
 await check('hover highlights', async () => {
   const frames = '(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); ' +
     'await settled(); })()';
-  // The canvas drawn now against `base`: changed pixels by how far each moved toward the highlight's blue (1: all the
-  // way), strong (over 0.7) or dim (0.15 to 0.5) with no strong pixel beside it (not a line in sight's antialiased
-  // edge: an x-ray), and the strong ones over the hovered placement's own ids.
+  // The canvas drawn now against `base`: changed pixels by how far each moved toward the highlight's colour (1: all
+  // the way), strong (over 0.7) or dim (0.15 to 0.5) with no strong pixel beside it (not a line in sight's
+  // antialiased edge: an x-ray), and the strong ones over the hovered placement's own ids.
   const SCAN = `globalThis.scan = (own) => {
     const c = viewer.renderer.domElement; viewer.snapshot();
     const g = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }).getContext('2d');
@@ -5249,7 +6787,8 @@ await check('hover highlights', async () => {
     if (!globalThis.base) return (globalThis.base = px, {});
     const t = viewer.idPass.target, ids = new Uint8Array(4 * t.width * t.height);
     viewer.renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, ids);
-    const tone = [0x1f, 0x6f, 0xff], was = globalThis.base;
+    const h = parseInt(viewer.render.highlightColor.slice(1), 16), was = globalThis.base;
+    const tone = [h >> 16, (h >> 8) & 255, h & 255];
     let changed = 0, strong = 0, dim = 0, inside = 0;
     const strength = new Float32Array(c.width * c.height);
     for (let i = 0; i < px.length; i += 4) {
@@ -5332,9 +6871,18 @@ await check('hover highlights', async () => {
     // Off the canvas: over the controls.
     const gui = await ev(`(() => { const b = ui.gui.domElement.getBoundingClientRect();
       return [b.left + b.width / 2, b.top + 10]; })()`) as [number, number];
+    // (In blue, which no part here is near: strength is measured toward the highlight's colour. 1.5 CSS pixels wide,
+    // so the line in sight doesn't cover the x-ray behind the rod.)
+    await ev(`(globalThis.width0 = viewer.render.highlightWidth, ui.setRender({ highlightColor: '#1f6fff',
+      highlightWidth: 1.5 }))`);
     await over(a.spot);
     await shot('part');
     out.part = await ev(`scan(viewer.pickAt(${a.spot}).object)`);
+    // The width and the colour as set: more strong pixels wider; as many in magenta.
+    const strong = (r: string) => ev(`(async () => { ui.setRender(${r}); await ${frames}; return scan().strong; })()`);
+    out.widths = [await strong('{ highlightWidth: 1.5 }'), await strong('{ highlightWidth: 6 }')];
+    out.magenta = await strong(`{ highlightWidth: 1.5, highlightColor: '#ff00ff' }`);
+    await strong(`{ highlightWidth: width0, highlightColor: '#1f6fff' }`);
     await ev(`ui.setPickLevel('detail')`);
     await ev(frames);
     await shot('face');
@@ -5490,6 +7038,10 @@ await check('hover highlights', async () => {
   const j = JSON.stringify({ after: r.after, then: t });
   expect(!!t.part && t.part.outline > 0 && t.part.strong > 50 && t.part.dim > 20 && t.part.inside === 0,
     `a part outlined, dim behind the rod, nothing strong over itself: ${j}`);
+  const widths = t.widths as unknown as number[] | undefined;
+  expect(!!widths && widths[1]! > 2.5 * widths[0]!, `wider as set: ${j}`);
+  const magenta = t.magenta as unknown as number | undefined;
+  expect(magenta !== undefined && Math.abs(magenta - t.part!.strong) < 0.2 * t.part!.strong, `in the colour set: ${j}`);
   expect(!!t.face && t.face.outline === 1 && t.face.strong > 10, `a face outlined: ${j}`);
   expect(!!t.edge && t.edge.marks === 1 && t.edge.strong > 5 && t.edge.outline === 0, `an edge marked: ${j}`);
   expect(t.fat?.join() === 'Wireframe', `a fat edge marked: ${j}`);
@@ -5498,7 +7050,9 @@ await check('hover highlights', async () => {
   expect(!!t.dot && t.dot.changed >= 40, `a vertex's mark larger than its dot: ${j}`);
   // (A thin edge one pixel wide; its mark 3 CSS pixels. Strong pixels: ambient occlusion changes others around it.)
   expect(t.edge!.strong >= 2 * t.edge!.length && t.edge!.length > 3, `an edge's mark wider than the edge: ${j}`);
-  expect(!!t.behind && t.behind.dim > 20 && t.behind.strong <= 3, `a part hidden whole, outlined dim: ${j}`);
+  // (A few specks of it in sight, through the gaps around the bolts, outlined in full.)
+  expect(!!t.behind && t.behind.dim > 20 && t.behind.strong < 0.1 * t.behind.dim,
+    `a part hidden whole, outlined dim: ${j}`);
   const stale = t.stale as unknown as { before: boolean; again: boolean } | undefined;
   expect(stale?.before === true && stale.again === false, `a part hidden, picked at once: ${j}`);
   expect(t.drag?.outline === 0 && t.drag.marks === 0, `nothing while dragging: ${j}`);
@@ -5597,8 +7151,11 @@ await check('vertices', async () => {
         down: med(runs.map((r) => r[1])) };
     };
     out.thick = { edgeStyle: viewer.render.edgeStyle, edgeWidth: viewer.render.edgeWidth, ...width(on) };
-    set({ edgeWidth: 6 });
+    // Wide at a depth offset of 8 pixels: whole; at none, the faces cut into some.
+    set({ edgeWidth: 6, depthOffset: 8 });
     out.wide = { edgeWidth: 6, ...width(frame()) };
+    set({ depthOffset: 0 });
+    out.flat = width(frame());
     set({ edgeStyle: 'thin' });
     out.thin = width(frame());
     out.ratio = ratio;
@@ -5614,6 +7171,11 @@ await check('vertices', async () => {
     const mine = lit.filter((v) => { let p = v.group; while (p && p !== part.object) p = p.parent; return !!p; });
     const tint = edges.material.color.getHex();
     out.tint = { hex: tint, mine: mine.length, coloured: mine.filter((v) => !isDark(on(v.x, v.y))).length };
+    // The selection's colour as set, while selected.
+    const was = viewer.render.selectionColor;
+    set({ selectionColor: '#00c000' });
+    out.tint.recoloured = edges.material.color.getHexString();
+    set({ selectionColor: was });
     ui.select([]);
     set({ edges: false });
     // Hidden: none of its discs.
@@ -5645,8 +7207,10 @@ await check('vertices', async () => {
   expect(within(a.thick, a.thick.edgeWidth + 3) && within(a.wide, 9) && within(a.thin, 1 / a.ratio + 2),
     `as wide as asked: ${j}`);
   // (Each whole, not cut into by the faces it lies on: at a concave corner, a face rises toward the camera.)
-  expect(a.wide.least >= 9 * a.ratio - 0.5, `the faces don't cut into them: ${j}`);
+  expect(a.wide.least >= 9 * a.ratio - 0.5, `the faces don't cut into them at 8 pixels' offset: ${j}`);
+  expect(a.flat.least < a.wide.least - 1, `at none, they do: ${j}`);
   expect(a.tint.hex !== 0 && a.tint.mine > 0 && a.tint.coloured === a.tint.mine, `a selection's tint: ${j}`);
+  expect(a.tint.recoloured === '00c000', `the selection's colour as set: ${j}`);
   expect(a.hidden.mine > 0 && a.hidden.dark === 0, `none for a hidden part: ${j}`);
   expect(a.cut.planes === 1 && a.cut.away > 0 && a.cut.awayDark === 0 && a.cut.kept > 0 &&
     a.cut.keptDark > a.cut.kept / 2, `cut by a section plane: ${j}`);
@@ -5964,14 +7528,14 @@ await check('axes gnomon', async () => {
     const out = {};
     await frames();
     out.iso = { ...axes(), screen: screen() };
-    // The labels in the iso view (none nudged there): predicted from the main camera alone, the sphere's centre 44
-    // pixels in from #gnomon's lower left, an axis 34 pixels, a label 0.3 of one beyond its tip, its box 14 pixels;
-    // each letter's colour inside its box.
+    // The labels in the iso view (none nudged there): predicted from the main camera alone, the sphere's centre 47
+    // pixels in from #gnomon's left and 44 up from its bottom, an axis 34 pixels, a label 0.3 of one beyond its tip,
+    // its box 14 pixels; each letter's colour inside its box.
     {
       const e = viewer.camera.matrixWorld.elements, g = document.getElementById('gnomon').getBoundingClientRect();
       const proj = (v) => [v[0] * e[0] + v[1] * e[1] + v[2] * e[2], v[0] * e[4] + v[1] * e[5] + v[2] * e[6]];
       const c = proj([1 / 3, 1 / 3, 1 / 3]);
-      const at = (v, k) => { const p = proj(v); return [44 + (k * p[0] - c[0]) * 34, 44 + (k * p[1] - c[1]) * 34]; };
+      const at = (v, k) => { const p = proj(v); return [47 + (k * p[0] - c[0]) * 34, 44 + (k * p[1] - c[1]) * 34]; };
       const want = [...[[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((v) => at(v, 1.3)), at([0, 0, 0], 1)];
       const got = viewer.gnomon.layout;
       out.labelsPlaced = want.every((w, i) => Math.abs(w[0] - got[i].x) < 0.5 && Math.abs(w[1] - got[i].y) < 0.5);
@@ -6151,6 +7715,22 @@ await check('axes gnomon clicks', async () => {
     out.recorded = await evaluate(sid, `cadViewer.recording().events.filter((e) => e.type === 'control')
       .map((e) => e.path)`);
     out.picks = await evaluate(sid, 'cadViewer.recording().events.filter((e) => e.type === "pick").length');
+    // Shift-clicked (Fit on): the view turned alone, as if Fit were off, recorded so.
+    await evaluate(sid, `(async () => { viewer.setView('front', { instant: true }); await cadViewer.idle(); })()`);
+    const height = async () => await evaluate(sid, 'viewer.cameraState().height') as number;
+    const before = await height();
+    {
+      const [x, y] = await at('z');
+      const m = (type: string, extra: object = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left',
+        modifiers: 8, ...extra }, sid);
+      await m('mouseMoved', { button: 'none' });
+      await m('mousePressed', { buttons: 1, clickCount: 1 });
+      await m('mouseReleased', { clickCount: 1 });
+      await evaluate(sid, 'cadViewer.idle()');
+    }
+    out.shifted = { back: await back(), kept: await height() === before, fit: await evaluate(sid,
+      'ui.views().fit'), last: await evaluate(sid, `(() => { const e = cadViewer.recording().events
+      .filter((e) => e.type === 'control').pop(); return e.path + (e.shift ? ' shift' : ''); })()`) };
     // A GLB: its y the world's Z.
     await evaluate(sid, `(async () => { await cadViewer.load('/content/as1.glb'); await cadViewer.idle();
       viewer.setView('front', { instant: true }); await cadViewer.idle(); })()`);
@@ -6169,11 +7749,15 @@ await check('axes gnomon clicks', async () => {
   expect(!is(a.oblique, [s3, -s3, s3]) && is(a.iso, [s3, -s3, s3]), `the origin's box: iso: ${j}`);
   expect(is(a.isoAgain, [s3, -s3, s3]) && a.controlsAfter === a.controlsBefore, `iso again: nothing: ${j}`);
   expect(a.hand === 'pointer' && a.away === '', `the pointer: ${j}`);
-  const views = ['Top', 'Bottom', 'Right', 'Back', 'Front', 'Iso', 'Top', 'Iso'].map((v) =>
+  const views = ['Top', 'Bottom', 'Right', 'Back', 'Front', 'Iso (top, front, right)', 'Top',
+    'Iso (top, front, right)'].map((v) =>
     `View/Look Along an Axis/${v}`);
   expect(JSON.stringify(a.recorded) === JSON.stringify(views) && a.picks === 1,
     `recorded as the views' buttons, one pick (the click near z): ${j}`);
   expect(is(a.glbY, [0, 0, 1]), `a GLB's y: the world's Z, top: ${j}`);
+  const sh = a.shifted as { back: number[]; kept: boolean; fit: boolean; last: string };
+  expect(is(sh.back, [0, 0, 1]) && sh.kept && sh.fit && sh.last === 'View/Look Along an Axis/Top shift',
+    `shift-clicked: Fit the other way, recorded so: ${j}`);
   return undefined;
 });
 // The gnomon's labels in a flight (iso to front, a second, eased): every frame, each label moves a little (no jump);
@@ -6189,7 +7773,7 @@ await check('axes gnomon in flight', async () => {
       const e = viewer.camera.matrixWorld.elements;
       const proj = (v) => [v[0] * e[0] + v[1] * e[1] + v[2] * e[2], v[0] * e[4] + v[1] * e[5] + v[2] * e[6]];
       const c = proj([1 / 3, 1 / 3, 1 / 3]), p = proj([0, 1, 2].map((i) => i === k ? 1.3 : 0));
-      return [44 + (p[0] - c[0]) * 34, 44 + (p[1] - c[1]) * 34];
+      return [47 + (p[0] - c[0]) * 34, 44 + (p[1] - c[1]) * 34];
     };
     const frames = [];
     viewer.setView('front');
@@ -6243,10 +7827,105 @@ await check('axes gnomon in flight', async () => {
 // ring and on the cross's arms past the dot's reach; back (y at the viewer), a ringed dot: green on the ring and at the
 // centre, nothing where the cross's arm would be; inside the ring, the background (the other axes' lines hidden);
 // iso, none. Green measured as its excess over red and blue.
+// The gnomon antialiased as the view is (Rendering's SMAA), on a screen of one device pixel per CSS pixel: with SMAA on,
+// its edges smoothed (pixels at them differ from SMAA off), its colours where it's one colour all round the same as
+// without (the raw sRGB numbers drawn into the texture; SMAA changes only edges, a letter's too), and nothing of the view more than a pixel from what it touches changed (what's
+// under it not smoothed twice). With SMAA off, as before.
+await check('axes gnomon antialiased', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1&deterministic`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    viewer.setView('iso', { instant: true });
+    await cadViewer.idle();
+    const fitted = viewer.cameraState();
+    const gl = viewer.renderer.getContext(), canvas = viewer.renderer.domElement;
+    const g = document.getElementById('gnomon').getBoundingClientRect(), cb = canvas.getBoundingClientRect();
+    const dpr = canvas.width / canvas.clientWidth;
+    const box = { x: Math.round((g.left - cb.left) * dpr), y: Math.round((cb.bottom - g.bottom) * dpr),
+      w: Math.round(g.width * dpr), h: Math.round(g.height * dpr) };
+    const grab = (smaa, shown) => {
+      ui.setRender({ smaa });
+      viewer.showGnomon = shown;
+      viewer.draw();
+      const px = new Uint8Array(4 * box.w * box.h);
+      gl.readPixels(box.x, box.y, box.w, box.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    const n = box.w * box.h;
+    const diff = (p, q, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(p[4 * i + c] - q[4 * i + c])));
+    // The model's edges under the box too, so smoothing them again would show: panned until SMAA changes enough of
+    // what's there without the gnomon.
+    let under = 0;
+    for (const [k, pan] of [[0, 0], [150, 100], [250, 150], [100, 200], [300, 250], [200, 300]].entries()) {
+      const mm = fitted.height / canvas.clientHeight;
+      viewer.setCamera({ ...fitted, height: fitted.height / (k ? 2 : 1), pan: [-pan[0] * mm, -pan[1] * mm] });
+      await cadViewer.idle();
+      const a0 = grab(false, false), a = grab(true, false);
+      under = 0;
+      for (let i = 0; i < n; i++) if (diff(a, a0, i) > 8) under++;
+      if (under > 50) break;
+    }
+    const A0 = grab(false, false), B0 = grab(false, true), A = grab(true, false), B = grab(true, true);
+    // The same drawn after another view (its edges elsewhere): SMAA's own targets start empty each time.
+    const camera = viewer.cameraState();
+    viewer.setView('top', { instant: true });
+    grab(true, true);
+    viewer.setCamera(camera);
+    const again = grab(true, true);
+    let stale = 0;
+    for (let i = 0; i < box.w * box.h; i++) if (diff(again, B, i) > 0) stale++;
+    ui.setRender({ smaa: true });
+    const touched = new Uint8Array(n);
+    for (let i = 0; i < n; i++) touched[i] = diff(A0, B0, i) > 0 ? 1 : 0;
+    // Whether every pixel within k of i is touched (all), or any is (some).
+    const near = (i, k, all) => {
+      const x = i % box.w, y = Math.floor(i / box.w);
+      for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+        const X = x + dx, Y = y + dy;
+        const t = X >= 0 && Y >= 0 && X < box.w && Y < box.h && touched[Y * box.w + X] === 1;
+        if (all && !t) return false;
+        if (!all && t) return true;
+      }
+      return all;
+    };
+    // Whether the gnomon is one colour next to i (without SMAA): no edge at i's sides, so SMAA leaves it (it blends a
+    // pixel only across an edge at one of its sides; a letter's are smoothed).
+    const flat = (i) => {
+      const x = i % box.w, y = Math.floor(i / box.w);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy, k = 4 * (Y * box.w + X);
+        if (X < 0 || Y < 0 || X >= box.w || Y >= box.h) return false;
+        if ([0, 1, 2].some((c) => B0[k + c] !== B0[4 * i + c])) return false;
+      }
+      return true;
+    };
+    let leaked = 0, inside = 0, insideOff = 0, smoothed = 0, worst = 0;
+    for (let i = 0; i < n; i++) {
+      if (diff(A, B, i) > 2 && !near(i, 1, false)) leaked++;
+      if (touched[i] && near(i, 1, true) && flat(i)) {
+        inside++;
+        const d = diff(B, B0, i);
+        worst = Math.max(worst, d);
+        if (d > 3) insideOff++;
+      }
+      if (touched[i] && !near(i, 1, true) && diff(B, B0, i) > 8) smoothed++;
+    }
+    return { box, touched: touched.reduce((a, b) => a + b, 0), leaked, inside, insideOff, worst, smoothed, under,
+      stale };
+  })()`) as { after: { touched: number; leaked: number; inside: number; insideOff: number; worst: number;
+    smoothed: number; under: number; stale: number } };
+  const a = r.after, j = JSON.stringify(a);
+  expect(a.touched > 200 && a.smoothed > 20 && a.under > 50, `SMAA on: the gnomon's edges smoothed: ${j}`);
+  expect(a.inside > 10 && a.insideOff === 0, `its colours inside as without SMAA: ${j}`);
+  expect(a.leaked === 0, `nothing more than a pixel from it changed: ${j}`);
+  expect(a.stale === 0, `the same after another view: ${j}`);
+  return undefined;
+});
 await check('axes gnomon symbols', async () => {
   for (const scheme of ['dark', 'light'] as const) {
     const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1`, `(async () => {
       await cadViewer.ready; await cadViewer.idle();
+      // (The shapes as drawn, without SMAA, whose blending reaches into the gaps: axes gnomon antialiased checks it.)
+      ui.setRender({ smaa: false });
       const gl = viewer.renderer.getContext(), canvas = viewer.renderer.domElement;
       const dpr = canvas.width / canvas.clientWidth;
       const sample = async (view, tilt = 0) => {
@@ -6343,6 +8022,309 @@ await check('axes gnomon beside the phone tree', async () => {
     `following the panel's width: ${j}`);
   return undefined;
 });
+// The view cube (View's Cube, after Axes, on by default and only while the axes show; off on check pages unless
+// ?cube=1, remembered as its own): drawn in the gnomon, its fill the labels' backing's colour, the labels clear of it
+// (in views where they'd fall on it without it); each face lettered for the face view facing it, upright and not
+// mirrored as that view shows it, a Y-up file's too (the cube made again for its axes); a face's
+// tooltip its view's name and key (the key as the controls show theirs), none over an edge or corner; a click on a face
+// presses that view's button (the same camera; recorded as the control), on a corner or an edge looks along it from
+// the cube's centre, the file's up axis up (a corner's camera an iso's where they agree; an edge's two faces
+// symmetric), fitting as the buttons do (shift the other way), the corner by the origin's box the cube's; recorded and
+// replayed; with Cube off, not drawn or clicked.
+await check('view cube', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1&cube=1`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const g = viewer.gnomon, canvas = viewer.renderer.domElement;
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    // A view from a direction (the world's, the file's here), Z up as seen.
+    const cubeLookOf = (d) => {
+      const n = Math.hypot(...d), dir = d.map((x) => x / n), up = [0, 0, 1].map((x, i) => x - dir[2] * dir[i]);
+      const m = Math.hypot(...up);
+      return { dir, up: up.map((x) => x / m) };
+    };
+    const out = { cubeOn: control('Cube').getValue() };
+    control('Axes').setValue(false);
+    out.disabledWithoutAxes = control('Cube')._disabled;
+    control('Axes').setValue(true);
+    out.enabledWithAxes = !control('Cube')._disabled;
+    // A point of the cube (its own coordinates, [0, 1] each) on the page, as last drawn.
+    const at = (q) => {
+      const cube = g.cube, n = cube.children[0].geometry.parameters.width;
+      const p = cube.localToWorld(new viewer.camera.position.constructor(q[0] * n, q[1] * n, q[2] * n))
+        .project(g.camera);
+      const box = viewer.gnomonDrawn, c = canvas.getBoundingClientRect();
+      return { x: c.left + box.x + (p.x + 1) / 2 * box.width, y: c.bottom - box.y - (p.y + 1) / 2 * box.height };
+    };
+    const send = (type, p, o = {}) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+      isPrimary: true, pointerType: 'mouse', clientX: p.x, clientY: p.y, ...o }));
+    const click = async (q, o = {}) => {
+      await frame();
+      const p = at(q);
+      send('pointerdown', p, { button: 0, buttons: 1, ...o });
+      send('pointerup', p, { button: 0, buttons: 0, ...o });
+      await cadViewer.idle();
+      await frame();
+    };
+    const tip = async (q) => {
+      await frame();
+      send('pointermove', at(q), { button: -1, buttons: 0 });
+      const t = document.querySelector('.cv-tip');
+      return t && !t.hidden ? { text: t.firstChild.textContent, key: t.querySelector('.cv-key')?.textContent,
+        keyOpacity: getComputedStyle(t.querySelector('.cv-key')).opacity } : null;
+    };
+    const cam = () => viewer.cameraState();
+    const back = () => viewer.camera.getWorldDirection(new viewer.camera.position.constructor()).negate().toArray();
+    // The face facing the viewer: its letter, and its letter's up on the screen.
+    const facing = () => {
+      viewer.draw();
+      const b = viewer.camera.getWorldDirection(new viewer.camera.position.constructor()).negate();
+      const kids = g.cube.children;
+      for (let i = 0; i < kids.length; i++) {
+        const f = kids[i];
+        if (!f.userData.fill) continue;
+        const n = new viewer.camera.position.constructor(0, 0, 1).transformDirection(f.matrixWorld);
+        if (n.dot(b) < 0.99) continue;
+        const letter = kids[i + 1];
+        const V = viewer.camera.position.constructor, q = viewer.camera.quaternion;
+        const up = new V(0, 1, 0).transformDirection(letter.matrixWorld);
+        const right = new V(1, 0, 0).transformDirection(letter.matrixWorld);
+        // (Upright, and not mirrored: its right the screen's.)
+        return { letter: letter.material.userData.letter, upright: Math.min(up.dot(new V(0, 1, 0).applyQuaternion(q)),
+          right.dot(new V(1, 0, 0).applyQuaternion(q))) };
+      }
+      return null;
+    };
+    out.letters = {};
+    for (const v of ['front', 'back', 'left', 'right', 'top', 'bottom']) {
+      viewer.setView(v, { instant: true });
+      await cadViewer.idle();
+      out.letters[v] = facing();
+    }
+    // The labels clear the cube's outline (sampled across each box), in views where they'd fall on it without it.
+    const labelsOnCube = () => {
+      viewer.draw();
+      const box = viewer.gnomonDrawn, n = g.cube.children[0].geometry.parameters.width;
+      const pts = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => {
+        const p = g.cube.localToWorld(new viewer.camera.position.constructor((c & 1) * n, (c >> 1 & 1) * n,
+          (c >> 2 & 1) * n)).project(g.camera);
+        return { x: (p.x + 1) / 2 * box.width, y: (p.y + 1) / 2 * box.height };
+      });
+      // (Inside the hull: on the inner side of every edge between hull points, found by brute force.)
+      const inside = (q) => {
+        for (const a of pts) for (const b of pts) {
+          if (a === b) continue;
+          const side = (p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+          if (pts.every((p) => side(p) >= -1e-6) && side(q) < -1e-6) return false;
+        }
+        return true;
+      };
+      let on = 0;
+      for (const [k, l] of g.layout.slice(0, 3).entries()) {
+        // (A label hidden for the cube: not drawn, so not on it.)
+        if (g.hiddenLabels[k]) {
+          out.hidden[g.showCube ? 'on' : 'off']++;
+          if (g.labels[k].visible) out.hidden.drawn++;
+          continue;
+        }
+        for (let i = 1; i < 7; i++) for (let k = 1; k < 7; k++) {
+          if (inside({ x: l.x - 7 + i * 2, y: l.y - 7 + k * 2 })) on++;
+        }
+      }
+      return on;
+    };
+    const views = ['front', 'back', 'left', 'right', 'top', 'bottom', 'isoX', 'isoY', 'isoZ'];
+    const looks = [[1, 1, 1], [-1, -1, -1], [1, -1, -1], [-1, 1, 0], [0, 1, -1]];
+    out.onCube = { on: 0, off: 0 };
+    out.hidden = { on: 0, off: 0, drawn: 0 };
+    for (const cubeOn of [true, false]) {
+      g.showCube = cubeOn;
+      for (const v of [...views, ...looks]) {
+        viewer.setView(typeof v === 'string' ? v : cubeLookOf(v), { instant: true });
+        await cadViewer.idle();
+        // (The labels glide to their places: settled.)
+        for (let t = 0; t < 60 && g.moving; t++) await frame();
+        out.onCube[cubeOn ? 'on' : 'off'] += labelsOnCube();
+      }
+    }
+    g.showCube = true;
+    // Iso (top, front, right): F, R and T in sight.
+    // (Through the interface, which a replay makes again.)
+    const start = () => { cadViewer.view('isoZ'); return cadViewer.idle(); };
+    await start();
+    out.tips = { front: await tip([0.5, 0, 0.5]), right: await tip([1, 0.5, 0.5]), top: await tip([0.5, 0.5, 1]),
+      corner: await tip([0.95, 0, 0.95]), edge: await tip([0.5, 0, 0.95]) };
+    send('pointerleave', at([0.5, 0, 0.5]));
+    out.tipGone = document.querySelector('.cv-tip')?.hidden ?? true;
+    // A face's click: Front's button's camera.
+    cadViewer.record(true);
+    await click([0.5, 0, 0.5]);
+    out.faceClick = cam();
+    await start();
+    control('Front').$button.click();
+    await cadViewer.idle();
+    out.frontButton = cam();
+    // A corner: Iso (top, front, right)'s.
+    await start();
+    cadViewer.view('front');
+    await cadViewer.idle();
+    await click([0.95, 0, 0.95]);
+    out.corner = { cam: cam(), back: back() };
+    cadViewer.view('front');
+    await cadViewer.idle();
+    control('Iso (top, front, right)').$button.click();
+    await cadViewer.idle();
+    out.isoButton = cam();
+    // Edges: the vertical front-right one, the front-top one.
+    await start();
+    await click([0.95, 0, 0.5]);
+    out.vertical = { cam: cam(), back: back() };
+    await start();
+    await click([0.5, 0, 0.95]);
+    out.horizontal = { cam: cam(), back: back() };
+    // Just outside the cube, below its bottom front edge (seen: its front face is): that edge's (corners' and edges'
+    // reaches are either side of them).
+    await start();
+    await click([0.5, 0, -0.08]);
+    out.outside = back();
+    // The cube's corner by the origin's box: the cube's (the corner away from every axis's tip), not the iso.
+    await start();
+    await click([0.03, 0, 0.03]);
+    out.originCorner = back();
+    // Shift: not fitted (Fit on), the zoom kept.
+    await start();
+    cadViewer.apply({ camera: { ...cam(), height: cam().height * 3 } });
+    await cadViewer.idle();
+    out.before = cam();
+    await click([0.95, 0, 0.95], { shiftKey: true });
+    out.shifted = cam();
+    out.final = cam();
+    out.rec = cadViewer.record(false);
+    // Cube off: no click on it.
+    await start();
+    const pixels = () => {
+      viewer.draw();
+      const gl = viewer.renderer.getContext(), box = viewer.gnomonDrawn, k = canvas.width / canvas.clientWidth;
+      const w = Math.round(box.width * k), h = Math.round(box.height * k), px = new Uint8Array(4 * w * h);
+      gl.readPixels(Math.round(box.x * k), Math.round(box.y * k), w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    const withCube = pixels();
+    const centre = at([0.5, 0, 0.5]);
+    // A face's fill, away from its letter: the labels' backing's colour (a shade off the background).
+    {
+      const box = viewer.gnomonDrawn, k = canvas.width / canvas.clientWidth, c = canvas.getBoundingClientRect();
+      const p = at([0.12, 0, 0.5]), w = Math.round(box.width * k);
+      const x = Math.round((p.x - c.left - box.x) * k), y = Math.round((c.bottom - p.y - box.y) * k);
+      const bg = viewer.scene.background.clone(), dark = bg.getHSL({}, 'srgb').l < 0.5;
+      const want = bg.lerp(new bg.constructor(dark ? 0xffffff : 0x000000), 0.15).getHexString();
+      out.fill = { got: [0, 1, 2].map((i) => withCube[4 * (y * w + x) + i]), want: [0, 2, 4].map((i) =>
+        parseInt(want.slice(i, i + 2), 16)) };
+    }
+    const stored = () => ({ cube: localStorage.getItem('cad-viewer.cube'),
+      axes: localStorage.getItem('cad-viewer.gnomon') });
+    const storedBefore = stored();
+    control('Cube').setValue(false);
+    out.stored = { before: storedBefore, after: stored() };
+    const without = pixels();
+    let differ = 0;
+    for (let i = 0; i < withCube.length; i += 4) if (Math.abs(withCube[i] - without[i]) > 16) differ++;
+    out.drawnPixels = differ;
+    const was = cam();
+    send('pointerdown', centre, { button: 0, buttons: 1 });
+    send('pointerup', centre, { button: 0, buttons: 0 });
+    await cadViewer.idle();
+    out.offClick = JSON.stringify(cam()) === JSON.stringify(was);
+    control('Cube').setValue(true);
+    // Another model, a Y-up file: the cube made again for its axes, F still facing the front view.
+    await cadViewer.load('/content/as1.glb');
+    await cadViewer.idle();
+    viewer.setView('front', { instant: true });
+    await cadViewer.idle();
+    out.glbFront = facing();
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, rec: undefined, shots: undefined });
+  expect(a.cubeOn && a.disabledWithoutAxes && a.enabledWithAxes, `the control: ${j}`);
+  expect(a.glbFront?.letter === 'F' && a.glbFront.upright > 0.99, `a Y-up file's front: ${j}`);
+  expect(a.onCube.on === 0 && a.onCube.off > 0, `the labels off the cube: ${j}`);
+  expect(a.hidden.on > 0 && a.hidden.off === 0 && a.hidden.drawn === 0, `labels hidden for the cube: ${j}`);
+  const letters = { front: 'F', back: 'K', left: 'L', right: 'R', top: 'T', bottom: 'M' } as Record<string, string>;
+  expect(Object.entries(letters).every(([v, l]) => a.letters[v]?.letter === l && a.letters[v].upright > 0.99),
+    `the letters, upright: ${j}`);
+  const t = a.tips;
+  expect(t.front?.text === 'Front' && t.front.key === '1' && t.right?.text === 'Right' && t.right.key === '4' &&
+    t.top?.text === 'Top' && t.top.key === '5' && t.front.keyOpacity === '0.45' && t.corner === null &&
+    t.edge === null && a.tipGone, `the tooltips: ${j}`);
+  const near = (p: number[], q: number[], e = 1e-6) => p.every((x, i) => Math.abs(x - q[i]!) < e);
+  const same = (p: any, q: any) => near(p.position, q.position, 1e-6 * Math.max(1, ...p.position.map(Math.abs)))
+    && near(p.target, q.target, 1e-3) && near(p.up, q.up) && Math.abs(p.height - q.height) < 1e-6 * p.height;
+  expect(same(a.faceClick, a.frontButton), `a face: its button: ${j}`);
+  const s3 = 1 / Math.sqrt(3), s2 = Math.SQRT1_2;
+  expect(near(a.corner.back, [s3, -s3, s3]) && same(a.corner.cam, a.isoButton), `a corner: ${j}`);
+  expect(near(a.originCorner, [-s3, -s3, -s3]), `the corner by the origin: ${j}`);
+  expect(near(a.outside, [0, -s2, -s2]), `just outside an edge, the edge: ${j}`);
+  expect(near(a.vertical.back, [s2, -s2, 0]) && near(a.vertical.cam.up, [0, 0, 1]), `a vertical edge: ${j}`);
+  expect(near(a.horizontal.back, [0, -s2, s2]) && near(a.horizontal.cam.up, [0, s2, s2]),
+    `an edge across: its faces above and below: ${j}`);
+  expect(Math.abs(a.shifted.height - a.before.height) < 1e-6 * a.before.height &&
+    near(a.shifted.target, a.before.target, 1e-3), `shifted: not fitted: ${j}`);
+  expect(a.drawnPixels > 100 && a.offClick, `Cube off: not drawn, not clicked: ${j}`);
+  expect(a.fill.got.every((v: number, i: number) => Math.abs(v - a.fill.want[i]) <= 3), `a face's fill: ${j}`);
+  expect(a.stored.after.cube === '0' && a.stored.after.axes === a.stored.before.axes, `Cube remembered: ${j}`);
+  const events = (a.rec.events as { type: string; path?: string; shift?: boolean }[]);
+  expect(events.some((e) => e.type === 'control' && e.path === 'View/Look Along an Axis/Front') &&
+    events.filter((e) => e.type === 'look').length === 6 && events.filter((e) => e.type === 'look' && e.shift)
+    .length === 1, `recorded: ${JSON.stringify(events.filter((e) => e.type === 'look' || e.type === 'control'))}`);
+  // Edges between faces in sight drawn whole over them at a pixel ratio of 2 (the faces' polygon offset: without it
+  // they fight for depth and the lines come out dashed): their pixels darker than the faces' all along them, from
+  // oblique views (SMAA off).
+  const edges = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1&cube=1`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    ui.setRender({ smaa: false });
+    const g = viewer.gnomon, canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
+    const V = viewer.camera.position.constructor;
+    const out = [];
+    for (const d of [[1, -0.3, 0.45], [0.6, -1, 0.35], [1, -1, 1]]) {
+      const l = Math.hypot(...d), dir = d.map((x) => x / l), up = [0, 0, 1].map((x, i) => x - dir[2] * dir[i]);
+      viewer.setView({ dir, up }, { instant: true });
+      await cadViewer.idle();
+      viewer.draw();
+      const n = g.cube.children[0].geometry.parameters.width, box = viewer.gnomonDrawn, k = canvas.width /
+        canvas.clientWidth;
+      // The vertical edge between the front and right faces (both in sight from these), 40 points along it.
+      let dark = 0;
+      const face = new Uint8Array(4);
+      const project = (q) => { const p = g.cube.localToWorld(new V(...q.map((x) => x * n))).project(g.camera);
+        return [Math.round((box.x + (p.x + 1) / 2 * box.width) * k), Math.round((box.y + (p.y + 1) / 2 *
+        box.height) * k)]; };
+      gl.readPixels(...project([0.7, 0, 0.3]), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, face);
+      for (let i = 0; i < 40; i++) {
+        const px = new Uint8Array(4);
+        gl.readPixels(...project([1, 0, 0.15 + 0.7 * i / 39]), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        if (px[0] + px[1] + px[2] < face[0] + face[1] + face[2] - 60) dark++;
+      }
+      out.push(dark);
+    }
+    return out;
+  })()`, { scale: 2 }) as { after: number[] };
+  expect(edges.after.every((d) => d >= 38), `edges drawn whole over their faces: ${JSON.stringify(edges.after)}`);
+  const replayed = await page('?check', `(async () => {
+    await cadViewer.ready;
+    // (The looks counted: the camera events after them set the same camera.)
+    let looks = 0;
+    const look = ui.lookToward;
+    ui.lookToward = (...x) => { looks++; return look(...x); };
+    const report = await cadViewer.replay(${JSON.stringify(a.rec)});
+    return { divergences: report.divergences, camera: viewer.cameraState(), steps: report.steps,
+      applied: report.applied, looks };
+  })()`) as { after: { divergences: string[]; camera: any; steps: number; applied: number; looks: number } };
+  const b = replayed.after;
+  expect(b.divergences.length === 0 && b.steps === b.applied && b.looks === 6 && same(b.camera, a.final),
+    `replayed: ${JSON.stringify(b)} ${JSON.stringify(a.final)}`);
+  return undefined;
+});
 // The lights and specular (Rendering): the ambient light's and the headlight's intensities and every Phong face's
 // specular follow the settings; a model loaded after takes them too. (The address as it is: rendering settings in it
 // would be applied again after the load, and hide what the meshes were made with.)
@@ -6402,6 +8384,85 @@ await check('lights and specular', async () => {
     JSON.stringify(reset.speculars) === JSON.stringify(a.before!.speculars) && reset.shininess === 30 &&
     reset.edgeWidth === 3 && JSON.stringify(reset.shown) === JSON.stringify([30, 0.2, 1, 2.5]),
     `Reset lighting to defaults: ${JSON.stringify(reset)}`);
+  return undefined;
+});
+// Caps tinted with the selection: a part selected, its caps drawn with as much of the selection's colour added as its
+// faces get (each pixel's linear colour up by 0.55 of it, kept within 1), the rest's not; a face of it selected alone,
+// not; nothing selected, as before.
+await check('caps tinted with the selection', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    ui.setRender({ ao: false, smaa: false });
+    ui.setSections({ ...viewer.sections.get(), z: { on: true, at: 10, flip: false } });
+    await cadViewer.idle();
+    const m = viewer.nodes, canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
+    // A cap's point, and its part.
+    let spot;
+    for (let i = 2; i < 18 && !spot; i++) for (let j = 2; j < 18 && !spot; j++) {
+      const p = cadViewer.pickAt(i / 20, j / 20);
+      if (p?.cap) spot = { x: i / 20, y: j / 20, id: m.find(p.path) };
+    }
+    if (!spot) return { spot: null };
+    const k = canvas.width / canvas.clientWidth;
+    const px = (x, y) => [Math.round(x * canvas.clientWidth * k), Math.round((1 - y) * canvas.clientHeight * k)];
+    const [x, y] = px(spot.x, spot.y);
+    // A 5 x 5 block of pixels round the point, as drawn now.
+    const grab = async () => {
+      await cadViewer.idle();
+      viewer.draw();
+      const out = new Uint8Array(4 * 25);
+      gl.readPixels(x - 2, y - 2, 5, 5, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      return [...out];
+    };
+    const out = { selection: viewer.render.selectionColor };
+    out.before = await grab();
+    ui.select([spot.id]);
+    out.selected = await grab();
+    // A dark selection colour too: no channel kept within 1.
+    ui.setRender({ selectionColor: '#204060' });
+    out.dark = await grab();
+    ui.setRender({ selectionColor: out.selection });
+    ui.select([]);
+    out.after = await grab();
+    ui.setPickLevel('detail');
+    ui.setTree({ detail: true });
+    const face = m.children(m.children(spot.id).find((g) => m.nodes[g].kind === 'faces'))[0];
+    ui.select([face]);
+    out.face = await grab();
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify({ ...a, before: undefined, selected: undefined, after: undefined,
+    face: undefined, dark: undefined });
+  expect(a.spot !== null, `a cap found: ${j}`);
+  const lin = (c: number) => { const x = c / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+  const srgb = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  // Each of a block's pixels as tinted by a colour (the check's comment).
+  const tinted = (selected: number[], colour: string) => {
+    const sel = [1, 3, 5].map((i) => lin(parseInt(colour.slice(i, i + 2), 16)));
+    // (A pixel mixes the cap's ground and its lines' ink, each tinted and kept within 1 apart: exact only in a channel
+    // where the block's brightest, the ground, stays within 1 tinted; elsewhere the tint only adds. The cap's own
+    // pixels: those the selection changes; the rest, another part's or the background, not.)
+    const own = (i: number) => [0, 1, 2].some((c) => selected[i - i % 4 + c] !== a.before[i - i % 4 + c]);
+    let wrong = 0, worst = 0, exact = 0;
+    for (let c = 0; c < 3; c++) {
+      const brightest = Math.max(...a.before.filter((_: number, i: number) => i % 4 === c && own(i)));
+      for (let i = c; i < a.before.length; i += 4) {
+        if (!own(i)) continue;
+        if (selected[i]! < a.before[i]) wrong++;
+        if (lin(brightest) + 0.55 * sel[c]! > 0.99) continue;
+        exact++;
+        const d = Math.abs(selected[i]! - srgb(lin(a.before[i]) + 0.55 * sel[c]!));
+        worst = Math.max(worst, d);
+        if (d > 2) wrong++;
+      }
+    }
+    return { wrong, worst: Math.round(worst * 100) / 100, exact };
+  };
+  const orange = tinted(a.selected, a.selection), dark = tinted(a.dark, '#204060');
+  expect(orange.wrong === 0 && orange.exact >= 20 && dark.wrong === 0 && dark.exact >= 40,
+    `tinted: ${JSON.stringify({ orange, dark })} ${j}`);
+  expect(JSON.stringify(a.after) === JSON.stringify(a.before), `untinted again: ${j}`);
+  expect(JSON.stringify(a.face) === JSON.stringify(a.before), `a face selected alone: the cap as it was: ${j}`);
   return undefined;
 });
 // Cap hatching, at a pixel ratio of 2: the lines fixed on the model (twice as far apart on the screen zoomed in
@@ -6642,6 +8703,76 @@ await check('automation', async () => {
     `linked camera: ${JSON.stringify([b.camera, sa.camera])}`);
   expect(JSON.stringify([b.cut, b.render.ao, b.hidden, b.selected, b.tree]) === JSON.stringify([sa.cut,
     sa.render.ao, sa.hidden, sa.selected, sa.tree]), `linked state: ${JSON.stringify([b, sa])}`);
+  return undefined;
+});
+// The address follows the model opened (automation.ts): at start the address's own model, its view and options left as
+// they are; a local file opened (as1.glb's bytes as local.glb): no model=, the view gone, the page's options kept,
+// and after About's Reload (ui.reload) no model, the status saying to open local.glb again, the name not kept for
+// another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
+// it had (a part hidden, the camera); a URL's model after a local file: the local file's name dropped.
+await check('address follows the model', async () => {
+  type Seen = { search: string; hash: string; model?: string; status: string; kept: string | null;
+    hidden?: string[]; camera?: number[] };
+  const seen = `({ search: location.search, hash: location.hash, model: viewer.model?.name,
+    status: document.getElementById('status').textContent, kept: sessionStorage.getItem('cad-viewer.localFile'),
+    hidden: cadViewer.state().hidden, camera: cadViewer.state().camera.position })`;
+  const r = await page('?model=as1.stp&check#ao=0', `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const start = ${seen};
+    const bytes = await (await fetch('/content/as1.glb')).arrayBuffer();
+    await ui.openFiles([new File([bytes], 'local.glb')]);
+    await cadViewer.idle();
+    const local = ${seen};
+    setTimeout(() => ui.reload(), 0);
+    return { start, local };
+  })()`, { asIs: true, then: async (sessionId) => {
+    const evaluate = async (expression: string) => {
+      const e = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId) as
+        { result: { value: unknown }; exceptionDetails?: { exception?: { description?: string }; text: string } };
+      if (e.exceptionDetails) throw new Error(e.exceptionDetails.exception?.description ?? e.exceptionDetails.text);
+      return e.result.value;
+    };
+    // (The page reloading: its new document's cadViewer awaited.)
+    const reloaded = async () => {
+      await new Promise((res) => setTimeout(res, 1500));
+      for (let t = 0; t < 100 && !await evaluate('!!globalThis.cadViewer && !!document.body.dataset.report'); t++) {
+        await new Promise((res) => setTimeout(res, 100));
+      }
+      return evaluate(`cadViewer.ready.then(() => cadViewer.idle()).then(() => ${seen})`) as Promise<Seen>;
+    };
+    const afterLocal = await reloaded();
+    const url = await evaluate(`(async () => {
+      viewer.flightMs = 0;
+      sessionStorage.setItem('cad-viewer.localFile', 'local.glb');
+      await ui.openUrl('/content/as1.stp');
+      await cadViewer.idle();
+      const parts = cadViewer.nodes().filter((n) => n.kind === 'part').map((n) => n.path);
+      cadViewer.hide([parts[1]]);
+      cadViewer.view('top');
+      const s = ${seen};
+      setTimeout(() => ui.reload(), 0);
+      return s;
+    })()`) as Seen;
+    return { afterLocal, url, afterUrl: await reloaded() };
+  } }) as { after: { start: Seen; local: Seen }; then: { afterLocal: Seen; url: Seen; afterUrl: Seen } };
+  const { start, local } = r.after, { afterLocal, url, afterUrl } = r.then;
+  const j = JSON.stringify({ ...r.after, ...r.then });
+  expect(start.search === '?model=as1.stp&check' && start.hash === '#ao=0' && start.model === 'as1.stp',
+    `at start, the address as it was: ${j}`);
+  expect(local.search === '?check' && local.hash === '' && local.model === 'local.glb' && local.kept === 'local.glb',
+    `a local file: no model=, the view gone, its name kept: ${j}`);
+  expect(afterLocal.search === '?check' && afterLocal.model === undefined && afterLocal.kept === null
+    && afterLocal.status.includes('local.glb was open from this computer'), `reloaded: no model, said: ${j}`);
+  // (Named by its path in the content root, content/ beside the page: in a build, served at /viewer/, /content/ isn't
+  // in it, so its path on the server.)
+  const named = `?model=${process.env.BUILD ? encodeURIComponent('/content/as1.stp') : 'as1.stp'}&check`;
+  expect(url.search === named && url.hash === '' && url.kept === null && url.model === 'as1.stp',
+    `a URL's model: model=, the local file's name dropped: ${j}`);
+  expect(afterUrl.model === 'as1.stp' && afterUrl.search === named
+    && JSON.stringify(afterUrl.hidden) === JSON.stringify(url.hidden) && url.hidden!.length === 1
+    && Math.abs(url.camera![2]! - start.camera![2]!) > 1
+    && afterUrl.camera!.every((v, k) => Math.abs(v - url.camera![k]!) < 1e-4), `reloaded: the model, its view: ${j}`);
   return undefined;
 });
 // ?model= reads its value as Load URL... reads what's typed (sources.ts): a relative path within the content root
@@ -7585,6 +9716,13 @@ await check('update badge', async () => {
       for (let t = 0; t < 50 && check.disabled; t++) await wait(100);
       const found = { downloading, text: line(), badge: badge.title,
         reload: !reload.hidden && !reload.disabled };
+      // Reload is the automation layer's (the address following the model: 'address follows the model').
+      let reloads = 0;
+      const own = ui.reload;
+      ui.reload = () => { reloads++; };
+      reload.click();
+      ui.reload = own;
+      found.reloads = reloads;
       d.querySelector('.buttons button').click();
       return { away: ${JSON.stringify(away)}, behind: ${JSON.stringify(behind)}, shown, about, downSeen, same, down,
         hang, lost, found, at: [...at] };
@@ -7597,7 +9735,7 @@ await check('update badge', async () => {
     badge: boolean; fetched: number }; down: { text: string; badge: boolean };
     hang: { text: string; failed: boolean }; lost: { text: string; badge: boolean; reload: boolean;
     state: { latest?: string; ready: boolean } }; found: { downloading: { text: string; reload: boolean };
-    text: string; badge: string; reload: boolean }; at: string[] }; missing?: string };
+    text: string; badge: string; reload: boolean; reloads: number }; at: string[] }; missing?: string };
   const a = r.after, t = r.then;
   const j = JSON.stringify({ after: a, then: t, missing: r.missing });
   expect(!!a && !!t, `no result: ${j}`);
@@ -7625,8 +9763,8 @@ await check('update badge', async () => {
     t!.lost.state.latest === undefined, `checked, the download failed: ${j}`);
   expect(/9\.9\.9-b .*downloading/.test(t!.found.downloading.text) && !t!.found.downloading.reload,
     `checking, another downloading: ${j}`);
-  expect(t!.found.text.includes('9.9.9-b') && t!.found.badge.includes('9.9.9-b') && t!.found.reload,
-    `checked, another: ${j}`);
+  expect(t!.found.text.includes('9.9.9-b') && t!.found.badge.includes('9.9.9-b') && t!.found.reload
+    && t!.found.reloads === 1, `checked, another (Reload the automation layer's): ${j}`);
   return undefined;
 });
 

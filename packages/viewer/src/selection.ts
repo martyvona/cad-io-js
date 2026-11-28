@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { boxesSphere, type Box } from 'cad-scene';
 import { biasTowardCamera, keepBias } from './depth-bias.ts';
-import { rangeOf } from './items.ts';
+import { disposeBorrowing, itemsOf, rangeOf } from './items.ts';
 import type { NodeModel } from './model.ts';
 
 export type PickLevel = 'assembly' | 'part' | 'detail';
@@ -203,6 +203,20 @@ export function nodeForPick(model: NodeModel, object: THREE.Object3D, faceIndex:
 }
 
 /**
+ * The nodes a ray's picks (nearest first: pick.ts's hitsAlong and pickOfHit) stand for at a level, each once, at its
+ * nearest; picks of nothing in the model skipped.
+ */
+export function nodesAlong(model: NodeModel, picks: readonly { object: THREE.Object3D; faceIndex?: number;
+  item?: number }[], level: PickLevel): number[] {
+  const seen = new Set<number>();
+  for (const p of picks) {
+    const id = nodeForPick(model, p.object, p.faceIndex, level, p.item);
+    if (id !== undefined) seen.add(id);
+  }
+  return [...seen];
+}
+
+/**
  * What the pointer being over a pick highlights at a level (outline.ts): at the part or assembly level, the node's
  * pieces outlined; at the detail level, a face's ranges (every range of its source) outlined, an edge's, curve's,
  * vertex's or point's range marked, a failed face's outline marked; a cap, its part outlined. Detail needs no nodes
@@ -230,6 +244,52 @@ export function highlightForPick(model: NodeModel, hit: { object: THREE.Object3D
   return id === undefined ? none : { outline: piecesOf(model, [id]), marks: [] };
 }
 
+/**
+ * A tree node's highlight, as hovering in the 3D view at its level would give it: faces, parts, assemblies and the
+ * faces group a silhouette of their pieces (a failed face's outline marked); edges, curves, vertices and points, and
+ * their groups, marks.
+ */
+export function highlightForNode(model: NodeModel, id: number): { outline: Piece[]; marks: Piece[] } {
+  const n = model.nodes[id];
+  if (!n || n.dead) return { outline: [], marks: [] };
+  const pieces = piecesOf(model, [id]);
+  if (n.item || n.kind === 'edges' || n.kind === 'vertices') return { outline: [], marks: pieces };
+  if (!n.face) return { outline: pieces, marks: [] };
+  const failed = (p: Piece) => p.object.userData.outlineFace !== undefined;
+  return { outline: pieces.filter((p) => !failed(p)), marks: pieces.filter(failed) };
+}
+
+/**
+ * What an alert on a node draws (alerts.ts): its lines and dots, never its faces. An edge, curve, vertex or point
+ * itself; a face its edges (by its part's B-rep, `edgesOf` giving a face's edge ids where the page holds it) and its
+ * outline if it failed; a part, an assembly or a faces group their edges, curves, failed faces' outlines and loose
+ * points; an edges or vertices group its members. Nothing hidden (items.ts) or dead.
+ */
+export function alertForNode(model: NodeModel, id: number, edgesOf?: (part: number, face: number) => number[]):
+  Piece[] {
+  const n = model.nodes[id];
+  if (!n || n.dead) return [];
+  // (Vertices' dots: their DiscMaterial's mark.)
+  const lineOrLoose = (p: Piece) => !(p.object as THREE.Mesh).isMesh &&
+    ![p.object.material].flat()[0]?.userData.dots;
+  if (n.item || n.kind === 'edges' || n.kind === 'vertices') return piecesOf(model, [id]);
+  if (!n.face && n.kind !== 'faces') return piecesOf(model, [id]).filter(lineOrLoose);
+  const group = model.nodes[model.partOf(id)]!.object!;
+  const placed = group.children.find((c) => c.userData.faceRanges !== undefined);
+  const lines = placed?.children.find((c) => c.name === 'edges') as THREE.LineSegments | undefined;
+  if (n.kind === 'faces') {
+    const outlines = piecesOf(model, [id]).filter((p) => !(p.object as THREE.Mesh).isMesh);
+    return [...lines ? [{ object: lines }] : [], ...outlines];
+  }
+  const own = piecesOf(model, [id]).filter((p) => !(p.object as THREE.Mesh).isMesh);
+  const edges = new Set(edgesOf?.(group.userData.part as number, n.face!.source) ?? []);
+  const ranges = !lines ? [] : itemsOf(lines).flatMap((item, k) => {
+    const r = item.source !== null && edges.has(item.source) ? rangeOf(lines, k) : undefined;
+    return r ? [r] : [];
+  });
+  return ranges.length ? [...own, { object: lines!, ranges }] : own;
+}
+
 /** The placements of a part node's part: the part nodes of the same scene part. */
 export function instancesOf(model: NodeModel, part: number): number[] {
   const key = (id: number) => model.nodes[id]!.object!.userData.part as number;
@@ -252,6 +312,8 @@ export class Highlighter {
   }
 
   private readonly swapped = new Map<Drawable, THREE.Material | THREE.Material[]>();
+  /** Which tint each swapped object has (0 the selection's, 1 other instances'). */
+  private readonly which = new Map<Drawable, number>();
   private readonly overlays: (THREE.Mesh | THREE.LineSegments | THREE.Points)[] = [];
   private readonly tints = [new Map<THREE.Material, THREE.Material>(), new Map<THREE.Material, THREE.Material>()];
   private readonly colors = [new THREE.Color(0xff9a2e), new THREE.Color(0x59c1ff)];
@@ -267,13 +329,25 @@ export class Highlighter {
     let t = this.tints[which]!.get(m);
     if (!t) {
       t = keepBias(m, m.clone());
-      const color = this.colors[which]!;
-      const e = t as THREE.MeshPhongMaterial;
-      if (e.emissive) e.emissive.copy(color).multiplyScalar(0.55);
-      else (t as THREE.LineBasicMaterial).color?.copy(color);
+      this.colour(t, this.colors[which]!);
       this.tints[which]!.set(m, t);
     }
     return t;
+  }
+
+  private colour(t: THREE.Material, color: THREE.Color): void {
+    const e = t as THREE.MeshPhongMaterial;
+    if (e.emissive) e.emissive.copy(color).multiplyScalar(0.55);
+    else (t as THREE.LineBasicMaterial).color?.copy(color);
+  }
+
+  /** The selection's colour (sRGB; other instances' stays), its tints and overlays made already too. */
+  setColor(hex: number): void {
+    const c = this.colors[0]!.setHex(hex);
+    this.overlayMaterials[0]!.color.copy(c);
+    this.lineOverlays[0]!.color.copy(c);
+    for (const t of this.tints[0]!.values()) this.colour(t, c);
+    this.changed();
   }
 
   /** Highlights these pieces (and those others, lightly), undoing the last highlight first. */
@@ -306,6 +380,7 @@ export class Highlighter {
         }
         if (this.swapped.has(object)) continue;
         this.swapped.set(object, object.material);
+        this.which.set(object, which);
         object.material = Array.isArray(object.material) ? object.material.map((m) => this.tint(m, which))
           : this.tint(object.material, which);
       }
@@ -313,12 +388,19 @@ export class Highlighter {
     this.changed();
   }
 
+  /** The tint's colour an object is drawn with whole, if any (a section cap's part's: section.ts). */
+  tintOf(object: THREE.Object3D): THREE.Color | undefined {
+    const which = this.which.get(object as Drawable);
+    return which === undefined ? undefined : this.colors[which];
+  }
+
   clear(): void {
     for (const [object, material] of this.swapped) object.material = material;
     this.swapped.clear();
+    this.which.clear();
     for (const o of this.overlays) {
       o.removeFromParent();
-      o.geometry.dispose();
+      disposeBorrowing(o.geometry);
     }
     const had = this.overlays.length > 0;
     this.overlays.length = 0;
