@@ -1413,8 +1413,7 @@ await check('reveal', async () => {
       clears[item] = m.revealing;
     }
     out.clears = clears;
-    // Reveal selected (the menu's, as Selection's button): the selection revealed, whatever was right-clicked; a
-    // part inside a revealed assembly revealed already (no override of its own).
+    // Reveal selected (the menu's, as Selection's button): the selection revealed, whatever was right-clicked.
     ui.select([others[1], others[2]]);
     await menu(rod, 'Reveal selected');
     out.revealSelected = [others[1], others[2]].map((p) => m.ownOverride(p)?.reveal ?? null);
@@ -1423,10 +1422,34 @@ await check('reveal', async () => {
     const asm = m.nodes.find((n) => n.kind === 'assembly' && n.parent >= 0 && m.children(n.id).some((c) =>
       m.nodes[c].kind === 'part')).id;
     const inner = m.children(asm).find((c) => m.nodes[c].kind === 'part');
+    // While anything is revealed, Exit reveal in its place (the menu's and Selection's, its key r kept): every reveal
+    // gone, the selection's or not; then Reveal selected again, r revealing the selection.
+    const names = () => {
+      ui.panel().onContextMenu(rod, 100, 100);
+      const items = [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const c = ui.gui.controllersRecursive().find((x) => x.object === ui && x.property === 'revealSelected');
+      return [items.find((x) => /^(Reveal selected|Exit reveal)$/.test(x)) ?? null, c._name, c.$name.textContent];
+    };
     ui.setOverride(asm, { reveal: true });
+    ui.setOverride(inner, { reveal: true });
     ui.select([inner]);
-    control('Reveal selected').$button.click();
-    out.inner = m.ownOverride(inner) ?? null;
+    out.exitNames = names();
+    await menu(rod, 'Exit reveal');
+    out.exitMenu = [m.revealing, m.ownOverride(asm) ?? null, m.ownOverride(inner) ?? null];
+    out.revealNames = names();
+    const r = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true,
+      cancelable: true }));
+    r();
+    out.rReveal = [m.ownOverride(inner)?.reveal ?? null, names()];
+    ui.setOverride(asm, { reveal: true });
+    r();
+    out.rExit = [m.revealing, m.ownOverride(asm) ?? null, m.ownOverride(inner) ?? null];
+    ui.setOverride(asm, { reveal: true });
+    control('Exit reveal').$button.click();
+    out.exitButton = m.revealing;
+    // (The keyboard r said there is forgotten: later pages start without it.)
+    localStorage.removeItem('cad-viewer.keyboard');
     ui.showAll();
     ui.select([]);
     // Picking faces with one revealed (the rest of its part and everything else ghosts): each click on it selects it
@@ -1469,12 +1492,22 @@ await check('reveal', async () => {
     control('Reveal alpha')._callOnFinishChange();
     out.final = cadViewer.state();
     out.rec = cadViewer.record(false);
+    // Another model, nothing revealed in it: Reveal selected again.
+    await cadViewer.load('/content/as1.glb');
+    out.newModel = ui.gui.controllersRecursive().find((x) => x.object === ui && x.property === 'revealSelected')._name;
     return out;
   })()`) as { after: Record<string, any> };
   const a = r.after, j = JSON.stringify({ ...a, rec: undefined, final: undefined });
   expect(a.alpha === 0.25, `Reveal alpha, 0.25 at first: ${j}`);
-  expect(JSON.stringify(a.revealSelected) === '[true,true]' && a.rodAlone === null && a.inner === null,
-    `Reveal selected: ${j}`);
+  expect(a.newModel === 'Reveal selected', `another model: Reveal selected: ${j}`);
+  expect(JSON.stringify(a.revealSelected) === '[true,true]' && a.rodAlone === null, `Reveal selected: ${j}`);
+  expect(JSON.stringify(a.exitNames) === '["Exit reveal","Exit reveal","Exit revealr"]' &&
+    JSON.stringify(a.exitMenu) === '[false,null,null]' &&
+    JSON.stringify(a.revealNames) === '["Reveal selected","Reveal selected","Reveal selectedr"]',
+  `Exit reveal while anything is revealed, every reveal gone; then Reveal selected again: ${j}`);
+  expect(JSON.stringify(a.rReveal) === '[true,["Exit reveal","Exit reveal","Exit revealr"]]' &&
+    JSON.stringify(a.rExit) === '[false,null,null]' && a.exitButton === false,
+  `r: Reveal selected, then Exit reveal; Selection's Exit reveal: ${j}`);
   expect(JSON.stringify(a.faceClicks) === '[true,false,true,false]', `a revealed face picked, again and again: ${j}`);
   expect(JSON.stringify(a.plain) === '["Hide","-Show","Reveal","Hide others"]' &&
     JSON.stringify(a.again) === '["Hide","-Show","-Reveal","Hide others"]' && a.revealed.revealing &&
@@ -1732,9 +1765,30 @@ await check('view context menu', async () => {
 // part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
 // The cursor on the first row from the start, outlined and in the alert colour, its node alerted in the view; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
-// its node as the tree's row does. Clicks, shift-clicks and Space select as the tree's rows do, the rows drawn
-// selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no highlight.
-// Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
+// its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
+// drawn selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no
+// highlight. Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
+// Alerts in the alert colour from the start: a page whose address sets no rendering settings (as it is: not even the
+// thin edges check pages ask for), nothing changed since,
+// a failed face's outline drawn red over the model (the alerts' material, white until a setting is applied, the
+// viewer's own at its making).
+await check('alerts in the alert colour', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/face-failed.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    viewer.draw();
+    const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
+    const px = new Uint8Array(4 * canvas.width * canvas.height);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let red = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) red++;
+    return { alerts: viewer.alerts.count, line: viewer.alerts.line.color.getHexString(),
+      setting: viewer.render.alertColor, red, address: location.search };
+  })()`, { asIs: true }) as { after: { alerts: number; line: string; setting: string; red: number } };
+  const a = r.after;
+  expect(a.alerts > 0 && `#${a.line}` === a.setting && a.red > 10, `the failed face's outline in red: ${
+    JSON.stringify(a)}`);
+  return undefined;
+});
 await check('pick list', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -1847,12 +1901,16 @@ await check('pick list', async () => {
     out.shiftClick = state();
     key('ArrowUp');
     await frame();
+    // (Space: neither a click nor Select none.)
     key(' ');
+    await frame();
+    out.spaceKey = state();
+    key('Enter');
     await frame();
     out.space = state();
     key('ArrowUp');
     await frame();
-    key(' ', { shiftKey: true });
+    key('Enter', { shiftKey: true });
     await frame();
     out.shiftSpace = state();
     await click(0, { ctrlKey: true });
@@ -1952,14 +2010,15 @@ await check('pick list', async () => {
     ids(a.click.treeSelected) === sel(1, 1), `a click: ${j}`);
   expect(s(a.shiftClick, n - 1) && ids([...a.shiftClick.picked].sort()) === ids(rows.slice(1).map((x) => x.id)
     .sort()), `a shift-click: ${j}`);
-  // (Space on a selected row: it comes out; shift-space there: the span from the anchor, row 1, comes out.)
+  // (Enter on a selected row: it comes out; shift-enter there: the span from the anchor, row 1, comes out.)
   const cur = n - 2;
+  expect(s(a.spaceKey, cur) && ids(a.spaceKey.picked) === ids(a.shiftClick.picked), `space: ${j}`);
   expect(s(a.space, cur) && !a.space.picked.includes(rows[cur]!.id) && a.space.picked.length === n - 2,
-    `space: ${j}`);
-  // (Up a row, shift-space: the rows from there to the anchor, the row Space clicked, in place of the selection.)
+    `enter: ${j}`);
+  // (Up a row, shift-enter: the rows from there to the anchor, the row Enter clicked, in place of the selection.)
   const spanned = rows.slice(cur - 1, cur + 1).map((x) => x.id);
   expect(s(a.shiftSpace, cur - 1) && ids([...a.shiftSpace.picked].sort()) === ids([...spanned].sort()),
-    `shift-space: ${j}`);
+    `shift-enter: ${j}`);
   const toggled = spanned.includes(rows[0]!.id) ? spanned.filter((x) => x !== rows[0]!.id) : [...spanned, rows[0]!.id];
   expect(s(a.ctrlClick, 0) && ids([...a.ctrlClick.picked].sort()) === ids(toggled.sort()), `a ctrl-click: ${j}`);
   expect(a.left.hovered.length === 0, `the mouse gone: ${j}`);
@@ -1985,8 +2044,47 @@ await check('pick list', async () => {
 });
 // The tree's arrow keys move its focus through the structure: up and down to the previous and next sibling, past
 // the first to the parent, past the last to the next sibling of the parent; right to the first child, unfolding it;
-// left to the parent; with the focus cleared, nowhere. Space and shift-space click and shift-click the focused row.
+// left to the parent; with the focus cleared, nowhere. Enter and shift-enter click and shift-click the focused row.
 // As1's tree, by name.
+// The tree's detail turned on (Faces, edges, curves, vertices): the parts' groups under them, the parts left folded
+// (also those unfolded while it was on before), the assemblies as they were.
+await check('tree detail folded', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const m = viewer.nodes, p = ui.panel();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 20)));
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    p.expandAll();
+    await frame();
+    const kinds = () => p.expanded().map((id) => m.nodes[id].kind);
+    const rows = () => [...document.querySelectorAll('#tree .tree-row')].filter((x) => x.style.display !== 'none')
+      .length;
+    const before = { kinds: kinds(), rows: rows() };
+    control('Faces, edges, curves, vertices').setValue(true);
+    await frame();
+    const after = { kinds: kinds(), rows: rows(), groups: m.children(m.nodes.find((n) => n.kind === 'part').id)
+      .length };
+    // Unfolded with the detail on (parts and groups too), then off and on again: the parts folded again.
+    p.expandAll();
+    await frame();
+    const unfolded = kinds();
+    control('Faces, edges, curves, vertices').setValue(false);
+    await frame();
+    const off = kinds();
+    control('Faces, edges, curves, vertices').setValue(true);
+    await frame();
+    const again = { kinds: kinds(), rows: rows() };
+    return { before, after, unfolded, off, again };
+  })()`) as { after: { before: { kinds: string[]; rows: number }; after: { kinds: string[]; rows: number;
+    groups: number }; unfolded: string[]; off: string[]; again: { kinds: string[]; rows: number } } };
+  const { before, after, unfolded, again } = r.after, j = JSON.stringify(r.after);
+  expect(!before.kinds.includes('part') && after.groups > 0 && JSON.stringify(after.kinds) ===
+    JSON.stringify(before.kinds) && after.rows === before.rows, `the parts left folded: ${j}`);
+  expect(unfolded.includes('part') && JSON.stringify(again.kinds) === JSON.stringify(before.kinds) &&
+    again.rows === before.rows, `unfolded with the detail, off and on again: the parts folded: ${j}`);
+  return undefined;
+});
 await check('tree arrow keys', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -2021,15 +2119,15 @@ await check('tree arrow keys', async () => {
     await frame();
     seq.push(['ArrowRight', await key('ArrowRight')]);
     const selected = ui.selected().length;
-    // Space and shift-space click and shift-click the focused row (selecting and deselecting as clicks do); with the
+    // Enter and shift-enter click and shift-click the focused row (selecting and deselecting as clicks do); with the
     // focus cleared, nothing.
     const press = async (shift) => {
       const t = focused() ?? document.querySelector('#tree .tree-row');
       const ev = (type, k, code) => t.dispatchEvent(new KeyboardEvent(type, { key: k, code, shiftKey: shift,
         bubbles: true, cancelable: true }));
       if (shift) ev('keydown', 'Shift', 'ShiftLeft');
-      const allowed = ev('keydown', ' ', 'Space');
-      ev('keyup', ' ', 'Space');
+      const allowed = ev('keydown', 'Enter', 'Enter');
+      ev('keyup', 'Enter', 'Enter');
       if (shift) ev('keyup', 'Shift', 'ShiftLeft');
       await frame();
       return ui.selected().map((i) => m.pathOf(i).replace('as1/', '')).join() + (allowed ? ' (default)' : '');
@@ -2058,7 +2156,7 @@ await check('tree arrow keys', async () => {
   expect(r.after.selected === 0, `the selection unchanged: ${r.after.selected}`);
   const space = ['', 'rod-assembly_1', 'rod-assembly_1,l-bracket-assembly_1,l-bracket-assembly_2',
     'rod-assembly_1,l-bracket-assembly_1', 'rod-assembly_1'];
-  expect(r.after.space.join(' | ') === space.join(' | '), `space and shift-space: ${r.after.space.join(' | ')}`);
+  expect(r.after.space.join(' | ') === space.join(' | '), `enter and shift-enter: ${r.after.space.join(' | ')}`);
   return undefined;
 });
 // Dialogs dragged by their title: Override Appearance... moved by a mouse drag of its title, as far as the drag, a
@@ -4047,7 +4145,7 @@ await check('mesh again', async () => {
     cadViewer.apply({ cut: { x: { at: 10, flip: false } } });
     ui.setHidden([parts[0].id], true);
     ui.select([parts[1].id]);
-    button('Details').setValue(true);
+    button('Selected details').setValue(true);
     const enabledSelected = !zoom._disabled;
     ui.setTree({ open: true, detail: true });
     ui.panel().expandAll();
@@ -5016,13 +5114,14 @@ await check('triangle edges on a selected face', async () => {
 });
 // The keyboard shortcuts (shortcuts.ts), each pressing its control: f zooms to the selection, or all with none; 1 to 7
 // look along the axes in Look Along an Axis's order; h and s hide and show the selection; t shows the tree or not; g
-// cycles triangle edges (selected or all to off; off to selected with a selection, else all). None in a text field,
+// cycles triangle edges (selected or all to off; off to selected with a selection, else all); Space selects none
+// (Escape is left to dialogs and menus). None in a text field,
 // with a modifier, or repeated; recorded as the controls they press. Each control shows its key, greyed, after its
 // name, whole (the names themselves, which recordings use, unchanged).
 // Multi-select (on by default, its control so named): in the tree a click adds a row and a click on a selected row
 // takes it out, a shift-click adds the span from the row last clicked to what's selected and a shift-click on a
 // selected row takes the span out; in the 3D view a click adds what's under it, a click on it again takes it out, a
-// click on nothing leaves the selection; Escape (on the tree, on the view) selects nothing, recorded as Select none.
+// click on nothing leaves the selection; Space (on the tree, on the view) selects nothing, recorded as Select none.
 // With it off, a plain click selects the row alone and a shift-click the span alone.
 await check('multi-select', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
@@ -5068,8 +5167,8 @@ await check('multi-select', async () => {
     await frame();
     out.spanOut = sel();
     out.spanOutExpected = sorted(out.span.filter((x) => !between(a, c).includes(x)));
-    // Escape on the tree's focused row.
-    const key = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true,
+    // Space on the tree's focused row.
+    const key = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true,
       cancelable: true }));
     cadViewer.record(true);
     key(document.activeElement ?? document.body);
@@ -5126,10 +5225,10 @@ await check('multi-select', async () => {
   expect(same(a.spanOut!, a.spanOutExpected!) && a.spanOut!.length < a.span!.length,
     `tree: a shift-click on a selected row takes the span out: ${j}`);
   expect(a.escTree!.length === 0 && same(a.recorded as unknown as number[], ['Selection/Select none'] as unknown as
-    number[]), `Escape in the tree: nothing selected, recorded as Select none: ${j}`);
+    number[]), `Space in the tree: nothing selected, recorded as Select none: ${j}`);
   expect(a.spots!.length === 2 && same(a.view2!, a.spots!) && a.viewRemoved!.length === 1
     && same(a.viewNothing!, a.viewRemoved!) && a.escView!.length === 0,
-    `the view: a click adds, again takes out, on nothing leaves it; Escape clears: ${j}`);
+    `the view: a click adds, again takes out, on nothing leaves it; Space clears: ${j}`);
   expect(a.offOne!.length === 1 && same(a.offSpan!, a.offSpanExpected!) && a.offView!.length === 1,
     `off: the row, the span, the pick alone: ${j}`);
   return undefined;
@@ -5621,7 +5720,10 @@ await check('keyboard shortcuts', async () => {
     out.shiftedCalls = take();
     out.h = [key('h'), hidden()];
     out.s = [key('s'), hidden()];
+    // (Escape is a dialog's: the selection kept.)
+    ui.select([part.id]);
     out.escape = [key('Escape'), ui.selected().length];
+    out.space = [key(' '), ui.selected().length];
     ui.select([part.id]);
     const tree0 = control('Show the tree').getValue();
     key('t');
@@ -5675,7 +5777,8 @@ await check('keyboard shortcuts', async () => {
   })()`, { first: `localStorage.removeItem('cad-viewer.keyboard');` }) as { after: { f: [boolean, string[]];
     fSelected: [boolean, string[]]; views: boolean[]; viewCalls: string[]; shifted: boolean[];
     shiftedCalls: string[]; e: string[];
-    h: [boolean, boolean]; s: [boolean, boolean]; escape: [boolean, number]; tree: boolean[]; g: string[];
+    h: [boolean, boolean]; s: [boolean, boolean]; escape: [boolean, number]; space: [boolean, number];
+    tree: boolean[]; g: string[];
     control: string; ignored: boolean[];
     ignoredCalls: string[]; recorded: string[]; hints: [string, string, boolean, boolean, boolean][] } };
   const a = r.after, j = JSON.stringify(a);
@@ -5687,7 +5790,8 @@ await check('keyboard shortcuts', async () => {
   expect(a.shifted.join() === 'true,true,true,true,true' && a.shiftedCalls.join() ===
     'front,isoBackLeft,isoLeftFront,fit back,left', `shift: Fit the other way: ${j}`);
   expect(a.h.join() === 'true,true' && a.s.join() === 'true,false', `h hides the selection, s shows it: ${j}`);
-  expect(a.escape.join() === 'true,0', `Escape: nothing selected: ${j}`);
+  expect(a.escape.join() === 'false,1' && a.space.join() === 'true,0',
+    `Space: nothing selected; Escape: left alone: ${j}`);
   expect(a.tree[0] !== a.tree[1] && a.tree[0] === a.tree[2], `t: the tree shown or not: ${j}`);
   expect(a.g.join() === 'off,selected,off,all,off' && a.control === 'off',
     `g: off to selected with a selection, to all without; back to off: ${j}`);
@@ -5698,7 +5802,7 @@ await check('keyboard shortcuts', async () => {
   expect(a.hints.map((h) => h.slice(0, 2).join(' ')).join() === 'Zoom all f,Zoom selected f,Front 1,Back 2,Left 3,'
     + 'Right 4,Top 5,Bottom 6,Iso (top, front, right) 7,Iso (top, right, back) 8,Iso (top, back, left) 9,'
     + 'Iso (top, left, front) 0,Show the tree t,Faces, edges, curves, vertices e,Pick e,'
-    + 'Select none Esc,Hide selected h,Show selected s,Vertices e,Triangle edges g'
+    + 'Select none Space,Hide selected h,Show selected s,Reveal selected r,Vertices e,Triangle edges g'
     && a.hints.every((h) => h[2] && h[3] && h[4]), `each control's key shown, greyed, after its name (whole): ${j}`);
   expect(a.recorded.join('|') === 'View/Look Along an Axis/Front|View/Look Along an Axis/Front shift|'
     + 'Tree/Show the tree=false|Tree/Show the tree=true|'
@@ -5791,13 +5895,39 @@ await check('control folders', async () => {
     await cadViewer.idle();
     const folder = (t) => ui.gui.foldersRecursive().find((f) => f._title === t).controllers.map((c) => c._name);
     const b = ui.gui.controllersRecursive().find((c) => c._name === 'Enter fullscreen');
+    const sel = ui.gui.foldersRecursive().find((f) => f._title === 'Selection');
+    const t = ui.gui.foldersRecursive().find((f) => f._title === 'Transparency');
+    // Older recordings: Details, and the opacity controls before their folder, replayed as the controls now.
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    cadViewer.record(true);
+    control('Selected details').setValue(false);
+    control('Selected details')._callOnFinishChange();
+    control('Opacity').setValue(0.3);
+    control('Opacity')._callOnFinishChange();
+    control('Make transparent').$button.click();
+    control('Restore opacity').$button.click();
+    const rec = cadViewer.record(false);
+    const paths = rec.events.filter((e) => e.type === 'control').map((e) => e.path);
+    for (const e of rec.events) {
+      if (e.type === 'control') e.path = e.path.replace('Selected details', 'Details').replace('Transparency/', '');
+    }
+    control('Selected details').setValue(true);
+    control('Opacity').setValue(0.6);
+    const old = await cadViewer.replay(rec);
+    const replayed = [control('Selected details').getValue(), control('Opacity').getValue()];
     return { file: folder('File'), view: folder('View'), selection: folder('Selection'),
-      rendering: folder('Rendering').slice(-2), enabled: !!b && !b._disabled && document.fullscreenEnabled };
+      transparency: { list: t.controllers.map((c) => c._name), closed: t._closed, parent: t.parent === sel,
+        last: sel.children.at(-1) === t }, paths, old: { divergences: old.divergences, applied: old.applied,
+        steps: old.steps }, replayed,
+      rendering: ui.gui.foldersRecursive().find((f) => f._title === 'Rendering').children.map((c) => c._title
+        ? [c._title, c._closed, c.controllers.map((x) => x._name)] : c._name), enabled: !!b && !b._disabled && document.fullscreenEnabled };
   })()`, { then: async (sessionId) => {
     const on = await evaluate(sessionId, press);
     const off = await evaluate(sessionId, press);
     return { on, off };
-  } }) as { after: { file: string[]; view: string[]; selection: string[]; rendering: string[]; enabled: boolean };
+  } }) as { after: { file: string[]; view: string[]; selection: string[]; rendering: unknown[]; enabled: boolean;
+    transparency: { list: string[]; closed: boolean; parent: boolean; last: boolean }; paths: string[];
+    old: { divergences: string[]; applied: number; steps: number }; replayed: unknown[] };
     then: { on: { full: boolean; label: string; shown: string }; off: { full: boolean; label: string;
       shown: string } } };
   const a = r.after, t = r.then, j = JSON.stringify({ a, t });
@@ -5805,10 +5935,21 @@ await check('control folders', async () => {
     + 'Enter fullscreen,About...,Theme', `File: ${j}`);
   expect(a.view.join() === 'Zoom all,Zoom selected,Axes,Cube,Look and fit',
     `View: its zooms, Axes, Cube and Look and fit (and the views' folder): ${j}`);
-  expect(a.selection.slice(-10).join() === 'Details,Hide selected,Show selected,Reveal selected,Hide others,' +
-    'Show others,Show all,'
-    + 'Opacity,Make transparent,Restore opacity' && a.selection[0] === 'Pick', `Selection: ${j}`);
-  expect(a.rendering.join() === 'Custom background,Background', `Rendering ends with the background: ${j}`);
+  expect(a.selection.join() === 'Pick,Multi-select,All instances,Selected details,Select parent,Select children,' +
+    'Select none,Select all,Invert selection,Select by ID...,Hide selected,Show selected,Reveal selected,' +
+    'Hide others,Show others,Show all', `Selection: ${j}`);
+  expect(a.transparency.list.join() === 'Opacity,Make transparent,Restore opacity' && a.transparency.closed &&
+    a.transparency.parent && a.transparency.last, `Selection's Transparency, last, folded: ${j}`);
+  expect(a.paths.join() === 'Selection/Selected details,Selection/Transparency/Opacity,' +
+    'Selection/Transparency/Make transparent,Selection/Transparency/Restore opacity' &&
+    a.old.divergences.length === 0 && a.old.applied === a.old.steps && a.replayed.join() === 'false,0.3',
+  `older recordings' Details and opacity controls replayed: ${j}`);
+  expect(JSON.stringify(a.rendering) === JSON.stringify(['Antialiasing (SMAA)', 'Edges', 'Vertices', 'Triangle edges',
+    'Mesh edge detection...', ['Appearances', true, ['Highlight colour', 'Highlight width (pixels)', 'Reveal alpha',
+      'Selection colour', 'Alert colour', 'Custom background', 'Background', 'Edge lines', 'Edge width (pixels)']],
+    ['Lighting', true, ['Shininess', 'Specular', 'Ambient light', 'Headlight', 'Reset lighting to defaults']],
+    ['Ambient Occlusion', true, ['Ambient occlusion', 'AO intensity', 'AO radius (pixels)', 'AO quality']]]),
+  `Rendering: its controls, then Appearances, Lighting and Ambient Occlusion, folded: ${j}`);
   expect(a.enabled && t.on.full && t.on.label === 'Exit fullscreen' && t.on.shown === 'Exit fullscreen'
     && !t.off.full && t.off.label === 'Enter fullscreen' && t.off.shown === 'Enter fullscreen',
     `one fullscreen button, saying which way it goes: ${j}`);
@@ -6011,15 +6152,15 @@ await check('auto hide and select all', async () => {
     ui.say('two');
     out.newText = faded(status);
     // On by default.
-    out.detailsDefault = button('Details').getValue();
-    button('Details').setValue(false);
-    button('Details').setValue(true);
+    out.detailsDefault = button('Selected details').getValue();
+    button('Selected details').setValue(false);
+    button('Selected details').setValue(true);
     out.detailsShown = !details.hidden && !faded(details);
     await wait(5600);
     out.detailsNothing = faded(details);
     // Off and on again, faded, the text the same: shown again.
-    button('Details').setValue(false);
-    button('Details').setValue(true);
+    button('Selected details').setValue(false);
+    button('Selected details').setValue(true);
     out.detailsReshown = !faded(details);
     const m = viewer.nodes;
     const parts = m.nodes.filter((n) => n.kind === 'part');
@@ -6685,6 +6826,97 @@ await check('fat edges', async () => {
   expect(a.tint === true && a.hidden === true && a.edgesOff === false, `selection, hiding, edges off: ${j}`);
   return undefined;
 });
+// Hovering in the 3D view: the tree marks the node highlighted, at the pick level, on its row (the highlight's colour,
+// as the tree's own hover), or where it's folded away its nearest ancestor's row drawn, nothing unfolded; a face
+// without the tree's detail its part's row; none once the mouse leaves the view.
+await check('view hover in the tree', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 20)));
+    const p = ui.panel(), m = p.model, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
+    const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+      isPrimary: true, pointerType: 'mouse', clientX: x, clientY: y, buttons: 0 }));
+    // A spot over a part.
+    let spot;
+    for (let i = 4; i < 16 && !spot; i++) for (let k = 4; k < 16 && !spot; k++) {
+      const x = rect.left + i / 20 * rect.width, y = rect.top + k / 20 * rect.height;
+      if (viewer.pickAt(x, y)) spot = { x, y };
+    }
+    const hoverAt = async () => {
+      send('pointermove', spot.x + 1, spot.y);
+      send('pointermove', spot.x, spot.y);
+      await cadViewer.idle();
+      await frame();
+      await frame();
+      const rows = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none');
+      return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
+        lit: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length,
+        details: document.getElementById('details').textContent };
+    };
+    ui.setPickLevel('part');
+    p.expandAll();
+    await frame();
+    const part = (() => { ui.select([]); ui.pickAt(spot.x, spot.y, false); const id = ui.selected()[0];
+      ui.select([]); return id; })();
+    p.expandAll();
+    await frame();
+    const out = { part, partName: m.nodes[part].name, rootName: m.nodes[m.roots[0]].name, root: m.roots[0],
+      partRow: await hoverAt() };
+    // Something selected: Details keeps to the selection.
+    ui.select([m.roots[0]]);
+    out.selected = await hoverAt();
+    ui.select([]);
+    // Folded: the nearest ancestor drawn (the root, all folded), nothing unfolded.
+    p.collapseAll();
+    await frame();
+    out.folded = { ...await hoverAt(), expanded: p.expanded().length };
+    // An assembly at the assembly level.
+    p.expandAll();
+    ui.setPickLevel('assembly');
+    out.assembly = { ...await hoverAt(), parent: m.nodes[part].parent };
+    // Faces without the tree's detail: the part's row.
+    ui.setPickLevel('detail');
+    out.noDetail = { ...await hoverAt(), detail: m.hasDetail() };
+    // With it (Tree's control), the part unfolded: the row of what's picked there.
+    ui.gui.controllersRecursive().find((c) => c._name === 'Faces, edges, curves, vertices').setValue(true);
+    p.expandAll();
+    // (Its row scrolled into view: only the rows in view are drawn.)
+    ui.select([]);
+    ui.pickAt(spot.x, spot.y, false);
+    const faceId = ui.selected()[0];
+    ui.select([]);
+    p.scrollToRow(faceId, 0);
+    await frame();
+    const face = await hoverAt();
+    out.face = { ...face, faceId, kinds: face.rows.map((id) => m.nodes[id].kind) };
+    // Gone with the mouse.
+    canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, pointerId: 1, pointerType: 'mouse',
+      clientX: 0, clientY: 0 }));
+    await frame();
+    await frame();
+    out.left = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none')
+      .length;
+    out.leftDetails = document.getElementById('details').textContent;
+    ui.setPickLevel('part');
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify(a);
+  const one = (s: { rows: number[] }, id: number) => s.rows.length === 1 && s.rows[0] === id;
+  expect(one(a.partRow, a.part) && a.partRow.lit > 0 && a.partRow.bg === 'rgb(255, 225, 0)', `the part's row: ${j}`);
+  expect(one(a.folded, a.root) && a.folded.expanded === 0, `folded: the root's row, nothing unfolded: ${j}`);
+  expect(one(a.assembly, a.assembly.parent), `the assembly level: its assembly's row: ${j}`);
+  expect(!a.noDetail.detail && one(a.noDetail, a.part), `a face without the tree's detail: its part's row: ${j}`);
+  // (What a click there picks: the face, or an edge or vertex within 4 pixels.)
+  expect(one(a.face, a.face.faceId) && ['face', 'edge', 'vertex'].includes(a.face.kinds[0]),
+    `with the tree's detail, the face's (or edge's) row: ${j}`);
+  expect(a.left === 0, `none once the mouse leaves: ${j}`);
+  expect(a.partRow.details.startsWith('Highlighted: 1 part') && a.partRow.details.includes(`Name: ${a.partName} `) &&
+    a.selected.details.startsWith('Selected: 1 assembly') && a.selected.details.includes(`Name: ${a.rootName} `) &&
+    a.leftDetails === 'Nothing selected.',
+  `Details: with nothing selected the node highlighted, else the selection; nothing once the mouse leaves: ${j}`);
+  return undefined;
+});
 // Hovering in the tree: the row under the mouse in the highlight's colour (text dark on yellow, light on blue), its
 // node highlighted in the 3D view as hovering there would (a part outlined, a face outlined by its ranges, an edge
 // marked, an edges group marked whole); rows scrolled under a still mouse; none once the mouse leaves.
@@ -6715,13 +6947,14 @@ await check('tree hover', async () => {
       const part = (o) => { let n = m.nodeOf(o); while (n !== undefined && m.nodes[n].kind !== 'part')
         n = m.nodes[n].parent; return n; };
       return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
-        fg: rows[0] && getComputedStyle(rows[0]).color,
+        fg: rows[0] && getComputedStyle(rows[0]).color, details: document.getElementById('details').textContent,
         outline: h.outline.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })),
         marks: h.marks.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })) };
     };
     const kind = (k) => m.nodes.find((n) => n.kind === k).id;
     const partId = kind('part'), face = kind('face'), edge = kind('edge'), edges = kind('edges');
-    const out = { partId, face, edge, edges, faceOf: m.partOf(face), edgeOf: m.partOf(edge), edgesOf: m.partOf(edges) };
+    const out = { partId, partName: m.nodes[partId].name, face, edge, edges, faceOf: m.partOf(face),
+      edgeOf: m.partOf(edge), edgesOf: m.partOf(edges) };
     await over(partId);
     out.part = state();
     await over(face);
@@ -6755,6 +6988,10 @@ await check('tree hover', async () => {
   expect(one(a.part, a.partId) && a.part.bg === 'rgb(255, 225, 0)' && a.part.fg === 'rgb(17, 17, 17)' &&
     a.part.outline.length > 0 && a.part.outline.every((x: { part: number; ranges: number }) => x.part === a.partId &&
     x.ranges === 0) && a.part.marks.length === 0, `a part's row: ${j(a.part)}`);
+  // (Details, nothing selected: the row's node, then nothing once the mouse leaves the tree.)
+  expect(a.part.details.startsWith('Highlighted: 1 part') && a.part.details.includes(`Name: ${a.partName} `) &&
+    a.left.details === 'Nothing selected.',
+    `Details of the hovered row: ${j({ part: a.part.details, left: a.left.details })}`);
   expect(one(a.faceRow, a.face) && a.faceRow.outline.length === 1 && a.faceRow.outline[0].part === a.faceOf &&
     a.faceRow.outline[0].ranges > 0 && a.faceRow.marks.length === 0, `a face's row: ${j(a.faceRow)}`);
   expect(one(a.edgeRow, a.edge) && a.edgeRow.outline.length === 0 && a.edgeRow.marks.length === 1 &&
@@ -8707,8 +8944,8 @@ await check('automation', async () => {
 });
 // The address follows the model opened (automation.ts): at start the address's own model, its view and options left as
 // they are; a local file opened (as1.glb's bytes as local.glb): no model=, the view gone, the page's options kept,
-// and after About's Reload (ui.reload) no model, the status saying to open local.glb again, the name not kept for
-// another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
+// and after About's Reload (ui.reload) no model, a dialog saying to open local.glb again, its Open file... pressing
+// File's (closed by it, as by Cancel), the name not kept for another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
 // it had (a part hidden, the camera); a URL's model after a local file: the local file's name dropped.
 await check('address follows the model', async () => {
   type Seen = { search: string; hash: string; model?: string; status: string; kept: string | null;
@@ -8742,6 +8979,21 @@ await check('address follows the model', async () => {
       return evaluate(`cadViewer.ready.then(() => cadViewer.idle()).then(() => ${seen})`) as Promise<Seen>;
     };
     const afterLocal = await reloaded();
+    // The dialog: its text and buttons; Open file... presses File's (its function stood in for: no file picker here).
+    const reminder = await evaluate(`(async () => {
+      const d = [...document.querySelectorAll('dialog.cv-dialog')].find((x) => x.open);
+      if (!d) return null;
+      const out = { modal: d.matches(':modal'), title: d.querySelector('h2 span')?.textContent,
+        text: d.querySelector('p')?.textContent, buttons: [...d.querySelectorAll('button')].map((b) => b.textContent) };
+      const c = ui.gui.controllersRecursive().find((x) => x.parent._title === 'File' && x._name === 'Open file...');
+      const was = c.object.open;
+      let pressed = 0;
+      c.object.open = () => { pressed++; };
+      [...d.querySelectorAll('button')].find((b) => b.textContent === 'Open file...').click();
+      await new Promise((res) => setTimeout(res, 50));
+      c.object.open = was;
+      return { ...out, pressed, closed: !d.open && !d.isConnected };
+    })()`);
     const url = await evaluate(`(async () => {
       viewer.flightMs = 0;
       sessionStorage.setItem('cad-viewer.localFile', 'local.glb');
@@ -8754,16 +9006,21 @@ await check('address follows the model', async () => {
       setTimeout(() => ui.reload(), 0);
       return s;
     })()`) as Seen;
-    return { afterLocal, url, afterUrl: await reloaded() };
-  } }) as { after: { start: Seen; local: Seen }; then: { afterLocal: Seen; url: Seen; afterUrl: Seen } };
-  const { start, local } = r.after, { afterLocal, url, afterUrl } = r.then;
+    return { afterLocal, reminder, url, afterUrl: await reloaded() };
+  } }) as { after: { start: Seen; local: Seen }; then: { afterLocal: Seen; reminder: any; url: Seen;
+    afterUrl: Seen } };
+  const { start, local } = r.after, { afterLocal, reminder, url, afterUrl } = r.then;
   const j = JSON.stringify({ ...r.after, ...r.then });
   expect(start.search === '?model=as1.stp&check' && start.hash === '#ao=0' && start.model === 'as1.stp',
     `at start, the address as it was: ${j}`);
   expect(local.search === '?check' && local.hash === '' && local.model === 'local.glb' && local.kept === 'local.glb',
     `a local file: no model=, the view gone, its name kept: ${j}`);
   expect(afterLocal.search === '?check' && afterLocal.model === undefined && afterLocal.kept === null
-    && afterLocal.status.includes('local.glb was open from this computer'), `reloaded: no model, said: ${j}`);
+    && !afterLocal.status.includes('local.glb'), `reloaded: no model: ${j}`);
+  expect(reminder?.modal && reminder.title === 'Open the file again' &&
+    reminder.text?.startsWith('local.glb was open from this computer before the page reloaded') &&
+    JSON.stringify(reminder.buttons) === '["\u00D7","Open file...","Cancel"]' && reminder.pressed === 1 &&
+    reminder.closed, `reloaded: a dialog to open local.glb again, its Open file... File's: ${j}`);
   // (Named by its path in the content root, content/ beside the page: in a build, served at /viewer/, /content/ isn't
   // in it, so its path on the server.)
   const named = `?model=${process.env.BUILD ? encodeURIComponent('/content/as1.stp') : 'as1.stp'}&check`;

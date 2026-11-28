@@ -534,12 +534,39 @@ export async function replay(rec: Recording, viewer: Viewer, ui: Ui, session: Se
 
 
 
+/** Controls renamed or moved: their paths in older recordings, and now. */
+const MOVED: Readonly<Record<string, string>> = {
+  'Selection/Details': 'Selection/Selected details',
+  'Selection/Opacity': 'Selection/Transparency/Opacity',
+  'Selection/Make transparent': 'Selection/Transparency/Make transparent',
+  'Selection/Restore opacity': 'Selection/Transparency/Restore opacity',
+  'Rendering/Highlight colour': 'Rendering/Appearances/Highlight colour',
+  'Rendering/Highlight width (pixels)': 'Rendering/Appearances/Highlight width (pixels)',
+  'Rendering/Reveal alpha': 'Rendering/Appearances/Reveal alpha',
+  'Rendering/Selection colour': 'Rendering/Appearances/Selection colour',
+  'Rendering/Alert colour': 'Rendering/Appearances/Alert colour',
+  'Rendering/Custom background': 'Rendering/Appearances/Custom background',
+  'Rendering/Background': 'Rendering/Appearances/Background',
+  'Rendering/Edge lines': 'Rendering/Appearances/Edge lines',
+  'Rendering/Edge width (pixels)': 'Rendering/Appearances/Edge width (pixels)',
+  'Rendering/Shininess': 'Rendering/Lighting/Shininess',
+  'Rendering/Specular': 'Rendering/Lighting/Specular',
+  'Rendering/Ambient light': 'Rendering/Lighting/Ambient light',
+  'Rendering/Headlight': 'Rendering/Lighting/Headlight',
+  'Rendering/Reset lighting to defaults': 'Rendering/Lighting/Reset lighting to defaults',
+  'Rendering/Ambient occlusion': 'Rendering/Ambient Occlusion/Ambient occlusion',
+  'Rendering/AO intensity': 'Rendering/Ambient Occlusion/AO intensity',
+  'Rendering/AO radius (pixels)': 'Rendering/Ambient Occlusion/AO radius (pixels)',
+  'Rendering/AO quality': 'Rendering/Ambient Occlusion/AO quality',
+};
+
 /**
- * A recorded control's path now: Look Along an Axis's Iso (recordings before 2026-11-27: `iso`, the world's) and
- * Iso X, Y and Z (before 2026-11-29: the file's axis up) are the button that looks the same (legacyIso), where one
- * does.
+ * A recorded control's path now: one renamed or moved (MOVED) at its new place; Look Along an Axis's Iso (recordings
+ * before 2026-11-27: `iso`, the world's) and Iso X, Y and Z (before 2026-11-29: the file's axis up) the button that
+ * looks the same (legacyIso), where one does.
  */
 function legacyPath(path: string, viewer: Viewer): string {
+  if (MOVED[path]) return MOVED[path];
   const old = { Iso: 'iso', 'Iso X': 'isoX', 'Iso Y': 'isoY', 'Iso Z': 'isoZ' } as const;
   const m = /^View\/Look Along an Axis\/(Iso|Iso X|Iso Y|Iso Z)$/.exec(path);
   if (!m) return path;

@@ -348,8 +348,7 @@ export function buildAutomation(viewer: Viewer, ui: Ui, location: Location): Cad
       if (r.error) return;
     } else {
       ui.empty();
-      if (local !== null) ui.say(`${local} was open from this computer before the page reloaded: open it again ` +
-        '(File, Open file...)');
+      if (local !== null) void reopen(ui, local);
     }
     // Recorded (?record began before it) as the call it is, so a replay applies the address's view too.
     if (Object.keys(st).length) recorder.api('apply', [st]);
@@ -466,6 +465,20 @@ export function buildAutomation(viewer: Viewer, ui: Ui, location: Location): Cad
 const CLOSE = [{ label: 'Close', value: 'close', primary: true }];
 const bytesText = (n: number | undefined) => n === undefined ? 'not recorded' : `${n.toLocaleString('en-US')} byte` +
   (n === 1 ? '' : 's');
+
+/**
+ * After a reload, the local file that was open (a page can't read it again by itself): a dialog saying to open it
+ * again, its Open file... pressing File's (as a click on it would, recorded so), or Cancel. Not waited for: the rest of
+ * the address applies meanwhile.
+ */
+async function reopen(ui: Ui, name: string): Promise<void> {
+  const r = await showDialog({ title: 'Open the file again', closeButton: true, body: [`${name} was open from this ` +
+    'computer before the page reloaded. The page can\'t read it again by itself: open it again to go on with it.'],
+  buttons: [{ label: 'Open file...', value: 'file', primary: true }, { label: 'Cancel', value: 'cancel' }] });
+  if (r.button !== 'file') return;
+  const open = ui.gui.controllersRecursive().find((c) => c.parent._title === 'File' && c._name === 'Open file...');
+  (open as unknown as { $button?: HTMLElement } | undefined)?.$button?.click();
+}
 
 /**
  * Makes sure the model a recording loaded is open, for replaying it in the page: if the model open has the recorded

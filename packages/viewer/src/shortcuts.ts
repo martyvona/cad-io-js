@@ -1,7 +1,7 @@
 // The keyboard shortcuts (docs/viewer.md): single keys, no modifiers, each pressing the control it stands for (ui.ts),
 // so it does what a click does and is recorded as that control. Not while typing (a text field, a dialog) or with a
-// modifier held (the browser's and the tree's own keys: headless-tree-view.ts uses the arrows and modified keys), but
-// shift with a view's digit: a shift-click on its button (the other way round from Fit).
+// modifier held (the browser's and the tree's own keys: headless-tree-view.ts uses the arrows, Enter and modified
+// keys), but shift with a view's digit: a shift-click on its button (the other way round from Fit).
 
 import { AXIS_VIEWS, type ViewName } from './camera.ts';
 import type { TriangleEdgesMode } from './triangle-edges.ts';
@@ -18,8 +18,10 @@ export type Shortcut =
   | { type: 'tree' }
   /** Triangle edges, the next of its values (nextTriangleEdges). */
   | { type: 'triangleEdges' }
-  /** Select none (Escape). */
+  /** Select none (Space). */
   | { type: 'selectNone' }
+  /** Reveal selected, or Exit reveal while anything is revealed (r). */
+  | { type: 'reveal' }
   /**
    * Pick faces, edges, curves and vertices, or back to parts if it already does: the tree's detail and Vertices
    * following.
@@ -63,7 +65,8 @@ export function shortcutOf(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | '
   if (k === 't') return { type: 'tree' };
   if (k === 'g') return { type: 'triangleEdges' };
   if (k === 'e') return { type: 'detail' };
-  if (k === 'Escape') return { type: 'selectNone' };
+  if (k === 'r') return { type: 'reveal' };
+  if (k === ' ') return { type: 'selectNone' };
   const view = /^[0-9]$/.test(k) ? byKey(k) : undefined;
   return view ? { type: 'view', view, shift: false } : undefined;
 }

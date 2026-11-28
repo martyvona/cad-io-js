@@ -834,8 +834,8 @@ TEST_CASE("triangles under minAngle refused beside a segment within the size, wh
   for (uint8_t f : nd.thinFlags) CHECK(!(f & kThinBeside));
 }
 
-TEST_CASE("a triangle whose smallest angle is the domain's own (two segments at its corner) is flagged so (kThinInput), "
-  "no other") {
+TEST_CASE("a triangle whose smallest angle is the domain's own (two segments at its corner) is flagged so "
+  "(kThinInput), no other") {
   // A wedge of 3 degrees, its sides in 20 segments of 50 at a size of 69.3.
   const double a = 3 * M_PI / 180;
   std::vector<Vec2> pts;
@@ -862,6 +862,70 @@ TEST_CASE("a triangle whose smallest angle is the domain's own (two segments at 
     CHECK_EQ(atApex, (detail.thinFlags[k] & kThinInput) != 0);
   }
   CHECK_EQ(apex, 1);
+}
+
+TEST_CASE("MeshOptions::lensAngle: a point encroaches a segment only where it sees it at the lens's angle or more: "
+  "on cylinderVast's developed rectangle Steiner points inside segments' circles, none inside their lenses; the "
+  "domain's own angle stays; the angle clamped") {
+  const Domain2 d = developedRectangle();
+  const Metric2 M = CapField().metric({0, 0});
+  auto mdot = [&](Vec2 u, Vec2 v) { return M.a * u.x * v.x + M.b * (u.x * v.y + u.y * v.x) + M.c * u.y * v.y; };
+  // Steiner points seeing a boundary segment at an angle whose cosine is at most c, in the metric.
+  auto inside = [&](const Domain2& dn, const Mesh2& m, double c) {
+    int n = 0;
+    const std::vector<int32_t>& L = dn.loops[0];
+    for (size_t q = dn.points.size(); q < m.points.size(); q++)
+      for (size_t k = 0; k < L.size(); k++) {
+        const Vec2 U = dn.points[L[k]], V = dn.points[L[(k + 1) % L.size()]], P = m.points[q];
+        const Vec2 qu{P.x - U.x, P.y - U.y}, qv{P.x - V.x, P.y - V.y};
+        n += mdot(qu, qv) <= c * std::sqrt(mdot(qu, qu) * mdot(qv, qv));
+      }
+    return n;
+  };
+  // (Its sides in 320 segments and in 250, at 105 and 120 degrees.)
+  for (int n : {320, 250})
+    for (int deg : {105, 120}) {
+      MeshOptions o;
+      o.lensAngle = deg * M_PI / 180;
+      const Domain2 dn = developedRectangle(n);
+      const Mesh2 m = mesh2(dn, CapField(), o);
+      REQUIRE(m.status == cadgeom::Status::ok);
+      CHECK_EQ(validate(dn, m, "lens", false), 0);
+      CHECK(inside(dn, m, 0) > 0);
+      CHECK_EQ(inside(dn, m, std::cos(deg * M_PI / 180)), 0);
+    }
+  MeshOptions lens;
+  lens.lensAngle = 105 * M_PI / 180;
+  // The circle, said or by default, and angles under it or not a number, mesh alike; past 2 pi / 3 as at it.
+  const Mesh2 circle = mesh2(d, CapField());
+  CHECK_EQ(inside(d, circle, 0), 0);
+  for (double a : {M_PI / 2, 1.0, std::nan("")}) {
+    MeshOptions o;
+    o.lensAngle = a;
+    const Mesh2 x = mesh2(d, CapField(), o);
+    CHECK_EQ(x.points.size(), circle.points.size());
+    for (size_t k = 0; k < std::min(x.points.size(), circle.points.size()); k++)
+      CHECK(x.points[k].x == circle.points[k].x && x.points[k].y == circle.points[k].y);
+    CHECK(x.triangles == circle.triangles);
+  }
+  MeshOptions at, past;
+  at.lensAngle = 2 * M_PI / 3, past.lensAngle = 3;
+  const Mesh2 x = mesh2(d, CapField(), at), y = mesh2(d, CapField(), past);
+  CHECK(x.triangles == y.triangles);
+  CHECK(x.triangles != circle.triangles);
+  // The 3-degree wedge's apex: no point mends the boundary's own angle, lens or not.
+  const double a = 3 * M_PI / 180;
+  std::vector<Vec2> pts;
+  for (int k = 0; k <= 20; k++) pts.push_back({50.0 * k, 0});
+  for (int k = 20; k >= 1; k--) pts.push_back({50.0 * k * std::cos(a), 50.0 * k * std::sin(a)});
+  Domain2 w;
+  addLoop(w, pts);
+  Mesh2Detail wd;
+  const Mesh2 wm = mesh2Detailed(w, Uniform(69.28), lens, &wd);
+  CHECK_EQ(validate(w, wm, "lens wedge"), 0);
+  int input = 0;
+  for (uint8_t f : wd.thinFlags) input += (f & kThinInput) != 0;
+  CHECK_EQ(input, 1);
 }
 
 TEST_CASE("a thin wedge (1 degree): meshed, the boundary kept, refinement ends") {
