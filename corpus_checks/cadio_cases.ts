@@ -127,6 +127,11 @@ const CASES: Case[] = [
     why: 'a surface item meshed over its natural extent', area: [45449, 46367] },
   { file: 'third_party/gkv311-opencascade-dataset/step/trj7_c2-db-214.stp', part: 233, faces: [132],
     why: 'a surface item meshed over its natural extent', area: [754.51, 769.75] },
+  // A curved strip 0.01 mm wide (its (u, v) 0.0005 along it by 1 across), its slivers fanned along it 0.06 mm off its
+  // surface, the mesh 12 x its area: retried far over its patch, sized by its width (part.h's retryNarrowSize). Within
+  // 5% of OCCT's measure, 0.0056 (the oracle doesn't trust it).
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug30014.stp', part: 61091, faces: [125217],
+    why: 'a narrow face sized by its width', area: [0.00532, 0.00588] },
 ];
 
 // A face's triangles past an aspect of 1000 in a result.

@@ -2388,3 +2388,49 @@ TEST_CASE("PartOptions::expectedOnly: each face's first meshing's point cap coun
     CHECK(only.rounds() == 0);
   }
 }
+
+TEST_CASE("a narrow face retried far over its patch is sized by its width (PartOptions::retryNarrowSize), across "
+  "it, not along it; a narrow face not far over its patch, or flat, as it was") {
+  // distortedNarrow: a strip 0.013 wide along a quadratic arc 0.7 long sagging 0.06, its (u, v) 0.0005 along it by 1
+  // across, at d 0.1: far over its patch, retried. Sized by its width (2 x 0.013) the retry is kept, within 0.1% of the
+  // face's exact area (the arc's length x 0.013), none refused; unsized (0), the retry isn't kept, the mesh 2.1% over
+  // in 4,120 triangles. curvedNarrow (0.012 along a cylinder, (u, v) its shape) isn't far over its patch: its 8
+  // triangles as they were; curvedNarrowFlat its 2.
+  auto bezier = [](double t) {
+    const double a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t;
+    return Vec3{0.35 * b + 0.7 * c, 0.12 * b, 0};
+  };
+  double length = 0;
+  for (int k = 0; k < 100000; k++) length += norm(bezier((k + 1) / 1e5) - bezier(k / 1e5));
+  const double exact = length * 0.013;
+  cadgeom::Model m = load("distortedNarrow");
+  REQUIRE(m.ok());
+  for (double size : {2.0, 0.0}) {
+    PartOptions o = options(0.1, 0.26);
+    o.retryNarrowSize = size;
+    PartMesher pm(m, o);
+    const FaceMesh& fm = pm.face(0);
+    double area = 0, longest = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]], c = fm.points[fm.triangles[t + 2]];
+      area += 0.5 * norm(cross(b - a, c - a));
+      longest = std::max({longest, norm(b - a), norm(c - b), norm(a - c)});
+    }
+    if (fm.retried != (size > 0) || (std::fabs(area / exact - 1) < 1e-3) != (size > 0))
+      std::printf("  distortedNarrow at %g: %zu triangles, longest %.4g, area %.6g (%.4g%%), rejected %zu, retried %d, "
+        "patch %.4g\n", size, fm.triangles.size() / 3, longest, area, 100 * (area / exact - 1), fm.rejected.size(),
+        fm.retried, fm.patchRatio);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK(fm.rejected.empty());
+    CHECK_EQ(fm.retried, size > 0);
+    CHECK_EQ(std::fabs(area / exact - 1) < 1e-3, size > 0);
+    if (size > 0) CHECK(longest <= 2 * 2 * 0.013);
+  }
+  for (const char* name : {"curvedNarrow", "curvedNarrowFlat"}) {
+    cadgeom::Model f = load(name);
+    REQUIRE(f.ok());
+    PartMesher pf(f, options(0.1, 0.26));
+    CHECK(!pf.face(0).retried);
+    CHECK_EQ(pf.face(0).triangles.size() / 3, std::string(name) == "curvedNarrow" ? 8u : 2u);
+  }
+}

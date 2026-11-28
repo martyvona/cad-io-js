@@ -389,11 +389,13 @@ export function shellKind(model: BrepData, s: number): number {
 
 /**
  * The model with the faces turned (each face's sense flipped, each edge loop's coedge rows reversed in place and their
- * orientations flipped), the kinds of the shells using them by their topology again, and `perm`, the coedge rows' map
- * (new row to old: its own inverse), for what's indexed by coedge (the analysis's rows). The same call on the result
- * with the same faces gives the model back.
+ * orientations flipped; with `sense` false the senses kept, only the loops reversed: the face's other side), the kinds
+ * of the shells using them by their topology again, and `perm`, the coedge rows' map (new row to old: its own
+ * inverse), for what's indexed by coedge (the analysis's rows). The same call on the result with the same faces gives
+ * the model back.
  */
-export function turnFaces(model: BrepData, faces: ReadonlySet<number>): { model: BrepData; perm: Int32Array } {
+export function turnFaces(model: BrepData, faces: ReadonlySet<number>, sense = true):
+  { model: BrepData; perm: Int32Array } {
   const nc = rowCount(model, 'coedge'), perm = Int32Array.from({ length: nc }, (_, i) => i);
   const flipped = new Uint8Array(nc);
   for (const f of faces) {
@@ -408,7 +410,7 @@ export function turnFaces(model: BrepData, faces: ReadonlySet<number>): { model:
   type Col = ArrayLike<number> & { slice(): ArrayLike<number> };
   const out = writeBrep((c) => {
     const col = (model as unknown as Record<string, Record<string, Col>>)[c.table]![c.column]!;
-    if (c.table === 'face' && c.column === 'sameSense') {
+    if (sense && c.table === 'face' && c.column === 'sameSense') {
       const x = Uint8Array.from(col as ArrayLike<number>);
       for (const f of faces) x[f] = x[f] ? 0 : 1;
       return x;

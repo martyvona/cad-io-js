@@ -222,18 +222,21 @@ test('cpuTimeoutMs: a request busy in a step that reports nothing is stopped by 
 
 /**
  * Node's worker handle, its CPU readings counted, each delayed by `lag.ms` as it was when the reading was asked, and
- * their values (the thread's CPU so far, ms) kept in order of arrival.
+ * their values (the thread's CPU so far, ms) kept in order of arrival, with when each arrived (`arrived`) and when
+ * each was asked (`asked`, in order of asking).
  */
 function laggingHandles() {
-  const lag = { ms: 0, reads: 0, values: [] as number[] };
+  const lag = { ms: 0, reads: 0, values: [] as number[], arrived: [] as number[], asked: [] as number[] };
   const spawn = () => {
     const h = spawnNodeWorker();
     return { ...h, cpuUsageMs: async () => {
       const ms = lag.ms;
       lag.reads++;
+      lag.asked.push(performance.now());
       await new Promise((r) => setTimeout(r, ms));
       const v = await h.cpuUsageMs!();
       lag.values.push(v);
+      lag.arrived.push(performance.now());
       return v;
     } };
   };
@@ -246,10 +249,14 @@ test('the CPU timer reads every cpuPollMs while a request runs, and not at all w
   const t = new PoolTessellator(spawn, { backend, workers: 1, cpuTimeoutMs: 300, cpuPollMs: 50, timeoutMs: 20_000 });
   await t.init();
   try {
-    // A 200 ms spin: about 4 readings at 50 ms, and the one at the start.
+    // A spin of 200 ms of CPU: a reading every 50 ms of wall time while it runs, and the one at the start. Its wall
+    // time is the CPU's only on an idle host (under load the worker waits for a core and the timer keeps firing), so
+    // the count is bounded by the wall time the request took; at least 3, its 200 ms holding 4 polls.
     lag.reads = 0;
+    const s0 = performance.now();
     await t.tessellate(req(9, 20));
-    assert.ok(lag.reads >= 3 && lag.reads <= 12, `${lag.reads} readings`);
+    const most = 2 + (performance.now() - s0) / 50;
+    assert.ok(lag.reads >= 3 && lag.reads <= most, `${lag.reads} readings, at most ${most}`);
     // Readings delayed 400 ms: those asked during A (250 ms of CPU, under the limit) come back while B runs, past
     // the limit counted from A's start; they're A's, so B (also 250 ms) completes.
     const a = t.tessellate(req(9, 25));
@@ -257,16 +264,19 @@ test('the CPU timer reads every cpuPollMs while a request runs, and not at all w
     const b = t.tessellate(req(9, 25));
     assert.ok(instance(await a) && instance(await b));
     lag.ms = 0;
-    // A silent spin stops at the first reading past the limit: by the readings (its CPU from the one at its start),
-    // the last past 300 ms and the one before under it, however long the host's load makes a poll in wall time.
-    // (After the 400 ms readings still due from B have come.)
+    // A silent spin stops at the first reading past the limit (its CPU from the one at its start), however long the
+    // host's load makes a poll in wall time: none asked once it has come. Readings asked before it may come after
+    // it, past the limit too, under load. (After the 400 ms readings still due from B have come.)
     await new Promise((r) => setTimeout(r, 600));
-    lag.values = [];
+    lag.values = [], lag.arrived = [], lag.asked = [];
     const t0 = performance.now();
     await assert.rejects(t.tessellate(req(1)), (e) => e instanceof TessellationError && e.timeoutMs === 300);
     const took = performance.now() - t0;
     const used = lag.values.map((v) => v - lag.values[0]!);
-    assert.ok(used.length >= 3 && used.at(-1)! >= 300 && used.at(-2)! < 300, `readings ${used.join(', ')}`);
+    const first = used.findIndex((v) => v > 300);
+    assert.ok(first >= 1, `readings ${used.join(', ')}`);
+    const after = lag.asked.filter((x) => x > lag.arrived[first]!).length;
+    assert.equal(after, 0, `${after} readings asked after the first past the limit came (${used.join(', ')})`);
     assert.ok(took < 10_000, `stopped after ${took} ms`);
   } finally {
     t.dispose();

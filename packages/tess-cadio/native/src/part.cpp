@@ -2000,6 +2000,7 @@ struct PartMesher::Impl {
   void retryFace(int f) {
     Deflections d = o.d;
     d.stretchCap = o.retryStretch;
+    d.narrowSize = o.retryNarrowSize;
     Status st;
     std::unique_ptr<SurfaceCriteria> c = makeCriteria(m, f, *surfaces[f], critBox[f], d, st);
     if (!c) return;
@@ -2259,6 +2260,12 @@ struct PartMesher::Impl {
         if (q.kind == BoundaryPoint::edgeSample || q.kind == BoundaryPoint::pseudoSample)
           own.push_back({q.uv, q.point});
       criteria[f]->setBoundaryPoints(own);
+      // (And its loops, for its width: SurfaceCriteria::setBoundaryLoops, a retry's criteria's size.)
+      std::vector<std::vector<SurfaceCriteria::LoopPoint>> loops(d.loops.size());
+      for (size_t k = 0; k < d.loops.size(); k++)
+        for (int32_t i : d.loops[k])
+          loops[k].push_back({bp[i].uv, bp[i].point, bp[i].kind == BoundaryPoint::edgeSample});
+      criteria[f]->setBoundaryLoops(loops);
     }
     const bool detailed = o.countInsertions || o.countAngles;
     mo.refusalKinds = o.countInsertions;
