@@ -998,6 +998,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   let treeHovered: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
+  // Reveal selected's name as the reveals now are (set once the Selection folder is made).
+  let nameReveal = () => {};
   // (Fat edges made again when its overlays change: a selected edge's are drawn fat too.)
   const highlighter = new Highlighter(() => viewer.fatEdges.invalidate());
   // (The caps of a part tinted as its faces are.)
@@ -1133,7 +1135,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       { label: 'Select by ID...', action: () => void selectById() },
       { label: 'Hide selected', action: () => press(hideControl) },
       { label: 'Show selected', action: () => press(showControl) },
-      { label: 'Reveal selected', action: () => press(revealControl) },
+      { label: revealName(), action: () => press(revealControl) },
       ...(errors + warnings ? [{ label: `${count(errors, 'Error')}, ${count(warnings, 'Warning')}...`,
         divider: true, action: () => void showProblems(name, mine, nodes.nodes[id]!.face ? name
           : `${name} and everything in it`) }] : []),
@@ -1171,6 +1173,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       anchorTree();
     } else resetPlanes();
     if (!narrow && !tree.closedByHand && !tree.open) openControl?.setValue(true);
+    nameReveal();
     describe();
   };
   let detailControl: { updateDisplay(): unknown; setValue(v: boolean): unknown } | undefined;
@@ -1323,6 +1326,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     highlighter.clear();
     change(panel.model);
     viewer.appearanceChanged();
+    nameReveal();
     panel.redraw();
     highlight();
     describe();
@@ -1374,8 +1378,10 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     selection,
     hideSelected: () => hide(true),
     showSelected: () => hide(false),
+    // (Exit reveal while anything is revealed: every reveal gone.)
     revealSelected: () => {
-      if (selected.length) appearance((m) => m.setRevealed(selected));
+      if (viewer.nodes?.revealing) appearance((m) => m.clearReveal());
+      else if (selected.length) appearance((m) => m.setRevealed(selected));
     },
     hideOthers: () => {
       const nodes = viewer.nodes;
@@ -1536,6 +1542,15 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const hideControl = selFolder.add(ui, 'hideSelected').name('Hide selected');
   const showControl = selFolder.add(ui, 'showSelected').name('Show selected');
   const revealControl = selFolder.add(ui, 'revealSelected').name('Reveal selected');
+  // Reveal selected, or Exit reveal while anything is revealed (the name recorded as pressed); its key's hint kept.
+  const revealName = () => viewer.nodes?.revealing ? 'Exit reveal' : 'Reveal selected';
+  nameReveal = () => {
+    const name = revealName();
+    if (revealControl._name === name) return;
+    const key = revealControl.$name.querySelector('.cv-key');
+    revealControl.name(name);
+    if (key) revealControl.$name.append(key);
+  };
   selFolder.add(ui, 'hideOthers').name('Hide others');
   selFolder.add(ui, 'showOthers').name('Show others');
   const showAllControl = selFolder.add(ui, 'showAll').name('Show all');
@@ -1573,6 +1588,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   hint(triangleEdges, 'g');
   hint(noneControl, 'Space');
   for (const c of [pickControl, detailControl, verticesControl]) hint(c, 'e');
+  hint(revealControl, 'r');
   // The hints show where there's a mouse or trackpad (index.html), and once a physical keyboard has been seen (a class
   // on the page, remembered in this browser): a tablet's keyboard alone isn't told to the page any other way.
   const keyboardSeen = () => document.documentElement.classList.add('cv-keyboard');
@@ -1595,6 +1611,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     else if (s.type === 'show') press(showControl);
     else if (s.type === 'tree') set(openControl!, !tree.open);
     else if (s.type === 'selectNone') press(noneControl);
+    else if (s.type === 'reveal') press(revealControl);
     else if (s.type === 'detail') {
       // Faces, edges, curves and vertices picked, shown in the tree and drawn; or parts, and neither.
       const on = selection.level !== 'detail';

@@ -10,7 +10,7 @@ const press = (key: string, o: Partial<Parameters<typeof shortcutOf>[0]> = {}) =
 const inside = (...starts: string[]) => ({ closest: (sel: string) => (sel.split(',').some((s) =>
   starts.some((t) => s.trim().startsWith(t))) ? {} : null) }) as unknown as EventTarget;
 
-test('shortcutOf: f, h, s, t, g, e, Space, and 1 to 9 then 0 the views in Look Along an Axis\'s order; other '
+test('shortcutOf: f, h, s, t, g, e, r, Space, and 1 to 9 then 0 the views in Look Along an Axis\'s order; other '
   + 'keys none', () => {
   assert.deepEqual(press('f'), { type: 'zoom' });
   assert.deepEqual(press('h'), { type: 'hide' });
@@ -18,6 +18,7 @@ test('shortcutOf: f, h, s, t, g, e, Space, and 1 to 9 then 0 the views in Look A
   assert.deepEqual(press('t'), { type: 'tree' });
   assert.deepEqual(press('g'), { type: 'triangleEdges' });
   assert.deepEqual(press('e'), { type: 'detail' });
+  assert.deepEqual(press('r'), { type: 'reveal' });
   assert.deepEqual(press(' '), { type: 'selectNone' });
   const views = ['front', 'back', 'left', 'right', 'top', 'bottom', 'isoFrontRight', 'isoRightBack', 'isoBackLeft',
     'isoLeftFront'];

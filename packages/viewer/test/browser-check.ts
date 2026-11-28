@@ -1413,8 +1413,7 @@ await check('reveal', async () => {
       clears[item] = m.revealing;
     }
     out.clears = clears;
-    // Reveal selected (the menu's, as Selection's button): the selection revealed, whatever was right-clicked; a
-    // part inside a revealed assembly revealed already (no override of its own).
+    // Reveal selected (the menu's, as Selection's button): the selection revealed, whatever was right-clicked.
     ui.select([others[1], others[2]]);
     await menu(rod, 'Reveal selected');
     out.revealSelected = [others[1], others[2]].map((p) => m.ownOverride(p)?.reveal ?? null);
@@ -1423,10 +1422,34 @@ await check('reveal', async () => {
     const asm = m.nodes.find((n) => n.kind === 'assembly' && n.parent >= 0 && m.children(n.id).some((c) =>
       m.nodes[c].kind === 'part')).id;
     const inner = m.children(asm).find((c) => m.nodes[c].kind === 'part');
+    // While anything is revealed, Exit reveal in its place (the menu's and Selection's, its key r kept): every reveal
+    // gone, the selection's or not; then Reveal selected again, r revealing the selection.
+    const names = () => {
+      ui.panel().onContextMenu(rod, 100, 100);
+      const items = [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const c = ui.gui.controllersRecursive().find((x) => x.object === ui && x.property === 'revealSelected');
+      return [items.find((x) => /^(Reveal selected|Exit reveal)$/.test(x)) ?? null, c._name, c.$name.textContent];
+    };
     ui.setOverride(asm, { reveal: true });
+    ui.setOverride(inner, { reveal: true });
     ui.select([inner]);
-    control('Reveal selected').$button.click();
-    out.inner = m.ownOverride(inner) ?? null;
+    out.exitNames = names();
+    await menu(rod, 'Exit reveal');
+    out.exitMenu = [m.revealing, m.ownOverride(asm) ?? null, m.ownOverride(inner) ?? null];
+    out.revealNames = names();
+    const r = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true,
+      cancelable: true }));
+    r();
+    out.rReveal = [m.ownOverride(inner)?.reveal ?? null, names()];
+    ui.setOverride(asm, { reveal: true });
+    r();
+    out.rExit = [m.revealing, m.ownOverride(asm) ?? null, m.ownOverride(inner) ?? null];
+    ui.setOverride(asm, { reveal: true });
+    control('Exit reveal').$button.click();
+    out.exitButton = m.revealing;
+    // (The keyboard r said there is forgotten: later pages start without it.)
+    localStorage.removeItem('cad-viewer.keyboard');
     ui.showAll();
     ui.select([]);
     // Picking faces with one revealed (the rest of its part and everything else ghosts): each click on it selects it
@@ -1469,12 +1492,22 @@ await check('reveal', async () => {
     control('Reveal alpha')._callOnFinishChange();
     out.final = cadViewer.state();
     out.rec = cadViewer.record(false);
+    // Another model, nothing revealed in it: Reveal selected again.
+    await cadViewer.load('/content/as1.glb');
+    out.newModel = ui.gui.controllersRecursive().find((x) => x.object === ui && x.property === 'revealSelected')._name;
     return out;
   })()`) as { after: Record<string, any> };
   const a = r.after, j = JSON.stringify({ ...a, rec: undefined, final: undefined });
   expect(a.alpha === 0.25, `Reveal alpha, 0.25 at first: ${j}`);
-  expect(JSON.stringify(a.revealSelected) === '[true,true]' && a.rodAlone === null && a.inner === null,
-    `Reveal selected: ${j}`);
+  expect(a.newModel === 'Reveal selected', `another model: Reveal selected: ${j}`);
+  expect(JSON.stringify(a.revealSelected) === '[true,true]' && a.rodAlone === null, `Reveal selected: ${j}`);
+  expect(JSON.stringify(a.exitNames) === '["Exit reveal","Exit reveal","Exit revealr"]' &&
+    JSON.stringify(a.exitMenu) === '[false,null,null]' &&
+    JSON.stringify(a.revealNames) === '["Reveal selected","Reveal selected","Reveal selectedr"]',
+  `Exit reveal while anything is revealed, every reveal gone; then Reveal selected again: ${j}`);
+  expect(JSON.stringify(a.rReveal) === '[true,["Exit reveal","Exit reveal","Exit revealr"]]' &&
+    JSON.stringify(a.rExit) === '[false,null,null]' && a.exitButton === false,
+  `r: Reveal selected, then Exit reveal; Selection's Exit reveal: ${j}`);
   expect(JSON.stringify(a.faceClicks) === '[true,false,true,false]', `a revealed face picked, again and again: ${j}`);
   expect(JSON.stringify(a.plain) === '["Hide","-Show","Reveal","Hide others"]' &&
     JSON.stringify(a.again) === '["Hide","-Show","-Reveal","Hide others"]' && a.revealed.revealing &&
@@ -5730,7 +5763,7 @@ await check('keyboard shortcuts', async () => {
   expect(a.hints.map((h) => h.slice(0, 2).join(' ')).join() === 'Zoom all f,Zoom selected f,Front 1,Back 2,Left 3,'
     + 'Right 4,Top 5,Bottom 6,Iso (top, front, right) 7,Iso (top, right, back) 8,Iso (top, back, left) 9,'
     + 'Iso (top, left, front) 0,Show the tree t,Faces, edges, curves, vertices e,Pick e,'
-    + 'Select none Space,Hide selected h,Show selected s,Vertices e,Triangle edges g'
+    + 'Select none Space,Hide selected h,Show selected s,Reveal selected r,Vertices e,Triangle edges g'
     && a.hints.every((h) => h[2] && h[3] && h[4]), `each control's key shown, greyed, after its name (whole): ${j}`);
   expect(a.recorded.join('|') === 'View/Look Along an Axis/Front|View/Look Along an Axis/Front shift|'
     + 'Tree/Show the tree=false|Tree/Show the tree=true|'
