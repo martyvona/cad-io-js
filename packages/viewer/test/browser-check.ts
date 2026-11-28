@@ -2604,6 +2604,10 @@ await check('picking', async () => {
     // (Multi-select off: its clicks are checked as they are then; 'multi-select' checks it on.)
     ui.selection.multi = false;
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    // (Settled, and the canvas measured after: a resize or a flight after the load moves what's under each point.)
+    await cadViewer.idle();
+    await frame();
+    await frame();
     const m = ui.panel().model, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
     const click = (x, y, ctrlKey = false) => {
       for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true,
@@ -2624,6 +2628,11 @@ await check('picking', async () => {
         spots.push({ id: n.id, x, y });
       }
     }
+    // (None found: what the page was like, said rather than thrown.)
+    if (spots.length < 2) return { spots: spots.map((s) => s.id), rect: [rect.left, rect.top, rect.width,
+      rect.height], now: (({ left, top, width, height }) => [left, top, width, height])(canvas
+      .getBoundingClientRect()), loading: viewer.loading, flight: !!viewer.flight, parts: m.nodes.filter((n) =>
+      n.kind === 'part').length };
     // A drag (the pointer moved) rotates; it doesn't pick.
     for (const [type, dx] of [['pointerdown', 0], ['pointerup', 30]]) canvas.dispatchEvent(new PointerEvent(type,
       { bubbles: true, pointerId: 1, button: 0, isPrimary: true, clientX: spots[0].x + dx, clientY: spots[0].y }));
@@ -2692,6 +2701,7 @@ await check('picking', async () => {
   const a = r.after!;
   const j = JSON.stringify(a);
   expect(a.spots.length === 2, `no two parts to click: ${j}`);
+  if (a.spots.length < 2) return undefined;
   expect(a.first.join() === String(a.spots[0]) && a.tinted && a.rowSelected, `a click: ${j}`);
   expect(/Placement \d+ of \d+|The only placement/.test(a.detailsText) && /Triangles: /.test(a.detailsText),
     `details: ${j}`);
