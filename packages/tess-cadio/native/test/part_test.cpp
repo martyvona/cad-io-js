@@ -118,6 +118,7 @@ TEST_CASE("PartOptions::minAngle shapes the mesher's triangles: spheres' at 0.5 
   auto run = [&](double a, size_t& tris) {
     PartOptions o = options(0.01, 0.26);
     o.minAngle = a;
+    o.elementaryLensAngle = 105 * M_PI / 180;  // (above kLensMaxMinAngle, the circle all the same)
     PartMesher pm(m, o);
     double least = 10;
     tris = 0;
@@ -140,6 +141,32 @@ TEST_CASE("PartOptions::minAngle shapes the mesher's triangles: spheres' at 0.5 
   CHECK(leastShaped > leastNone + 0.03);
   CHECK(leastShaped > 0.25);
   CHECK(shaped > none);
+}
+
+TEST_CASE("PartOptions::elementaryLensAngle applies up to kLensMaxMinAngle: spheres' meshes differ from the circle's "
+  "there, and are the circle's just above it and with the lens off (the default)") {
+  CHECK_EQ(PartOptions{}.elementaryLensAngle, 0.0);
+  // Each face's points and triangles at minAngle a, the lens at its default or off.
+  cadgeom::Model m = load("spheres");
+  auto mesh = [&](double a, bool lens) {
+    PartOptions o = options(0.01, 0.26);
+    o.minAngle = a;
+    o.elementaryLensAngle = lens ? 105 * M_PI / 180 : 0;
+    PartMesher pm(m, o);
+    std::vector<double> out;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      REQUIRE(fm.status == cadgeom::Status::ok);
+      for (const Vec3& p : fm.points) out.insert(out.end(), {p.x, p.y, p.z});
+      out.insert(out.end(), fm.triangles.begin(), fm.triangles.end());
+      out.push_back(-1);
+    }
+    return out;
+  };
+  const double above = std::nextafter(kLensMaxMinAngle, 1.0);
+  CHECK(mesh(kLensMaxMinAngle, true) != mesh(kLensMaxMinAngle, false));
+  CHECK(mesh(above, true) == mesh(above, false));
+  CHECK(mesh(10 * M_PI / 180, true) != mesh(10 * M_PI / 180, false));
 }
 
 TEST_CASE("a face's notes as flags: a capped refinement is capped, not an unsettled seam; luneOnSeam's by inversion") {

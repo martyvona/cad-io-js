@@ -2228,6 +2228,12 @@ struct PartMesher::Impl {
     mo.maxPoints = o.maxPointsPerFace >= 0 ? o.maxPointsPerFace : static_cast<int>(std::min(out.cap / 2, 1e9));
     mo.minAngle = o.minAngle;
     mo.bisectLong = o.d.maxEdge > 0;
+    // (PartOptions::elementaryLensAngle: planes, cylinders, cones, spheres and tori, at minAngle up to
+    // kLensMaxMinAngle.)
+    const int kind = m.faceSurface(f) >= 0 ? m.surfaceKind(m.faceSurface(f)) : 0;
+    if (o.elementaryLensAngle > 0 && o.minAngle <= kLensMaxMinAngle && kind >= CBR_SURFACE_PLANE
+      && kind <= CBR_SURFACE_TORUS)
+      mo.lensAngle = o.elementaryLensAngle;
     if (o.progress) mo.onWork = [this] { o.progress(at); };
     static_assert(sizeof(Mesh2Detail::inserted) / sizeof(int) == kInsertionKinds);
     Mesh2Detail detail;
