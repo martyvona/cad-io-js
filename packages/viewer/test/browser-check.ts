@@ -8273,7 +8273,9 @@ await check('axes gnomon beside the phone tree', async () => {
 // ?cube=1, remembered as its own): drawn in the gnomon, its fill the labels' backing's colour, the labels clear of it
 // (in views where they'd fall on it without it); each face lettered for the face view facing it, upright and not
 // mirrored as that view shows it, a Y-up file's too (the cube made again for its axes); a face's
-// tooltip its view's name and key (the key as the controls show theirs), none over an edge or corner; a click on a face
+// tooltip its view's name and key (the key as the controls show theirs), none over an edge or corner; what a click
+// under the mouse would take highlighted (a face tinted, an edge or a corner's stubs in the highlight colour), none for
+// a finger or once the mouse leaves; a finger's tap on a corner or an edge its face's view; a click on a face
 // presses that view's button (the same camera; recorded as the control), on a corner or an edge looks along it from
 // the cube's centre, the file's up axis up (a corner's camera an iso's where they agree; an edge's two faces
 // symmetric), fitting as the buttons do (shift the other way), the corner by the origin's box the cube's; recorded and
@@ -8404,6 +8406,59 @@ await check('view cube', async () => {
       corner: await tip([0.95, 0, 0.95]), edge: await tip([0.5, 0, 0.95]) };
     send('pointerleave', at([0.5, 0, 0.5]));
     out.tipGone = document.querySelector('.cv-tip')?.hidden ?? true;
+    // The highlight: what a click under the mouse takes, as drawn (a pixel's colour, CSS pixels on the page).
+    const pixel = (q) => {
+      viewer.draw();
+      const gl = viewer.renderer.getContext(), k = canvas.width / canvas.clientWidth, c = canvas.getBoundingClientRect();
+      const p = at(q), px = new Uint8Array(4);
+      gl.readPixels(Math.round((p.x - c.left) * k), Math.round((c.bottom - p.y) * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE,
+        px);
+      return [px[0], px[1], px[2]];
+    };
+    const hex = (h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const lit = async (q, o = {}) => {
+      await frame();
+      send('pointermove', at(q), { button: -1, buttons: 0, ...o });
+      // (Drawn again by the move itself.)
+      await frame();
+      await frame();
+      return g.lit ? g.lit.join() : null;
+    };
+    {
+      const bg = viewer.scene.background.clone(), dark = bg.getHSL({}, 'srgb').l < 0.5;
+      const light = new bg.constructor(viewer.render.highlightColor);
+      out.lit = { face: await lit([0.5, 0, 0.5]), facePixel: pixel([0.12, 0, 0.5]),
+        faceWant: hex(bg.lerp(new bg.constructor(dark ? 0xffffff : 0x000000), 0.15).lerp(light, 0.5).getHexString()),
+        edge: await lit([0.5, 0, 0.95]), edgePixel: pixel([0.5, 0, 1]), corner: await lit([0.95, 0, 0.95]),
+        stubPixel: pixel([0.88, 0, 1]), midPixel: pixel([0.5, 0, 1]), light: hex(light.getHexString()),
+        faceAfter: pixel([0.12, 0, 0.5]) };
+      out.lit.touch = await lit([0.5, 0, 0.5], { pointerType: 'touch', buttons: 1 });
+      await lit([0.5, 0, 0.5]);
+      send('pointerleave', at([0.5, 0, 0.5]));
+      viewer.draw();
+      out.lit.left = g.lit ?? null;
+      out.lit.leftPixel = pixel([0.12, 0, 0.5]);
+    }
+    // A finger's tap on a corner or an edge: the face it's on (Front's). (The bottom edge: a finger's reach near the top
+    // one is the Z label's.)
+    const tap = async (q) => {
+      await frame();
+      const p = at(q);
+      send('pointerdown', p, { button: 0, buttons: 1, pointerType: 'touch' });
+      send('pointerup', p, { button: 0, buttons: 0, pointerType: 'touch' });
+      await cadViewer.idle();
+      await frame();
+    };
+    await start();
+    await tap([0.95, 0, 0.95]);
+    out.tapCorner = cam();
+    await start();
+    await frame();
+    // (Where a mouse's click takes the edge.)
+    out.tapEdgeMouse = viewer.gnomonTarget(at([0.5, 0, 0.05]).x, at([0.5, 0, 0.05]).y) ?? null;
+    await tap([0.5, 0, 0.05]);
+    out.tapEdge = cam();
+    await start();
     // A face's click: Front's button's camera.
     cadViewer.record(true);
     await click([0.5, 0, 0.5]);
@@ -8508,6 +8563,13 @@ await check('view cube', async () => {
   const same = (p: any, q: any) => near(p.position, q.position, 1e-6 * Math.max(1, ...p.position.map(Math.abs)))
     && near(p.target, q.target, 1e-3) && near(p.up, q.up) && Math.abs(p.height - q.height) < 1e-6 * p.height;
   expect(same(a.faceClick, a.frontButton), `a face: its button: ${j}`);
+  expect(same(a.tapCorner, a.frontButton) && same(a.tapEdge, a.frontButton) &&
+    a.tapEdgeMouse?.cube?.join() === '0,-1,-1', `a finger's tap: the face: ${j}`);
+  const l = a.lit, close = (p: number[], q: number[], e = 8) => p.every((x, i) => Math.abs(x - q[i]!) <= e);
+  expect(l.face === '0,-1,0' && close(l.facePixel, l.faceWant, 4) && l.edge === '0,-1,1' &&
+    close(l.edgePixel, l.light) && l.corner === '1,-1,1' && close(l.stubPixel, l.light) &&
+    !close(l.midPixel, l.light, 40) && !close(l.faceAfter, l.faceWant, 4), `the mouse's highlight: ${j}`);
+  expect(l.touch === null && l.left === null && !close(l.leftPixel, l.faceWant, 4), `no highlight: ${j}`);
   const s3 = 1 / Math.sqrt(3), s2 = Math.SQRT1_2;
   expect(near(a.corner.back, [s3, -s3, s3]) && same(a.corner.cam, a.isoButton), `a corner: ${j}`);
   expect(near(a.originCorner, [-s3, -s3, -s3]), `the corner by the origin: ${j}`);

@@ -51,7 +51,7 @@ import type { ImportProgress } from 'step-import';
 import { capCeilingOf, clearCache, defaultSettings, deflectionsOf, wantedOf, workerCount, type TessellationSettings }
   from './tessellation.ts';
 import { classifyDevice, DEVICE_PROFILES, deviceOverride, deviceSignals, type DeviceClass } from './device.ts';
-import { axisView, Gnomon, sameTurn, TOUCH_REACH, type GnomonTarget } from './gnomon.ts';
+import { axisView, Gnomon, sameTurn, type GnomonTarget } from './gnomon.ts';
 
 /**
  * An export ended without its meshes coming back: the model worker died, hung or failed outside the export
@@ -482,16 +482,24 @@ export class Viewer {
       down.delete(e.pointerId);
       if (press?.id === e.pointerId) stopPress();
     });
-    // A hand over the gnomon's targets; over a face of the view cube, its view's name and key in a tooltip.
+    // A hand over the gnomon's targets; over a face of the view cube, its view's name and key in a tooltip; what of the
+    // cube a click there takes highlighted (a mouse's or a pen's: a finger moves only while down).
     canvas.addEventListener('pointermove', (e) => {
-      if (e.buttons) return this.cubeTip();
+      if (e.buttons) {
+        this.gnomonPointer();
+        return this.cubeTip();
+      }
+      this.gnomonPointer(e.clientX, e.clientY);
       const target = this.gnomonTarget(e.clientX, e.clientY);
       canvas.style.cursor = target ? 'pointer' : '';
       const view = typeof target === 'object' ? this.gnomonView(target) : undefined;
       this.cubeTip(e.pointerType === 'touch' ? undefined : view, e.clientX, e.clientY);
     });
     for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
-      canvas.addEventListener(type, () => this.cubeTip(), { passive: true });
+      canvas.addEventListener(type, () => {
+        this.cubeTip();
+        this.gnomonPointer();
+      }, { passive: true });
     }
     // What a mouse (or pen) is over, while no button is down: nothing while dragging, nothing for touch.
     canvas.addEventListener('pointermove', (e) => {
@@ -805,10 +813,27 @@ export class Viewer {
    * finger's tap, which reaches further.
    */
   gnomonTarget(clientX: number, clientY: number, touch = false): GnomonTarget | undefined {
+    const p = this.gnomonPoint(clientX, clientY);
+    return p && this.gnomon.hit(p.x, p.y, touch);
+  }
+
+  /** A point (client pixels) in the gnomon's box as last drawn (CSS pixels from its lower left); none drawn, none. */
+  private gnomonPoint(clientX: number, clientY: number): { x: number; y: number } | undefined {
     const box = this.gnomonDrawn;
     if (!box) return undefined;
     const c = this.renderer.domElement.getBoundingClientRect();
-    return this.gnomon.hit(clientX - c.left - box.x, c.bottom - clientY - box.y, touch ? TOUCH_REACH : undefined);
+    return { x: clientX - c.left - box.x, y: c.bottom - clientY - box.y };
+  }
+
+  /**
+   * Where the mouse is (client pixels) for the view cube's highlight (Gnomon.pointer); none, gone. Drawn again when
+   * what it highlights changes.
+   */
+  private gnomonPointer(clientX?: number, clientY?: number): void {
+    const p = clientX === undefined ? undefined : this.gnomonPoint(clientX, clientY!);
+    this.gnomon.pointer = p;
+    const t = p && this.gnomon.hit(p.x, p.y);
+    if ((typeof t === 'object' ? t.cube.join() : '') !== (this.gnomon.lit?.join() ?? '')) this.redraw();
   }
 
   /**
@@ -877,6 +902,7 @@ export class Viewer {
     this.sections.setStyle(s.capStyle);
     this.sections.setHatchWidth(s.hatchWidth);
     this.highlights.setColor(parseInt(s.highlightColor.slice(1), 16));
+    this.gnomon.highlight.setHex(parseInt(s.highlightColor.slice(1), 16));
     this.alerts.setColor(parseInt(s.alertColor.slice(1), 16));
     this.display.traverse((o) => {
       const m = (o as THREE.Mesh).material;
