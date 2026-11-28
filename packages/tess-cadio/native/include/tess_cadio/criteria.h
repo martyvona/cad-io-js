@@ -94,9 +94,18 @@ public:
   struct Crease {
     bool isoU;
     double at, near;
+    /** A fold's (PartOptions::foldConstraints): its polyline in (u, v), isoU and at unused; empty for an iso-line. */
+    std::vector<cadgeom::Vec2> uv;
   };
   /** The face's creases, for the normals: a triangle's corner on one takes its normal from the triangle's side. */
   virtual void setCreases(std::vector<Crease> lines) = 0;
+  /**
+   * Hold a triangle thinner than the refinement floor to the angle too (PartOptions::thinTiltLimit's second
+   * meshing), not to its corners' side alone.
+   */
+  virtual void setHoldThin(bool hold) { (void)hold; }
+  /** The face's folds the normals' waiver applies near (makeCriteria's, less those constrained), 3D polylines. */
+  virtual void setFolds(std::vector<std::vector<cadgeom::Vec3>> folds) { (void)folds; }
   /**
    * The boundary's own 3D points by their (u, v) (an edge's curve points, which its faces share and the mesh outputs):
    * a triangle is also refused as turned over when its facet with these at its corners where it has them, as the

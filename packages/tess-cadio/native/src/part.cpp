@@ -12,11 +12,13 @@
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <unordered_map>
 
 #include "cad_geom/creases.h"
+#include "cad_geom/folds.h"
 #include "cad_geom/surface.h"
 #include "mesh2d_impl.h"
 #include "develop.h"
@@ -331,6 +333,9 @@ struct PartMesher::Impl {
     std::vector<double> s;
     int endEdge[2] = {-1, -1};
     double endT[2] = {0, 0};
+    /** A fold's (PartOptions::foldConstraints): its points in (u, v) along it, isoU, at and s unused. */
+    bool fold = false;
+    std::vector<Vec2> uv;
   };
   std::vector<std::vector<CreasePiece>> creases;
   /**
@@ -341,11 +346,50 @@ struct PartMesher::Impl {
   /** Per face, the crease segments its last meshing wanted split: (piece, its segment from s[k] to s[k + 1]). */
   std::vector<std::set<std::pair<int, int>>> creaseSplits;
   static Vec2 creaseUv(const CreasePiece& c, double s) { return c.isoU ? Vec2{c.at, s} : Vec2{s, c.at}; }
+  /** A piece's i-th point in (u, v), and how many it has. */
+  static Vec2 pieceUv(const CreasePiece& c, size_t i) { return c.fold ? c.uv[i] : creaseUv(c, c.s[i]); }
+  static size_t pieceSize(const CreasePiece& c) { return c.fold ? c.uv.size() : c.s.size(); }
+  /** Per face, its folds left unconstrained (PartOptions::foldConstraints), 3D polylines: the criteria's waiver's. */
+  std::vector<std::vector<std::vector<Vec3>>> foldsLeft;
+  std::vector<char> foldsSet;
+  /** Folds made constraints, and their crossings with creases or each other (split on both). */
+  int foldPieces = 0, foldCrossings = 0;
+  /**
+   * The fold's point between a and b: where the signed Jacobian (S_u x S_v against the surface's normal a step to one
+   * side) changes sign along the line through their middle perpendicular to their chord, within half the chord, by
+   * bisection to tol. False where it doesn't change sign there.
+   */
+  static bool foldPoint(const Surface& s, Vec2 a, Vec2 b, double tol, Vec2& out) {
+    const Vec2 m{0.5 * (a.x + b.x), 0.5 * (a.y + b.y)}, d{b.x - a.x, b.y - a.y};
+    const double l = std::hypot(d.x, d.y);
+    if (!(l > 0)) return false;
+    const Vec2 n{-d.y / l, d.x / l};
+    const double h = 0.5 * l;
+    SurfacePoint r;
+    if (s.eval(m.x - h * n.x, m.y - h * n.y, 1, r) != Status::ok) return false;
+    const Vec3 ref = cross(r.du, r.dv);
+    auto J = [&](double t, double& out) {
+      SurfacePoint q;
+      if (s.eval(m.x + t * n.x, m.y + t * n.y, 1, q) != Status::ok) return false;
+      out = dot(cross(q.du, q.dv), ref);
+      return true;
+    };
+    double lo = -h, hi = h, jl, jh;
+    if (!J(lo, jl) || !J(hi, jh) || !((jl > 0) != (jh > 0))) return false;
+    for (int it = 0; it < 80 && hi - lo > tol; it++) {
+      const double mid = 0.5 * (lo + hi);
+      double jm;
+      if (!J(mid, jm)) return false;
+      if ((jm > 0) == (jl > 0)) lo = mid, jl = jm; else hi = mid;
+    }
+    out = {m.x + 0.5 * (lo + hi) * n.x, m.y + 0.5 * (lo + hi) * n.y};
+    return true;
+  }
   int rounds = 0;
   /** In the rounds: the poles whose rings were shrunk for a split asked inside them, the faces meshed again for it. */
   int ringsShrunk = 0, ringFacesRemeshed = 0;
   /** Faces meshed again by balanceArea, over its passes. */
-  int areaBalanced = 0, areaUndone = 0;
+  int areaBalanced = 0, areaUndone = 0, thinRemeshed = 0, thinKept = 0;
   /** The progress of the pass under way (PartOptions::progress). */
   PartProgress at;
   void report(const PartProgress& p) const {
@@ -676,6 +720,138 @@ struct PartMesher::Impl {
   }
 
   /**
+   * Face f's folds (PartOptions::foldConstraints) as crease pieces, after its iso-line creases: each fold findFolds
+   * finds in the face (cut to its runs inside the loops) that is a knife edge or runs back past the face's tolerance,
+   * two points or more, its 3D polyline longer than the refinement floor. An end the fold's last chord, run on by
+   * up to twice its length or 1/32 of the box, carries across a loop's segment is placed there (an edge sample, both
+   * faces': `exact`); else it stays a free end inside. Its crossings with the iso-line creases and with each other
+   * are points of both. Sampled as an edge is (chord within `sag` of the surface at its middle on the fold, at most
+   * `spacing`). The folds left (pleats within the tolerance, those too short) stay the criteria's waiver's.
+   */
+  void foldPiecesOf(int f, const Surface& s, Range ru, Range rv, const FaceBoundary& fb,
+    const std::function<void(const Vec2*, int, int*)>& inside, const std::function<double(Vec2)>& uvTol,
+    double spacing, double sag, std::vector<SplitRequest>& exact) {
+    if (foldsLeft.empty()) foldsLeft.assign(m.faces(), {}), foldsSet.assign(m.faces(), 0);
+    const double tol = cadgeom::Tolerances(m).face(f), box = std::max(ru.hi - ru.lo, rv.hi - rv.lo);
+    const double floor = refinementFloor(cadgeom::Tolerances(m).part(), o.d.linear);
+    const std::vector<cadgeom::Fold> folds = cadgeom::findFolds(s, ru, rv, inside, uvTol);
+    auto at3 = [&](Vec2 x, Vec3& p) {
+      SurfacePoint q;
+      if (s.eval(x.x, x.y, 0, q) != Status::ok) return false;
+      p = q.p;
+      return true;
+    };
+    const size_t first = creases[f].size();
+    for (const cadgeom::Fold& F : folds) {
+      std::vector<Vec3> line;
+      for (Vec2 x : F.uv) {
+        Vec3 p;
+        if (at3(x, p)) line.push_back(p);
+      }
+      const bool want = F.uv.size() >= 2 && (F.knife || F.depth > tol) && F.length > floor;
+      if (!want) {
+        if (!(F.depth > 0 && F.depth <= tol) && !line.empty()) foldsLeft[f].push_back(line);
+        continue;
+      }
+      CreasePiece P;
+      P.fold = true, P.uv = F.uv;
+      // Each end carried on to the boundary where its last chord meets a loop's segment soon enough.
+      for (int e = 0; e < 2; e++) {
+        const Vec2 p = e == 0 ? P.uv.front() : P.uv.back(), q = e == 0 ? P.uv[1] : P.uv[P.uv.size() - 2];
+        const Vec2 d{p.x - q.x, p.y - q.y};
+        const double dl = std::hypot(d.x, d.y);
+        if (!(dl > 0)) continue;
+        const double reach = std::max(2 * dl, box / 32) / dl;
+        double bestT = INFINITY, bestW = 0;
+        const BoundaryPoint *ba = nullptr, *bb = nullptr;
+        for (const auto& L : fb.loops)
+          for (size_t k = 0; k < L.size(); k++) {
+            const BoundaryPoint &a = L[k], &b = L[(k + 1) % L.size()];
+            const Vec2 g{b.uv.x - a.uv.x, b.uv.y - a.uv.y};
+            const double den = d.x * g.y - d.y * g.x;
+            if (den == 0) continue;
+            const double t = ((a.uv.x - p.x) * g.y - (a.uv.y - p.y) * g.x) / den;
+            const double w = ((a.uv.x - p.x) * d.y - (a.uv.y - p.y) * d.x) / den;
+            if (t < 0 || t > reach || w < 0 || w > 1 || t >= bestT) continue;
+            bestT = t, bestW = w, ba = &a, bb = &b;
+          }
+        int edge, span;
+        bool forward;
+        if (!ba || !spanOf(f, *ba, *bb, edge, span, forward)) continue;
+        const double fr = forward ? bestW : 1 - bestW;
+        const std::vector<double>& ts = em->edge(edge).t;
+        P.endEdge[e] = edge, P.endT[e] = ts[span] + fr * (ts[span + 1] - ts[span]);
+        if (!(fr > 1e-9 && fr < 1 - 1e-9)) P.endT[e] = fr < 0.5 ? ts[span] : ts[span + 1];
+        else exact.push_back({edge, span, fr, true});
+        const Vec2 x{p.x + bestT * d.x, p.y + bestT * d.y};
+        if (bestT > 0) {
+          if (e == 0) P.uv.insert(P.uv.begin(), x);
+          else P.uv.push_back(x);
+        }
+      }
+      creases[f].push_back(std::move(P));
+      foldPieces++;
+    }
+    // Crossings: an iso-line crease's or another fold's, a point of both.
+    auto crossAt = [](Vec2 a, Vec2 b, Vec2 c, Vec2 d, double& t, double& w) {
+      const Vec2 e{b.x - a.x, b.y - a.y}, g{d.x - c.x, d.y - c.y};
+      const double den = e.x * g.y - e.y * g.x;
+      if (den == 0) return false;
+      t = ((c.x - a.x) * g.y - (c.y - a.y) * g.x) / den, w = ((c.x - a.x) * e.y - (c.y - a.y) * e.x) / den;
+      return t > 0 && t < 1 && w > 0 && w < 1;
+    };
+    for (size_t k = first; k < creases[f].size(); k++) {
+      for (size_t j = 0; j < creases[f].size(); j++) {
+        if (j == k || (creases[f][j].fold && j < k)) continue;
+        CreasePiece& A = creases[f][k];
+        CreasePiece& B = creases[f][j];
+        for (size_t i = 0; i + 1 < A.uv.size(); i++) {
+          if (B.fold) {
+            for (size_t h = 0; h + 1 < B.uv.size(); h++) {
+              double t, w;
+              if (!crossAt(A.uv[i], A.uv[i + 1], B.uv[h], B.uv[h + 1], t, w)) continue;
+              const Vec2 x{A.uv[i].x + t * (A.uv[i + 1].x - A.uv[i].x), A.uv[i].y + t * (A.uv[i + 1].y - A.uv[i].y)};
+              A.uv.insert(A.uv.begin() + i + 1, x), B.uv.insert(B.uv.begin() + h + 1, x), foldCrossings++;
+              break;
+            }
+          } else {
+            const Vec2 c = creaseUv(B, B.s.front()), d = creaseUv(B, B.s.back());
+            double t, w;
+            if (!crossAt(A.uv[i], A.uv[i + 1], c, d, t, w)) continue;
+            Vec2 x{A.uv[i].x + t * (A.uv[i + 1].x - A.uv[i].x), A.uv[i].y + t * (A.uv[i + 1].y - A.uv[i].y)};
+            (B.isoU ? x.x : x.y) = B.at;
+            A.uv.insert(A.uv.begin() + i + 1, x), B.s.push_back(B.isoU ? x.y : x.x), foldCrossings++;
+            std::sort(B.s.begin(), B.s.end());
+          }
+        }
+      }
+    }
+    // Sampled: a chord split where its middle on the fold strays past `sag` from it or it's longer than `spacing`.
+    const double bis = 1e-9 * box;
+    for (size_t k = first; k < creases[f].size(); k++) {
+      CreasePiece& P = creases[f][k];
+      std::vector<Vec2> out{P.uv.front()};
+      std::function<void(Vec2, Vec2, int)> sample = [&](Vec2 a, Vec2 b, int depth) {
+        Vec3 pa, pb, pm;
+        Vec2 m;
+        const bool split = depth < 24 && at3(a, pa) && at3(b, pb) && foldPoint(s, a, b, bis, m) && at3(m, pm) &&
+          (norm(pm - 0.5 * (pa + pb)) > sag || norm(pb - pa) > spacing);
+        if (split) sample(a, m, depth + 1), sample(m, b, depth + 1);
+        else out.push_back(b);
+      };
+      for (size_t i = 0; i + 1 < P.uv.size(); i++) sample(P.uv[i], P.uv[i + 1], 0);
+      P.uv = std::move(out);
+    }
+    foldsSet[f] = 1;
+    if (std::getenv("FOLDDBG"))
+      for (size_t k = first; k < creases[f].size(); k++)
+        std::fprintf(stderr, "FOLDDBG face %u piece %zu points %zu ends %d %d (folds found %zu, left %zu)\n",
+          m.u32(CBR_FACE_ID)[f], k, creases[f][k].uv.size(), creases[f][k].endEdge[0], creases[f][k].endEdge[1],
+          folds.size(), foldsLeft[f].size());
+    if (!o.foldWaiverKept) criteria[f]->setFolds(foldsLeft[f]);
+  }
+
+  /**
    * Each face's creases (cad_geom/creases.h: iso-lines inside it where the normal jumps past the angle) as
    * constraints: a piece's end on the boundary crossed with its loop's (u, v) polyline, an edge sample placed there
    * (EdgeMesh::split's exact: both faces get it); pieces crossing each other share the crossing; then each sampled as
@@ -780,7 +956,10 @@ struct PartMesher::Impl {
       // with PartOptions::edgeSpacingScale, the chord's sag as its square, left to the split rounds).
       const double spacing = criteria[f]->edgeSpacing() * o.edgeSpacingScale;
       const double sag = o.d.linear * o.edgeSpacingScale * o.edgeSpacingScale;
+      if (o.foldConstraints && m.surfaceKind(m.faceSurface(f)) == CBR_SURFACE_BSPLINE) foldPiecesOf(f, s, ru, rv, fb,
+        inside, uvTol, spacing, sag, exact);
       for (CreasePiece& P : creases[f]) {
+        if (P.fold) continue;
         std::sort(P.s.begin(), P.s.end());
         std::vector<double> out{P.s.front()};
         std::function<void(double, double, int)> sample = [&](double a, double b, int depth) {
@@ -797,8 +976,13 @@ struct PartMesher::Impl {
       }
       std::vector<SurfaceCriteria::Crease> lines;
       for (CreasePiece& P : creases[f]) {
+        if (P.fold) {
+          P.near = 1e-9 * (1 + std::fabs(ru.lo) + std::fabs(ru.hi) + std::fabs(rv.lo) + std::fabs(rv.hi));
+          lines.push_back({false, 0, P.near, P.uv});
+          continue;
+        }
         P.near = 1e-9 * (1 + std::fabs(P.at));
-        lines.push_back({P.isoU, P.at, P.near});
+        lines.push_back({P.isoU, P.at, P.near, {}});
       }
       // And the box's sides on a break of a surface going on past them (trj3's #1307: u = 6, a C0 knot inside its
       // B-spline): normals there from inside, not from the span beyond. (Not elsewhere: a pole line's are limits.)
@@ -815,7 +999,7 @@ struct PartMesher::Impl {
         s.breaks(isoU ? near : other, isoU ? other : near, us, vs);
         const std::vector<double>& b = isoU ? us : vs;
         if (std::find(b.begin(), b.end(), a) == b.end()) continue;
-        lines.push_back({isoU, a, 1e-9 * (1 + std::fabs(a))});
+        lines.push_back({isoU, a, 1e-9 * (1 + std::fabs(a)), {}});
         (isoU ? sideU : sideV)[k % 2] = true;
       }
       criteria[f]->setCreases(lines);
@@ -1031,6 +1215,71 @@ struct PartMesher::Impl {
       }
       for (int e : undo) em->restore(e, saved.at(e)), held.insert(e), areaUndone++;
       if (!undo.empty()) remesh(undo, nullptr);
+    }
+  }
+
+  /** Face f's meshing as meshOnce leaves it, to put a meshing back as it was (meshing again starts from the last). */
+  struct FaceState {
+    std::optional<FaceMesh> face;
+    std::optional<std::vector<Refused>> refused;
+    std::optional<LastMesh> last;
+    std::optional<std::vector<SplitRequest>> wanted;
+    std::optional<int> splitsDropped, crossingRuns, ringBlocked;
+    std::optional<size_t> crossingsBefore, mesherTriangles;
+    std::optional<std::set<std::pair<int, int>>> creaseSplits;
+    std::optional<std::vector<CreasePiece>> creases;
+    std::optional<std::set<int>> edgesOf;
+    std::optional<double> capKeep, patchRatio;
+    std::optional<char> retriedKept, lantern, sliver;
+    std::optional<long> meshedAt;
+    std::optional<std::pair<Range, Range>> faceBox;
+    std::optional<CollapseInfo> collapse;
+  };
+  template <class T> static std::optional<T> stateOf(const std::vector<T>& v, int f) {
+    return f < static_cast<int>(v.size()) ? std::optional<T>(v[f]) : std::nullopt;
+  }
+  template <class T> static void stateTo(std::vector<T>& v, int f, const std::optional<T>& x) {
+    if (x && f < static_cast<int>(v.size())) v[f] = *x;
+  }
+  FaceState saveFace(int f) const {
+    return {stateOf(faces, f), stateOf(refused, f), stateOf(last, f), stateOf(wanted, f), stateOf(splitsDropped, f),
+      stateOf(crossingRuns, f), stateOf(ringBlocked, f), stateOf(crossingsBefore, f), stateOf(mesherTriangles, f), stateOf(creaseSplits, f),
+      stateOf(creases, f), stateOf(edgesOf, f), stateOf(capKeep, f), stateOf(patchRatio, f), stateOf(retriedKept, f),
+      stateOf(lantern, f), stateOf(sliver, f), stateOf(meshedAt, f), stateOf(faceBox, f), stateOf(collapseInfo, f)};
+  }
+  void restoreFace(int f, const FaceState& x) {
+    stateTo(faces, f, x.face), stateTo(refused, f, x.refused), stateTo(last, f, x.last), stateTo(wanted, f, x.wanted);
+    stateTo(splitsDropped, f, x.splitsDropped), stateTo(crossingRuns, f, x.crossingRuns);
+    stateTo(ringBlocked, f, x.ringBlocked), stateTo(crossingsBefore, f, x.crossingsBefore);
+    stateTo(mesherTriangles, f, x.mesherTriangles);
+    stateTo(creaseSplits, f, x.creaseSplits), stateTo(creases, f, x.creases), stateTo(edgesOf, f, x.edgesOf);
+    stateTo(capKeep, f, x.capKeep), stateTo(patchRatio, f, x.patchRatio), stateTo(retriedKept, f, x.retriedKept);
+    stateTo(lantern, f, x.lantern), stateTo(sliver, f, x.sliver), stateTo(meshedAt, f, x.meshedAt);
+    stateTo(faceBox, f, x.faceBox), stateTo(collapseInfo, f, x.collapse);
+    if (f < static_cast<int>(memos.size())) memos[f].reset();
+  }
+
+  /** PartOptions::thinTiltLimit's pass: each face far enough over its patch meshed again holding thin triangles. */
+  void holdThin() {
+    if (!(o.thinTiltLimit > 0)) return;
+    const int nf = m.faces();
+    for (int f = 0; f < nf; f++) {
+      const FaceMesh& fm = faces[f];
+      if (fm.status != Status::ok || isFrozen(f) || !criteria[f] || !surfaces[f] || fm.triangles.empty()) continue;
+      const double before = patchRatio[f];
+      if (!(before > 1 + o.thinTiltLimit)) continue;
+      const bool cappedBefore = fm.capped;
+      const FaceState was = saveFace(f);
+      criteria[f]->setHoldThin(true);
+      if (f < static_cast<int>(memos.size())) memos[f].reset();
+      meshFace(f), thinRemeshed++;
+      const FaceMesh& n = faces[f];
+      if (n.status == Status::ok && (!n.capped || cappedBefore) && patchRatio[f] - 1 <= 0.5 * (before - 1)) {
+        capCheck(f), thinKept++;
+        continue;
+      }
+      criteria[f]->setHoldThin(false);
+      restoreFace(f, was);
     }
   }
 
@@ -2010,6 +2259,8 @@ struct PartMesher::Impl {
     capKeep[f] = faces[f].cap;
     c->setOutputOrigin(o.outputOrigin);
     if (!creaseLines[f].empty()) c->setCreases(creaseLines[f]);
+    if (o.foldConstraints && !o.foldWaiverKept && f < static_cast<int>(foldsSet.size()) && foldsSet[f])
+      c->setFolds(foldsLeft[f]);
     std::unique_ptr<SurfaceCriteria> own = std::move(criteria[f]);
     criteria[f] = std::move(c);
     if (f < static_cast<int>(memos.size())) memos[f].reset();
@@ -2134,8 +2385,10 @@ struct PartMesher::Impl {
           if (P.endEdge[e] < 0 || !boundaryPoint(fb, P.endEdge[e], P.endT[e], b)) continue;
           for (auto& L : fb.loops)
             for (BoundaryPoint& p : L)
-              if (p.point.x == b.point.x && p.point.y == b.point.y && p.point.z == b.point.z)
-                (P.isoU ? p.uv.x : p.uv.y) = P.at;
+              if (p.point.x == b.point.x && p.point.y == b.point.y && p.point.z == b.point.z) {
+                if (P.fold) p.uv = e == 0 ? P.uv.front() : P.uv.back();
+                else (P.isoU ? p.uv.x : p.uv.y) = P.at;
+              }
         }
     // (Not where the seam's side wasn't settled: such a boundary is a guess, and its face stays singular.)
     std::vector<Fan> fans;
@@ -2166,21 +2419,24 @@ struct PartMesher::Impl {
     // segment's (piece, k), for the splits the mesher asks of it; each point's lines, for its normals by side.
     std::map<std::pair<int32_t, int32_t>, std::pair<int, int>> creaseSegment;
     std::map<int32_t, std::vector<std::pair<bool, double>>> onCrease;
+    std::map<int32_t, std::vector<int>> onFold;
     if (f < static_cast<int>(creases.size()))
       for (size_t k = 0; k < creases[f].size(); k++) {
         const CreasePiece& P = creases[f][k];
         std::vector<int32_t> chain;
-        for (size_t i = 0; i < P.s.size(); i++) {
-          const int end = i == 0 ? 0 : i + 1 == P.s.size() ? 1 : -1;
+        for (size_t i = 0; i < pieceSize(P); i++) {
+          const int end = i == 0 ? 0 : i + 1 == pieceSize(P) ? 1 : -1;
           BoundaryPoint b;
           if (!(end >= 0 && P.endEdge[end] >= 0 && boundaryPoint(fb, P.endEdge[end], P.endT[end], b))) {
-            b.kind = BoundaryPoint::vertexPoint, b.uv = creaseUv(P, P.s[i]);
+            b.kind = BoundaryPoint::vertexPoint, b.uv = pieceUv(P, i);
             SurfacePoint q;
             surfaces[f]->eval(b.uv.x, b.uv.y, 0, q);
             b.point = q.p;
           }
           chain.push_back(index(b));
-          onCrease[chain.back()].push_back({P.isoU, P.at});
+          // (A fold's point: marked on a crease, its side by the fold's polyline, onFold.)
+          if (P.fold) onCrease[chain.back()].push_back({false, NAN}), onFold[chain.back()].push_back(static_cast<int>(k));
+          else onCrease[chain.back()].push_back({P.isoU, P.at});
         }
         for (size_t i = 0; i + 1 < chain.size(); i++) {
           d.segments.insert(d.segments.end(), {chain[i], chain[i + 1]});
@@ -2548,10 +2804,26 @@ struct PartMesher::Impl {
       int key = 0;
       for (size_t l = 0; l < it->second.size() && l < 8; l++) {
         auto [isoU, at] = it->second[l];
+        if (std::isnan(at)) continue;
         const double side = isoU ? g.x : g.y;
         if (side == at) continue;
         (isoU ? q.x : q.y) = at + (side > at ? 1 : -1) * 1e-9 * (1 + std::fabs(at));
         key |= (side > at ? 1 : 2) << (2 * l);
+      }
+      // (On a fold: its side by the polyline's chord through the point (its neighbours'), the normal a step toward the
+      // triangle's centroid.)
+      if (auto fit = onFold.find(v); fit != onFold.end()) {
+        for (size_t l = 0; l < fit->second.size() && l < 4; l++) {
+          const CreasePiece& P = creases[f][fit->second[l]];
+          size_t i = 0;
+          while (i < P.uv.size() && !(P.uv[i].x == mesh.points[v].x && P.uv[i].y == mesh.points[v].y)) i++;
+          const Vec2 a = P.uv[i > 0 ? i - 1 : 0], b = P.uv[std::min(i + 1, P.uv.size() - 1)];
+          const double side = (b.x - a.x) * (g.y - mesh.points[v].y) - (b.y - a.y) * (g.x - mesh.points[v].x);
+          if (side != 0) key |= (side > 0 ? 1 : 2) << (2 * (8 + l));
+        }
+        const double dx = g.x - mesh.points[v].x, dy = g.y - mesh.points[v].y, l = std::hypot(dx, dy);
+        const double step = 1e-9 * (1 + std::fabs(mesh.points[v].x) + std::fabs(mesh.points[v].y));
+        if (l > 0) q = {mesh.points[v].x + step * dx / l, mesh.points[v].y + step * dy / l};
       }
       Vec3 nn;
       const Status ns = s.normal(q.x, q.y, nn);
@@ -2801,8 +3073,17 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
     for (int f = 0; f < nf && f < static_cast<int>(I.creaseSplits.size()); f++) {
       if (I.creaseSplits[f].empty()) continue;
       for (auto it = I.creaseSplits[f].rbegin(); it != I.creaseSplits[f].rend(); ++it) {
-        std::vector<double>& cs = I.creases[f][it->first].s;
+        Impl::CreasePiece& P = I.creases[f][it->first];
         const size_t k = static_cast<size_t>(it->second);
+        if (P.fold) {
+          // (A fold's: its new point on the fold, where the Jacobian's sign change is found; else not split.)
+          Vec2 x;
+          const double box = std::fabs(P.uv.front().x - P.uv.back().x) + std::fabs(P.uv.front().y - P.uv.back().y) + 1;
+          if (k + 1 < P.uv.size() && Impl::foldPoint(*I.surfaces[f], P.uv[k], P.uv[k + 1], 1e-9 * box, x))
+            P.uv.insert(P.uv.begin() + k + 1, x);
+          continue;
+        }
+        std::vector<double>& cs = P.s;
         if (k + 1 < cs.size()) cs.insert(cs.begin() + k + 1, 0.5 * (cs[k] + cs[k + 1]));
       }
       creased.insert(f);
@@ -2851,6 +3132,14 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   // (The faces balanceArea meshed again may want splits of their own: the rounds once more.)
   I.balanceArea();
   if (I.areaBalanced) runRounds(I.rounds + kRetryRounds);
+  I.holdThin();
+  if (I.thinKept) {
+    // (The faces kept ask splits of their neighbours, whose boundaries change: balanced once more.)
+    runRounds(I.rounds + kRetryRounds);
+    const int balanced = I.areaBalanced;
+    I.balanceArea();
+    if (I.areaBalanced > balanced) runRounds(I.rounds + kRetryRounds);
+  }
   I.meshFrozenAgain();
   I.memos.clear();
   if (I.o.collapseTurned) I.collapseTurned();
@@ -2868,6 +3157,8 @@ const EdgeMesh& PartMesher::edges() const { return *impl_->em; }
 int PartMesher::rounds() const { return impl_->rounds; }
 int PartMesher::ringsShrunk() const { return impl_->ringsShrunk; }
 int PartMesher::ringFacesRemeshed() const { return impl_->ringFacesRemeshed; }
+int PartMesher::thinRemeshed() const { return impl_->thinRemeshed; }
+int PartMesher::thinKept() const { return impl_->thinKept; }
 size_t PartMesher::verdictPeak() const { return impl_->memoPeak; }
 
 } // namespace tesscadio

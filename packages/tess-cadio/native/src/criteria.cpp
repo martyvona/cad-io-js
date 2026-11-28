@@ -15,8 +15,11 @@
 // makeCriteria says why). The normals are sampled: the corners' within the angle of one another and of the facet's
 // own (a triangle turned over in 3D). No check of the facet's tilt for area: with its corners on the surface and its
 // normal within the angle of theirs, the patch it stands for is a graph over it, whose area (the integral of
-// 1 / cos of the normals' tilt) is at least the facet's; a mesh's area exceeds its face's only where the boundary's
-// chords stand for a region past the boundary curve (a band's on a sphere), not through a facet's tilt.
+// 1 / cos of the normals' tilt) is at least the facet's. But a triangle thinner than the refinement floor is held only
+// to its corners' side, not to the angle (cornerNormalsRefusal), and its facet, tilted past the angle, adds area by up
+// to 1 / cos of its tilt: on a small torus (bug24383 #11's #11519, minor radius 0.254 mm) such facets put the face
+// over its area by percents (PartOptions::thinTiltLimit meshes such a face again holding them). A mesh's area exceeds its face's also where
+// the boundary's chords stand for a region past the boundary curve (a band's on a sphere: PartOptions::areaBalance).
 #include "tess_cadio/criteria.h"
 
 #include "cad_geom/folds.h"
@@ -214,10 +217,12 @@ public:
     return std::sqrt(std::max(0.0, g.a * g.c - g.b * g.b));
   }
   void setCreases(std::vector<Crease> lines) override { creases_ = std::move(lines); }
+  void setHoldThin(bool hold) override { holdThin_ = hold; }
+  bool holdThin_ = false;
   /** Whether the surface is a plane (the narrow face's size cap, setBoundaryLoops). */
   void setPlane(bool plane) { plane_ = plane; }
   /** The face's folds (cad-geom's folds.h) as 3D polylines, the surface's points at their crossings. */
-  void setFolds(std::vector<std::vector<Vec3>> folds) { folds_ = std::move(folds); }
+  void setFolds(std::vector<std::vector<Vec3>> folds) override { folds_ = std::move(folds); }
 
   bool bounded() const override { return (bounded_ || kind_ != Kind::none) && !sampledAny_; }
 
@@ -650,7 +655,7 @@ private:
     // (A facet with two corners on a pole line has rounding for a normal: no direction to judge.)
     double gl = norm(g), c = d_.angular > 0 ? std::cos(d_.angular) : 0;
     double longest = std::max({norm(p[1] - p[0]), norm(p[2] - p[1]), norm(p[0] - p[2])});
-    bool facet = gl > 1e-9 * longest * longest, thin = !fan && gl / longest <= floor_;
+    bool facet = gl > 1e-9 * longest * longest, thin = !fan && !holdThin_ && gl / longest <= floor_;
     // (Near a fold the corners' normals turn back across it, so neither their facet nor their spread says anything:
     // refining there makes thinner triangles across it without end. Not a pole's fan, sized for its angle.)
     if (!fan && nearFold(p)) return Refusal::none;
@@ -1059,11 +1064,32 @@ private:
    * Corner i's normal: on a crease (setCreases: within its `near`), the side's, a step of 1e-9 x (1 + |at|) across
    * its line toward the triangle's centroid (into the span on that side), the surface's there one-sided.
    */
+  /** The distance in (u, v) from x to the polyline. */
+  static double polylineDistance(const std::vector<Vec2>& L, Vec2 x) {
+    double best = INFINITY;
+    for (size_t k = 0; k < L.size(); k++) {
+      const Vec2 a = L[k], e = k + 1 < L.size() ? Vec2{L[k + 1].x - a.x, L[k + 1].y - a.y} : Vec2{0, 0};
+      const double l2 = e.x * e.x + e.y * e.y;
+      const double w = l2 > 0 ? std::clamp(((x.x - a.x) * e.x + (x.y - a.y) * e.y) / l2, 0.0, 1.0) : 0;
+      best = std::min(best, std::hypot(x.x - a.x - w * e.x, x.y - a.y - w * e.y));
+    }
+    return best;
+  }
+
   Status cornerNormal(const Vec2 t[3], int i, Vec3& n) const {
     Vec2 q = t[i];
     if (!creases_.empty()) {
       const Vec2 c{(t[0].x + t[1].x + t[2].x) / 3, (t[0].y + t[1].y + t[2].y) / 3};
       for (const Crease& k : creases_) {
+        if (!k.uv.empty()) {
+          // (A fold's: a corner on its polyline takes the normal a step toward the triangle's centroid, its side's.)
+          if (polylineDistance(k.uv, t[i]) <= k.near && polylineDistance(k.uv, c) > k.near) {
+            const double dx = c.x - t[i].x, dy = c.y - t[i].y, l = std::hypot(dx, dy);
+            const double step = 1e-9 * (1 + std::fabs(t[i].x) + std::fabs(t[i].y));
+            if (l > 0) q = {t[i].x + step * dx / l, t[i].y + step * dy / l};
+          }
+          continue;
+        }
         double& x = k.isoU ? q.x : q.y;
         const double side = k.isoU ? c.x : c.y;
         if (std::fabs(x - k.at) <= k.near && std::fabs(side - k.at) > k.near)

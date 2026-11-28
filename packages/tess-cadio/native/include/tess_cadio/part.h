@@ -253,6 +253,24 @@ struct PartOptions {
    * is left. The refinement floor still holds.
    */
   double areaBalance = 0.02;
+  /**
+   * A face whose mesh is over its patch (patchRatio's: its triangles' 3D area over their (u, v) area times |S_u x S_v|
+   * at each centroid) past 1 + this, after the rounds and areaBalance, meshed again with its triangles thinner than
+   * the refinement floor held to the angle too (SurfaceCriteria::setHoldThin): their facets, waived, tilt by up to
+   * the angle, each adding area by up to 1 / cos of its tilt. Kept where it's ok, not capped where it wasn't, and at
+   * most half as far over its patch (the triangles it still refuses judged as any face's); else put back as it was.
+   * Where any is kept, the rounds once more and areaBalance again (the neighbours whose edges they split). 0: never.
+   */
+  double thinTiltLimit = 0;
+  /**
+   * A B-spline face's folds (cad_geom/folds.h: knife edges, and fold-back bands deeper than the face's tolerance) as
+   * constraints, as its creases are: each a chain of segments in (u, v) no triangle crosses, its ends on the boundary
+   * placed on the edges (both faces get the sample), sampled as an edge (chord within d, at most the face's edge
+   * spacing), split by the rounds, each new point on the fold (the signed Jacobian's sign change across the chord's
+   * middle); its points shipped once per side, each with its side's normal. The criteria's waiver near folds then
+   * kept for the folds left unconstrained (foldWaiverKept: for all, to compare). Off by default.
+   */
+  bool foldConstraints = false, foldWaiverKept = false;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */
@@ -392,6 +410,9 @@ public:
    */
   int ringsShrunk() const;
   int ringFacesRemeshed() const;
+  /** PartOptions::thinTiltLimit's faces meshed again, and those kept so. */
+  int thinRemeshed() const;
+  int thinKept() const;
   /** The most bytes the kept verdicts took at once, as estimated (PartOptions::verdictBudget): for tests. */
   size_t verdictPeak() const;
 
