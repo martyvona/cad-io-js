@@ -34,6 +34,11 @@ public:
   const int32_t* i32(cbr_column c) const { return CBR_I32(views_[c]); }
   const uint32_t* u32(cbr_column c) const { return CBR_U32(views_[c]); }
   const double* f64(cbr_column c) const { return CBR_F64(views_[c]); }
+  /**
+   * Column `c` viewed at `data` instead, `count` elements (rows times width): a caller's copy of a table with rows
+   * added, which it keeps alive as long as the view. Every column of a table must be given the same rows.
+   */
+  void replaceColumn(cbr_column c, const void* data, uint32_t count) { views_[c] = {data, count}; }
   /** Elements in a column (rows times width): the pools' sizes, for bounds checks. */
   uint32_t count(cbr_column c) const { return views_[c].count; }
 
