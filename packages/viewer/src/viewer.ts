@@ -107,14 +107,16 @@ export interface MeshedWith {
   /** tess-cadio's smallest angle (degrees) and its debugging switch (each read only where tess-cadio meshed). */
   minAngle: number;
   keepFailing: boolean;
+  /** What the meshes were judged for (absent: an older recording's, the rendering target). */
+  target?: TessellationSettings['target'];
 }
 
 /** The settings' MeshedWith (copies). */
 export function meshedWithOf(s: TessellationSettings): MeshedWith {
   const { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal, healFixes, healFit,
-    minAngle, keepFailing } = s;
+    minAngle, keepFailing, target } = s;
   return { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal,
-    healFixes: { ...healFixes }, healFit, minAngle, keepFailing };
+    healFixes: { ...healFixes }, healFit, minAngle, keepFailing, target };
 }
 
 /** How long zoom all, zoom selected and the views take to get there, in milliseconds. */

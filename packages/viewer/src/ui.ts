@@ -22,7 +22,7 @@ import { addSideHandle } from './side-handle.ts';
 import { DEFAULT_RENDER, type RenderSettings } from './style.ts';
 import { DEVICE_PROFILES, setDeviceOverride, type DeviceClass } from './device.ts';
 import { HEAL_FIXES } from 'cad-heal/options';
-import { BACKEND_NAMES, defaultSettings, profileSettings, type TessellationSettings }
+import { BACKEND_NAMES, defaultSettings, profileSettings, TARGET_NAMES, type TessellationSettings }
   from './tessellation.ts';
 import { MAX_MIN_ANGLE_DEGREES } from 'tess-cadio/options';
 import { nodeLabel, TreePanel } from './tree-panel.ts';
@@ -953,6 +953,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   step.add(settings, 'backend', [...BACKEND_NAMES]).name('Backend');
   // (For the parts the backend fails; the backend itself counts as none.)
   step.add(settings, 'fallback', ['none', ...BACKEND_NAMES]).name('Fallback');
+  // What the meshes are for: each face judged by it, the fallback asked and a face in error withheld (tessellation.ts).
+  step.add(settings, 'target', Object.fromEntries(TARGET_NAMES.map((t) => [t[0]!.toUpperCase() + t.slice(1), t])))
+    .name('Target');
   step.add(settings, 'profile', { Coarse: 'coarse', Medium: 'medium', Fine: 'fine', Custom: 'custom' })
     .name('Profile').onChange((p: typeof settings.profile) => {
       if (p !== 'custom') Object.assign(settings, profileSettings(p));

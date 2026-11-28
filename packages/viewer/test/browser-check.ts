@@ -4641,6 +4641,57 @@ await check('tess-cadio', async () => {
     `minAngle= with OCCT: ${JSON.stringify(o.after)}`);
   return undefined;
 });
+// B-Rep Meshing's Target (tessellation.ts's target, rendering by default): what the meshes are for, sent with each
+// request; another target and Mesh again meshes for it (its judge's diagnostics say so), recorded as the control; the
+// address's target= opens with it, a bad one said and left out.
+await check('meshing target', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const control = (path) => ui.gui.controllersRecursive().find((c) => c._name === path.split('/').pop()
+      && c.parent._title === path.split('/')[0]);
+    const t = control('B-Rep Meshing/Target');
+    const under = (name) => viewer.model.diagnostics.filter((d) => d.message.includes('under the ' + name + ' target'))
+      .length;
+    const first = { value: t.getValue(), options: [...t.$select.options].map((o) => o.textContent),
+      meshedWith: viewer.model.meshedWith.target, rendering: under('rendering'), analysis: under('analysis') };
+    cadViewer.record(true);
+    // (Chosen and pressed as a user does: a change by setValue isn't a recorded one.)
+    t.$select.selectedIndex = 2;
+    t.$select.dispatchEvent(new Event('change'));
+    control('B-Rep Meshing/Mesh again').$button.click();
+    await new Promise((res) => setTimeout(res, 200));
+    await ui.opened();
+    await cadViewer.idle();
+    const after = { meshedWith: viewer.model.meshedWith.target, rendering: under('rendering'),
+      analysis: under('analysis') };
+    const rec = cadViewer.record(false);
+    return { first, after, events: rec.events.filter((e) => e.type === 'control').map((e) => e.path + '=' +
+      JSON.stringify(e.value ?? null)) };
+  })()`) as { after: { first: { value: string; options: string[][]; meshedWith: string; rendering: number;
+    analysis: number }; after: { meshedWith: string; rendering: number; analysis: number };
+    events: string[] } };
+  const a = r.after, j = JSON.stringify(a);
+  expect(a.first.value === 'rendering' && a.first.meshedWith === 'rendering' && a.first.rendering > 0
+    && a.first.analysis === 0 && a.first.options.join() === 'Rendering,Manufacturing,Analysis',
+  `rendering by default: ${j}`);
+  expect(a.after.meshedWith === 'analysis' && a.after.analysis > 0 && a.after.rendering === 0,
+    `analysis, meshed again: ${j}`);
+  expect(a.events.includes('B-Rep Meshing/Target="analysis"'), `recorded: ${j}`);
+  const q = await page(`?url=${encodeURIComponent('/content/as1.stp')}&target=manufacturing&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    return { target: viewer.settings.target, meshedWith: viewer.model.meshedWith.target };
+  })()`) as { after: { target: string; meshedWith: string } };
+  expect(q.after.target === 'manufacturing' && q.after.meshedWith === 'manufacturing', `target=: ${JSON.stringify(q)}`);
+  const bad = await page(`?url=${encodeURIComponent('/content/as1.stp')}&target=print&check`, `(async () => {
+    await cadViewer.idle();
+    const text = () => document.getElementById('status').textContent;
+    for (let t = 0; t < 100 && !text().includes('the address'); t++) await new Promise((r) => setTimeout(r, 100));
+    return { target: viewer.settings.target, status: text() };
+  })()`) as { after: { target: string; status: string } };
+  expect(bad.after.target === 'rendering' && bad.after.status.includes('target: not one of'),
+    `a bad target=: ${JSON.stringify(bad)}`);
+  return undefined;
+});
 // File's Link to this view... (link-dialog.ts): a modal with Include device defaults (off by default, remembered in
 // this browser), the link in a one-line box that can be selected and scrolls sideways, and Copy (the clipboard
 // stubbed), the dialog left open. Off, a link leaves out what is the device's default (a desktop's medium profile and

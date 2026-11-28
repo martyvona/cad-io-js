@@ -88,6 +88,9 @@ test('backendsFromQuery: backend= and fallback= by name, minAngle= and keepFaili
   assert.deepEqual(q('fallback=cadio&minAngle=20.5'), { meshing: { fallback: 'cadio', minAngle: 20.5 }, problems: [] });
   assert.deepEqual(q('keepFailing=1', cadio), { meshing: { keepFailing: true }, problems: [] });
   assert.deepEqual(q('keepFailing=0'), { meshing: { keepFailing: false }, problems: [] });
+  // The target: one of the three, else said and left out.
+  assert.deepEqual(q('target=analysis'), { meshing: { target: 'analysis' }, problems: [] });
+  assert.deepEqual(q('target=print'), { problems: ['target: not one of rendering, manufacturing, analysis: print'] });
   assert.deepEqual(q('minAngle=5&keepFailing=1'), { problems: [
     'minAngle: only tess-cadio (backend=cadio or fallback=cadio) reads it: ignored',
     'keepFailing: only tess-cadio (backend=cadio or fallback=cadio) has it: ignored'] });
@@ -174,6 +177,12 @@ async () => {
   assert.deepEqual(wantedOf(occt), wantedOf(d));
   assert.deepEqual(wantedOf(s({ minAngle: 0 })), { linearDeflection: 0.1, angularDeflection: Math.PI / 12,
     minAngle: 0, target: 'rendering' });
+  // Another target: asked for, its smallest angle where none is asked; an older recording's settings, rendering.
+  assert.equal(d.target, 'rendering');
+  assert.deepEqual(wantedOf(s({ target: 'analysis' })), { linearDeflection: 0.1, angularDeflection: Math.PI / 12,
+    minAngle: TARGETS.analysis.meshing.minAngle, target: 'analysis' });
+  const { target: _, ...older } = d;
+  assert.equal(wantedOf(older as typeof d).target, 'rendering');
   assert.ok(!keepsFailing(s({ backend: 'occt', keepFailing: true })) && keepsFailing(s({ keepFailing: true }))
     && !keepsFailing(d));
 });
