@@ -367,6 +367,66 @@ test('the labels turning freely: their nudges change at most NUDGE_SPEED, frames
   assert.equal(g.moving, false);
 });
 
+test('the labels with the view cube, gliding or in a flight: none drawn on the cube, each shown again once placed',
+  () => {
+  // (Pseudo-random turns, the same every run.)
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const turn = () => new THREE.Quaternion(rand() - 0.5, rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+  let frames = 0, hiddenOnTheWay = 0;
+  const check = (g: Gnomon, q: THREE.Quaternion) => {
+    const { cube } = project(new THREE.Matrix4().makeRotationFromQuaternion(q).invert());
+    const drawn = cube.map((c) => ({ x: c.x + GNOMON_EXTENT.left, y: c.y + GNOMON_EXTENT.down }));
+    for (const [k, l] of g.layout.slice(0, 3).entries()) {
+      if (g.hiddenLabels[k]) continue;
+      const span = bandSpan(drawn, l.y - LABEL_BOX / 2, l.y + LABEL_BOX / 2);
+      const depth = span ? Math.min(l.x + LABEL_BOX / 2 - span.lo, span.hi - (l.x - LABEL_BOX / 2)) : 0;
+      assert.ok(depth <= 1e-3, `label ${k} on the cube by ${depth} in frame ${frames}`);
+    }
+    frames++;
+  };
+  for (let n = 0; n < 200; n++) {
+    const a = turn(), b = turn();
+    for (const flying of [false, true]) {
+      const g = new Gnomon();
+      g.set(undefined, new THREE.Matrix4());
+      g.advance(a, { now: 0 });
+      check(g, a);
+      const id = {};
+      let t = 0;
+      for (let i = 1; i <= 20; i++) {
+        const s = i / 20;
+        t += 33;
+        const q = flying ? a.clone().slerp(b, s) : b;
+        g.advance(q, flying ? { now: t, flight: { id, to: b, s } } : { now: t });
+        check(g, q);
+        const laid = labelsLayout(project(new THREE.Matrix4().makeRotationFromQuaternion(q).invert()), undefined,
+          true);
+        if (g.hiddenLabels.some((h, k) => h && !laid.hidden[k])) hiddenOnTheWay++;
+      }
+      for (let i = 0; i < 100 && g.moving; i++) {
+        t += 33;
+        g.advance(b, { now: t });
+        check(g, b);
+      }
+      // Placed: hidden only where the layout hides it.
+      const laid = labelsLayout(project(new THREE.Matrix4().makeRotationFromQuaternion(b).invert()), g.symbol?.axis,
+        true);
+      assert.deepEqual(g.hiddenLabels, laid.hidden);
+    }
+  }
+  // Without the cube, none hidden.
+  const g = new Gnomon();
+  g.set(undefined, new THREE.Matrix4());
+  g.showCube = false;
+  for (let n = 0; n < 50; n++) {
+    g.advance(turn(), { now: n * 33 });
+    assert.deepEqual(g.hiddenLabels, [false, false, false]);
+  }
+  // (Some label was hidden on its way that the layout alone shows.)
+  assert.ok(hiddenOnTheWay > 0, 'none hidden on the way');
+});
+
 test('the labels in a flight: from where they were to the destination\'s places as it goes; a new flight anew', () => {
   const g = new Gnomon();
   g.set(undefined, new THREE.Matrix4());

@@ -5,7 +5,7 @@
 // rows in view (a fixed row height, rows absolutely placed over a spacer, as headless-tree-view.ts does), so it holds
 // any number. Clicks, shift-clicks, ctrl/cmd-clicks and multi-select select as the tree's rows do (listClick); the row
 // under the mouse is marked `hovered`. A cursor, the tree's focus outline, starts on the first row and stays on one
-// row until the panel closes (or shows another list): the arrows move it, Space and Shift+Space click and shift-click
+// row until the panel closes (or shows another list): the arrows move it, Enter and Shift+Enter click and shift-click
 // its row, a click moves it there; its row is marked `alert` too (drawn in the alert colour: index.html).
 
 import { draggable } from './dialog.ts';
@@ -234,7 +234,7 @@ export function showPickList(o: PickListOptions): { redraw(): void } {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       moveCursor(cursor + (e.key === 'ArrowUp' ? -1 : 1));
-    } else if (e.key === ' ') {
+    } else if (e.key === 'Enter') {
       e.preventDefault();
       if (!e.repeat) click(cursor, { shiftKey: e.shiftKey, ctrlKey: false, metaKey: false });
     }
