@@ -62,6 +62,11 @@ export interface TreeView {
    * topmost (a selection made outside the tree).
    */
   reveal(id: string | readonly string[]): void;
+  /**
+   * Marks a node's row `hovered` from elsewhere (what the 3D view highlights), or none: where the node is folded away,
+   * the row of its nearest ancestor drawn; nothing unfolded or scrolled. The row under the mouse, if any, wins.
+   */
+  markHovered(id: string | undefined): void;
   expandAll(): void;
   collapseAll(): void;
   dispose(): void;

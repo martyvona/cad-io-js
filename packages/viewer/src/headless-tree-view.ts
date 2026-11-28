@@ -104,6 +104,8 @@ export class HeadlessTreeView implements TreeView {
   /** Where the mouse is over the tree (client pixels), and the node of the row there. */
   private pointer: { x: number; y: number } | undefined;
   private hovered: string | undefined;
+  /** The node marked from elsewhere (markHovered); its row, or its nearest ancestor's drawn, as the tree is now. */
+  private marked: string | undefined;
   /** The widest row drawn so far (pixels). */
   private width = 0;
 
@@ -256,6 +258,7 @@ export class HeadlessTreeView implements TreeView {
   private draw(): void {
     const h = this.opts.rowHeight;
     const items = this.tree.getItems();
+    const hovered = this.hoveredRow();
     this.fitSpacer();
     const first = Math.max(0, Math.floor(this.scroller.scrollTop / h) - OVERSCAN);
     const last = Math.min(items.length, Math.ceil((this.scroller.scrollTop + this.scroller.clientHeight) / h) +
@@ -270,7 +273,7 @@ export class HeadlessTreeView implements TreeView {
       el.style.paddingLeft = `${item.getItemMeta().level * INDENT}px`;
       applyProps(el, item.getProps());
       el.classList.toggle('selected', item.isSelected());
-      el.classList.toggle('hovered', item.getId() === this.hovered);
+      el.classList.toggle('hovered', item.getId() === hovered);
       el.classList.toggle('focused', item.isFocused() && !(this.unfocused &&
         this.tree.getState().focusedItem === null));
       el.dataset.id = item.getId();
@@ -299,8 +302,31 @@ export class HeadlessTreeView implements TreeView {
     const id = el && this.scroller.contains(el) && el.style.display !== 'none' ? el.dataset.id : undefined;
     if (id === this.hovered) return;
     this.hovered = id;
-    for (const row of this.rows) row.classList.toggle('hovered', id !== undefined && row.dataset.id === id);
+    this.markRows();
     this.opts.onHover?.(id);
+  }
+
+  /** The row drawn hovered: the one under the mouse, else the marked node's or its nearest ancestor's drawn. */
+  private hoveredRow(): string | undefined {
+    if (this.hovered !== undefined || this.marked === undefined) return this.hovered;
+    // (From the top down: the deepest of the node's line whose ancestors are all unfolded.)
+    const line: string[] = [];
+    for (let a: string | undefined = this.marked; a !== undefined; a = this.opts.data.parent(a)) line.unshift(a);
+    const expanded = new Set(this.tree.getState().expandedItems ?? []);
+    let shown = line[0];
+    for (let k = 1; k < line.length && expanded.has(line[k - 1]!); k++) shown = line[k];
+    return shown;
+  }
+
+  private markRows(): void {
+    const id = this.hoveredRow();
+    for (const row of this.rows) row.classList.toggle('hovered', id !== undefined && row.dataset.id === id);
+  }
+
+  markHovered(id: string | undefined): void {
+    if (id === this.marked) return;
+    this.marked = id;
+    this.markRows();
   }
 
   refresh(): void {

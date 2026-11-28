@@ -1199,6 +1199,10 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     const nodes = viewer.nodes;
     viewer.setHighlight(!nodes ? undefined : treeHovered !== undefined ? highlightForNode(nodes, treeHovered)
       : hovering ? highlightForPick(nodes, hovering, selection.level) : undefined);
+    // The tree marks what the view highlights (its node at the pick level; the tree's detail left as it is, so a face
+    // without its node is its part's), on its row or its nearest ancestor's drawn.
+    panel?.markHovered(nodes && hovering && treeHovered === undefined ? nodeForPick(nodes, hovering.object,
+      hovering.faceIndex, selection.level, hovering.item) : undefined);
   };
   viewer.onHover = (hit) => {
     hovering = hit;
@@ -1567,7 +1571,11 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     if (!open && viewer.nodes) tree.closedByHand = true;
   });
   detailControl = treeFolder.add(tree, 'detail').name('Faces, edges, curves, vertices')
-    .onChange((on: boolean) => panel?.setDetail(on));
+    .onChange((on: boolean) => {
+      panel?.setDetail(on);
+      // (What the view highlights may now have its own row.)
+      hover();
+    });
   treeFolder.add({ expand: () => panel?.expandAll() }, 'expand').name('Expand all');
   treeFolder.add({ collapse: () => panel?.collapseAll() }, 'collapse').name('Collapse all');
 

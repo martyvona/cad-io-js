@@ -6826,6 +6826,86 @@ await check('fat edges', async () => {
   expect(a.tint === true && a.hidden === true && a.edgesOff === false, `selection, hiding, edges off: ${j}`);
   return undefined;
 });
+// Hovering in the 3D view: the tree marks the node highlighted, at the pick level, on its row (the highlight's colour,
+// as the tree's own hover), or where it's folded away its nearest ancestor's row drawn, nothing unfolded; a face
+// without the tree's detail its part's row; none once the mouse leaves the view.
+await check('view hover in the tree', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 20)));
+    const p = ui.panel(), m = p.model, canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
+    const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+      isPrimary: true, pointerType: 'mouse', clientX: x, clientY: y, buttons: 0 }));
+    // A spot over a part.
+    let spot;
+    for (let i = 4; i < 16 && !spot; i++) for (let k = 4; k < 16 && !spot; k++) {
+      const x = rect.left + i / 20 * rect.width, y = rect.top + k / 20 * rect.height;
+      if (viewer.pickAt(x, y)) spot = { x, y };
+    }
+    const hoverAt = async () => {
+      send('pointermove', spot.x + 1, spot.y);
+      send('pointermove', spot.x, spot.y);
+      await cadViewer.idle();
+      await frame();
+      await frame();
+      const rows = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none');
+      return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
+        lit: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length };
+    };
+    ui.setPickLevel('part');
+    p.expandAll();
+    await frame();
+    const part = (() => { ui.select([]); ui.pickAt(spot.x, spot.y, false); const id = ui.selected()[0];
+      ui.select([]); return id; })();
+    p.expandAll();
+    await frame();
+    const out = { part, root: m.roots[0], partRow: await hoverAt() };
+    // Folded: the nearest ancestor drawn (the root, all folded), nothing unfolded.
+    p.collapseAll();
+    await frame();
+    out.folded = { ...await hoverAt(), expanded: p.expanded().length };
+    // An assembly at the assembly level.
+    p.expandAll();
+    ui.setPickLevel('assembly');
+    out.assembly = { ...await hoverAt(), parent: m.nodes[part].parent };
+    // Faces without the tree's detail: the part's row.
+    ui.setPickLevel('detail');
+    out.noDetail = { ...await hoverAt(), detail: m.hasDetail() };
+    // With it (Tree's control), the part unfolded: the row of what's picked there.
+    ui.gui.controllersRecursive().find((c) => c._name === 'Faces, edges, curves, vertices').setValue(true);
+    p.expandAll();
+    // (Its row scrolled into view: only the rows in view are drawn.)
+    ui.select([]);
+    ui.pickAt(spot.x, spot.y, false);
+    const faceId = ui.selected()[0];
+    ui.select([]);
+    p.scrollToRow(faceId, 0);
+    await frame();
+    const face = await hoverAt();
+    out.face = { ...face, faceId, kinds: face.rows.map((id) => m.nodes[id].kind) };
+    // Gone with the mouse.
+    canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, pointerId: 1, pointerType: 'mouse',
+      clientX: 0, clientY: 0 }));
+    await frame();
+    await frame();
+    out.left = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none')
+      .length;
+    ui.setPickLevel('part');
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify(a);
+  const one = (s: { rows: number[] }, id: number) => s.rows.length === 1 && s.rows[0] === id;
+  expect(one(a.partRow, a.part) && a.partRow.lit > 0 && a.partRow.bg === 'rgb(255, 225, 0)', `the part's row: ${j}`);
+  expect(one(a.folded, a.root) && a.folded.expanded === 0, `folded: the root's row, nothing unfolded: ${j}`);
+  expect(one(a.assembly, a.assembly.parent), `the assembly level: its assembly's row: ${j}`);
+  expect(!a.noDetail.detail && one(a.noDetail, a.part), `a face without the tree's detail: its part's row: ${j}`);
+  // (What a click there picks: the face, or an edge or vertex within 4 pixels.)
+  expect(one(a.face, a.face.faceId) && ['face', 'edge', 'vertex'].includes(a.face.kinds[0]),
+    `with the tree's detail, the face's (or edge's) row: ${j}`);
+  expect(a.left === 0, `none once the mouse leaves: ${j}`);
+  return undefined;
+});
 // Hovering in the tree: the row under the mouse in the highlight's colour (text dark on yellow, light on blue), its
 // node highlighted in the 3D view as hovering there would (a part outlined, a face outlined by its ranges, an edge
 // marked, an edges group marked whole); rows scrolled under a still mouse; none once the mouse leaves.

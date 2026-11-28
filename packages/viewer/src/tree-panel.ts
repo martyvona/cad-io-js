@@ -225,6 +225,11 @@ export class TreePanel {
     this.view.focus(id === undefined ? undefined : String(id));
   }
 
+  /** Marks a node's row as hovered (what the 3D view highlights), or its nearest ancestor's drawn; none: undefined. */
+  markHovered(id: number | undefined): void {
+    this.view.markHovered(id === undefined ? undefined : String(id));
+  }
+
   /** The expanded nodes. */
   expanded(): number[] {
     return this.view.expanded().map(Number);
