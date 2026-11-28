@@ -11,8 +11,9 @@
 // the fourth, unlabelled box at the origin, which the others clear. The labels and the origin box are click targets
 // (Viewer: an axis looks along it, the origin box the iso view), a finger's reaching further (TOUCH_REACH).
 // An axis along the line of sight shows as a symbol in the origin's box (axisSymbol): a ringed dot pointing at the
-// viewer, a ringed cross pointing away, its ring filled with the view's background, fading in over SYMBOL_FADE. The #gnomon box holds every layout the labels can
-// take (GNOMON_EXTENT, checked over sampled turns by the unit test), so nothing leaves it as the gnomon turns.
+// viewer, a ringed cross pointing away, its ring filled with the view's background, fading in over SYMBOL_FADE. The
+// #gnomon box holds every layout the labels can take (GNOMON_EXTENT, checked over sampled turns by the unit test), so
+// nothing leaves it as the gnomon turns.
 //
 // Antialiasing as the view's (Rendering's SMAA): with it on, the gnomon is drawn over a copy of the canvas's pixels
 // under its box (copyFramebufferToTexture), that smoothed by an SMAA pass of its own, and only the pixels the gnomon
@@ -23,10 +24,11 @@
 // The view cube (View's Cube): a cube of side CUBE_SIZE in the axes' frame, in the positive octant CUBE_GAP off each
 // axis, so the axes run beside three of its edges and an axis's symbol where they meet stays clear of it; the labels
 // clear its outline on the screen as they clear each other (layoutLabels' `obstacle`), and a label it would move far
-// is hidden instead (labelsLayout: no click on it either) until it can be near its tip again. Its faces are lettered
-// for the world's views they face (F front, K back, L left, R right, T top, M bottom), each letter upright as that
-// view shows it; its edges fat lines over its faces (the faces' polygon offset behind them: thin lines lying in the
-// faces' planes fought them for depth and came out dashed on high-DPI screens). A click on it (after the labels,
+// is hidden instead (labelsLayout: no click on it either) until it can be near its tip again, as is one drawn on it
+// while it moves to its place (a glide or a flight lags the layout). Its faces are lettered for the world's views
+// they face (F front, K back, L left, R right, T top, M bottom), each letter upright as that view shows it; its edges
+// fat lines over its faces (the faces' polygon offset behind them: thin lines lying in the faces' planes fought them
+// for depth and came out dashed on high-DPI screens). A click on it (after the labels,
 // before the origin's box) hits a corner or an edge within CUBE_REACH pixels of where it's drawn, either side (outside
 // the cube too), a seen one (a face of it toward the viewer), else the face it's on (cubeFeatureAt); each as the signs
 // of that place from the cube's centre in the file's axes.
@@ -294,6 +296,12 @@ export function labelsLayout(p: { placements: Point2[]; origin: Point2; cube?: P
   }
 }
 
+/** Whether a label's box centred at `l` overlaps the view cube's outline (convex, in order round it). */
+export function onCube(l: Point2, cube: readonly Point2[]): boolean {
+  const span = bandSpan(cube, l.y - LABEL_BOX / 2 + 1e-6, l.y + LABEL_BOX / 2 - 1e-6);
+  return !!span && l.x + LABEL_BOX / 2 > span.lo + 1e-6 && l.x - LABEL_BOX / 2 < span.hi - 1e-6;
+}
+
 /** The labels' nudges (labelsLayout's). */
 export function nudgesOf(p: { placements: Point2[]; origin: Point2; cube?: Point2[] }, beside?: number,
   cube = false): Point2[] {
@@ -465,7 +473,10 @@ export class Gnomon {
   private last = -Infinity;
   /** The labels are still on their way to the layout's places: more frames wanted. */
   moving = false;
-  /** Each label hidden (x, y, z), as last laid out: the view cube in its way (labelsLayout). */
+  /**
+   * Each label hidden (x, y, z), as last laid out: the view cube in its way (labelsLayout), or the label drawn on it
+   * (onCube) as it moves to its place.
+   */
   hiddenLabels = [false, false, false];
   /** Whether the view cube is drawn (and clicked). */
   showCube = true;
@@ -791,7 +802,6 @@ export class Gnomon {
     const now = project(turn);
     this.symbol = axisSymbol([0, 1, 2].map((k) => turn.elements[k * 4 + 2]!));
     const laid = labelsLayout(now, this.symbol?.axis, this.showCube), target = laid.nudges;
-    this.hiddenLabels = laid.hidden;
     const dt = Math.min(MAX_STEP, Math.max(0, (motion.now - this.last) / 1000));
     this.last = motion.now;
     const f = motion.flight;
@@ -811,6 +821,8 @@ export class Gnomon {
     if (!f) this.nudges = this.nudges.map((n, k) => (laid.hidden[k] ? { ...target[k]! } : n));
     this.moving = this.nudges.some((n, k) => Math.hypot(n.x - target[k]!.x, n.y - target[k]!.y) > 1e-3);
     const labels = now.placements.map((p, k) => ({ x: p.x + this.nudges![k]!.x, y: p.y + this.nudges![k]!.y }));
+    // (Also hidden while drawn on the cube: gliding to its place, or in a flight, a label can cross it.)
+    this.hiddenLabels = laid.hidden.map((h, k) => h || (this.showCube && onCube(labels[k]!, now.cube)));
     this.boxes = [...labels, now.origin].map((p) => ({ x: p.x + GNOMON_EXTENT.left, y: p.y + GNOMON_EXTENT.down }));
   }
 
