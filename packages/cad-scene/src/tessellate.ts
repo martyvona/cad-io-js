@@ -18,7 +18,8 @@ import { ORACLE_DISAGREE, ORACLE_REPLACE } from './area-oracle.ts';
 import { fillResult } from './fill.ts';
 import { joinResult } from './join.ts';
 import { faceRecords } from './records.ts';
-import { classifyAll, CRITERIA, type FaceClass, resolveTarget, type Target, type TargetName } from './targets.ts';
+import { classifyAll, type Criterion, type CriterionClass, CRITERIA, type FaceClass, resolveTarget, type Target,
+  type TargetName } from './targets.ts';
 import { orientResult, shellsOriented } from './orient.ts';
 import { describeWires, missingWires, noneMissing } from './wires.ts';
 
@@ -206,31 +207,80 @@ export function areaMessage(ids: readonly number[]): string {
     + ids.slice(0, 10).map((i) => `#${i}`).join(', ') + (n > 10 ? ', ...' : '');
 }
 
+/** A number in a message: 3 significant digits. */
+const num = (x: number) => String(+x.toPrecision(3));
+const pct = (x: number) => `${num(100 * x)} %`;
+
+/** Each criterion in a few words, for a mesh of a face the fallback also failed (its values not kept). */
+/** Criteria whose warnings are counted in the part's summary alone: most faces of most meshes have them. */
+const SUMMARY_ONLY: ReadonlySet<Criterion> = new Set(['f', 'g']);
+
+const CRITERION_WORDS: Readonly<Record<Criterion, string>> = { k: 'no triangles', a: 'not manifold', j: 'turned over',
+  b: 'area', c: 'off its surface', d: 'normals off', e: 'turned triangles', m: 'folded', f: 'smallest angle',
+  g: 'longest edge', h: 'too many triangles', l: 'degenerate triangles', i: 'self-intersecting' };
+
+/** Why a face's mesh is past criterion `x` (classed `c`), in words; `who` the backend whose mesh it is. */
+function reason(x: Criterion, c: CriterionClass, who: string): string {
+  const v = c.value ?? NaN, l = c.limit ?? NaN;
+  switch (x) {
+    case 'k': return v > 0 ? 'meshed only by the sliver fill' : 'no triangles';
+    case 'a': return `${v} ${v === 1 ? 'edge' : 'edges'} not manifold or not sewn`;
+    case 'j': return 'its shell faced in (turned over)';
+    case 'b': return c.unmeasured ? `its mesh can't be checked against its area (${who} finds its geometry unsound)`
+      : `its mesh's area ${num(v)} against ${num(l)} (${pct(c.ratio ?? 0)} ${v < l ? 'short' : 'over'})`;
+    case 'c': return c.unmeasured ? `off its surface past ${num(l)} mm (by how much not measured)`
+      : `up to ${num(v)} mm off its surface, past ${num(l)}`;
+    case 'd': return c.unmeasured ? `its normals off past ${num(l * 180 / Math.PI)} deg (by how much not measured)`
+      : `its normals up to ${num(v * 180 / Math.PI)} deg off, past ${num(l * 180 / Math.PI)}`;
+    case 'e': return `${v} ${v === 1 ? 'triangle' : 'triangles'} turned against its normals`;
+    case 'm': return `folded (${v} ${v === 1 ? 'fold' : 'folds'}, ${pct(c.ratio ?? 0)} of its mesh's area)`;
+    case 'f': return `smallest angle ${num(v * 180 / Math.PI)} deg, under ${num(l * 180 / Math.PI)}`;
+    case 'g': return `longest edge ${num(v)} mm, past ${num(l)}`;
+    case 'h': return `${v} triangles, past ${l}`;
+    case 'l': return `${v} degenerate ${v === 1 ? 'triangle' : 'triangles'}`;
+    case 'i': return 'self-intersecting';
+  }
+}
+
 /**
  * A result judged by a target (tessellateScene's `target`): each face classed by its record (classifyAll), the faces
- * in error withheld (their triangles left out, their ranges kept with none), an error naming them with the criteria
- * they fail, and a warning counting the faces warned of by criterion. The records stay the meshes' as judged, the
- * withheld faces' included.
+ * in error withheld (their triangles left out, their ranges kept with none). Each face in error gets an error and
+ * each face warned of a warning of its own, but for (f) and (g) (smallest angles and longest edges, warned of on most
+ * faces of most meshes: counted in the part's warning alone), its source the face (`format`'s id), saying why and
+ * whose mesh it is (TessellationResult.meshedBy, else `backend`) and, where the fallback meshed a withheld face too,
+ * how its mesh fails; and the part a warning counting the faces withheld and warned of by criterion. The records
+ * stay the meshes' as judged, the withheld faces' included.
  */
 export function judgeByTarget(r: TessellationResult, target: Target, ctx: { linearDeflection: number;
-  angularDeflection: number }): { result: TessellationResult; withheld: number[]; diagnostics: Diagnostic[] } {
+  angularDeflection: number; backend?: string; format?: string }): { result: TessellationResult; withheld: number[];
+  diagnostics: Diagnostic[] } {
   if (!r.records) return { result: r, withheld: [], diagnostics: [] };
   const { faces } = classifyAll(r.records, target, ctx);
   const errors = faces.filter((f) => f.overall === 'error'), warned = faces.filter((f) => f.overall === 'warn');
   const tally = (list: typeof faces, cls: FaceClass) => CRITERIA.map((x) => [x, list.filter((f) =>
     f.criteria[x].class === cls).length] as const).filter(([, n]) => n).map(([x, n]) => `${x} ${n}`).join(', ');
+  const by = r.meshedBy, fromFallback = new Set(by?.faces ?? []);
+  const who = (id: number) => (by ? (fromFallback.has(id) ? by.fallback : by.primary) : ctx.backend ?? 'the backend');
+  const fe = r.fallbackErrors, also = new Map((fe?.faces ?? []).map((x) => [x.entityId, x.criteria]));
+  const format = ctx.format ?? 'step';
   const diagnostics: Diagnostic[] = [];
-  const withheld = errors.map((f) => f.entityId).sort((a, b) => a - b);
-  if (withheld.length) {
-    const n = withheld.length;
-    diagnostics.push({ severity: 'error', message: `${n} ${n === 1 ? 'face' : 'faces'} withheld, in error under the `
-      + `${target.name} target (${tally(errors, 'error')}): ${withheld.slice(0, 10).map((x) => `#${x}`).join(', ')}`
-      + (n > 10 ? ', ...' : '') });
+  for (const f of [...errors, ...warned].sort((a, b) => a.entityId - b.entityId)) {
+    const err = f.overall === 'error', cls = err ? 'error' : 'warn', w = who(f.entityId);
+    const why = CRITERIA.filter((x) => f.criteria[x].class === cls && (err || !SUMMARY_ONLY.has(x)))
+      .map((x) => reason(x, f.criteria[x], w));
+    if (!why.length) continue;
+    const theirs = err ? also.get(f.entityId) : undefined;
+    diagnostics.push({ severity: err ? 'error' : 'warning', source: { format, id: f.entityId },
+      message: `face #${f.entityId}: ${why.join('; ')} (${w}'s mesh${err ? ', withheld' : ''}, under the `
+        + `${target.name} target)` + (theirs ? `; the fallback's (${fe!.by}) mesh of it is in error too (`
+        + `${theirs.map((x) => CRITERION_WORDS[x]).join(', ')})` : '') });
   }
-  if (warned.length) {
-    const n = warned.length;
-    diagnostics.push({ severity: 'warning', message: `${n} ${n === 1 ? 'face' : 'faces'} warned of under the `
-      + `${target.name} target (${tally(warned, 'warn')})` });
+  const withheld = errors.map((f) => f.entityId).sort((a, b) => a - b);
+  if (errors.length || warned.length) {
+    const n = errors.length, m = warned.length;
+    diagnostics.push({ severity: 'warning', message: [n ? `${n} ${n === 1 ? 'face' : 'faces'} withheld, in error `
+      + `(${tally(errors, 'error')})` : '', m ? `${m} ${m === 1 ? 'face' : 'faces'} warned of `
+      + `(${tally(warned, 'warn')})` : ''].filter(Boolean).join(', ') + ` under the ${target.name} target` });
   }
   if (!withheld.length) return { result: r, withheld, diagnostics };
   const out = new Set(withheld);
@@ -312,10 +362,12 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       by = r.backend ?? backend;
       if (records) recordsOf[k] = r.records;
       if (target && r.records) {
-        const judged = judgeByTarget(r, target, { linearDeflection, angularDeflection });
+        const judged = judgeByTarget(r, target, { linearDeflection, angularDeflection, backend: tess.info.name,
+          ...(source ? { format: source.format } : {}) });
         r = judged.result;
         withheldOf[k] = judged.withheld;
-        for (const d of judged.diagnostics) diagnostics.push(source ? { ...d, source } : d);
+        // (A face's own diagnostics keep the face as their source; the part's summary takes the part's.)
+        for (const d of judged.diagnostics) diagnostics.push(source && !d.source ? { ...d, source } : d);
       }
       for (const d of r.diagnostics) diagnostics.push(source && !d.source ? { ...d, source } : d);
       // The model's wireframe curves and points the result left out: no mesh of them, so the viewer and every export

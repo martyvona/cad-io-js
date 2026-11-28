@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
-import { chooseLod, FallbackTessellator, oracleMeasures, type Scene, tessellateScene, TARGETS,
+import { judgeByTarget } from '../src/tessellate.ts';
+import { chooseLod, faceRecords, FallbackTessellator, oracleMeasures, type Scene, tessellateScene, TARGETS,
   type TessellationRequest, type TessellationResult, type Tessellator } from '../src/index.ts';
 
 const model = cube().finish();
@@ -215,6 +216,100 @@ test('by target: without one, today\'s rules (no records asked)', async () => {
 const scene = (): Scene => ({ roots: [], parts: [{ name: 'cube', sources: [{ id: 7 }], origin: [0, 0, 0], lods: [],
   brep: { model, format: 'cad-brep' } }], diagnostics: [], materials: [] } as unknown as Scene);
 
+test('tessellateScene\'s target: a face withheld that the fallback meshed too names its mesh\'s criteria as well: '
+  + 'both in error, or put back in error once composed', async () => {
+  const message = async (a: () => TessellationResult, b: () => TessellationResult, target: 'rendering'
+    | 'manufacturing') => {
+    const t = new FallbackTessellator(fake('a', a), fake('b', b));
+    await t.init();
+    const out = await tessellateScene(scene(), t, { target, linearDeflection: 0.01, angularDeflection: 0.5 });
+    return out.diagnostics.filter((d) => d.severity === 'error' && /^face #/.test(d.message)).map((d) => d.message);
+  };
+  const none = 'no triangles; its mesh\'s area 0 against 1 (100 % short)';
+  // Both without it: (k) on each side.
+  assert.deepEqual(await message(() => without(sound(), 23), () => without(sound(), 23), 'rendering'), [`face #23: `
+    + `${none} (a's mesh, withheld, under the rendering target); the fallback's (b) mesh of it is in error too (no `
+    + 'triangles, area)']);
+  // One face taken from the fallback, another without triangles on both: the composed result says it too.
+  assert.deepEqual(await message(() => without(without(sound(), 23), 24), () => without(sound(), 24), 'rendering'),
+    [`face #24: ${none} (a's mesh, withheld, under the rendering target); the fallback's (b) mesh of it is in error `
+      + 'too (no triangles, area)']);
+  // The fallback's sound in itself but meeting none of the primary's faces: taken, unsewn once composed, an error
+  // under manufacturing, so put back; the primary's has none.
+  assert.deepEqual(await message(() => without(sound(), 23), () => moved(sound(), 0.3), 'manufacturing'), [`face #23: `
+    + `${none} (a's mesh, withheld, under the manufacturing target); the fallback's (b) mesh of it is in error too `
+    + '(not manifold)']);
+  // Only the primary's to judge (the fallback's passing elsewhere, no part asked): its criteria alone; outside a
+  // FallbackTessellator, the tessellator's name.
+  const one = fake('a', () => without(sound(), 23));
+  const alone = await tessellateScene(scene(), one, { target: 'rendering', linearDeflection: 0.01,
+    angularDeflection: 0.5 });
+  assert.deepEqual(alone.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message),
+    [`face #23: ${none} (a's mesh, withheld, under the rendering target)`]);
+});
+
+test('tessellateScene\'s target: a face the primary finds unsound with no oracle area (lightarm #91480\'s case) sends '
+  + 'the part to the fallback, which mends it; with no fallback, withheld as unmeasurable; a warned face taken from '
+  + 'the fallback says so', async () => {
+  const unsound = (): TessellationResult => ({ ...sound(), oracle: sound().oracle!.filter((o) => o.entityId !== 23),
+    measures: [{ entityId: 23, area: 1, perimeter: 4, valid: false }] });
+  const want = { linearDeflection: 0.01, angularDeflection: 0.5 };
+  const t = new FallbackTessellator(fake('a', unsound), fake('b', sound));
+  await t.init();
+  const s = scene();
+  const out = await tessellateScene(s, t, { target: 'rendering', ...want });
+  assert.deepEqual(s.parts[0]!.lods[0]!.withheld ?? [], []);
+  assert.ok(!out.diagnostics.some((d) => d.severity === 'error'));
+  assert.ok(out.diagnostics.some((d) => /^1 face meshed by the fallback backend \(b\).*: #23$/.test(d.message)));
+  // Alone: the face withheld, saying why, whose mesh, and as its source the face.
+  const alone = await tessellateScene(scene(), fake('a', unsound), { target: 'rendering', ...want });
+  const e = alone.diagnostics.filter((d) => d.severity === 'error');
+  assert.deepEqual(e.map((d) => [d.message, d.source]), [['face #23: its mesh can\'t be checked against its area (a '
+    + 'finds its geometry unsound) (a\'s mesh, withheld, under the rendering target)', { format: 'step', id: 23 }]]);
+  // The fallback's mesh of a face taken warned of (a degenerate triangle): its warning names the fallback's mesh.
+  const w = new FallbackTessellator(fake('a', () => without(sound(), 23)), fake('b', () => degenerate(sound(), 23)));
+  await w.init();
+  const ws = await tessellateScene(scene(), w, { target: 'rendering', ...want });
+  assert.match(ws.diagnostics.find((d) => d.source?.id === 23)!.message,
+    /^face #23: 1 degenerate triangle \(b's mesh, under the rendering target\)$/);
+  // A part the primary failed (it threw), the fallback's whole: its faces' warnings name the fallback's mesh.
+  const whole = new FallbackTessellator(fake('a', () => new Error('no')), fake('b', () => degenerate(sound(), 22)));
+  await whole.init();
+  const wh = await tessellateScene(scene(), whole, { target: 'rendering', ...want });
+  assert.match(wh.diagnostics.find((d) => d.source?.id === 22)!.message, /\(b's mesh, under the rendering target\)$/);
+});
+
+test('judgeByTarget: (f) and (g) counted in the part\'s summary alone, a face warned of by them alone no warning '
+  + 'of its own, one warned of by another criterion too naming that one alone', () => {
+  const r = without(degenerate(sound(), 22), 23);
+  const records = faceRecords({ linearDeflection: 0.01 }, r, model, { partSize: 1000 });
+  const at = (id: number) => records.entityId.indexOf(id);
+  // Face 22 a degenerate triangle (l) and a 7-degree angle (f), 24 an 8-degree angle (f), 25 an edge 1.2 x
+  // analysis's 5 % of the part's size (g): warnings under analysis too; 23 no triangles (k and b in error); 26 a
+  // 4-degree angle, a warning under rendering, an error under analysis (named, as every error is).
+  records.minAngle[at(22)] = 7 * Math.PI / 180;
+  records.minAngle[at(24)] = 8 * Math.PI / 180;
+  records.longestEdge[at(25)] = 60;
+  records.minAngle[at(26)] = 4 * Math.PI / 180;
+  const ctx = { linearDeflection: 0.01, angularDeflection: 0.5, backend: 'a' };
+  for (const [t, g] of [['rendering', false], ['analysis', true]] as const) {
+    const { diagnostics } = judgeByTarget({ ...r, records }, TARGETS[t], ctx);
+    const own = diagnostics.filter((d) => /^face #/.test(d.message));
+    const ids = own.map((d) => d.source!.id);
+    assert.deepEqual(ids, g ? [22, 23, 26] : [22, 23], t);
+    assert.equal(own.filter((d) => d.severity === 'error').length, g ? 2 : 1);
+    if (g) assert.equal(own[2]!.message, 'face #26: smallest angle 4 deg, under 10 (a\'s mesh, withheld, under the '
+      + 'analysis target)');
+    assert.match(own[0]!.message, /^face #22: 1 degenerate triangle \(a's mesh, under the \w+ target\)$/);
+    assert.match(own[1]!.message, /^face #23: no triangles; its mesh's area 0 .* \(a's mesh, withheld, /);
+    const summary = diagnostics.filter((d) => !/^face #/.test(d.message));
+    assert.equal(summary.length, 1);
+    assert.match(summary[0]!.message, g
+      ? /^2 faces withheld, in error \(k 1, b 1, f 1\), 3 faces warned of \(f 2, g 1, l 1\) under the analysis /
+      : /^1 face withheld, in error \(k 1, b 1\), 3 faces warned of \(f 3, l 1\) under the rendering target$/);
+  }
+});
+
 test('tessellateScene\'s target: its limits in each request, faces in error withheld with an error, warnings '
   + 'counted, the level keyed by the target', async () => {
   const b = fake('a', () => degenerate(without(sound(), 23), 22));
@@ -229,12 +324,20 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   const lod = s.parts[0]!.lods[0]!;
   assert.equal(lod.target, 'analysis');
   assert.deepEqual(lod.withheld, [23]);
-  const errors = out.diagnostics.filter((d) => d.severity === 'error' && /withheld/.test(d.message));
+  // An error of the face's own, its source the face; a warning of each face's warned of, the degenerate triangle's
+  // face's among them; the part's summary, its source the part.
+  const errors = out.diagnostics.filter((d) => d.severity === 'error');
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!.message, /^1 face withheld, in error under the analysis target \(k 1, b 1\): #23$/);
-  assert.deepEqual(errors[0]!.source, { id: 7 });
-  assert.ok(out.diagnostics.some((d) => d.severity === 'warning' && /faces? warned of under the analysis target \(.*l 1/
-    .test(d.message)));
+  assert.equal(errors[0]!.message, 'face #23: no triangles; its mesh\'s area 0 against 1 (100 % short) (a\'s mesh, '
+    + 'withheld, under the analysis target)');
+  assert.deepEqual(errors[0]!.source, { format: 'step', id: 23 });
+  const w22 = out.diagnostics.find((d) => d.severity === 'warning' && d.source?.id === 22)!;
+  assert.match(w22.message, /^face #22: .*1 degenerate triangle.* \(a's mesh, under the analysis target\)$/);
+  const summary = out.diagnostics.filter((d) => d.severity === 'warning' && /under the analysis target$/
+    .test(d.message) && !/^face/.test(d.message));
+  assert.equal(summary.length, 1);
+  assert.match(summary[0]!.message, /^1 face withheld, in error \(k 1, b 1\), \d faces? warned of \(.*l 1.*\) under /);
+  assert.deepEqual(summary[0]!.source, { id: 7 });
   // (Face 22's degenerate triangle dropped by tessellateScene after: 2 a face.)
   assert.equal(lod.mesh.indices.length / 3, 10);
   // A minAngle given: its own; another target: its own level beside it; chooseLod by target.
