@@ -1,6 +1,6 @@
 # Shape interrogation
 
-Shape interrogation is computing things about exact curves and surfaces rather than meshes: points and derivatives (evaluation), the parameters of a point (inversion), the nearest point of a curve or surface to a point (projection), distances and intersections between curves and surfaces, and manipulations such as knot insertion and subdivision. Doing it robustly and fast is hard, even for a single Bezier patch, and for meshing we rely on the backends (OCCT, truck) to do it. This note records what our own code does today, what a rigorous implementation would need, the third-party libraries surveyed, and where it stands (README backlog, Geometry).
+Shape interrogation is computing things about exact curves and surfaces rather than meshes: points and derivatives (evaluation), the parameters of a point (inversion), the nearest point of a curve or surface to a point (projection), distances and intersections between curves and surfaces, and manipulations such as knot insertion and subdivision. Doing it robustly and fast is hard, even for a single Bezier patch, and for meshing we rely on the backends (OCCT, SMLib) to do it. This note records what our own code does today, what a rigorous implementation would need, the third-party libraries surveyed, and where it stands (README backlog, Geometry).
 
 ## What our code does today
 
@@ -13,7 +13,6 @@ At runtime:
 - **`nearestParams`** (`geometry.ts`): a point's parameters on a surface: a grid of samples (8 a knot span each way on B-splines, at least 24), then Gauss-Newton steps, clamped to the ranges, from the best 4 local minima on the grid. Used only by the `brep_geometry` corpus check (a vertex's (u, v) on a B-spline face), though `cad-brep` exports it.
 - **`cad-brep`, `outlines.ts`:** curves subdivided until their chords are within the deflections, p-curves mapped through their surfaces: sampling, no inversion beyond `edgeParams`.
 - **`step-import`, `brep.ts`:** two judgements from evaluations: which of a seam's two p-curves each use takes (a side test at the p-curves' middle parameter), and whether two p-curves on one surface coincide (compared at 5 points of a bounded range, 3 of an unbounded one).
-- **`tess-truck`'s Rust wrapper** (`lib.rs`, `clamp_bspline`): unclamped B-spline curves and surfaces clamped by knot insertion, in ordinary floating point.
 
 - **`cad-scene`'s `area-oracle.ts`** (at runtime: the fallback's judge, through backends' adapters): face areas by Green's theorem over each face's boundary, sampled through `cad-brep`'s evaluators and `edgeParams` (so `nearestParam`), at an eighth of the corpus checks' density.
 
@@ -34,7 +33,7 @@ None of these is guaranteed: a sampling stage can miss the global minimum betwee
 
 ## Delegating: libraries surveyed
 
-A corpus check should be independent of the backend it checks, and a cross-check through another backend would commit us to always having two backends with reliable interrogation, so OCCT, truck and SMLib (a likely backend) were left out. Surveyed (2026-11-09):
+A corpus check should be independent of the backend it checks, and a cross-check through another backend would commit us to always having two backends with reliable interrogation, so OCCT, truck (a backend then, removed since) and SMLib (a likely backend) were left out. Surveyed (2026-11-09):
 
 - **[SISL](https://github.com/SINTEF-Geometry/SISL)** (SINTEF; C; AGPL-3.0-or-later, plus a Section 7(b) term that every data file created or manipulated using SISL keep SINTEF's producer line): its point-surface closest point, `s1954`, is global: it substitutes the surface into the equation of a sphere of radius zero about the point, giving the squared distance as a scalar spline, and finds its extrema (`s1921`, `s1161`: the boundary edges recursively, the interior by recursive subdivision `s1162` with box tests `s1190`); rational surfaces handled (`s1921` projects the spatial coefficients and keeps the weights). Its point-curve `s1774` is local Newton from a guess, its header warning of local minima; a global curve routine not yet confirmed. It would build to WebAssembly with our Emscripten toolchain for the Node checks. The strongest candidate, for the checks at least; its parent GoTools may also be considered as a backend.
 - **[GoTools](https://www.sintef.no/globalassets/upload/ikt/9011/geometri/gotools_core/gotools_core_doc/closest_pt_curve_surf_8h-source.html)** (SINTEF; C++; AGPL): closest points by Newton iteration from seeds.

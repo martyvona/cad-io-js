@@ -9,7 +9,7 @@ None is started; the format-neutral B-rep model their importers are to build is 
 | Format | Importer | Tessellation | Notes |
 |---|---|---|---|
 | JT (ISO 14306) | pure JS: binary segments, zlib or LZMA, compressed mesh coding, logical scene graph, properties; a large project | its meshes where the file holds them (a part's `lods`, `from: 'source'`), but they may be left out for the B-rep, mostly Parasolid's XT, which nothing we have can mesh exactly (see "JT" below) | not a priority (2026-11-07, see "JT" below); valuable mainly where Siemens' tools are used; OCCT has no reader; "shattered" assemblies need external references |
-| IGES | pure JS: fixed 80-column ASCII, numbered types, no schema | OCCT: its IGES reader (`TKDEIGES`, not in our build) on subsets with renumbered pointers, or the MSBO form written as a STEP subset (see "IGES" below) | not a priority (2026-11-07, see "IGES" below); two B-rep forms: trimmed surfaces (type 144) with no shared topology, and the MSBO solid (type 186) with full topology; hierarchy by subfigures (308/408) and levels; truck has none |
+| IGES | pure JS: fixed 80-column ASCII, numbered types, no schema | OCCT: its IGES reader (`TKDEIGES`, not in our build) on subsets with renumbered pointers, or the MSBO form written as a STEP subset (see "IGES" below) | not a priority (2026-11-07, see "IGES" below); two B-rep forms: trimmed surfaces (type 144) with no shared topology, and the MSBO solid (type 186) with full topology; hierarchy by subfigures (308/408) and levels |
 | BREP (`.brep`) | one shape: OCCT reads it as it is; our own parser only for the unified model (see "OCCT BREP" below) | OCCT (`format: 'brep'`; `BRepTools` is in `TKBRep`, which our build links) | no names, colours, units or product structure; may carry triangulations; evaluated 2026-11-07 |
 | OCCT documents (`.xbf`) | an OCCT WASM importer | OCCT, shapes as `brep` payloads | assembly, names, colours, layers |
 | QIF (ISO 23952, `.qif`) | pure JS: XML (3MF's streaming tokenizer), the MBD sections: `FileUnits`, `GeometrySet`, `TopologySet`, `Product` (parts, assemblies, components, transforms), per-entity `color`/`transparency`/`hidden`; QIF files can also carry face meshes (`FaceMesh`, `SurfaceMeshSet`) | OCCT, the B-rep written as a STEP subset (see "QIF" below); its meshes, where present, as source levels | free schemas and permissive NIST samples; one-to-one with STEP's B-rep; no assembly samples found; evaluated 2026-11-06, not started |
@@ -53,7 +53,7 @@ OCCT's own shape format, written by `BRepTools` (ASCII, header `CASCADE Topology
 
 **Import and export of a single solid:**
 
-- **Import:** a part whose `brep` payload is the file itself with `format: 'brep'`, read in the OCCT wrapper by `BRepTools` (in `TKBRep`, already linked), meshed as a STEP subset is; face ids by the order OCCT's explorer first meets each face (no STEP ids). Diagnostics for what isn't there (units assumed mm). Its triangulations, where present, could be a source level of detail. Truck can't read it. A parser of our own is needed only for the unified model, or for a backend other than OCCT.
+- **Import:** a part whose `brep` payload is the file itself with `format: 'brep'`, read in the OCCT wrapper by `BRepTools` (in `TKBRep`, already linked), meshed as a STEP subset is; face ids by the order OCCT's explorer first meets each face (no STEP ids). Diagnostics for what isn't there (units assumed mm). Its triangulations, where present, could be a source level of detail. A parser of our own is needed only for the unified model, or for a backend other than OCCT.
 - **Export:** writing BREP needs, for each face, p-curves and tolerances that STEP files often lack, so either OCCT writes it (the STEP subset read, then `BRepTools` writing, in the wrapper: cheap) or our writer works from the unified model once that has p-curves and tolerances (computing p-curves is projection geometry of our own).
 
 **For the unified B-rep model** (planned in `brep-model.md`): OCCT's ontology is close to the model that model needs: the practical STEP vocabulary as a subset, the tolerances, p-curves, edge regularity and orientations that B-rep operations need, sharing with locations, and exactly what the OCCT backend consumes, so that backend's interface could map one to one. What it lacks would be our extension kinds: XT's implicit curves and blends, polynomial splines, ruled surfaces (all converted before OCCT sees them), and the scene's own names, colours and product structure, kept above the shapes as now. Its concepts can be taken from the specification; its classes and code can't (`licensing.md`).
@@ -137,7 +137,7 @@ In `third_party/jt/`, fetched by `third_party/pull.sh`, with text versions.
 
 ## Reference projects and prior art
 
-Reviewed 2026-10-16 (commits in `third_party/README.md`); none is a dependency except OCCT, stepcode and truck.
+Reviewed 2026-10-16 (commits in `third_party/README.md`); none is a dependency except OCCT and stepcode (and truck, a backend through 0.3.0, removed since).
 
 - **truck** (Rust, Apache-2.0): a full independent pipeline (ruststep, B-rep, NURBS, `spade` CDT meshing, assemblies). **ruststep**: Part 21 parser and `espr`; experimental.
 - **web-ifc** (C++ -> WASM, MPL-2.0): fast browser Part 21 parser for IFC and trimmed NURBS; the closest architectural analogue.
