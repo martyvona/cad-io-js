@@ -4,7 +4,7 @@
 #pragma once
 
 #include <algorithm>
-
+#include <cmath>
 #include <memory>
 
 #include "cad_geom/interval.h"
@@ -31,6 +31,12 @@ struct Deflections {
    * farther apart than maxEdge (EdgeOptions::maxSpacing). Callers give it as a fraction of partSize (part_size.h).
    */
   double maxEdge = 0;
+  /**
+   * On a face narrower than the deflection, but a plane (SurfaceCriteria::setBoundaryLoops), the size metric's size in
+   * 3D, every way, at most this times its width (not below the refinement floor); 0: not held. PartOptions::
+   * retryNarrowSize, for a face retried far over its patch.
+   */
+  double narrowSize = 0;
 };
 
 /**
@@ -49,6 +55,9 @@ inline double refinementFloor(double partTolerance, double deflection) {
  * PartMesher fails a face whose triangle is so against its corners' mean normal (PartOptions::failTurnedOver).
  */
 inline bool facetAgainst(cadgeom::Vec3 facet, cadgeom::Vec3 normal) { return cadgeom::dot(facet, normal) < 0; }
+
+/** The points along a face's boundary its width is measured at (SurfaceCriteria::setBoundaryLoops). */
+constexpr int kWidthSamples = 128;
 
 /** One face's criteria; the surface outlives it. */
 /**
@@ -98,6 +107,25 @@ public:
    * deviation check (max(d, the face's tolerance)), where that distance is under it. None by default.
    */
   virtual void setBoundaryPoints(const std::vector<std::pair<cadgeom::Vec2, cadgeom::Vec3>>& points) { (void)points; }
+  /** A boundary point in a loop's order: its (u, v), its own 3D point, whether a model edge's sample. */
+  struct LoopPoint {
+    cadgeom::Vec2 uv;
+    cadgeom::Vec3 point;
+    bool edge;
+  };
+  /**
+   * The face's loops as the mesher has them (mesh2d.h's Domain2: the face on each loop's left), for its width: the
+   * median, over kWidthSamples points spaced evenly by 3D length along the model edges' segments, of the 3D distance
+   * across to the boundary, from each along the direction in (u, v) square to its segment in 3D, into the face, to
+   * the first model edge's segment it meets (a cut's or pole line's are neither sources nor ends; a ray meeting none,
+   * as across a period or into a pole, is infinitely wide). On a face narrower than the deflection, with
+   * Deflections::narrowSize, the metric's size held to it (bug30014 #61091's #125217, a curved strip 0.01 mm wide,
+   * its triangles fanned along its length 0.06 mm off it, the mesh's area 12 x the face's). Measured at the first
+   * call only (PartMesher's, at the criteria's first meshing). None by default.
+   */
+  virtual void setBoundaryLoops(const std::vector<std::vector<LoopPoint>>& loops) { (void)loops; }
+  /** The width setBoundaryLoops measured (INFINITY where none was, or no loop had a model edge's segment). */
+  virtual double width() const { return INFINITY; }
   /**
    * Where the output's positions go as float32 minus this point (PartOptions::outputOrigin): the turned-over tests
    * judge each facet with its corners so rounded, as shipped, so refinement mends a facet the rounding alone turns.

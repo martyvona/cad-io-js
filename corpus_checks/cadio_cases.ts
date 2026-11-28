@@ -120,6 +120,11 @@ const CASES: Case[] = [
     area: [62.725, 65.285] },
   { file: 'third_party/gkv311-opencascade-dataset/step/bug24383_224013.stp', part: 11, faces: [10019],
     why: 'a narrow face\'s slivers balanced', area: [13.699, 14.259] },
+  // A curved strip 0.01 mm wide (its (u, v) 0.0005 along it by 1 across), its slivers fanned along it 0.06 mm off its
+  // surface, the mesh 12 x its area: retried far over its patch, sized by its width (part.h's retryNarrowSize). Within
+  // 5% of OCCT's measure, 0.0056 (the oracle doesn't trust it).
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug30014.stp', part: 61091, faces: [125217],
+    why: 'a narrow face sized by its width', area: [0.00532, 0.00588] },
 ];
 
 // A face's triangles past an aspect of 1000 in a result.

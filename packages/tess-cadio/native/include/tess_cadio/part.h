@@ -121,6 +121,14 @@ struct PartOptions {
    */
   double retryStretch = 16, retryRatio = 0.1;
   /**
+   * The retry's criteria on a face narrower than the deflection (SurfaceCriteria::setBoundaryLoops, but a plane): its
+   * size in 3D, every way, at most this times its width (Deflections::narrowSize), so its triangles reach across it,
+   * not along it. Only in the retry, of a face far over its patch: on every narrow face it would multiply a part's
+   * triangles many times over (curved narrow faces are common; those with (u, v) far from their 3D shape need it).
+   * 0: not held.
+   */
+  double retryNarrowSize = 2;
+  /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
    * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
    * triangles, for consumers that need their shape (docs/triage.md's manufacturing and analysis targets). Free-form
