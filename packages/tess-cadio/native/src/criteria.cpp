@@ -214,6 +214,8 @@ public:
     return std::sqrt(std::max(0.0, g.a * g.c - g.b * g.b));
   }
   void setCreases(std::vector<Crease> lines) override { creases_ = std::move(lines); }
+  /** Whether the surface is a plane (the narrow face's size cap, setBoundaryLoops). */
+  void setPlane(bool plane) { plane_ = plane; }
   /** The face's folds (cad-geom's folds.h) as 3D polylines, the surface's points at their crossings. */
   void setFolds(std::vector<std::vector<Vec3>> folds) { folds_ = std::move(folds); }
 
@@ -226,7 +228,15 @@ public:
     // would pull the size along v down with it.)
     Metric2 g = interpolated(p), m, I;
     if (!own(p, m, &I)) return g;
-    return elementary_ ? floored(intersect(g, flooredIn3d(m, I, kFloor)), kUvFloor) : floored(intersect(g, m), kFloor);
+    const Metric2 r = elementary_ ? floored(intersect(g, flooredIn3d(m, I, kFloor)), kUvFloor)
+      : floored(intersect(g, m), kFloor);
+    // (On a narrow face with Deflections::narrowSize, no size past it every way in 3D. A deviation held to the width
+    // refuses the slivers along such a strip, but where its (u, v) is far from its 3D shape their points land across
+    // its boundary (bug30014's #125217: a pole's ring) and they stay; the curvature's sizes don't help, the angle
+    // bounding them already. At the width's size the strip is a unit or so across in the metric, its triangles across
+    // it, not along it.)
+    const double h = narrowSize_;
+    return std::isfinite(h) ? intersect(r, scaled(I, 1 / (h * h))) : r;
   }
 
   bool accept(const Vec2 t[3]) const override {
@@ -422,6 +432,75 @@ private:
   void setBoundaryPoints(const std::vector<std::pair<Vec2, Vec3>>& points) override {
     boundary_.clear();
     for (const auto& [uv, p] : points) boundary_[{bits(uv.x), bits(uv.y)}] = p;
+  }
+  /**
+   * The face's width (setBoundaryLoops), and with Deflections::narrowSize on a narrow face the size it caps the metric
+   * at: INFINITY where it's not narrow, or not so held. Measured once, on the loops of the face's first meshing, so
+   * the metric is the same in every meshing (PartOptions::reuseVerdicts answers from the last ones').
+   */
+  double width_ = INFINITY, narrowSize_ = INFINITY;
+  bool measured_ = false;
+  void setBoundaryLoops(const std::vector<std::vector<LoopPoint>>& loops) override {
+    if (measured_) return;
+    measured_ = true;
+    width_ = widthOf(loops);
+    // (Not below the refinement floor; not on a plane, whose triangles lie on it however shaped.)
+    if (width_ < d_.linear && d_.narrowSize > 0 && !plane_) narrowSize_ = d_.narrowSize * std::fmax(width_, floor_);
+  }
+  double width() const override { return width_; }
+  double widthOf(const std::vector<std::vector<LoopPoint>>& loops) const {
+    // The model edges' segments, each with the 3D length along them before it.
+    struct Segment {
+      Vec2 a, b;
+      Vec3 A, B;
+      double from;
+    };
+    std::vector<Segment> segs;
+    double total = 0;
+    for (const auto& l : loops)
+      for (size_t k = 0; l.size() >= 3 && k < l.size(); k++) {
+        const LoopPoint &p = l[k], &q = l[(k + 1) % l.size()];
+        const double len = norm(q.point - p.point);
+        if (!p.edge || !q.edge || !(len > 0)) continue;
+        segs.push_back({p.uv, q.uv, p.point, q.point, total});
+        total += len;
+      }
+    if (segs.empty() || !std::isfinite(total)) return INFINITY;
+    std::vector<double> across;
+    across.reserve(kWidthSamples);
+    size_t j = 0;
+    for (int k = 0; k < kWidthSamples; k++) {
+      const double at = (k + 0.5) / kWidthSamples * total;
+      while (j + 1 < segs.size() && segs[j + 1].from <= at) j++;
+      const Segment& g = segs[j];
+      const double t = std::clamp((at - g.from) / norm(g.B - g.A), 0.0, 1.0);
+      const Vec2 o = g.a + t * (g.b - g.a), e = g.b - g.a;
+      const Vec3 P = g.A + t * (g.B - g.A);
+      // Into the face (on the loop's left), square to the segment in 3D: n with I(e, n) = 0, I the first fundamental
+      // form there (left of e since I(e, e) > 0); the square in (u, v) where the surface's derivatives aren't there.
+      Vec2 n{-e.y, e.x};
+      SurfacePoint q;
+      if (s_.eval(o.x, o.y, 1, q) == Status::ok) {
+        const double E = dot(q.du, q.du), F = dot(q.du, q.dv), G = dot(q.dv, q.dv);
+        const Vec2 m{-(F * e.x + G * e.y), E * e.x + F * e.y};
+        if (std::isfinite(m.x + m.y) && cross(e, m) > 0) n = m;
+      }
+      // The ray o + s n's first crossing (s > 0) of another segment, and its 3D point there.
+      double best = INFINITY;
+      Vec3 H{};
+      for (size_t i = 0; i < segs.size(); i++) {
+        if (i == j) continue;
+        const Segment& h = segs[i];
+        const Vec2 f = h.b - h.a, w = h.a - o;
+        const double den = cross(n, f);
+        if (den == 0) continue;
+        const double s = cross(w, f) / den, r = cross(w, n) / den;
+        if (s > 0 && s < best && r >= 0 && r <= 1) best = s, H = h.A + r * (h.B - h.A);
+      }
+      across.push_back(std::isfinite(best) ? norm(H - P) : INFINITY);
+    }
+    std::nth_element(across.begin(), across.begin() + kWidthSamples / 2, across.end());
+    return across[kWidthSamples / 2];
   }
   /**
    * Within kCrowdFloor x the floor of the segment's chord between its ends on the surface, along it from that far
@@ -1320,6 +1399,7 @@ private:
   Vec3 centre_, axis_;
   double radius_, second_;  // a cone's radius at v = 0 and tan of its semi-angle; a torus's major and minor radii
   double spacing_ = 0;
+  bool plane_ = false;
   /** The surface's poles' and apexes' points. */
   std::vector<Vec3> poles_;
   double tolerance_;
@@ -1418,6 +1498,7 @@ std::unique_ptr<SurfaceCriteria> makeCriteria(const Model& m, int f, const Surfa
   // floor of it, at its boundary), the surface's points at their crossings. Not a band within the face's tolerance
   // (0 < depth <= it): those are foldNormal's, whose normals the face ships (waiving the tests along LMP1 #172427's
   // pleats, 4 um deep at a 0.2 mm tolerance, left them turned past the limits).
+  c->setPlane(kind == CBR_SURFACE_PLANE);
   if (kind == CBR_SURFACE_BSPLINE) {
     const double size = std::max(uv.x.hi - uv.x.lo, uv.y.hi - uv.y.lo);
     const std::vector<Fold> folds = findFolds(s, {uv.x.lo, uv.x.hi}, {uv.y.lo, uv.y.hi},
