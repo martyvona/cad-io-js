@@ -32,6 +32,7 @@ import { MIN_FIT, type Tight, tightFaces } from './fix/tight.ts';
 import { type CoincidentResult, mergeCoincident } from './fix/coincident.ts';
 import { type TrimResult, trimOvershoots } from './fix/overshoot.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
+import { looseSides, type SideResult } from './fix/side.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
 import { faceSenses, flipSenses, loopTurns, loopWinding, type ShellVerdict, shellVerdicts, turnFaces, turnShells } from
   './fix/shells.ts';
@@ -271,15 +272,28 @@ export async function healPart(model: BrepData, opts: HealOptions = {}, module?:
         + `${wrong.length > 10 ? '; ...' : ''})` });
     }
   }
+  // Loose faces on spheres and tori given the side their neighbours say, last: on the faces as healed (no shell uses
+  // them, so no other fix turns them).
+  let loose: SideResult | undefined;
+  if (fixes.has('looseSide')) {
+    progress('looseSide');
+    loose = looseSides(geom, healed);
+    if (loose) {
+      looseSaid(healed, loose, diagnostics);
+      if (loose.reversed.length) healed = loose.model;
+      else loose = undefined;
+    }
+  }
   // The oracle's measure of every face as judging takes it (its relTol and projection, the model alone), kept in the
   // analysis so a judge of the healed model's meshes reads it rather than measuring again.
   progress('judging measures');
   const judged = await judgingMeasures(healed, progress);
   progress('the healed model and its analysis');
   const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!merge || !!trim
-    || !!touch || !!shells?.perm || !!shells?.flipped.length || !!shells?.turnedFaces.length;
+    || !!touch || !!shells?.perm || !!shells?.flipped.length || !!shells?.turnedFaces.length || !!loose;
   const out = await analysisOf(healed, givenRows(given, rowsFrom(split, rowsFrom(merge, touch))), curves,
-    { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells, split || merge || trim || touch ? given : undefined);
+    { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells,
+    split || merge || trim || touch ? given : undefined, loose);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
 }
@@ -348,13 +362,15 @@ function restored(model: BrepData, a: BrepAnalysis, sourceCurves: number): BrepD
   const turned: number[] = [];
   for (let s = 0; s < analysisRowCount(a, 'shell'); s++) if (a.shell.turned[s]) turned.push(s);
   if (turned.length) out = turnShells(out, turned).model;
-  const flipped: number[] = [], whole = new Set<number>();
+  const flipped: number[] = [], whole = new Set<number>(), loops = new Set<number>();
   for (let f = 0; f < analysisRowCount(a, 'face'); f++) {
     if (a.face.turned[f]! & 1) flipped.push(f);
     if (a.face.turned[f]! & 2) whole.add(f);
+    if (a.face.turned[f]! & 4) loops.add(f);
   }
   if (flipped.length) out = flipSenses(out, flipped);
   if (whole.size) out = turnFaces(out, whole).model;
+  if (loops.size) out = turnFaces(out, loops, false).model;
   return compactCurves(out, sourceCurves);
 }
 
@@ -385,11 +401,11 @@ function movePoles(model: BrepData, edit: ModelEdit, diagnostics: Diagnostic[]):
 async function analysisOf(healed: BrepData, source: GivenRows, curves: CurvesRecord,
   how: { fixes: number; fit: number; sourceCurves: number; strayPoles: number }, judged: JudgedRows,
   shells?: { verdicts: ShellVerdict[]; perm?: Int32Array; flipped: number[]; turnedFaces: number[] },
-  sourceModel?: BrepData): Promise<BrepAnalysis> {
+  sourceModel?: BrepData, loose?: SideResult): Promise<BrepAnalysis> {
   const nv = rowCount(healed, 'vertex'), ne = rowCount(healed, 'edge'), nc = rowCount(healed, 'coedge');
-  // What's indexed by coedge, in the healed model's rows: turned shells' loops' rows are reversed (perm, new to old,
-  // its own inverse).
-  const perm = shells?.perm;
+  // What's indexed by coedge, in the healed model's rows: turned shells' loops' rows are reversed, and looseSide's
+  // faces' (perm, new to old, its own inverse: the two reverse loops of different faces).
+  const sp = shells?.perm, perm = loose ? sp ? loose.perm.map((r) => sp[r]!) : loose.perm : sp;
   const byRow = <T extends Float64Array | Int32Array | Uint8Array>(x: T, width = 1): T => {
     if (!perm) return x;
     const y = x.slice() as T;
@@ -440,7 +456,7 @@ async function analysisOf(healed: BrepData, source: GivenRows, curves: CurvesRec
     // (perm is its own inverse: loops reversed in place, a loop reversed twice back as it was.)
     trace: traceRows(perm ? curves.traces.map((t) => ({ ...t, coedge: perm[t.coedge]! })) : curves.traces),
     ...(shells ? { shell: shellRows(healed, shells.verdicts) } : {}),
-    face: { ...faceRows(healed, shells?.flipped ?? [], shells?.turnedFaces ?? []), ...judged },
+    face: { ...faceRows(healed, shells?.flipped ?? [], shells?.turnedFaces ?? [], loose?.reversed ?? []), ...judged },
     healing: { fixes: [how.fixes], pcurveFitTolerance: [how.fit], version: [HEAL_VERSION],
       sourceCurves: [how.sourceCurves], strayPoles: [how.strayPoles] },
     ...(sourceModel ? { source: { model: new Uint8Array(sourceModel.buffer) } } : {}),
@@ -529,6 +545,22 @@ function overshootSaid(r: TrimResult, diagnostics: Diagnostic[]): void {
   diagnostics.push({ severity: 'warning', message: `trimOvershoot: ${n} ${n === 1 ? 'pair' : 'pairs'} of consecutive `
     + `edges crossing near their vertex trimmed at the crossing, the vertex moved there, up to ${most.toPrecision(3)} `
     + `mm (${ex.join('; ')}${n > ex.length ? `; ${n - ex.length} more` : ''})${dropped}` });
+}
+
+/**
+ * looseSide's diagnostics: a warning with the faces whose loops were reversed, an info with those no neighbour
+ * decided (left as their loops have them).
+ */
+function looseSaid(d: BrepData, r: SideResult, diagnostics: Diagnostic[]): void {
+  const name = (f: number) => d.face.id[f] ? `#${d.face.id[f]}` : `row ${f}`;
+  const list = (fs: number[]) => `${fs.slice(0, 10).map(name).join(', ')}${fs.length > 10 ? ', ...' : ''}`;
+  const n = r.reversed.length, u = r.undecided.length;
+  if (n) diagnostics.push({ severity: 'warning', message: `looseSide: ${n} loose ${n === 1 ? 'face' : 'faces'} on `
+    + `spheres or tori whose one loop ran the other way from the side their neighbours say (Part 42 puts a face to its `
+    + `loop's left) given that side, ${n === 1 ? 'its loop' : 'their loops'} reversed: ${list(r.reversed)}` });
+  if (u) diagnostics.push({ severity: 'info', message: `looseSide: ${u} loose ${u === 1 ? 'face' : 'faces'} on `
+    + `spheres or tori with one loop left on the side ${u === 1 ? 'its loop says' : 'their loops say'} (no neighbour `
+    + `with a region of its own decides): ${list(r.undecided)}` });
 }
 
 /** vertexSplit's diagnostic: a warning with the vertices split, each with its new vertices' distance. */
@@ -646,10 +678,11 @@ async function judgingMeasures(model: BrepData, progress: (what: string) => void
     flux, fluxStatus };
 }
 
-function faceRows(model: BrepData, flipped: number[], turnedFaces: number[]) {
+function faceRows(model: BrepData, flipped: number[], turnedFaces: number[], reversed: number[]) {
   const n = rowCount(model, 'face'), turned = new Uint8Array(n);
   for (const f of flipped) turned[f]! |= 1;
   for (const f of turnedFaces) turned[f]! |= 2;
+  for (const f of reversed) turned[f]! |= 4;
   return { outerLoop: new Int32Array(n).fill(-1), outerFrom: new Uint8Array(n),
     uv: new Float64Array(4 * n).fill(NaN), area: new Float64Array(2 * n).fill(NaN), areaFrom: new Uint8Array(n),
     turned };

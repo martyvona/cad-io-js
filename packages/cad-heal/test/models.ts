@@ -222,3 +222,138 @@ export function strayPole(stray: [number, number, number] = [-3e7, -3e7, -3e7], 
   b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
   return b;
 }
+
+/** ballWithFlat's options. */
+export interface BallOpts {
+  /** The sphere's loop runs so Part 42 puts it on its cap above the flat (the wrong side), else on the rest. */
+  cap?: boolean;
+  /**
+   * The flat: a plane disk (default), a B-spline patch, a B-spline patch closed in fact (a cylinder), none, or
+   * `split`: two plane faces at z = 1.2, the half disk y > 0 and the square |x|, -y < 3 less the half disk y < 0,
+   * whose regions lie on either side of the circle (their votes cancel).
+   */
+  flat?: 'plane' | 'bspline' | 'closedBspline' | 'none' | 'split';
+  /** The flat's loop backwards (its Part 42 side the plane less the disk). */
+  flatBackwards?: boolean;
+  /** The flat this far above the sphere's circle (not touching it). */
+  lift?: number;
+  /**
+   * The sphere's circle as two half circles (vertices at x = +/-1.6), the first's use with its p-curve (the line
+   * v = asin 0.6 by u): its loop's coedge rows then move when it's reversed.
+   */
+  halves?: boolean;
+}
+
+/**
+ * A ball of radius 2 at the origin with a flat at z = 1.2, as a geometric set's curve-bounded faces: loose face items
+ * sharing no edges. Face 1 (id 1) on the sphere, one loop of a closed edge on the circle of radius 1.6 at z = 1.2
+ * (its own vertex); the flat (face id 2) on the disk the same circle bounds, by an edge and vertex of its own. The
+ * sphere's right side is the ball less its cap (area 8 pi x 1.6 = 40.2), the side away from the flat; the cap is
+ * 3.2 pi = 10.05.
+ */
+export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = false, lift = 0, halves = false }:
+  BallOpts = {}): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const h = 1.2, r = 1.6, up = { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
+  const sphere = b.addSurface({ kind: 'sphere', position: up, radius: 2 });
+  const circle = (z: number) => b.addCurve({ kind: 'circle', position: { ...up, origin: [0, 0, z] }, radius: r });
+  const ring = (z: number) => {
+    const v = b.addVertex({ point: [r, 0, z] });
+    return b.addEdge({ curve: circle(z), start: v, end: v, sameSense: true, range: [0, 2 * Math.PI] });
+  };
+  // (The circle runs counter-clockwise about +z: on the sphere, whose normal is outward, its left is the cap.)
+  const o = cap ? 'forward' as const : 'reversed' as const;
+  let uses: { edge: number; orientation: 'forward' | 'reversed'; pcurve?: number; id?: number }[];
+  if (halves) {
+    const c = circle(h), a = b.addVertex({ point: [r, 0, h] }), z = b.addVertex({ point: [-r, 0, h] });
+    const p = b.addCurve({ kind: 'line', point: [0, Math.asin(h / 2)], direction: [1, 0], magnitude: 1 });
+    const e1 = b.addEdge({ curve: c, start: a, end: z, sameSense: true, range: [0, Math.PI] });
+    const e2 = b.addEdge({ curve: c, start: z, end: a, sameSense: true, range: [Math.PI, 2 * Math.PI] });
+    uses = [{ edge: e1, orientation: o, pcurve: p, id: 41 }, { edge: e2, orientation: o, id: 42 }];
+    if (!cap) uses.reverse();
+  } else uses = [{ edge: ring(h), orientation: o }];
+  const ball = b.addFace({ surface: sphere, sameSense: true, id: 1, loops: [{ kind: 'edge', bound: 'outer',
+    coedges: uses }] });
+  b.addItem({ kind: 'face', ref: ball, id: 1 });
+  if (flat === 'none') return b;
+  const z = h + lift;
+  if (flat === 'split') {
+    const plane = b.addSurface({ kind: 'plane', position: { ...up, origin: [0, 0, z] } });
+    const P = (x: number, y: number) => b.addVertex({ point: [x, y, z] });
+    const line = (p: number[], q: number[], s: number, e: number) => {
+      const l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+      return b.addEdge({ curve: b.addCurve({ kind: 'line', point: [p[0]!, p[1]!, z], direction: [(q[0]! - p[0]!) / l,
+        (q[1]! - p[1]!) / l, 0], magnitude: 1 }), start: s, end: e, sameSense: true, range: [0, l] });
+    };
+    const fw = (edge: number) => ({ edge, orientation: 'forward' as const });
+    const a = P(r, 0), c = P(-r, 0), arcs = circle(z);
+    const upper = b.addEdge({ curve: arcs, start: a, end: c, sameSense: true, range: [0, Math.PI] });
+    const lower = b.addEdge({ curve: arcs, start: c, end: a, sameSense: true, range: [Math.PI, 2 * Math.PI] });
+    const half = b.addFace({ surface: plane, sameSense: true, id: 2, loops: [{ kind: 'edge', bound: 'outer',
+      coedges: [fw(upper), fw(line([-r, 0], [r, 0], c, a))] }] });
+    const q = [P(3, 0), P(3, -3), P(-3, -3), P(-3, 0)];
+    const out = b.addFace({ surface: plane, sameSense: true, id: 4, loops: [{ kind: 'edge', bound: 'outer',
+      coedges: [{ edge: lower, orientation: 'reversed' }, fw(line([-r, 0], [-3, 0], c, q[3]!)),
+        fw(line([-3, 0], [-3, -3], q[3]!, q[2]!)), fw(line([-3, -3], [3, -3], q[2]!, q[1]!)),
+        fw(line([3, -3], [3, 0], q[1]!, q[0]!)), fw(line([3, 0], [r, 0], q[0]!, a))] }] });
+    b.addItem({ kind: 'face', ref: half, id: 2 });
+    b.addItem({ kind: 'face', ref: out, id: 4 });
+    return b;
+  }
+  let surface: number;
+  if (flat === 'plane') surface = b.addSurface({ kind: 'plane', position: { ...up, origin: [0, 0, z] } });
+  else if (flat === 'bspline') {
+    surface = b.addSurface({ kind: 'bspline', uDegree: 1, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+      uMultiplicities: [2, 2], vMultiplicities: [2, 2],
+      poles: [[[-3, -3, z], [-3, 3, z]], [[3, -3, z], [3, 3, z]]], uClosed: false, vClosed: false,
+      selfIntersect: false, form: 'unspecified' });
+  } else {
+    // A cylinder of radius 1.6 about z, from z - 2 to z, as a rational B-spline closed in fact round u.
+    const k = Math.SQRT1_2, pts = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0]];
+    surface = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 1, uKnots: [0, 0.25, 0.5, 0.75, 1],
+      vKnots: [0, 1], uMultiplicities: [3, 2, 2, 2, 3], vMultiplicities: [2, 2],
+      poles: pts.map(([x, y]) => [[r * x!, r * y!, z - 2], [r * x!, r * y!, z]]),
+      weights: [1, k, 1, k, 1, k, 1, k, 1].map((w) => [w, w]), uClosed: false, vClosed: false, selfIntersect: false,
+      form: 'unspecified' });
+  }
+  const disk = b.addFace({ surface, sameSense: true, id: 2, loops: [{ kind: 'edge', bound: 'outer',
+    coedges: [{ edge: ring(z), orientation: flatBackwards ? 'reversed' : 'forward' }] }] });
+  b.addItem({ kind: 'face', ref: disk, id: 2 });
+  return b;
+}
+
+/**
+ * A loose face (a face item, id 3) on the torus R = 3, r = 1 about z, bounded by the rectangle u, v in [0, 1] of two
+ * parallels' and two meridians' arcs. `ccw`: its loop runs counter-clockwise in (u, v), so Part 42 puts the face on
+ * the rectangle, r (R + r sin 1) = 3.8415 mm^2; else on the torus less it, 4 pi^2 R r less that. `inShell`: the face
+ * also used by a sheet's open shell (a body item), so not loose.
+ */
+export function looseTorusPatch(ccw = true, inShell = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 1e-6 }), R = 3, r = 1;
+  const torus = b.addSurface({ kind: 'torus', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] },
+    majorRadius: R, minorRadius: r });
+  const at = (u: number, v: number) => b.addVertex({ point: [(R + r * Math.cos(v)) * Math.cos(u),
+    (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)] });
+  const V = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];
+  // A parallel at v runs along u; a meridian at u along v (axis (sin u, -cos u, 0), so its y' is +z).
+  const parallel = (v: number) => b.addCurve({ kind: 'circle', position: { origin: [0, 0, r * Math.sin(v)],
+    axis: [0, 0, 1], xDir: [1, 0, 0] }, radius: R + r * Math.cos(v) });
+  const meridian = (u: number) => b.addCurve({ kind: 'circle', position: { origin: [R * Math.cos(u), R * Math.sin(u),
+    0], axis: [Math.sin(u), -Math.cos(u), 0], xDir: [Math.cos(u), Math.sin(u), 0] }, radius: r });
+  const edge = (curve: number, start: number, end: number) => b.addEdge({ curve, start, end, sameSense: true,
+    range: [0, 1] });
+  const e = [edge(parallel(0), V[0]!, V[1]!), edge(meridian(1), V[1]!, V[2]!), edge(parallel(1), V[3]!, V[2]!),
+    edge(meridian(0), V[0]!, V[3]!)];
+  const ring = [{ edge: e[0]!, orientation: 'forward' as const }, { edge: e[1]!, orientation: 'forward' as const },
+    { edge: e[2]!, orientation: 'reversed' as const }, { edge: e[3]!, orientation: 'reversed' as const }];
+  const coedges = ccw ? ring : ring.reverse().map((c) => ({ ...c, orientation: c.orientation === 'forward'
+    ? 'reversed' as const : 'forward' as const }));
+  const face = b.addFace({ surface: torus, sameSense: true, id: 3,
+    loops: [{ kind: 'edge', bound: 'outer', coedges }] });
+  b.addItem({ kind: 'face', ref: face, id: 3 });
+  if (inShell) {
+    const shell = b.addShell({ kind: 'open', faces: [{ face, sense: true }] });
+    b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  }
+  return b;
+}

@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgress, type TessellationResult } from
   'cad-scene';
 import { MODELS } from '../../cad-brep/test/models.ts';
+import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter, ROUNDS_HEAD,
   VERSION } from '../src/index.ts';
@@ -653,6 +654,28 @@ test('faces failed to mesh, each by status and cause: a plane with no loops (no 
  * sphere (#902), a torus of radii 3 and 1 (#903), a whole plane (#904), and the patch again moved to z = 1 with no
  * item id, its surface's #905; with `cube`, the unit box's six faces besides.
  */
+test('a loose face with one loop on a sphere or torus is the side Part 42 gives the loop, whichever that is',
+  { skip }, async () => {
+    const t = await tessellator();
+    const close = (got: number | undefined, want: number, what: string) =>
+      assert.ok(Math.abs(got! - want) <= 0.01 * want, `${what}: ${got} against ${want}`);
+    for (const cap of [true, false]) {
+      const data = new Uint8Array(ballWithFlat({ cap, flat: 'none' }).finish().buffer);
+      const r = await t.tessellate({ ...req('cube'), data, edges: false });
+      close(areas(r).get(1), cap ? 3.2 * Math.PI : 12.8 * Math.PI, `ball, cap ${cap}`);
+    }
+    const patch = 3 + Math.sin(1), whole = 12 * Math.PI ** 2;
+    for (const ccw of [true, false]) {
+      const data = new Uint8Array(looseTorusPatch(ccw).finish().buffer);
+      const r = await t.tessellate({ ...req('cube'), data, edges: false });
+      close(areas(r).get(3), ccw ? patch : whole - patch, `torus, ccw ${ccw}`);
+    }
+    // (Used by a shell too, the face isn't loose: alone in its sheet, nothing orients it, and it's meshed as the loop
+    // has it, its inside.)
+    const data = new Uint8Array(looseTorusPatch(false, true).finish().buffer);
+    close(areas(await t.tessellate({ ...req('cube'), data, edges: false })).get(3), patch, 'torus in a shell');
+  });
+
 function surfaceItems(cube = false): BrepBuilder {
   const b = cube ? MODELS.cube() : new BrepBuilder();
   const position = { origin: [5, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
