@@ -481,6 +481,11 @@ test('stepconv: the summary lists the first 20 errors and warnings, errors first
     message: `${severity} ${n}`, ...(id ? { source: { format: 'step' as const, id } } : {}) });
   assert.equal(listed([d('warning', 1, 5), d('info', 1), d('error', 1), d('warning', 2), d('error', 2, 7)]),
     '  error: error 1\n  error: #7: error 2\n  warning: #5: warning 1\n  warning: warning 2\n');
+  // A face's own diagnostic names it first: its id not said again; another id still said.
+  const face = (id: number, named: number) => ({ severity: 'error' as const, message: `face #${named}: why`,
+    source: { format: 'step' as const, id } });
+  assert.equal(listed([face(9, 9), face(9, 90), face(90, 9)]),
+    '  error: face #9: why\n  error: #9: face #90: why\n  error: #90: face #9: why\n');
   // 20 shown, then "..." for the rest; the errors among them all.
   const many = [...Array.from({ length: 25 }, (_, i) => d('warning', i)), d('error', 0)];
   const lines = listed(many).split('\n');
@@ -533,9 +538,11 @@ test('stepconv: the target by format (glTF and three.js rendering, 3MF manufactu
     assert.equal(a.code, 4, a.stderr);
     assert.ok(!fs.existsSync(out));
     assert.match(a.stderr, /error: 1 part fails the analysis target \(a face in error, or no mesh\), so nothing is /);
-    assert.match(a.stderr, /error: #\d+: 6 faces withheld, in error under the analysis target \(g 6[^)]*\): #/);
+    assert.match(a.stderr, /warning: #\d+: 6 faces withheld, in error \([^)]*\bg 6\b[^)]*\)[^\n]* under the analysis /);
+    assert.equal([...a.stderr.matchAll(/^ {2}error: face #\d+: .*longest edge.*, withheld, under the analysis /gm)]
+      .length, 6, a.stderr);
     // (A foreign backend's distance and angle unchecked: never in error.)
-    assert.doesNotMatch(a.stderr, /in error under the analysis target \([^)]*\b[cd] \d/);
+    assert.doesNotMatch(a.stderr, /in error \([^)]*\b[cd] \d/);
     const x = await run([cube, '-o', out, '-b', 'occt', '--target', 'analysis', '--exclude-failing', '-j', workers]);
     assert.equal(x.code, 0, x.stderr);
     assert.match(x.stderr, /^1 parts \(1 of 1 brep parts tessellated\), 0 placed; 0 triangles/);
@@ -566,9 +573,11 @@ test('stepconv: the target by format (glTF and three.js rendering, 3MF manufactu
   // 1.5 x) and the rest passing.
   const placed = (x: string) => Number(/, (\d+) placed;/.exec(x)![1]);
   assert.equal(placed((await run([assembly, '-o', out, '-b', 'occt', '--target', 'none', '-j', '0'])).stderr), 18);
-  const x = await run([assembly, '-o', out, '-b', 'occt', '--target', 'analysis', '--exclude-failing', '-j', '0']);
+  // (-v: each face in error an error of its own, listed before the parts' summaries.)
+  const x = await run([assembly, '-o', out, '-b', 'occt', '--target', 'analysis', '--exclude-failing', '-j', '0',
+    '-v']);
   assert.equal(x.code, 0, x.stderr);
-  assert.equal((x.stderr.match(/error: #\d+: \d+ faces? withheld, in error under the analysis target/g) ?? [])
-    .length, 5);
+  assert.equal((x.stderr.match(/warning: #\d+: \d+ faces? withheld, in error \([^)]*\bf \d[^)]*\)[^\n]* under the /g)
+    ?? []).length, 5);
   assert.equal(placed(x.stderr), 0);
 });

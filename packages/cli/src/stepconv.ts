@@ -708,6 +708,8 @@ export function listed(diagnostics: readonly Diagnostic[], all = false): string 
   const listing = kinds.flatMap((k) => diagnostics.filter((d) => d.severity === k));
   const shown = all ? listing : listing.slice(0, 20);
   let text = '';
-  for (const d of shown) text += `  ${d.severity}: ${d.source ? `#${d.source.id}: ` : ''}${d.message}\n`;
+  // (A face's own diagnostic names it first: its id not said twice.)
+  const id = (d: Diagnostic) => d.source && !d.message.startsWith(`face #${d.source.id}:`) ? `#${d.source.id}: ` : '';
+  for (const d of shown) text += `  ${d.severity}: ${id(d)}${d.message}\n`;
   return shown.length < listing.length ? `${text}  ...\n` : text;
 }

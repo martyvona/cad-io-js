@@ -124,6 +124,13 @@ export interface FaceRecords {
   normalCheck: Uint8Array;
   /** (e): facets against the mean of their corners' shipped normals (-1: no normals). */
   turned: Int32Array;
+  /**
+   * (m): folds, pairs of its triangles sharing an edge, wound consistently across it, whose facets face away from
+   * each other (normals more than 90 degrees apart), and the area of the smaller triangle of each (each triangle
+   * once). A coarse mesh of a small blend can turn that far without folding, so targets judge the area's share.
+   */
+  folds: Uint32Array;
+  foldArea: Float64Array;
   /** (f): its smallest angle, and its triangles under the request's minAngle. */
   minAngle: Float64Array;
   belowMinAngle: Uint32Array;
@@ -190,6 +197,11 @@ export interface TessellationResult {
    * error once composed).
    */
   fallbackErrors?: { by: string; faces: { entityId: number; criteria: Criterion[] }[] };
+  /**
+   * With a target, whose triangles each face has where FallbackTessellator made the result: the primary's and the
+   * fallback's names, and the faces whose mesh is the fallback's (every face, where it took the fallback's whole).
+   */
+  meshedBy?: { primary: string; fallback: string; faces: number[] };
   /** B-rep edges as polylines, when requested; points coincide with mesh vertices. All polylines concatenated. */
   edgePositions?: Float32Array;
   edges?: {

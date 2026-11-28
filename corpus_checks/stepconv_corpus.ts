@@ -265,7 +265,7 @@ export const check: FileCheck<{ sample: boolean }, Result> = {
           // (Nothing written; the criteria the withheld faces fail, counted over the parts, and parts with no mesh.)
           if (fs.existsSync(out)) fp('exit 4 with the output written');
           const crit = new Map<string, number>();
-          for (const m of stderr.text().matchAll(/faces? withheld, in error under the \w+ target \(([^)]*)\)/g)) {
+          for (const m of stderr.text().matchAll(/faces? withheld, in error \(([^)]*)\)/g)) {
             for (const x of m[1]!.split(', ')) {
               const [c, n] = x.split(' ');
               crit.set(c!, (crit.get(c!) ?? 0) + Number(n));
