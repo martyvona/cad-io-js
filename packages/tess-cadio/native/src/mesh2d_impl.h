@@ -7,7 +7,7 @@
 
 namespace tesscadio {
 
-enum : uint8_t { kThinBoundary = 1, kThinFrozen = 2, kThinFloor = 4 };
+enum : uint8_t { kThinBoundary = 1, kThinFrozen = 2, kThinFloor = 4, kThinBeside = 8, kThinInput = 16 };
 
 struct Mesh2Detail {
   /**
@@ -39,7 +39,8 @@ struct Mesh2Detail {
    * The final triangles whose smallest angle in the metric is under MeshOptions::minAngle (clamped), by index into
    * Mesh2::triangles; that angle (radians: the arcsine of the least corner sine, for counts only); and each one's
    * flags: kThinBoundary every corner a domain point, kThinFrozen an edge a frozen segment, kThinFloor within the
-   * refinement floor (SizeField::belowFloor).
+   * refinement floor (SizeField::belowFloor), kThinBeside refused beside a segment within the size that stays
+   * unsplit, kThinInput its smallest angle the domain's own (both its edges there segments: no split mends it).
    */
   std::vector<int32_t> thin;
   std::vector<double> thinAngle;
