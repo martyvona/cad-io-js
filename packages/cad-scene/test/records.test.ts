@@ -45,7 +45,7 @@ test('a sound mesh: every face its two triangles, manifold within it, its area t
     assert.deepEqual({ ...x, minAngle: Math.round(x.minAngle! * 1e9) / 1e9, longestEdge: Math.round(
       x.longestEdge! * 1e6) / 1e6 }, { entityId: id, triangles: 2, degenerate: 0, nonManifoldEdges: 0, openEdges: 4,
       holeEdges: 0, tolerance: 1e-6, area: 1, oracleArea: 1, areaClass: AREA.pass, deviation: NaN, deviationCheck: CHECK.unchecked,
-      normalAngle: NaN, normalCheck: CHECK.unchecked, turned: 0, minAngle: Math.round(Math.PI / 4 * 1e9) / 1e9,
+      normalAngle: NaN, normalCheck: CHECK.unchecked, turned: 0, folds: 0, foldArea: 0, minAngle: Math.round(Math.PI / 4 * 1e9) / 1e9,
       belowMinAngle: 0, longestEdge: Math.round(Math.SQRT2 * 1e6) / 1e6, expected: NaN,
       expectedSource: EXPECTED.none, unsewnEdges: -1, orientation: ORIENTATION.asShipped, filled: 0 }, `#${id}`);
   }
@@ -82,6 +82,54 @@ test('(k) and (b): a face without triangles, short of its area; over, short and 
   const left = faceRecords(req, { ...sound(), faces: sound().faces.filter((f) => f.entityId !== 26) }, model);
   assert.deepEqual([...left.entityId], FACES);
   assert.equal(of(left, 26).triangles, 0);
+});
+
+test('(b) unmeasurable: where the oracle trusts no area and the backend finds the face unsound; with an oracle area, '
+  + 'judged by it', () => {
+  const r = sound();
+  r.oracle = r.oracle!.filter((o) => o.entityId !== 24 && o.entityId !== 26);
+  r.measures = [21, 24, 25, 26].map((entityId) => ({ entityId, area: 1, perimeter: 4, valid: entityId === 26 }));
+  const rec = faceRecords(req, r, model);
+  assert.equal(of(rec, 24).areaClass, AREA.unmeasurable);
+  assert.equal(of(rec, 26).areaClass, AREA.unverified);
+  assert.equal(of(rec, 25).areaClass, AREA.pass);
+  assert.equal(of(rec, 22).areaClass, AREA.pass);
+});
+
+test('(m): a fold, its facets wound consistently and more than 90 degrees apart, counted with the smaller '
+  + 'triangle\'s area; a turn of 55 degrees isn\'t one, nor two uses wound the same way', () => {
+  // Each face: triangle (0,0,0) (1,0,0) (0,1,0), and one across its edge (1,0,0)-(0,1,0) to q.
+  // (Face 4: across the edge, flat but wound the same way, an orientation flip rather than a fold.)
+  const faces: [number, number[], boolean][] = [[1, [0.2, 0.2, 0.1], true], [2, [1, 1, 0.5], true],
+    [3, [0.2, 0.2, 0.1], false], [4, [1, 1, 0], false]];
+  const positions: number[] = [], indices: number[] = [], ranges: TessellationResult['faces'] = [];
+  for (const [id, q, consistent] of faces) {
+    const v = positions.length / 3;
+    positions.push(0, 0, 0, 1, 0, 0, 0, 1, 0, ...q);
+    ranges.push({ entityId: id, start: indices.length, count: 6 });
+    indices.push(v, v + 1, v + 2, ...(consistent ? [v + 2, v + 1, v + 3] : [v + 1, v + 2, v + 3]));
+  }
+  const r: TessellationResult = { origin: [0, 0, 0], positions: Float32Array.from(positions),
+    indices: Uint32Array.from(indices), faces: ranges, diagnostics: [] };
+  const rec = faceRecords(req, r, undefined);
+  assert.deepEqual([1, 2, 3, 4].map((id) => of(rec, id).folds), [1, 0, 0, 0]);
+  // The folded triangle's area: |(1,-1,0) x (0.2,-0.8,0.1)| / 2, the smaller.
+  assert.ok(Math.abs(of(rec, 1).foldArea! - Math.hypot(0.1, 0.1, 0.6) / 2) < 1e-6);
+  assert.deepEqual([of(rec, 2).foldArea, of(rec, 3).foldArea], [0, 0]);
+  assert.equal(of(rec, 3).nonManifoldEdges, 1);
+  // The folded (smaller) one first: still its area.
+  const swapped = Uint32Array.from(indices);
+  swapped.set(indices.slice(3, 6), 0), swapped.set(indices.slice(0, 3), 3);
+  const back = of(faceRecords(req, { ...r, indices: swapped }, undefined), 1);
+  assert.equal(back.folds, 1);
+  assert.ok(Math.abs(back.foldArea! - Math.hypot(0.1, 0.1, 0.6) / 2) < 1e-6);
+  // Two folds, across two of the triangle's edges: both areas.
+  const two: TessellationResult = { origin: [0, 0, 0], positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0.2,
+    0.1, 0.2, 0.3, 0.1), indices: Uint32Array.of(0, 1, 2, 2, 1, 3, 0, 2, 4), faces: [{ entityId: 9, start: 0,
+    count: 9 }], diagnostics: [] };
+  const t = of(faceRecords(req, two, undefined), 9);
+  assert.equal(t.folds, 2);
+  assert.ok(Math.abs(t.foldArea! - Math.hypot(0.1, 0.1, 0.6) / 2 - Math.hypot(0.1, 0, 0.2) / 2) < 1e-6);
 });
 
 test('(b): a face two shells use is meshed in each, judged against twice its area', () => {

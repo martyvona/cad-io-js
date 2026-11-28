@@ -3,7 +3,7 @@
 // backend reading STEP takes through step-export's StepTessellator (the model written as STEP).
 
 import type { Diagnostic, EdgeKind, Vec3 } from './scene.ts';
-import type { Target } from './targets.ts';
+import type { Criterion, Target } from './targets.ts';
 
 /** `cad-brep`: a B-rep model's buffer (cad-brep's BrepData.buffer) as bytes. */
 export type PayloadFormat = 'cad-brep' | 'step' | 'iges' | 'brep';
@@ -124,6 +124,13 @@ export interface FaceRecords {
   normalCheck: Uint8Array;
   /** (e): facets against the mean of their corners' shipped normals (-1: no normals). */
   turned: Int32Array;
+  /**
+   * (m): folds, pairs of its triangles sharing an edge, wound consistently across it, whose facets face away from
+   * each other (normals more than 90 degrees apart), and the area of the smaller triangle of each (each triangle
+   * once). A coarse mesh of a small blend can turn that far without folding, so targets judge the area's share.
+   */
+  folds: Uint32Array;
+  foldArea: Float64Array;
   /** (f): its smallest angle, and its triangles under the request's minAngle. */
   minAngle: Float64Array;
   belowMinAngle: Uint32Array;
@@ -184,6 +191,17 @@ export interface TessellationResult {
     expected: number }[];
   /** Each face's triage record, with TessellationRequest.records. */
   records?: FaceRecords;
+  /**
+   * With a target, FallbackTessellator's faces kept as the primary's though the fallback (`by`) meshed them, for the
+   * withheld message: each with the criteria the fallback's mesh of it is in error by (both in error; or put back, in
+   * error once composed).
+   */
+  fallbackErrors?: { by: string; faces: { entityId: number; criteria: Criterion[] }[] };
+  /**
+   * With a target, whose triangles each face has where FallbackTessellator made the result: the primary's and the
+   * fallback's names, and the faces whose mesh is the fallback's (every face, where it took the fallback's whole).
+   */
+  meshedBy?: { primary: string; fallback: string; faces: number[] };
   /** B-rep edges as polylines, when requested; points coincide with mesh vertices. All polylines concatenated. */
   edgePositions?: Float32Array;
   edges?: {

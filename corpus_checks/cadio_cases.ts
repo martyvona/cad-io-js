@@ -14,7 +14,8 @@ import { failedCauses, keptDefects } from './cadio_causes.ts';
 // `kept`: the faces may be kept with a defect instead (tess-cadio's keepDefects), within its limits (past them where
 // `pastLimits`) and with at most `turned` triangles turned, each face's mesh area within `area` (mm^2).
 // `develop`: tess-cadio's init option (PartOptions::develop), for a case that tests what meshing in (u, v) does.
-// `area`: each face's mesh area within it (mm^2), for a face whose area alone goes wrong (areaBalance's).
+// `area`: each face's mesh area within it (mm^2), for a face whose area alone goes wrong (areaBalance's), or that
+// may be missing altogether (a surface item's).
 interface Case { file: string; part: number; faces: number[]; why: string; needles?: boolean;
   kept?: { turned: number; area: [number, number]; pastLimits?: boolean }; develop?: boolean;
   area?: [number, number] }
@@ -120,6 +121,12 @@ const CASES: Case[] = [
     area: [62.725, 65.285] },
   { file: 'third_party/gkv311-opencascade-dataset/step/bug24383_224013.stp', part: 11, faces: [10019],
     why: 'a narrow face\'s slivers balanced', area: [13.699, 14.259] },
+  // A geometric set's surface items, no face of the model, meshed as faces over their natural extent (a B-spline's
+  // knot rectangle): each within 1% of OCCT's mesh of it.
+  { file: 'third_party/gkv311-opencascade-dataset/step/trj7_c2-td-203.stp', part: 1001, faces: [208],
+    why: 'a surface item meshed over its natural extent', area: [45449, 46367] },
+  { file: 'third_party/gkv311-opencascade-dataset/step/trj7_c2-db-214.stp', part: 233, faces: [132],
+    why: 'a surface item meshed over its natural extent', area: [754.51, 769.75] },
 ];
 
 // A face's triangles past an aspect of 1000 in a result.
