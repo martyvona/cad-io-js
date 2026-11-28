@@ -648,6 +648,67 @@ test('faces failed to mesh, each by status and cause: a plane with no loops (no 
     assert.deepEqual([...failedCauses(r)], [[0, cause]]);
   });
 
+/**
+ * A geometric set's surface items, no face of the model: a bilinear B-spline patch 2 by 1 on z = 0 (item #901), a unit
+ * sphere (#902), a torus of radii 3 and 1 (#903), a whole plane (#904), and the patch again moved to z = 1 with no
+ * item id, its surface's #905; with `cube`, the unit box's six faces besides.
+ */
+function surfaceItems(cube = false): BrepBuilder {
+  const b = cube ? MODELS.cube() : new BrepBuilder();
+  const position = { origin: [5, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
+  const patch = (z: number, id?: number) => b.addSurface({ kind: 'bspline', uDegree: 1, vDegree: 1, uKnots: [0, 1],
+    vKnots: [0, 1], uMultiplicities: [2, 2], vMultiplicities: [2, 2],
+    poles: [[[0, 0, z], [0, 1, z]], [[2, 0, z], [2, 1, z]]], uClosed: false, vClosed: false, selfIntersect: false,
+    form: 'unspecified', ...(id ? { id } : {}) });
+  b.addItem({ kind: 'surface', ref: patch(0), id: 901 });
+  b.addItem({ kind: 'surface', ref: b.addSurface({ kind: 'sphere', position, radius: 1 }), id: 902 });
+  b.addItem({ kind: 'surface', ref: b.addSurface({ kind: 'torus', position: { ...position, origin: [20, 0, 0] },
+    majorRadius: 3, minorRadius: 1 }), id: 903 });
+  b.addItem({ kind: 'surface', ref: b.addSurface({ kind: 'plane', position }), id: 904 });
+  b.addItem({ kind: 'surface', ref: patch(1, 905) });
+  return b;
+}
+
+test('surface items meshed as faces over their natural extent, by their item\'s id (else the surface\'s), facing '
+  + 'their surface\'s normal; one with none (a whole plane) failed with its cause, the rest kept; beside a solid',
+  { skip }, async () => {
+    const t = await tessellator();
+    for (const cube of [false, true]) {
+      const data = new Uint8Array(surfaceItems(cube).finish().buffer);
+      const r = await t.tessellate({ ...req('cube'), data, edges: false });
+      const a = areas(r), byId = new Map(r.faces.map((f) => [f.entityId, f]));
+      const close = (id: number, want: number, tol: number) =>
+        assert.ok(Math.abs(a.get(id)! - want) <= tol * want, `#${id} ${a.get(id)} against ${want}`);
+      close(901, 2, 1e-9), close(905, 2, 1e-9), close(902, 4 * Math.PI, 0.01), close(903, 12 * Math.PI ** 2, 0.01);
+      assert.equal(byId.get(904)?.count, 0);
+      assert.deepEqual([...failedCauses(r).keys()], [904]);
+      assert.ok(r.diagnostics.some((x) => x.severity === 'error' && /^1 faces failed to mesh: #904$/.test(x.message)),
+        JSON.stringify(r.diagnostics));
+      if (cube) for (let f = 0; f < 6; f++) assert.ok(r.faces[f]!.count > 0 && r.faces[f]!.entityId !== 901);
+      // (Each triangle's normal by its winding: the patches' +z, the sphere's and torus's away from their centres.)
+      const p = r.positions, ix = r.indices;
+      const v = (k: number) => [p[3 * k]!, p[3 * k + 1]!, p[3 * k + 2]!];
+      for (const [id, out] of [[901, () => [0, 0, 1]], [905, () => [0, 0, 1]],
+        [902, (c: number[]) => [c[0]! - 5, c[1]!, c[2]!]],
+        [903, (c: number[]) => { const q = Math.hypot(c[0]! - 20, c[1]!), s = 3 / q;
+          return [c[0]! - 20 - s * (c[0]! - 20), c[1]! - s * c[1]!, c[2]!]; }]] as const) {
+        const f = byId.get(id)!;
+        for (let i = f.start; i < f.start + f.count; i += 3) {
+          const [x, y, z] = [v(ix[i]!), v(ix[i + 1]!), v(ix[i + 2]!)];
+          const e1 = x.map((q, j) => y[j]! - q), e2 = x.map((q, j) => z[j]! - q);
+          const n = [e1[1]! * e2[2]! - e1[2]! * e2[1]!, e1[2]! * e2[0]! - e1[0]! * e2[2]!,
+            e1[0]! * e2[1]! - e1[1]! * e2[0]!];
+          const c = x.map((q, j) => (q + y[j]! + z[j]!) / 3), o = out(c);
+          assert.ok(n[0]! * o[0]! + n[1]! * o[1]! + n[2]! * o[2]! > 0, `#${id}'s triangle ${i / 3} turned`);
+        }
+      }
+      // The part's size and expected counts see them too.
+      assert.ok(t.partSize(data) > 20, String(t.partSize(data)));
+      const ids = [...t.expectedCounts({ data, linearDeflection: 0.01, angularDeflection: 0.26 }).keys()];
+      for (const id of [901, 902, 903, 905]) assert.ok(ids.includes(id), `${id} in ${ids}`);
+    }
+  });
+
 test('failedCauses: each entry\'s faces to its "status: cause", a cause holding colons, digits and brackets kept '
   + 'whole; other diagnostics and malformed entries left out', () => {
   const d = (message: string) => ({ message });
