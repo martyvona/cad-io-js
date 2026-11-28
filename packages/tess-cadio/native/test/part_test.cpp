@@ -1723,10 +1723,11 @@ TEST_CASE("a face's side on a C0 line of a surface going on past it (roofBeyond 
 }
 
 TEST_CASE("countAngles: each face's triangles under minAngle, as counted on the mesh itself in 3D on planes (where "
-  "the metric is uniform), by angle, their area; the same mesh") {
+  "the metric is uniform), by angle, their area, those whose least angle lies between two edge spans apart "
+  "(thinInput); the same mesh") {
   // (On a plane the criteria's metric is isotropic and (u, v) an isometry: the metric's angles are the 3D ones.)
   // (And with a coarse part uncertainty, so short spans are frozen: thin triangles on them.)
-  int faces = 0, thin = 0, nearAngle = 0, onFrozenAll = 0, floorAll = 0;
+  int faces = 0, thin = 0, nearAngle = 0, onFrozenAll = 0, floorAll = 0, inputAll = 0;
   struct Case {
     const char* name;
     double uncertainty, angle;
@@ -1746,13 +1747,14 @@ TEST_CASE("countAngles: each face's triangles under minAngle, as counted on the 
     PartMesher a(m, o), b(m, plain);
     // The edges' samples, and their spans within the refinement floor (frozen), by 3D point.
     std::set<std::array<double, 3>> onEdge;
-    std::set<std::pair<std::array<double, 3>, std::array<double, 3>>> frozen;
+    std::set<std::pair<std::array<double, 3>, std::array<double, 3>>> frozen, spans;
     const double floor = refinementFloor(cadgeom::Tolerances(m).part(), o.d.linear);
     auto key3 = [](Vec3 p) { return std::array<double, 3>{p.x, p.y, p.z}; };
     for (int e = 0; e < a.edges().edgeCount(); e++) {
       const std::vector<Vec3>& q = a.edges().edge(e).points;
       for (size_t j = 0; j < q.size(); j++) {
         onEdge.insert(key3(q[j]));
+        if (j + 1 < q.size()) spans.insert({key3(q[j]), key3(q[j + 1])}), spans.insert({key3(q[j + 1]), key3(q[j])});
         if (j + 1 < q.size() && cadgeom::norm(q[j + 1] - q[j]) <= floor)
           frozen.insert({key3(q[j]), key3(q[j + 1])}), frozen.insert({key3(q[j + 1]), key3(q[j])});
       }
@@ -1764,19 +1766,28 @@ TEST_CASE("countAngles: each face's triangles under minAngle, as counted on the 
       if (x.status != cadgeom::Status::ok || m.surfaceKind(m.faceSurface(f)) != CBR_SURFACE_PLANE) continue;
       faces++, thin += x.thin;
       int count = 0, bins[kThinBins] = {}, boundary = 0, onFrozen = 0, atAngle = 0, floorSure = 0, floorMaybe = 0;
+      int input = 0;
       double area = 0, atArea = 0;
       for (size_t t = 0; t + 2 < x.triangles.size(); t += 3) {
         const Vec3 p[3] = {x.points[x.triangles[t]], x.points[x.triangles[t + 1]], x.points[x.triangles[t + 2]]};
         double least = M_PI;
+        int corner = 0;
         for (int k = 0; k < 3; k++) {
           const Vec3 u = p[(k + 1) % 3] - p[k], v = p[(k + 2) % 3] - p[k];
-          least = std::min(least, std::atan2(cadgeom::norm(cadgeom::cross(u, v)), cadgeom::dot(u, v)));
+          const double at = std::atan2(cadgeom::norm(cadgeom::cross(u, v)), cadgeom::dot(u, v));
+          if (at < least) least = at, corner = k;
         }
         // (At the angle within rounding, as off-centres place them: the mesher's arcsine of a sine against this
         // atan2, either way; their area too.)
         if (std::fabs(least - c.angle) <= 1e-9 * c.angle)
           atAngle++, atArea += 0.5 * cadgeom::norm(cadgeom::cross(p[1] - p[0], p[2] - p[0]));
         if (!(least < c.angle)) continue;
+        // (Its least angle the boundary's own: both its sides there spans of the edges' samples.)
+        if (spans.count({key3(p[corner]), key3(p[(corner + 1) % 3])}) &&
+          spans.count({key3(p[corner]), key3(p[(corner + 2) % 3])})) {
+          input++;
+          continue;
+        }
         nearAngle += least >= 0.9 * c.angle;
         boundary += onEdge.count(key3(p[0])) && onEdge.count(key3(p[1])) && onEdge.count(key3(p[2]));
         // (Within the floor: surely where its box's diagonal is, its longest side within floor / sqrt 2 (a plane's
@@ -1794,6 +1805,8 @@ TEST_CASE("countAngles: each face's triangles under minAngle, as counted on the 
       if (std::abs(count - x.thin) > atAngle)
         std::printf("  %s face %d: %d under the angle, counted %d, %d at it\n", name, f, count, x.thin, atAngle);
       CHECK(std::abs(x.thin - count) <= atAngle);
+      CHECK_EQ(x.thinInput, input);
+      inputAll += input;
       for (int k = 0; k + 1 < kThinBins; k++) CHECK_EQ(x.thinByAngle[k], bins[k]);  // (the angles at most 0.4 rad)
       CHECK(std::abs(x.thinByAngle[kThinBins - 1] - bins[kThinBins - 1]) <= atAngle);
       CHECK(std::fabs(x.thinArea - area) <= atArea + 1e-9 * (1 + area));
@@ -1810,6 +1823,7 @@ TEST_CASE("countAngles: each face's triangles under minAngle, as counted on the 
   CHECK(nearAngle > 0);  // (some just under the angle: the threshold itself checked)
   CHECK(onFrozenAll > 0);
   CHECK(floorAll > 0);
+  CHECK(inputAll > 0);
   if (!nearAngle || !onFrozenAll) std::printf("  countAngles: %d near the angle, %d on frozen spans\n", nearAngle,
     onFrozenAll);
 }
@@ -2372,5 +2386,51 @@ TEST_CASE("PartOptions::expectedOnly: each face's first meshing's point cap coun
       }
     }
     CHECK(only.rounds() == 0);
+  }
+}
+
+TEST_CASE("a narrow face retried far over its patch is sized by its width (PartOptions::retryNarrowSize), across "
+  "it, not along it; a narrow face not far over its patch, or flat, as it was") {
+  // distortedNarrow: a strip 0.013 wide along a quadratic arc 0.7 long sagging 0.06, its (u, v) 0.0005 along it by 1
+  // across, at d 0.1: far over its patch, retried. Sized by its width (2 x 0.013) the retry is kept, within 0.1% of the
+  // face's exact area (the arc's length x 0.013), none refused; unsized (0), the retry isn't kept, the mesh 2.1% over
+  // in 4,120 triangles. curvedNarrow (0.012 along a cylinder, (u, v) its shape) isn't far over its patch: its 8
+  // triangles as they were; curvedNarrowFlat its 2.
+  auto bezier = [](double t) {
+    const double a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t;
+    return Vec3{0.35 * b + 0.7 * c, 0.12 * b, 0};
+  };
+  double length = 0;
+  for (int k = 0; k < 100000; k++) length += norm(bezier((k + 1) / 1e5) - bezier(k / 1e5));
+  const double exact = length * 0.013;
+  cadgeom::Model m = load("distortedNarrow");
+  REQUIRE(m.ok());
+  for (double size : {2.0, 0.0}) {
+    PartOptions o = options(0.1, 0.26);
+    o.retryNarrowSize = size;
+    PartMesher pm(m, o);
+    const FaceMesh& fm = pm.face(0);
+    double area = 0, longest = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]], c = fm.points[fm.triangles[t + 2]];
+      area += 0.5 * norm(cross(b - a, c - a));
+      longest = std::max({longest, norm(b - a), norm(c - b), norm(a - c)});
+    }
+    if (fm.retried != (size > 0) || (std::fabs(area / exact - 1) < 1e-3) != (size > 0))
+      std::printf("  distortedNarrow at %g: %zu triangles, longest %.4g, area %.6g (%.4g%%), rejected %zu, retried %d, "
+        "patch %.4g\n", size, fm.triangles.size() / 3, longest, area, 100 * (area / exact - 1), fm.rejected.size(),
+        fm.retried, fm.patchRatio);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK(fm.rejected.empty());
+    CHECK_EQ(fm.retried, size > 0);
+    CHECK_EQ(std::fabs(area / exact - 1) < 1e-3, size > 0);
+    if (size > 0) CHECK(longest <= 2 * 2 * 0.013);
+  }
+  for (const char* name : {"curvedNarrow", "curvedNarrowFlat"}) {
+    cadgeom::Model f = load(name);
+    REQUIRE(f.ok());
+    PartMesher pf(f, options(0.1, 0.26));
+    CHECK(!pf.face(0).retried);
+    CHECK_EQ(pf.face(0).triangles.size() / 3, std::string(name) == "curvedNarrow" ? 8u : 2u);
   }
 }

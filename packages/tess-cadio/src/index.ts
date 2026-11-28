@@ -11,7 +11,7 @@ import { oracleMeasures, sha256 } from 'cad-scene';
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 14;
+const API_VERSION = 15;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -460,14 +460,16 @@ export class CadioTessellator implements Tessellator {
       diagnostics.push({ severity: 'info', message: INSERTED_HEAD + INSERTED_KINDS.map((k, i) => `${k} ${inserted[i]}`)
         .join(', ') });
     }
-    // (Per face, 11 numbers: id, count, 6 bins by angle, boundary, frozen, floor.)
+    // (Per face, 13 numbers: id, count, 6 bins by angle, boundary, frozen, floor, beside, exempt.)
     const thin = list('thin'), thinArea = list('thinArea');
     if (this.countAngles && thin.length) {
-      const sum = (k: number) => thin.filter((_, i) => i % 11 === k).reduce((a, x) => a + x, 0);
+      const sum = (k: number) => thin.filter((_, i) => i % 13 === k).reduce((a, x) => a + x, 0);
       const bins = ['under 1', '1-2', '2-5', '5-8', '8-10', '10 and up'].map((b, k) => `${b} ${sum(2 + k)}`).join(', ');
-      diagnostics.push({ severity: 'info', message: `${thin.length / 11} faces with triangles under the minimum angle: `
+      diagnostics.push({ severity: 'info', message: `${thin.length / 13} faces with triangles under the minimum angle: `
         + `${sum(1)} triangles (by degrees: ${bins}), ${+thinArea.reduce((a, x) => a + x, 0).toPrecision(4)} mm^2; `
-        + `every corner on the boundary ${sum(8)}, an edge frozen ${sum(9)}, within the floor ${sum(10)}` });
+        + `every corner on the boundary ${sum(8)}, an edge frozen ${sum(9)}, within the floor ${sum(10)}, refused `
+        + `beside a segment within the size ${sum(11)}; exempt (the boundary's own angle, between two of its `
+        + `segments) ${sum(12)}` });
     }
     const leftOut = list('curvesLeftOut'), unconverged = list('curvesUnconverged');
     if (leftOut.length) {

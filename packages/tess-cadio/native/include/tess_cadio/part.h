@@ -121,6 +121,14 @@ struct PartOptions {
    */
   double retryStretch = 16, retryRatio = 0.1;
   /**
+   * The retry's criteria on a face narrower than the deflection (SurfaceCriteria::setBoundaryLoops, but a plane): its
+   * size in 3D, every way, at most this times its width (Deflections::narrowSize), so its triangles reach across it,
+   * not along it. Only in the retry, of a face far over its patch: on every narrow face it would multiply a part's
+   * triangles many times over (curved narrow faces are common; those with (u, v) far from their 3D shape need it).
+   * 0: not held.
+   */
+  double retryNarrowSize = 2;
+  /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
    * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
    * triangles, for consumers that need their shape (docs/triage.md's manufacturing and analysis targets). Free-form
@@ -314,10 +322,13 @@ struct FaceMesh {
   /**
    * With PartOptions::countAngles: its mesher's triangles whose smallest angle in the metric is under minAngle; by
    * that angle (degrees: under 1, 1 to 2, 2 to 5, 5 to 8, 8 to 10, 10 and up); their area in 3D; and how many have
-   * every corner on the boundary, an edge on a frozen segment (an edge's span within the refinement floor), or lie
-   * within the floor (criteria.h's belowFloor), each counted where it holds.
+   * every corner on the boundary, an edge on a frozen segment (an edge's span within the refinement floor), lie
+   * within the floor (criteria.h's belowFloor), or were refused beside a segment within the size that stays unsplit
+   * (mesh2d.h's SplitWanted), each counted where it holds. Not those whose smallest angle is the domain's own, between
+   * two of its segments (no split mends it): counted apart, as exempt (thinInput).
    */
-  int thin = 0, thinByAngle[kThinBins] = {}, thinBoundary = 0, thinFrozen = 0, thinFloor = 0;
+  int thin = 0, thinByAngle[kThinBins] = {}, thinBoundary = 0, thinFrozen = 0, thinFloor = 0, thinBeside = 0;
+  int thinInput = 0;
   double thinArea = 0;
   /**
    * With PartOptions::countExpected, its triangles as its own size metric expects them (0 otherwise), kept where the

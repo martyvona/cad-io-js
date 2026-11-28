@@ -3131,7 +3131,73 @@ function oneFace(text: string): BrepBuilder {
   return b;
 }
 
-export const MODELS = { longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
+/**
+ * A strip `w` wide (z 0 to w) along a cylinder of radius 2 about z from angle 0 to 1 (its length 2), between its two
+ * arcs, or with `plane` the same strip flat (the plane z = 0, x 0 to 2, y 0 to w): narrower than a deflection of 0.1,
+ * its arcs' chords at the angle (0.52 long) 0.017 off the surface, past w where w is under that.
+ */
+function curvedStrip(w: number, plane = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const at = (t: number, h: number) => plane ? [2 * t, h, 0] : [2 * Math.cos(t), 2 * Math.sin(t), h];
+  const v = [at(0, 0), at(1, 0), at(1, w), at(0, w)].map((point) => b.addVertex({ point }));
+  const line = (p: number[], q: number[]) => b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!,
+    q[1]! - p[1]!, q[2]! - p[2]!].map((x) => x / Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!)),
+    magnitude: 1 });
+  const span = (p: number[], q: number[]) => Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!);
+  const side = (h: number) => plane ? line(at(0, h), at(1, h))
+    : b.addCurve({ kind: 'circle', position: { ...AXIS, origin: [0, 0, h] }, radius: 2 });
+  const range = plane ? 2 : 1;
+  const edges = [
+    b.addEdge({ curve: side(0), start: v[0]!, end: v[1]!, sameSense: true, range: [0, range] }),
+    b.addEdge({ curve: line(at(1, 0), at(1, w)), start: v[1]!, end: v[2]!, sameSense: true, range: [0, w] }),
+    b.addEdge({ curve: side(w), start: v[3]!, end: v[2]!, sameSense: true, range: [0, range] }),
+    b.addEdge({ curve: line(at(0, w), at(0, 0)), start: v[3]!, end: v[0]!, sameSense: true,
+      range: [0, span(at(0, w), at(0, 0))] }),
+  ];
+  const surface = b.addSurface(plane ? { kind: 'plane', position: AXIS } : { kind: 'cylinder', position: AXIS,
+    radius: 2 });
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
+    { edge: edges[0]!, orientation: 'forward' }, { edge: edges[1]!, orientation: 'forward' },
+    { edge: edges[2]!, orientation: 'reversed' }, { edge: edges[3]!, orientation: 'forward' }] }] }));
+  return b;
+}
+/** curvedStrip 0.012 wide on its cylinder (past the refinement floor of 0.01), and flat. */
+export const curvedNarrow = (): BrepBuilder => curvedStrip(0.012);
+export const curvedNarrowFlat = (): BrepBuilder => curvedStrip(0.012, true);
+
+/**
+ * A strip of a B-spline (degree 2 along, 1 across) whose (u, v) is far from its 3D shape, as bug30014 #61091's
+ * #125217's: u 0 to 0.0005 along a quadratic arc 0.7 long sagging 0.06 (poles (0, 0), (0.35, 0.12), (0.7, 0) in z =
+ * 0), v 0 to 1 across it, `w` wide in z; its four edges with p-curves.
+ */
+function distortedStrip(w: number): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const L = 5e-4, Q = [[0, 0, 0], [0.35, 0.12, 0], [0.7, 0, 0]], up = (q: number[], h: number) => [q[0]!, q[1]!, h];
+  const s = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 1, uKnots: [0, L], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [2, 2], poles: Q.map((q) => [up(q, 0), up(q, w)]), uClosed: false,
+    vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const v = [Q[0]!, Q[2]!, up(Q[2]!, w), up(Q[0]!, w)].map((point) => b.addVertex({ point }));
+  const arc = (h: number) => b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3],
+    poles: Q.map((q) => up(q, h)), closed: false, selfIntersect: false, form: 'unspecified' });
+  const across = (q: number[]) => b.addCurve({ kind: 'line', point: q, direction: [0, 0, 1], magnitude: 1 });
+  const pc = (point: number[], d: number[]) => b.addCurve({ kind: 'line', point,
+    direction: d.map((x) => x / Math.hypot(d[0]!, d[1]!)), magnitude: Math.hypot(d[0]!, d[1]!) });
+  const bottom = b.addEdge({ curve: arc(0), start: v[0]!, end: v[1]!, sameSense: true, range: [0, 1] });
+  const right = b.addEdge({ curve: across(Q[2]!), start: v[1]!, end: v[2]!, sameSense: true, range: [0, w] });
+  const top = b.addEdge({ curve: arc(w), start: v[3]!, end: v[2]!, sameSense: true, range: [0, 1] });
+  const left = b.addEdge({ curve: across(Q[0]!), start: v[0]!, end: v[3]!, sameSense: true, range: [0, w] });
+  sheet(b, b.addFace({ surface: s, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
+    { edge: bottom, orientation: 'forward', pcurve: pc([0, 0], [L, 0]) },
+    { edge: right, orientation: 'forward', pcurve: pc([L, 0], [0, 1 / w]) },
+    { edge: top, orientation: 'reversed', pcurve: pc([0, 1], [L, 0]) },
+    { edge: left, orientation: 'reversed', pcurve: pc([0, 0], [0, 1 / w]) }] }] }));
+  return b;
+}
+/** distortedStrip 0.013 wide, #125217's widest. */
+export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
+
+export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow,
+  longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
   capBelow: () => cap(false, false, true),
   kinkStrip: () => kinkStrip(), kinkStripV: () => kinkStrip(true), pleatStrip, thinTube,
