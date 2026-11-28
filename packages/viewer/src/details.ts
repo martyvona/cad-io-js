@@ -39,8 +39,9 @@ export interface DetailSources {
   measuresOf(part: number): Measures | undefined;
 }
 
+/** `heading`: the first line's word (Highlighted for what's under the mouse while nothing is selected). */
 export function details(model: NodeModel, ids: readonly number[], causes?: ReadonlyMap<number, string>,
-  sources?: DetailSources): string[] {
+  sources?: DetailSources, heading = 'Selected'): string[] {
   if (!ids.length) return ['Nothing selected.'];
   const out: string[] = [];
   const counts = new Map<Kind, number>();
@@ -48,7 +49,7 @@ export function details(model: NodeModel, ids: readonly number[], causes?: Reado
     const k = model.nodes[id]!.kind;
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
-  out.push(`Selected: ${[...counts].map(([k, n]) => `${num(n)} ${KIND_NAMES[k][n === 1 ? 0 : 1]}`).join(', ')}`);
+  out.push(`${heading}: ${[...counts].map(([k, n]) => `${num(n)} ${KIND_NAMES[k][n === 1 ? 0 : 1]}`).join(', ')}`);
   const stepIds = stepIdsOf(model, ids);
   if (stepIds.length) out.push(`STEP IDs: ${formatIds(stepIds, IDS_SHOWN)}`);
   if (ids.length === 1) {

@@ -354,6 +354,29 @@ TEST_CASE("the metric's size ratio is at most 1000 in 3D, not in (u, v): a long 
     if (m.curveKind(m.edgeCurve(e)) == CBR_CURVE_LINE) CHECK_EQ(pm.edges().edge(e).points.size(), 2u);
 }
 
+TEST_CASE("cylinderVast with its stretch capped at 16 (PartOptions::elementaryStretchCap), countAngles: under the "
+  "elementary lens at 105 degrees no triangle under minAngle in either frame; with the circle, developed, 8 refused "
+  "beside circumferential segments within the size (thinBeside), in (u, v) none") {
+  cadgeom::Model m = load("cylinderVast");
+  for (double lens : {105 * M_PI / 180, 0.0})
+    for (bool develop : {true, false}) {
+      PartOptions o = options(0.1, 15 * M_PI / 180);
+      o.elementaryStretchCap = 16;
+      o.elementaryLensAngle = lens;
+      o.develop = develop;
+      o.countAngles = true;
+      PartMesher pm(m, o);
+      REQUIRE(pm.face(0).status == cadgeom::Status::ok);
+      const int want = develop && lens == 0 ? 8 : 0;
+      CHECK_EQ(pm.face(0).thin, want);
+      CHECK_EQ(pm.face(0).thinBeside, want);
+      CHECK_EQ(pm.face(0).thinInput, 0);
+      if (pm.face(0).thin != want)
+        std::printf("  lens %g develop %d: %d thin, %d beside\n", lens, develop, pm.face(0).thin,
+          pm.face(0).thinBeside);
+    }
+}
+
 TEST_CASE("belowFloor: as the surface's bound over the triangle's (u, v) box alone has it, over random triangles from "
   "well under the floor to well past it, on a cylinder, a sphere, a torus and B-splines") {
   // The criteria settle a triangle whose corners are farther apart than the floor without the bound: the answer
@@ -1359,4 +1382,106 @@ TEST_CASE("a fold (cad-geom's folds.h): a triangle with a corner within the floo
   REQUIRE(tight);
   const Vec2 longAcross[3] = {{0.1, 0.24}, {0.9, 0.24}, {0.5, 0.26}};
   CHECK(tight->accept(longAcross));
+}
+
+TEST_CASE("a face's width (setBoundaryLoops): across from its boundary, square to it in 3D, into the face; a narrow "
+  "face's size held to it with narrowSize, not below the floor, on a plane never") {
+  using LP = SurfaceCriteria::LoopPoint;
+  cadgeom::Status st;
+  // A loop's points: (u, v) and 3D by the surface's map, `edge` for all; a rectangle u 0 to L, v 0 to w,
+  // counter-clockwise (the face on its left) or not, its long sides sampled every L / 200 (corners 0, 200, 201, 401).
+  auto loopOn = [](const cadgeom::Surface& s, const std::vector<Vec2>& uv, bool edge) {
+    std::vector<LP> l;
+    for (Vec2 p : uv) {
+      cadgeom::SurfacePoint q;
+      s.eval(p.x, p.y, 0, q);
+      l.push_back({p, q.p, edge});
+    }
+    return l;
+  };
+  auto rectangle = [](double L, double w, bool ccw) {
+    std::vector<Vec2> uv;
+    for (int k = 0; k <= 200; k++) uv.push_back({L * k / 200, 0});
+    for (int k = 0; k <= 200; k++) uv.push_back({L * (200 - k) / 200, w});
+    if (!ccw) std::reverse(uv.begin(), uv.end());
+    return uv;
+  };
+  {
+    // On curvedNarrowFlat's plane (x, y as (u, v)): 2 x 0.012 measures 0.012; turned clockwise (the face on its right)
+    // every ray leaves it, unmeasured; its long sides not model edges (a cut's or a pole line's), the ends' rays alone,
+    // along it: 2. A disc of radius 0.03: its diameter.
+    cadgeom::Model m = load("curvedNarrowFlat");
+    REQUIRE(m.ok());
+    auto s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+    const cadgeom::Box2 box{{0, 2}, {0, 0.012}};
+    auto make = [&] { return makeCriteria(m, 0, *s, box, Deflections{0.1, 0.26}, st); };
+    auto c = make();
+    REQUIRE(c);
+    CHECK(std::isinf(c->width()));
+    c->setBoundaryLoops({loopOn(*s, rectangle(2, 0.012, true), true)});
+    CHECK_NEAR(c->width(), 0.012, 0, 1e-9);
+    auto cw = make();
+    cw->setBoundaryLoops({loopOn(*s, rectangle(2, 0.012, false), true)});
+    CHECK(std::isinf(cw->width()));
+    auto cut = make();
+    std::vector<LP> l = loopOn(*s, rectangle(2, 0.012, true), true);
+    for (size_t k = 1; k < l.size(); k++)
+      if (k != 200 && k != 201 && k != 401) l[k].edge = false;
+    cut->setBoundaryLoops({l});
+    CHECK_NEAR(cut->width(), 2, 0, 1e-9);
+    auto disc = make();
+    std::vector<Vec2> round;
+    for (int k = 0; k < 64; k++) round.push_back({1 + 0.03 * std::cos(k * M_PI / 32), 0.03 * std::sin(k * M_PI / 32)});
+    disc->setBoundaryLoops({loopOn(*s, round, true)});
+    CHECK_NEAR(disc->width(), 0.06, 0, 1e-3);
+  }
+  {
+    // curvedNarrow's cylinder (radius 2; u the angle, v along z): the strip 1 rad (2 long) by 0.012 measures 0.012;
+    // with Deflections::narrowSize 1 the metric's size is held to it, every way (a 3D step of it along u, du = it / 2,
+    // a unit long in the metric), at 0.005 wide to the floor (0.01), at 0.2 (past d) not; without, never (the
+    // curvature's size along u, 0.52 by the angle: a step of 0.01 a fiftieth of a unit). Measured once: a second
+    // loop changes nothing.
+    cadgeom::Model m = load("curvedNarrow");
+    REQUIRE(m.ok());
+    auto s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+    auto make = [&](double w, double size = 0) {
+      Deflections d{0.1, 0.26};
+      d.narrowSize = size;
+      return makeCriteria(m, 0, *s, cadgeom::Box2{{0, 1}, {0, w}}, d, st);
+    };
+    for (double size : {1.0, 0.0})
+      for (double w : {0.012, 0.005, 0.2}) {
+        auto c = make(w, size);
+        REQUIRE(c);
+        c->setBoundaryLoops({loopOn(*s, rectangle(1, w, true), true)});
+        CHECK_NEAR(c->width(), w, 1e-6, 0);
+        const double unit = std::sqrt(c->metric({0.5, w / 2}).a) / 2;  // (a 3D step along u's length in the metric)
+        CHECK_EQ(unit * std::max(w, 0.01) >= 1 - 1e-9, w < 0.1 && size > 0);
+        CHECK(unit * std::max(w, 0.01) <= 1 + 1e-6);  // (the size no finer: at 0.005 the floor's, 0.01)
+        if (!(w < 0.1 && size > 0)) CHECK(unit * 0.01 < 0.1);
+        c->setBoundaryLoops({loopOn(*s, rectangle(1, 0.5, true), true)});
+        CHECK_NEAR(c->width(), w, 1e-6, 0);
+      }
+    // A strip tapering from 0.004 to 0.02 wide along its length: the median across its length's samples, about the
+    // middle's 0.012 (its least 0.004, its most an end's ray along it, 1 rad).
+    {
+      std::vector<Vec2> uv;
+      for (int k = 0; k <= 200; k++) uv.push_back({k / 200.0, 0});
+      for (int k = 0; k <= 200; k++) uv.push_back({(200 - k) / 200.0, 0.004 + 0.016 * (200 - k) / 200.0});
+      auto c = make(0.02);
+      c->setBoundaryLoops({loopOn(*s, uv, true)});
+      CHECK_NEAR(c->width(), 0.012, 0.05, 0);
+    }
+    // (On the plane, narrowSize or not, never held: its triangles lie on it.)
+    {
+      cadgeom::Model f = load("curvedNarrowFlat");
+      auto sf = cadgeom::makeSurface(f, f.faceSurface(0), st);
+      Deflections d{0.1, 0.26};
+      d.narrowSize = 1;
+      auto c = makeCriteria(f, 0, *sf, cadgeom::Box2{{0, 2}, {0, 0.012}}, d, st);
+      c->setBoundaryLoops({loopOn(*sf, rectangle(2, 0.012, true), true)});
+      CHECK_NEAR(c->width(), 0.012, 0, 1e-9);
+      CHECK(std::sqrt(c->metric({1, 0.006}).a) * 0.012 < 0.1);
+    }
+  }
 }

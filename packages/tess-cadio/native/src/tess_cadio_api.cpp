@@ -182,7 +182,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 14; }
+int tc_api_version() { return 15; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -357,11 +357,12 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       }
       for (int32_t v : fm.triangles) result.indices.push_back(base + static_cast<uint32_t>(v));
       for (int k = 0; k < kInsertionKinds; k++) inserted[k] += static_cast<uint32_t>(fm.inserted[k]);
-      if (fm.thin) {
+      if (fm.thin || fm.thinInput) {
         thin.insert(thin.end(), {faceId[f], static_cast<uint32_t>(fm.thin)});
         for (int k = 0; k < kThinBins; k++) thin.push_back(static_cast<uint32_t>(fm.thinByAngle[k]));
         thin.insert(thin.end(), {static_cast<uint32_t>(fm.thinBoundary), static_cast<uint32_t>(fm.thinFrozen),
-          static_cast<uint32_t>(fm.thinFloor)});
+          static_cast<uint32_t>(fm.thinFloor), static_cast<uint32_t>(fm.thinBeside),
+          static_cast<uint32_t>(fm.thinInput)});
         char a[32];
         std::snprintf(a, sizeof a, "%.6g", fm.thinArea);
         thinArea += (thinArea.size() > 1 ? "," : "") + std::string(a);
@@ -633,9 +634,10 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
  * "unsettled", "sampled" (faces whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
  * "refusedBy" (the refused triangles by why: criteria.h's Refusal as indices, [0] unused), "inserted" (with
  * tc_set_count_insertions, the meshed faces' Steiner points by what queued them: part.h's FaceMesh::inserted, summed),
- * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 11 numbers
+ * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 13 numbers
  * [face id, count, by angle under 1, 2, 5, 8, 10 degrees and the rest, every corner on the boundary, an edge frozen,
- * within the floor] and its area of them in mm^2: FaceMesh::thin and the rest),
+ * within the floor, refused beside a segment within the size, exempt (the domain's own angle, not in the count)] and
+ * its area of them in mm^2: FaceMesh::thin and the rest),
  * "againstSense" (faces with a loop against their sense, meshed: FaceBoundary::againstSense), "holesOnly" (faces whose
  * edge loops are all holes, meshed as their surface's natural extent less them: FaceBoundary::holesOnly), "folded"
  * and "folds" (the faces with boundary folds repaired, and how many: FaceBoundary::foldsRepaired), "projections" (the

@@ -28,6 +28,13 @@ struct PartProgress {
   int row = 0, round = 0, facesDone = 0, facesTotal = 0;
 };
 
+/**
+ * The largest PartOptions::minAngle at which elementary faces get PartOptions::elementaryLensAngle's lens: measured
+ * (at minAngle 15, 20, 25 and 30 degrees on the 654 parts' sweep, the lens against the circle), the highest with no
+ * face newly past the limits or failed; above it the lens leaves faces past them and thins spheres' least angle.
+ */
+constexpr double kLensMaxMinAngle = 20 * M_PI / 180;
+
 struct PartOptions {
   /** The linear deflection, and the angle for faces' normals and edges' chords alike (EdgeOptions::angle). */
   Deflections d;
@@ -121,12 +128,29 @@ struct PartOptions {
    */
   double retryStretch = 16, retryRatio = 0.1;
   /**
+   * The retry's criteria on a face narrower than the deflection (SurfaceCriteria::setBoundaryLoops, but a plane): its
+   * size in 3D, every way, at most this times its width (Deflections::narrowSize), so its triangles reach across it,
+   * not along it. Only in the retry, of a face far over its patch: on every narrow face it would multiply a part's
+   * triangles many times over (curved narrow faces are common; those with (u, v) far from their 3D shape need it).
+   * 0: not held.
+   */
+  double retryNarrowSize = 2;
+  /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
    * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
    * triangles, for consumers that need their shape (docs/triage.md's manufacturing and analysis targets). Free-form
    * faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
    */
   double elementaryStretchCap = 0;
+  /**
+   * Elementary faces' MeshOptions::lensAngle, in radians: a point encroaches a fixed segment only where it sees it at
+   * this angle or more in the metric, so a triangle under minAngle beside a segment within the size (a capped stretch's
+   * needles along a cylinder's circles) is mended by a point nearer it. Free-form faces keep the diametral circle:
+   * there the lens leaves faces past the limits or failed. Only where minAngle is at most kLensMaxMinAngle; above
+   * it, the circle. 0, the default: the circle everywhere (at 105 degrees a frozen strip end's fan is left refused,
+   * its candidates crowding the end: narrowStripSmall). 105 degrees is the angle measured.
+   */
+  double elementaryLensAngle = 0;
   /**
    * Each face's first meshing stops at its point cap's expected count (FaceMesh::capExpected: the criteria's integral
    * over its domain, as the cap takes it), with no triangles, cause "expected count only", and nothing after it runs
@@ -314,10 +338,13 @@ struct FaceMesh {
   /**
    * With PartOptions::countAngles: its mesher's triangles whose smallest angle in the metric is under minAngle; by
    * that angle (degrees: under 1, 1 to 2, 2 to 5, 5 to 8, 8 to 10, 10 and up); their area in 3D; and how many have
-   * every corner on the boundary, an edge on a frozen segment (an edge's span within the refinement floor), or lie
-   * within the floor (criteria.h's belowFloor), each counted where it holds.
+   * every corner on the boundary, an edge on a frozen segment (an edge's span within the refinement floor), lie
+   * within the floor (criteria.h's belowFloor), or were refused beside a segment within the size that stays unsplit
+   * (mesh2d.h's SplitWanted), each counted where it holds. Not those whose smallest angle is the domain's own, between
+   * two of its segments (no split mends it): counted apart, as exempt (thinInput).
    */
-  int thin = 0, thinByAngle[kThinBins] = {}, thinBoundary = 0, thinFrozen = 0, thinFloor = 0;
+  int thin = 0, thinByAngle[kThinBins] = {}, thinBoundary = 0, thinFrozen = 0, thinFloor = 0, thinBeside = 0;
+  int thinInput = 0;
   double thinArea = 0;
   /**
    * With PartOptions::countExpected, its triangles as its own size metric expects them (0 otherwise), kept where the
