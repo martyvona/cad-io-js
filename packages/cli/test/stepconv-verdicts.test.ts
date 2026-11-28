@@ -1,6 +1,7 @@
-// stepconv's verdicts on a real part with faces OCCT finds unsound (the user's lightarm, AP242): their area can't be
-// checked, an error under the target, so the fallback is asked and mends them; without one they're withheld, each
-// with its own error. Needs the built OCCT and SMLib modules and test_corpus/models; skipped without them.
+// stepconv's verdicts on a real part with faces OCCT finds unsound (the user's lightarm, AP242, unhealed: healing mends
+// those faces): their area can't be checked, an error under the target, so the fallback is asked and mends them;
+// without one they're withheld, each with its own error. Needs the built OCCT and SMLib modules and test_corpus/models;
+// skipped without them.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,13 +15,13 @@ const skip = !occtBuilt || !smlibBuilt ? 'tess-occt or tess-smlib not built' : !
 test('a face OCCT finds unsound, with no oracle area: withheld without a fallback, its own error saying why and whose '
   + 'mesh; with SMLib, taken from it, no error', { skip }, async () => {
   const out = path.join(tmp, 'lightarm.glb');
-  const alone = await run(['-v', '-b', 'occt', '--fallback', 'none', lightarm, '-o', out]);
+  const alone = await run(['-v', '--no-heal', '-b', 'occt', '--fallback', 'none', lightarm, '-o', out]);
   assert.equal(alone.code, 4);
   const said = new RegExp('^ {2}error: face #(\\d+): its mesh can\'t be checked against its area \\(occt '
     + 'finds its geometry unsound\\) \\(occt\'s mesh, withheld, under the rendering target\\)$', 'gm');
   const unsound = [...alone.stderr.matchAll(said)].map((m) => Number(m[1]));
   assert.ok(unsound.length > 0, alone.stderr);
-  const withSmlib = await run(['-v', '-b', 'occt', lightarm, '-o', out]);
+  const withSmlib = await run(['-v', '--no-heal', '-b', 'occt', lightarm, '-o', out]);
   assert.equal(withSmlib.code, 0, withSmlib.stderr);
   for (const id of unsound) {
     assert.ok(!new RegExp(`^ {2}error: face #${id}:`, 'm').test(withSmlib.stderr), `#${id}`);

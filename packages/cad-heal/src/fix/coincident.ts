@@ -14,9 +14,10 @@
 // coedges is removed, and its face where that was the face's only loop (a sliver within PART x the tolerance end to
 // end), and so is a face the merge leaves a lens of two edges within PART x the tolerance of each other. Only in a loop
 // whose boundary is in trouble (the face API sees it cross or overlap itself, or one of its pairs crosses in the face's
-// (u, v)): elsewhere a merge gains nothing and can break the face or a neighbour. A merge that makes another face using
-// either edge cross itself in (u, v) more than before is left (crossesMore). Only pairs that leave their vertex at
-// under MAX_ANGLE and stay within the tolerance for over LENGTH times it (at any corner two edges are within the
+// (u, v) away from its vertex: a crossing within AT_VERTEX x the tolerance of it is the two meeting there, to
+// rounding): elsewhere a merge gains nothing and can break the face or a neighbour. A merge that makes another face
+// using either edge cross itself in (u, v) more than before is left (crossesMore). Only pairs that leave their vertex
+// at under MAX_ANGLE and stay within the tolerance for over LENGTH times it (at any corner two edges are within the
 // tolerance of each other for about the tolerance over the angle's sine, which is no coincidence) and over MIN_LENGTH.
 // Where the curves aren't within the tolerance, a pair whose uses' images on the face retrace each other from the
 // vertex (within RETRACE x the tolerance, rounding, for over MIN_LENGTH: Albatros #832's #799, 0.25 mm off its face,
@@ -57,6 +58,11 @@ export const PART = 0.1;
  * #832's run exactly along u = 1), not geometry.
  */
 export const RETRACE = 1e-6;
+/**
+ * A crossing in (u, v) within this fraction of the tolerance of the pair's vertex (along the second edge) is the two
+ * meeting there, to rounding, and puts no loop in trouble (it still bounds the stretch merged).
+ */
+export const AT_VERTEX = 1e-6;
 /** Samples along an edge from the vertex, before bisecting to where they part. */
 const SAMPLES = 32;
 const BISECTIONS = 40;
@@ -358,6 +364,8 @@ interface Stretch {
   distance: number;
   tol: number;
   crossed: boolean;
+  /** A crossing farther than AT_VERTEX x the tolerance from the vertex: that puts the loop in trouble. */
+  crossedAway: boolean;
   /** Measured on the uses' images on the face (measureImages), which retrace each other: that puts the loop in
    * trouble. */
   onImages: boolean;
@@ -483,7 +491,9 @@ function measureCurves(g: Geometry, params: Params, d: BrepData, p: Pair, tolOf:
   if (!db2 || !da2) return undefined;
   const distance = Math.max(...db2.d, ...da2.d);
   if (!(distance <= tol)) return undefined;
-  return { tA, tB, wholeA, wholeB, length, distance, tol, crossed: crossing !== undefined, onImages: false };
+  const crossedAway = crossing !== undefined && lenOf(crossing) > AT_VERTEX * tol;
+  return { tA, tB, wholeA, wholeB, length, distance, tol, crossed: crossing !== undefined, crossedAway,
+    onImages: false };
 }
 
 /**
@@ -518,7 +528,7 @@ function measureImages(g: Geometry, params: Params, d: BrepData, p: Pair, tolOf:
   const inside = (t: number, [t0, t1]: [number, number]) => (t - t0) * (t1 - t) > 0;
   if (!x.wholeA && !inside(x.tA, A) || !x.wholeB && !inside(x.tB, B)) return undefined;
   return { tA: x.wholeA ? A[1] : x.tA, tB: x.wholeB ? B[1] : x.tB, wholeA: x.wholeA, wholeB: x.wholeB,
-    length: x.length, distance: x.distance, tol, crossed: false, onImages: true };
+    length: x.length, distance: x.distance, tol, crossed: false, crossedAway: false, onImages: true };
 }
 
 /** Points on face f's surface at coedges' (u, v) as the face API takes them (useUv), x, y, z each; undefined where it
@@ -1060,8 +1070,9 @@ export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Fl
       return out;
     };
     // A loop is merged in only where its boundary is in trouble: the face API sees it cross or overlap itself, or one
-    // of its pairs crosses in the face's (u, v) or retraces itself there (measureImages; the face API's own test
-    // leaves out the stretch beside each vertex, where these cusps are). Once in trouble, a loop stays so (keyed by
+    // of its pairs crosses in the face's (u, v) farther than AT_VERTEX x the tolerance from its vertex, or retraces
+    // itself there (measureImages; the face API's own test leaves out the stretch beside each vertex, where these
+    // cusps are). Once in trouble, a loop stays so (keyed by
     // its face's given row and its index there), so its other cusps merge too (lightarm #91488's second, which doesn't
     // cross). Elsewhere a merge gains nothing, and can break the face or a neighbour (projector-lift #1685's #12900,
     // which meshed).
@@ -1089,7 +1100,7 @@ export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Fl
           tried.add(key);
           continue;
         }
-        if (st.crossed || st.onImages) troubledLoops.add(loopKey(p));
+        if (st.crossedAway || st.onImages) troubledLoops.add(loopKey(p));
         candidates.push({ p, s: st, key });
       }
       for (const { p, s: st, key } of candidates) {
