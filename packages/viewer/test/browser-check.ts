@@ -4106,7 +4106,7 @@ await check('mesh again', async () => {
     cadViewer.apply({ cut: { x: { at: 10, flip: false } } });
     ui.setHidden([parts[0].id], true);
     ui.select([parts[1].id]);
-    button('Details').setValue(true);
+    button('Selected details').setValue(true);
     const enabledSelected = !zoom._disabled;
     ui.setTree({ open: true, detail: true });
     ui.panel().expandAll();
@@ -5856,13 +5856,39 @@ await check('control folders', async () => {
     await cadViewer.idle();
     const folder = (t) => ui.gui.foldersRecursive().find((f) => f._title === t).controllers.map((c) => c._name);
     const b = ui.gui.controllersRecursive().find((c) => c._name === 'Enter fullscreen');
+    const sel = ui.gui.foldersRecursive().find((f) => f._title === 'Selection');
+    const t = ui.gui.foldersRecursive().find((f) => f._title === 'Transparency');
+    // Older recordings: Details, and the opacity controls before their folder, replayed as the controls now.
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    cadViewer.record(true);
+    control('Selected details').setValue(false);
+    control('Selected details')._callOnFinishChange();
+    control('Opacity').setValue(0.3);
+    control('Opacity')._callOnFinishChange();
+    control('Make transparent').$button.click();
+    control('Restore opacity').$button.click();
+    const rec = cadViewer.record(false);
+    const paths = rec.events.filter((e) => e.type === 'control').map((e) => e.path);
+    for (const e of rec.events) {
+      if (e.type === 'control') e.path = e.path.replace('Selected details', 'Details').replace('Transparency/', '');
+    }
+    control('Selected details').setValue(true);
+    control('Opacity').setValue(0.6);
+    const old = await cadViewer.replay(rec);
+    const replayed = [control('Selected details').getValue(), control('Opacity').getValue()];
     return { file: folder('File'), view: folder('View'), selection: folder('Selection'),
-      rendering: folder('Rendering').slice(-2), enabled: !!b && !b._disabled && document.fullscreenEnabled };
+      transparency: { list: t.controllers.map((c) => c._name), closed: t._closed, parent: t.parent === sel,
+        last: sel.children.at(-1) === t }, paths, old: { divergences: old.divergences, applied: old.applied,
+        steps: old.steps }, replayed,
+      rendering: ui.gui.foldersRecursive().find((f) => f._title === 'Rendering').children.map((c) => c._title
+        ? [c._title, c._closed, c.controllers.map((x) => x._name)] : c._name), enabled: !!b && !b._disabled && document.fullscreenEnabled };
   })()`, { then: async (sessionId) => {
     const on = await evaluate(sessionId, press);
     const off = await evaluate(sessionId, press);
     return { on, off };
-  } }) as { after: { file: string[]; view: string[]; selection: string[]; rendering: string[]; enabled: boolean };
+  } }) as { after: { file: string[]; view: string[]; selection: string[]; rendering: unknown[]; enabled: boolean;
+    transparency: { list: string[]; closed: boolean; parent: boolean; last: boolean }; paths: string[];
+    old: { divergences: string[]; applied: number; steps: number }; replayed: unknown[] };
     then: { on: { full: boolean; label: string; shown: string }; off: { full: boolean; label: string;
       shown: string } } };
   const a = r.after, t = r.then, j = JSON.stringify({ a, t });
@@ -5870,10 +5896,21 @@ await check('control folders', async () => {
     + 'Enter fullscreen,About...,Theme', `File: ${j}`);
   expect(a.view.join() === 'Zoom all,Zoom selected,Axes,Cube,Look and fit',
     `View: its zooms, Axes, Cube and Look and fit (and the views' folder): ${j}`);
-  expect(a.selection.slice(-10).join() === 'Details,Hide selected,Show selected,Reveal selected,Hide others,' +
-    'Show others,Show all,'
-    + 'Opacity,Make transparent,Restore opacity' && a.selection[0] === 'Pick', `Selection: ${j}`);
-  expect(a.rendering.join() === 'Custom background,Background', `Rendering ends with the background: ${j}`);
+  expect(a.selection.join() === 'Pick,Multi-select,All instances,Selected details,Select parent,Select children,' +
+    'Select none,Select all,Invert selection,Select by ID...,Hide selected,Show selected,Reveal selected,' +
+    'Hide others,Show others,Show all', `Selection: ${j}`);
+  expect(a.transparency.list.join() === 'Opacity,Make transparent,Restore opacity' && a.transparency.closed &&
+    a.transparency.parent && a.transparency.last, `Selection's Transparency, last, folded: ${j}`);
+  expect(a.paths.join() === 'Selection/Selected details,Selection/Transparency/Opacity,' +
+    'Selection/Transparency/Make transparent,Selection/Transparency/Restore opacity' &&
+    a.old.divergences.length === 0 && a.old.applied === a.old.steps && a.replayed.join() === 'false,0.3',
+  `older recordings' Details and opacity controls replayed: ${j}`);
+  expect(JSON.stringify(a.rendering) === JSON.stringify(['Antialiasing (SMAA)', 'Edges', 'Vertices', 'Triangle edges',
+    'Mesh edge detection...', ['Appearances', true, ['Highlight colour', 'Highlight width (pixels)', 'Reveal alpha',
+      'Selection colour', 'Alert colour', 'Custom background', 'Background', 'Edge lines', 'Edge width (pixels)']],
+    ['Lighting', true, ['Shininess', 'Specular', 'Ambient light', 'Headlight', 'Reset lighting to defaults']],
+    ['Ambient Occlusion', true, ['Ambient occlusion', 'AO intensity', 'AO radius (pixels)', 'AO quality']]]),
+  `Rendering: its controls, then Appearances, Lighting and Ambient Occlusion, folded: ${j}`);
   expect(a.enabled && t.on.full && t.on.label === 'Exit fullscreen' && t.on.shown === 'Exit fullscreen'
     && !t.off.full && t.off.label === 'Enter fullscreen' && t.off.shown === 'Enter fullscreen',
     `one fullscreen button, saying which way it goes: ${j}`);
@@ -6076,15 +6113,15 @@ await check('auto hide and select all', async () => {
     ui.say('two');
     out.newText = faded(status);
     // On by default.
-    out.detailsDefault = button('Details').getValue();
-    button('Details').setValue(false);
-    button('Details').setValue(true);
+    out.detailsDefault = button('Selected details').getValue();
+    button('Selected details').setValue(false);
+    button('Selected details').setValue(true);
     out.detailsShown = !details.hidden && !faded(details);
     await wait(5600);
     out.detailsNothing = faded(details);
     // Off and on again, faded, the text the same: shown again.
-    button('Details').setValue(false);
-    button('Details').setValue(true);
+    button('Selected details').setValue(false);
+    button('Selected details').setValue(true);
     out.detailsReshown = !faded(details);
     const m = viewer.nodes;
     const parts = m.nodes.filter((n) => n.kind === 'part');

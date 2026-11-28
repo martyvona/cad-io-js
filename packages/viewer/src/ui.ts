@@ -825,28 +825,12 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     hoverColours();
     viewer.setRender(look);
   };
-  rendering.add(look, 'ao').name('Ambient occlusion').onChange(restyle);
-  rendering.add(look, 'aoIntensity', 0, 10, 0.1).name('AO intensity').onChange(restyle);
-  rendering.add(look, 'aoRadius', 4, 128, 1).name('AO radius (pixels)').onChange(restyle);
-  rendering.add(look, 'aoQuality', ['Performance', 'Low', 'Medium', 'High', 'Ultra']).name('AO quality')
-    .onChange(restyle);
   rendering.add(look, 'smaa').name('Antialiasing (SMAA)').onChange(restyle);
   rendering.add(look, 'edges').name('Edges').onChange(restyle);
-  // Fat lines (fat-edges.ts) or WebGL's own, one device pixel; the width only for fat ones.
-  const edgeWidth = rendering.add(look, 'edgeWidth', 0.5, 6, 0.25).name('Edge width (pixels)').onChange(restyle);
-  const edgeStyle = rendering.add(look, 'edgeStyle', { Fat: 'fat', Thin: 'thin' }).name('Edge lines')
-    .onChange((s: string) => {
-      edgeWidth.show(s === 'fat');
-      restyle();
-    });
-  edgeStyle.domElement.parentElement!.insertBefore(edgeStyle.domElement, edgeWidth.domElement);
-  edgeWidth.show(look.edgeStyle === 'fat');
   // The B-rep vertices, in the edges' colour, a little wider than them (vertex-points.ts).
   const verticesControl = rendering.add(look, 'vertices').name('Vertices').onChange(restyle);
   const triangleEdges = rendering.add(look, 'triangleEdges', { Off: 'off', Selected: 'selected', All: 'all' })
     .name('Triangle edges').onChange(restyle);
-  // What isn't revealed while something is (model.ts's Reveal): its opacity, whatever its own.
-  rendering.add(look, 'revealAlpha', 0, 1, 0.01).name('Reveal alpha').onChange(restyle);
   // Mesh edge detection... (edge-dialog.ts): its values remembered in this browser, every load's detection too.
   try {
     viewer.edgeDetection = detectionFrom(localStorage.getItem(EDGE_DETECTION_KEY));
@@ -896,22 +880,16 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     remember: setEdgeDetection,
     run: detectEdges,
   }) }, 'detect').name('Mesh edge detection...');
-  const lights = [rendering.add(look, 'shininess', 0, 100, 1).name('Shininess').onChange(restyle),
-    rendering.add(look, 'specular', 0, 1, 0.05).name('Specular').onChange(restyle),
-    rendering.add(look, 'ambient', 0, 5, 0.05).name('Ambient light').onChange(restyle),
-    rendering.add(look, 'light', 0, 6, 0.05).name('Headlight').onChange(restyle)];
-  // The four above back to their defaults, nothing else.
-  rendering.add({ reset: () => {
-    for (const k of ['shininess', 'specular', 'ambient', 'light'] as const) look[k] = DEFAULT_RENDER[k];
-    for (const c of lights) c.updateDisplay();
-    restyle();
-  } }, 'reset').name('Reset lighting to defaults');
+  // Colours, widths and the background (folded, as every folder starts).
+  const appearances = rendering.addFolder('Appearances');
   // What the pointer's over (outline.ts) and the selection (selection.ts).
-  rendering.addColor(look, 'highlightColor').name('Highlight colour').onChange(restyle);
-  rendering.add(look, 'highlightWidth', 0.5, 8, 0.25).name('Highlight width (pixels)').onChange(restyle);
-  rendering.addColor(look, 'selectionColor').name('Selection colour').onChange(restyle);
+  appearances.addColor(look, 'highlightColor').name('Highlight colour').onChange(restyle);
+  appearances.add(look, 'highlightWidth', 0.5, 8, 0.25).name('Highlight width (pixels)').onChange(restyle);
+  // What isn't revealed while something is (model.ts's Reveal): its opacity, whatever its own.
+  appearances.add(look, 'revealAlpha', 0, 1, 0.01).name('Reveal alpha').onChange(restyle);
+  appearances.addColor(look, 'selectionColor').name('Selection colour').onChange(restyle);
   // Alerts (Viewer.alerts: failed faces' outlines) drawn over everything.
-  rendering.addColor(look, 'alertColor').name('Alert colour').onChange(restyle);
+  appearances.addColor(look, 'alertColor').name('Alert colour').onChange(restyle);
   // The view's background: the theme's, or the picker's while Custom background is on (the picker starting at the
   // theme's colour); remembered in this browser.
   const background = customBackground(hexColour(VIEW_BACKGROUNDS[first]));
@@ -920,9 +898,34 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     applyCustomBackground(background);
     viewer.setBackground(background.on ? parseInt(background.color.slice(1), 16) : undefined);
   };
-  rendering.add(background, 'on').name('Custom background').onChange(backdrop);
-  const picker = rendering.addColor(background, 'color').name('Background').onChange(backdrop);
+  appearances.add(background, 'on').name('Custom background').onChange(backdrop);
+  const picker = appearances.addColor(background, 'color').name('Background').onChange(backdrop);
   backdrop();
+  // Fat lines (fat-edges.ts) or WebGL's own, one device pixel; the width only for fat ones.
+  appearances.add(look, 'edgeStyle', { Fat: 'fat', Thin: 'thin' }).name('Edge lines')
+    .onChange((s: string) => {
+      edgeWidth.show(s === 'fat');
+      restyle();
+    });
+  const edgeWidth = appearances.add(look, 'edgeWidth', 0.5, 6, 0.25).name('Edge width (pixels)').onChange(restyle);
+  edgeWidth.show(look.edgeStyle === 'fat');
+  const lighting = rendering.addFolder('Lighting');
+  const lights = [lighting.add(look, 'shininess', 0, 100, 1).name('Shininess').onChange(restyle),
+    lighting.add(look, 'specular', 0, 1, 0.05).name('Specular').onChange(restyle),
+    lighting.add(look, 'ambient', 0, 5, 0.05).name('Ambient light').onChange(restyle),
+    lighting.add(look, 'light', 0, 6, 0.05).name('Headlight').onChange(restyle)];
+  // The four above back to their defaults, nothing else.
+  lighting.add({ reset: () => {
+    for (const k of ['shininess', 'specular', 'ambient', 'light'] as const) look[k] = DEFAULT_RENDER[k];
+    for (const c of lights) c.updateDisplay();
+    restyle();
+  } }, 'reset').name('Reset lighting to defaults');
+  const occlusion = rendering.addFolder('Ambient Occlusion');
+  occlusion.add(look, 'ao').name('Ambient occlusion').onChange(restyle);
+  occlusion.add(look, 'aoIntensity', 0, 10, 0.1).name('AO intensity').onChange(restyle);
+  occlusion.add(look, 'aoRadius', 4, 128, 1).name('AO radius (pixels)').onChange(restyle);
+  occlusion.add(look, 'aoQuality', ['Performance', 'Low', 'Medium', 'High', 'Ultra']).name('AO quality')
+    .onChange(restyle);
   const capStyle = sectionFolder.add(look, 'capStyle', { 'Drawing (beige)': 'drawing', 'Part colours': 'parts' })
     .name('Cap style').onChange(restyle);
   const hatchWidth = sectionFolder.add(look, 'hatchWidth', 0.25, 4, 0.01).name('Hatch width (pixels)')
@@ -1532,13 +1535,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   pickControl.domElement.style.setProperty('--name-width', '30%');
   selFolder.add(selection, 'multi').name('Multi-select');
   selFolder.add(selection, 'instances').name('All instances').onChange(highlight);
+  selFolder.add(selection, 'details').name('Selected details').onChange(describe);
   selFolder.add({ parent: () => ui.selectParent() }, 'parent').name('Select parent');
   selFolder.add({ children: () => ui.selectChildren() }, 'children').name('Select children');
   const noneControl = selFolder.add({ none: selectNone }, 'none').name('Select none');
   selFolder.add(ui, 'selectAll').name('Select all');
   selFolder.add(ui, 'invertSelection').name('Invert selection');
   selFolder.add({ byId: selectById }, 'byId').name('Select by ID...');
-  selFolder.add(selection, 'details').name('Details').onChange(describe);
   const hideControl = selFolder.add(ui, 'hideSelected').name('Hide selected');
   const showControl = selFolder.add(ui, 'showSelected').name('Show selected');
   const revealControl = selFolder.add(ui, 'revealSelected').name('Reveal selected');
@@ -1554,10 +1557,11 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   selFolder.add(ui, 'hideOthers').name('Hide others');
   selFolder.add(ui, 'showOthers').name('Show others');
   const showAllControl = selFolder.add(ui, 'showAll').name('Show all');
-  // Transparency: the selection at this opacity, or back to the file's.
-  selFolder.add(transparency, 'opacity', 0.05, 1, 0.05).name('Opacity');
-  selFolder.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make').name('Make transparent');
-  selFolder.add({ restore: () => ui.setOpacity(undefined) }, 'restore').name('Restore opacity');
+  // Transparency: the selection at this opacity, or back to the file's (folded, as every folder starts).
+  const transparent = selFolder.addFolder('Transparency');
+  transparent.add(transparency, 'opacity', 0.05, 1, 0.05).name('Opacity');
+  transparent.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make').name('Make transparent');
+  transparent.add({ restore: () => ui.setOpacity(undefined) }, 'restore').name('Restore opacity');
   openControl = treeFolder.add(tree, 'open').name('Show the tree').onChange((open: boolean) => {
     setOpen(open);
     if (!open && viewer.nodes) tree.closedByHand = true;
