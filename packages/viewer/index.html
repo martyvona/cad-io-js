@@ -246,11 +246,12 @@
     .cv-dialog p { margin: 0 0 8px; }
     .cv-dialog .table { max-height: 50vh; overflow: auto; margin: 0 0 10px; }
     .cv-dialog table { border-collapse: collapse; }
-    /* The problems dialog's two lists (problems.ts), each scrolling on its own. */
+    /* The problems dialog's three lists (problems.ts), each scrolling on its own. */
     .cv-dialog h3 { margin: 10px 0 4px; font-size: 13px; font-weight: 600; }
-    .cv-dialog .table.errors, .cv-dialog .table.warnings { max-height: 28vh; }
+    .cv-dialog .table.errors, .cv-dialog .table.warnings, .cv-dialog .table.targets { max-height: 22vh; }
     .cv-dialog .table p.none { margin: 0; opacity: 0.7; }
-    .cv-dialog .table.errors td:first-child, .cv-dialog .table.warnings td:first-child { white-space: nowrap; }
+    .cv-dialog .table.errors td:first-child, .cv-dialog .table.warnings td:first-child,
+      .cv-dialog .table.targets td:first-child { white-space: nowrap; }
     .cv-dialog td { padding: 1px 12px 1px 0; vertical-align: top; }
     .cv-dialog td + td {
       font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all;

@@ -1455,8 +1455,6 @@ export class Viewer {
     if (gen !== this.generation) return;
     // What it's meshed with: the settings now, which the model worker is given.
     const meshedWith = meshedWithOf(this.settings);
-    // (The deflection the worker meshes with, in mm: faces are judged by it against their measures.)
-    const meshedAt = meshDeflections(deflectionsOf(this.settings)).linearDeflection;
     let graph: SceneGraph | undefined;
     let model: ModelInfo | undefined;
     const edgesAdded = (part: number) => {
@@ -1519,7 +1517,7 @@ export class Viewer {
           for (const [k, i] of parts.entries()) {
             const lod = chooseLod(scene.parts[i]!, wanted);
             if (lod) {
-              graph.addMesh(i, lod.mesh, lod.linearDeflection);
+              graph.addMesh(i, lod.mesh);
               added(i, lod.mesh);
             }
             if (performance.now() - slice > this.sliceMs && k + 1 < parts.length) {
@@ -1539,10 +1537,10 @@ export class Viewer {
             (mesh.points?.length ?? 0) > 0;
           // A part that failed may still come with its faces' outlines (model-load.ts): shown, and counted failed,
           // unless the file's own tessellation of it is shown, which stays.
-          // (Its measures, which the worker's scene gained in meshing, first: the mesh is judged by them.)
+          // (Its measures, which the worker's scene gained in meshing, first: Details' areas.)
           if (ev.measures) graph!.scene.parts[ev.part]!.measures = ev.measures;
           if (mesh && (drawn || (mesh.faceOutlines?.length && !graph!.hasMesh(ev.part)))) {
-            graph!.addMesh(ev.part, mesh, meshedAt);
+            graph!.addMesh(ev.part, mesh);
             if (ev.foundEdges) graph!.setFoundEdges(ev.part, ev.foundEdges);
             added(ev.part, mesh);
           }
@@ -1638,7 +1636,7 @@ export class Viewer {
             (mesh.points?.length ?? 0) > 0;
           if (ev.measures) part.measures = ev.measures;
           if (drawn) {
-            graph.addMesh(ev.part, mesh, wanted.linearDeflection);
+            graph.addMesh(ev.part, mesh);
             if (ev.foundEdges) graph.setFoundEdges(ev.part, ev.foundEdges);
             this.partChanged(graph, ev.part, mesh);
           } else {
@@ -1646,10 +1644,10 @@ export class Viewer {
             parts.failed++;
             const own = chooseLod(part, wanted);
             if (own) {
-              graph.addMesh(ev.part, own.mesh, own.linearDeflection);
+              graph.addMesh(ev.part, own.mesh);
               this.partChanged(graph, ev.part, own.mesh);
             } else if (mesh?.faceOutlines?.length) {
-              graph.addMesh(ev.part, mesh, wanted.linearDeflection);
+              graph.addMesh(ev.part, mesh);
               this.partChanged(graph, ev.part, mesh);
             } else {
               graph.clearMesh(ev.part);

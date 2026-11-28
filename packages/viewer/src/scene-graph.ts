@@ -350,10 +350,9 @@ export class SceneGraph implements Looks {
   /**
    * Attaches a part's mesh to each of its placements, in place of any it had (the file's own tessellation of a B-rep,
    * shown until ours comes); nothing for a part without one (it failed, or is empty). Returns the objects made, one
-   * per placement. `linearDeflection` (mm) is the one the mesh was made with, where known: with the part's measures,
-   * its faces are judged by their areas (faceFailures).
+   * per placement.
    */
-  addMesh(part: number, mesh: Mesh, linearDeflection?: number): THREE.Object3D[] {
+  addMesh(part: number, mesh: Mesh): THREE.Object3D[] {
     const placements = this.placements.get(part) ?? [];
     if (!placements.length) return [];
     this.removeMesh(part);
@@ -407,15 +406,12 @@ export class SceneGraph implements Looks {
     const meshed: MeshedPart | undefined = attrs ? { mesh, attrs, geometries, objects: [] } : undefined;
     if (meshed) this.meshed.set(part, meshed);
     const faceSources = [...new Set(mesh.faces.flatMap((f) => f.source === null ? [] : [f.source]))];
-    // Faces that failed (cad-scene's faceFailures: no triangles; with the part's measures, its triangles short of the
-    // face's area, well over it, or no area to judge them by), all but `partly` drawn as failed (red, the kinds kept
-    // apart, in `faceReport`); an outline geometry for each that has outlines.
+    // Faces that failed: no triangles (cad-scene's faceFailures, not by area: tessellateScene's target judges meshes,
+    // and withholds a face in error, with an error naming it; model-load.ts), drawn as failed (red); an outline
+    // geometry for each that has outlines. The part's measures give Details its areas alone.
     const p = this.scene.parts[part]!;
-    const measured = p.measures && linearDeflection !== undefined
-      ? { measures: p.measures, deflection: linearDeflection } : undefined;
-    const failures = faceFailures(mesh, measured ? { measured } : {});
-    const failedFaces = faceSources.filter((s) => failures.has(s) && failures.get(s) !== 'partly');
-    const partlyFailedFaces = faceSources.filter((s) => failures.get(s) === 'partly');
+    const failures = faceFailures(mesh);
+    const failedFaces = faceSources.filter((s) => failures.has(s));
     // Faces at a defect that keeps the mesh from being a closed, oriented manifold (cad-scene's Mesh.defectFaces):
     // marked as partly failed in the tree, drawn as meshed.
     const defects = new Set(mesh.defectFaces ?? []);
@@ -450,7 +446,7 @@ export class SceneGraph implements Looks {
         obj = new THREE.Group();
       }
       const closed = this.scene.parts[part]!.closed;
-      obj.userData = { faces: faceSources, faceRanges: mesh.faces, failedFaces, partlyFailedFaces, defectFaces,
+      obj.userData = { faces: faceSources, faceRanges: mesh.faces, failedFaces, defectFaces,
         ...(closed === undefined ? {} : { closed }) };
       Object.defineProperty(obj.userData, 'faceReport', { get: faceReport, enumerable: true });
       obj.name = group.name;

@@ -1,11 +1,11 @@
-// The viewer in a real browser, which `npm test` can't reach: the STEP assembly itself (imported in the page, meshed
-// by OCCT in its workers) and models made from it in each three.js-loadable format (GLB with Draco, glTF with meshopt
-// and a .bin beside it, three.js JSON), served by the dev server (cad-viewer start) and opened in headless Chrome
-// (?url=...&check). What each page reports is compared with what the scene says, computed here independently of the
-// viewer: the triangles, the B-rep edges' segments, and the world box in millimetres with Z up (so each format's
-// frame mapping is checked). Also: a GLB without edges (edges found from its triangles), the page with
-// no model, an unknown file, a missing one.
-// Run by hand: node packages/viewer/test/browser-check.ts [path to Chrome]   (needs tess-occt built and the corpus;
+// The viewer in a real browser, which `npm test` can't reach: the STEP assembly itself (imported in the page, meshed by
+// tess-cadio, SMLib its fallback, in its workers) and models made from it in each three.js-loadable format (GLB with
+// Draco, glTF with meshopt and a .bin beside it, three.js JSON), served by the dev server (cad-viewer start) and opened
+// in headless Chrome (?url=...&check). What each page reports is compared with what the scene says, computed here
+// independently of the viewer: the triangles, the B-rep edges' segments, and the world box in millimetres with Z up (so
+// each format's frame mapping is checked). Also: a GLB without edges (edges found from its triangles), the page with no
+// model, an unknown file, a missing one.
+// Run by hand: node packages/viewer/test/browser-check.ts [path to Chrome]   (needs the backends built and the corpus;
 // SHOTS=<dir> saves a screenshot of each page there; EXTRA=<file>,... also loads those files and prints what the
 // page reports, with no expectations; BUILD=1 checks a build instead of the dev server, served below a path,
 // /viewer/, by a plain static server, as a build would be deployed; ONLY=<check>,... runs only the checks named)
@@ -18,15 +18,16 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { Document, NodeIO } from '@gltf-transform/core';
-import { chooseLod, exportView, meshDeflections, multiply, partInstances, tessellateScene } from 'cad-scene';
+import { chooseLod, exportView, FallbackTessellator, meshDeflections, multiply, partInstances, tessellateScene }
+  from 'cad-scene';
 import { threemf, type ThreeMfOptions } from 'export-3mf';
 import { glb, gltfJson } from 'export-gltf';
 import { threejsJson } from 'export-threejs';
 import { importGltf } from 'gltf-import';
 import { StepTessellator } from 'step-export';
 import { importStep } from 'step-import';
-import { OcctTessellator } from 'tess-occt';
 import { CadioTessellator } from 'tess-cadio';
+import { SmlibTessellator } from 'tess-smlib';
 import { KEEP_FAILING } from 'tess-cadio/options';
 import { HEAL_BY_DEFAULT } from 'cad-heal/options';
 import { healTestScene, stepOf } from '../../cad-heal/test/scene.ts';
@@ -46,17 +47,19 @@ fs.mkdirSync(content);
 
 // The models, and what the scene says they hold.
 const { scene } = await importStep(fs.readFileSync(step));
-const occt = new OcctTessellator();
-await occt.init();
-// The viewer's meshing on a desktop (the library's default profile, medium); and on a phone, coarse.
-await tessellateScene(scene, new StepTessellator(occt), { edges: true });
+// The viewer's meshing (tessellation.ts: tess-cadio, SMLib its fallback, the rendering target) on a desktop (the
+// library's default profile, medium); and on a phone, coarse.
+const viewerTess = new FallbackTessellator(new StepTessellator(new CadioTessellator()),
+  new StepTessellator(new SmlibTessellator()));
+await viewerTess.init();
+await tessellateScene(scene, viewerTess, { edges: true, target: 'rendering' });
 // (The scene holds both levels: exports at the medium profile's, the library's default.)
 const medium = meshDeflections({});
 const placed = [...partInstances(scene)].filter((p) => p.visible);
-const coarseTriangles = [...(await tessellateScene(scene, new StepTessellator(occt), { profile: 'coarse' }))
+const coarseTriangles = [...(await tessellateScene(scene, viewerTess, { profile: 'coarse', target: 'rendering' }))
   .meshes].reduce((s, [part, m]) =>
   s + placed.filter((p) => p.part === part).length * m.indices.length / 3, 0);
-occt.dispose();
+viewerTess.dispose();
 const view = exportView(scene, { ...medium, edges: true });
 fs.writeFileSync(path.join(content, 'as1.glb'), (await glb(scene, view)).bytes);
 const meshopt = await gltfJson(scene, view, 'as1-meshopt.bin', { compression: 'meshopt' });
@@ -2448,7 +2451,8 @@ await check('replaced while meshing', async () => {
   const a = r.after!;
   expect(a.begun > 0 && a.begun < 112, `the bicycle wasn't caught meshing: ${a.begun} parts done`);
   expect(a.firstEnded < 1000, `the bicycle's load went on for ${a.firstEnded} ms after it was replaced`);
-  expect(a.step.backend.startsWith('occt+smlib ') && a.step.cache!.hits >= 5, `STEP again: ${JSON.stringify(a.step)}`);
+  expect(a.step.backend.startsWith('tess-cadio+smlib ') && a.step.cache!.hits >= 5,
+    `STEP again: ${JSON.stringify(a.step)}`);
   // The bicycle's pool was disposed when it was replaced: the assembly got a new one (the second).
   expect(a.step.pools === 2, `a new pool after replacing: ${JSON.stringify(a.step)}`);
   expect(a.truck.backend.startsWith('truck+smlib ') && a.truck.parts.done === 5, `truck: ${JSON.stringify(a.truck)}`);
@@ -2887,8 +2891,9 @@ await check('sections', async () => {
   return undefined;
 });
 // The problems dialog (problems.ts): a file with errors, once meshed, shows them in a modal (only with ?check=dialogs
-// among the check's pages), a list of its errors and one of its warnings, each scrolling on its own, "None." for a
-// kind it hasn't, a Copy button for each kind, disabled for one without ids; OK closes it. A face that fails to mesh is
+// among the check's pages), a list of its errors, one of its warnings and one of its target's warnings (not counted),
+// each scrolling on its own, "None." for a kind it hasn't, a Copy button for errors and one for both lists of warnings,
+// disabled for none with ids; OK closes it. A face that fails to mesh is
 // an error too. A file with warnings alone, one without either, and the plain ?check pages, show none by themselves.
 // The status line counts each kind ("2 errors, 1 warning (details from the About box)"; nothing for none); About's
 // errors/warnings link shows the same dialog at any time. Nothing goes to the console.
@@ -2910,7 +2915,7 @@ await check('problems dialog', async () => {
       };
       const button = (label) => [...d.querySelectorAll('button')].find((b) => b.textContent === label);
       return { title: d.querySelector('h2')?.textContent ?? null, error: d.classList.contains('error'),
-        errors: list('errors'), warnings: list('warnings'),
+        errors: list('errors'), warnings: list('warnings'), targets: list('targets'),
         copyErrors: button('Copy error IDs')?.disabled ?? null,
         copyWarnings: button('Copy warning IDs')?.disabled ?? null };
     };
@@ -2922,8 +2927,12 @@ await check('problems dialog', async () => {
     };
     const diagnostics = viewer.model?.diagnostics ?? [];
     const auto = dialogs()[0];
+    // (The target's warnings apart: problems.ts's targetWarning.)
+    const target = (x) => x.severity === 'warning' && /\\bunder the (rendering|manufacturing|analysis) target\\b/
+      .test(x.message);
     const out = { open: !!auto?.open, auto: auto ? read(auto) : null,
-      warnings: diagnostics.filter((x) => x.severity === 'warning').length,
+      warnings: diagnostics.filter((x) => x.severity === 'warning' && !target(x)).length,
+      targets: diagnostics.filter(target).length,
       errors: diagnostics.filter((x) => x.severity === 'error').length,
       status: document.getElementById('status').textContent };
     out.closed = auto ? await close(auto) : true;
@@ -2944,16 +2953,15 @@ await check('problems dialog', async () => {
     return out;
   })()`;
   type List = { rows: string[][]; none: string | null; scrolls: string; heading: string | null };
-  type Read = { title: string | null; error: boolean; errors: List; warnings: List; copyErrors: boolean | null;
-    copyWarnings: boolean | null };
-  type Seen = { open: boolean; auto: Read | null; warnings: number; errors: number; status: string; closed: boolean;
+  type Read = { title: string | null; error: boolean; errors: List; warnings: List; targets: List;
+    copyErrors: boolean | null; copyWarnings: boolean | null };
+  type Seen = { open: boolean; auto: Read | null; warnings: number; targets: number; errors: number; status: string;
+    closed: boolean;
     link: boolean; fromAbout: Read | null; fromAboutClosed?: boolean; aboutStill: boolean; console: string[] };
   const see = async (file: string, dialogs = true) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
     + `&check${dialogs ? '=dialogs' : ''}`, look, { first }) as { after: Seen }).after;
   const broken = await see('broken.stp'), clean = await see('as1.stp'), warned = await see('warned.stp');
-  // (OCCT fails a face of it, meshes ten over their area and leaves an edge open; SMLib, the fallback, meshes those
-  // ten but leaves out three, one the face OCCT fails: the per-face fallback's mix, OCCT's mesh with SMLib's ten,
-  // still without that face and open along an edge between the two.)
+  // (tess-cadio fails a face of it, #18168, and so does SMLib, the fallback: the face's own error, the target's.)
   const face = await see('face-failed.stp'), quiet = await see('broken.stp', false);
   const j = JSON.stringify({ broken, clean, warned, face, quiet });
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -2962,13 +2970,15 @@ await check('problems dialog', async () => {
   // The dialog as it should be for a page's diagnostics, however it was opened.
   const shown = (s: Seen, r: Read | null, name: string) => !!r && r.title === `${name}: ${counts(s) ||
     'no errors or warnings'}` && r.error === s.errors > 0 && r.errors.rows.length === s.errors
-    && r.warnings.rows.length === s.warnings && r.errors.rows.every((x) => x[0]!.startsWith('error'))
-    && r.warnings.rows.every((x) => x[0]!.startsWith('warning'))
+    && r.warnings.rows.length === s.warnings && r.targets.rows.length === s.targets
+    && r.errors.rows.every((x) => x[0]!.startsWith('error'))
+    && [...r.warnings.rows, ...r.targets.rows].every((x) => x[0]!.startsWith('warning'))
+    && r.targets.heading === `Target warnings (${s.targets})`
     && r.errors.none === (s.errors ? null : 'None.') && r.warnings.none === (s.warnings ? null : 'None.')
     && r.errors.heading === `Errors (${s.errors})` && r.warnings.heading === `Warnings (${s.warnings})`
     && r.errors.scrolls === 'auto' && r.warnings.scrolls === 'auto'
     && r.copyErrors === !r.errors.rows.some((x) => /#\d/.test(x[0]!))
-    && r.copyWarnings === !r.warnings.rows.some((x) => /#\d/.test(x[0]!));
+    && r.copyWarnings === ![...r.warnings.rows, ...r.targets.rows].some((x) => /#\d/.test(x[0]!));
   const said = (s: Seen) => counts(s) ? s.status.endsWith(`; ${counts(s)} (details from the About box)`)
     : !/error|warning|About/.test(s.status);
   for (const [name, s] of [['broken.stp', broken], ['as1.stp', clean], ['warned.stp', warned],
@@ -2980,13 +2990,14 @@ await check('problems dialog', async () => {
   }
   expect(broken.errors > 0 && broken.warnings > 0 && broken.open && shown(broken, broken.auto, 'broken.stp')
     && !broken.auto!.copyErrors && broken.closed, `a file with errors: ${j}`);
-  expect(clean.errors + clean.warnings === 0 && !clean.open && !!clean.fromAbout?.copyErrors
-    && !!clean.fromAbout.copyWarnings, `a file without: ${j}`);
+  // (Its target's warnings alone: listed, not counted, their ids copied with the warnings'.)
+  expect(clean.errors + clean.warnings === 0 && clean.targets > 0 && !clean.open && !!clean.fromAbout?.copyErrors
+    && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
-  expect(face.errors === 2 && face.open && !!face.auto?.title?.startsWith('face-failed.stp: 2 errors')
-    && face.auto.errors.rows.map((r) => r[0]).join() === 'error #10,error #10'
-    && face.auto.errors.rows.map((r) => r[1]).join('|') === '1 faces failed to mesh: #18168|1 edges along which the '
-    + 'meshes of the faces they join don\'t meet: the mesh is open there', `a face failed: ${j}`);
+  const rows = face.auto?.errors.rows ?? [];
+  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} errors`)
+    && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
+  `a face failed: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
   return undefined;
 });
@@ -4249,7 +4260,7 @@ await check('mesh again', async () => {
   const j = JSON.stringify(a);
   expect(a.allClosed, `folders closed at first: ${j}`);
   expect(a.disabledEmpty && a.enabledSelected && a.zoomAfter, `zoom selected: ${j}`);
-  expect(/^occt\+smlib /.test(a.backend ?? '') && !a.pageTessellation, `the model worker: ${j}`);
+  expect(/^tess-cadio\+smlib /.test(a.backend ?? '') && !a.pageTessellation, `the model worker: ${j}`);
   expect(a.triangles[0]! > 0 && a.triangles[1]! > 0 && a.triangles[0] !== a.triangles[1], `meshed anew: ${j}`);
   const kept = ['camera', 'cut', 'hidden', 'selected'] as const;
   for (const k of kept) {
@@ -4619,7 +4630,7 @@ await check('tess-cadio', async () => {
     expect(g.deflection === 1.2e-6 && !g.errors.some((x) => /failed to mesh/.test(x)) && (keep === '1'
       || (g.kept.length === 1 && g.kept[0]!.includes('#77'))), `conical-surface at 1.2e-6, keepFailing=${keep}: ${m}`);
   }
-  const o = await page(`?url=${encodeURIComponent('/content/as1.stp')}&minAngle=5&check`, `(async () => {
+  const o = await page(`?url=${encodeURIComponent('/content/as1.stp')}&backend=occt&minAngle=5&check`, `(async () => {
     await cadViewer.idle();
     // (The address's problems are said once its model has loaded.)
     const text = () => document.getElementById('status').textContent;
@@ -7075,6 +7086,9 @@ await check('hover highlights', async () => {
   }`;
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     ${SCAN};
+    // (The view as it stays: a last zoom or resize after the spots are found would move them.)
+    await settled();
+    globalThis.camera0 = JSON.stringify(viewer.cameraState());
     const m = ui.panel().model, rect = viewer.renderer.domElement.getBoundingClientRect();
     const at = (x, y) => [rect.left + x * rect.width, rect.top + y * rect.height];
     // A spot on the left bracket (behind the rod), and one on an edge, by picks over the view; a vertex's spot once
@@ -7102,9 +7116,12 @@ await check('hover highlights', async () => {
     // (Not settled while a button's down: the view isn't idle while it's dragged.)
     const over = async (p: [number, number], buttons = 0) => {
       await mouse('mouseMoved', p, buttons);
-      await ev(`(async () => { for (let i = 0; i < 100 && viewer.hoverQueued; i++) await new Promise((r) =>
-        requestAnimationFrame(r)); ${buttons ? 'for (let i = 0; i < 5; i++) await new Promise((r) => ' +
-        'requestAnimationFrame(r));' : `await ${frames};`} })()`);
+      // (Until the move's hover is resolved: queued, or waiting for ids of the view as it is, which a loaded machine
+      // can draw frames late.)
+      await ev(`(async () => { for (let i = 0; i < 200 && (viewer.hoverQueued || viewer.hoverAt &&
+        !viewer.idsCurrent()); i++) await new Promise((r) => requestAnimationFrame(r));
+        ${buttons ? 'for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));'
+    : `await ${frames};`} })()`);
     };
     const shot = async (name: string) => {
       if (!process.env.SHOTS) return;
@@ -7137,6 +7154,9 @@ await check('hover highlights', async () => {
     await over(a.edge);
     await shot('edge');
     out.edge = await ev('scan()');
+    // (Why not, if not: the view moved since the spots were found, or no edge there now.)
+    out.edgeThere = await ev(`({ cameraKept: JSON.stringify(viewer.cameraState()) === camera0,
+      picked: viewer.pickAt(${a.edge})?.object.name ?? null, hovered: viewer.hovered })`);
     await ev(`(ui.setRender({ edgeStyle: 'fat' }), ${frames})`);
     await over([a.edge[0] + 1, a.edge[1]]);
     out.fat = await ev(`viewer.highlights.group.children.map((c) => c.type)`);
@@ -7290,7 +7310,8 @@ await check('hover highlights', async () => {
   const magenta = t.magenta as unknown as number | undefined;
   expect(magenta !== undefined && Math.abs(magenta - t.part!.strong) < 0.2 * t.part!.strong, `in the colour set: ${j}`);
   expect(!!t.face && t.face.outline === 1 && t.face.strong > 10, `a face outlined: ${j}`);
-  expect(!!t.edge && t.edge.marks === 1 && t.edge.strong > 5 && t.edge.outline === 0, `an edge marked: ${j}`);
+  expect(!!t.edge && t.edge.marks === 1 && t.edge.strong > 5 && t.edge.outline === 0,
+    `an edge marked: ${JSON.stringify(t.edgeThere)} ${j}`);
   expect(t.fat?.join() === 'Wireframe', `a fat edge marked: ${j}`);
   expect(t.vertex?.join() === 'Points', `a vertex marked: ${j}`);
   // (A disc 3 CSS pixels across and its rim, about 20 pixels; the mark's 7 across, about 60.)
@@ -7665,9 +7686,12 @@ await check('geometry in the tree and details', async () => {
     // Volumes: each placed part's, on the exact geometry and of the mesh; the root assembly's.
     const volume = (lines, what) => +(lines.find((l) => l.startsWith(what))?.match(/: ([0-9,.]+) mm/)?.[1]
       .replace(/,/g, '') ?? NaN);
+    // (A part some of whose faces weren't measured says so: its area is those faces'.)
     out.parts = parts.map((p) => { const l = d([p.id]); return [volume(l, 'Volume on the exact geometry'),
       volume(l, 'Volume of the mesh'), area(l), +(l.find((x) => x.startsWith('Triangles'))
-        ?.match(/area ([0-9,.]+) mm/)?.[1].replace(/,/g, '') ?? NaN)]; });
+        ?.match(/area ([0-9,.]+) mm/)?.[1].replace(/,/g, '') ?? NaN),
+      /^Area on the exact geometry: .* faces measured\\)$/.test(l.find((x) => x.startsWith('Area on the exact'))
+        ?? '')]; });
     out.root = volume(d([m.roots[0]]), 'Volume on the exact geometry');
     // The view's context menu for a face picked there, at the detail level: its header's icon named as the face's kind.
     ui.select([]);
@@ -7708,8 +7732,9 @@ await check('geometry in the tree and details', async () => {
   expect(measured.length >= parts.length / 2 && parts.every(([, me]) => me != null && me > 0) &&
     measured.every(([o, me]) => Math.abs(o! - me!) <= 0.03 * o!), `each part's volume, near its mesh's: ${j}`);
   expect(Math.abs(a.root - sum(measured.map((p) => p[0]!))) <= 0.1 * parts.length, `the assembly's volume: ${j}`);
-  expect(parts.every((p) => p[2]! > 0 && Math.abs(p[2]! - p[3]!) <= 0.02 * p[2]!), `each part's area, near its ` +
-    `mesh's: ${j}`);
+  const whole = parts.filter((p) => !p[4]);
+  expect(whole.length >= parts.length / 2 && whole.every((p) => p[2]! > 0 && Math.abs(p[2]! - p[3]!) <= 0.02 * p[2]!)
+    && parts.every((p) => !p[4] || p[2]! < p[3]!), `each part's area, near its mesh's (all its faces measured): ${j}`);
   expect(a.menu.header === a.menu.kind.replace('curve:', ''), `the view's menu's header: ${j}`);
   return undefined;
 });
@@ -10666,7 +10691,7 @@ if (staticServer) {
         return { triangles: viewer.stats().triangles, parts: viewer.model.parts, backend:
           viewer.model.meshing?.backend };
       })()`) as { triangles: number; parts: { done: number; failed: number }; backend: string };
-      expect(r.triangles === triangles && r.parts.failed === 0 && /^occt\+smlib /.test(r.backend),
+      expect(r.triangles === triangles && r.parts.failed === 0 && /^tess-cadio\+smlib /.test(r.backend),
         `offline meshing: ${JSON.stringify(r)}`);
       return undefined;
     } finally {
