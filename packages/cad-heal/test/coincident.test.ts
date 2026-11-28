@@ -3,7 +3,7 @@ import test from 'node:test';
 import { analysisFor, BrepBuilder, type BrepData, validateBrep, writeBrep } from 'cad-brep';
 import { Geometry, init } from 'cad-geom';
 import { healPart } from '../src/index.ts';
-import { LENGTH, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
+import { AT_VERTEX, LENGTH, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
 
 const module = await init();
 
@@ -467,4 +467,42 @@ test('coincidentEdges on the images: a pair the curves measure is theirs', () =>
   assert.ok(3 + 0.25 / Math.sin(Math.atan2(3, 7)) > LENGTH * 0.25);
   const r = mergeCoincident(module, d)!;
   assert.ok(r && r.merged.length === 1 && !r.merged[0]!.onImages, JSON.stringify(r?.merged));
+});
+
+/**
+ * One face (id 1) on the plane z = 0, its loop A (the x axis from (10, 0) to V = (0, 0)), B (the parabola
+ * y = 1e-3 x (x - c) from V to x = 10, crossing A at x = c), C (back down to (10, 0)); the edges' tolerance 0.1. The
+ * face API sees no crossing in the loop: only the pair's own crossing test can put it in trouble.
+ */
+function crossingAt(c: number): BrepData {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
+  const k = 1e-3, L = 10, yL = k * L * (L - c);
+  const V = b.addVertex({ point: [0, 0, 0] }), P0 = b.addVertex({ point: [L, 0, 0] });
+  const Q = b.addVertex({ point: [L, yL, 0] });
+  const E = (curve: ReturnType<typeof line> | ReturnType<typeof quad>, s: number, e: number, id: number) =>
+    b.addEdge({ curve: b.addCurve(curve), start: s, end: e, sameSense: true, tolerance: 0.1, id });
+  const A = E(line([L, 0, 0], [0, 0, 0]), P0, V, 11);
+  const B = E(quad([[0, 0, 0], [L / 2, -k * c * L / 2, 0], [L, yL, 0]]), V, Q, 12);
+  const C = E(line([L, yL, 0], [L, 0, 0]), Q, P0, 13);
+  const face = b.addFace({ surface: plane, sameSense: true, id: 1, loops: [{ kind: 'edge', bound: 'outer',
+    coedges: [A, B, C].map((edge) => ({ edge, orientation: 'forward' as const })) }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: b.addShell({ kind: 'open',
+    faces: [{ face, sense: true }] }), sense: true }] }) });
+  return b.finish();
+}
+
+test('coincidentEdges: a crossing within AT_VERTEX x the tolerance of the vertex puts no loop in trouble', () => {
+  for (const c of [1e-9, 1e-5]) {
+    const d = crossingAt(c), g = new Geometry(module, new Uint8Array(d.buffer));
+    const api = g.selfIntersectFace(0, 0);
+    g.dispose();
+    assert.ok(api.status === 'ok' && api.crossings === 0 && api.overlaps === 0, JSON.stringify(api));
+    const r = mergeCoincident(module, d);
+    // (Crossing at 1e-9 the samples see it under 1e-7 = AT_VERTEX x 0.1 from V: the two meeting there. At 1e-5, past
+    // it: in trouble, merged, the crossing said.)
+    assert.ok(1e-9 < AT_VERTEX * 0.1 && 1e-5 > AT_VERTEX * 0.1);
+    if (c < AT_VERTEX * 0.1) assert.equal(r, undefined, JSON.stringify(r?.merged));
+    else assert.ok(r?.merged.length === 1 && r.merged[0]!.crossed, JSON.stringify(r?.merged));
+  }
 });
