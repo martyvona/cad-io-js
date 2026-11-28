@@ -354,6 +354,24 @@ TEST_CASE("the metric's size ratio is at most 1000 in 3D, not in (u, v): a long 
     if (m.curveKind(m.edgeCurve(e)) == CBR_CURVE_LINE) CHECK_EQ(pm.edges().edge(e).points.size(), 2u);
 }
 
+TEST_CASE("cylinderVast with its stretch capped at 16 (PartOptions::elementaryStretchCap), countAngles: developed, "
+  "its 8 triangles under minAngle refused beside circumferential segments within the size (thinBeside); in (u, v) none") {
+  cadgeom::Model m = load("cylinderVast");
+  for (bool develop : {true, false}) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.elementaryStretchCap = 16;
+    o.develop = develop;
+    o.countAngles = true;
+    PartMesher pm(m, o);
+    REQUIRE(pm.face(0).status == cadgeom::Status::ok);
+    CHECK_EQ(pm.face(0).thin, develop ? 8 : 0);
+    CHECK_EQ(pm.face(0).thinBeside, develop ? 8 : 0);
+    CHECK_EQ(pm.face(0).thinInput, 0);
+    if (pm.face(0).thin != (develop ? 8 : 0))
+      std::printf("  develop %d: %d thin, %d beside\n", develop, pm.face(0).thin, pm.face(0).thinBeside);
+  }
+}
+
 TEST_CASE("belowFloor: as the surface's bound over the triangle's (u, v) box alone has it, over random triangles from "
   "well under the floor to well past it, on a cylinder, a sphere, a torus and B-splines") {
   // The criteria settle a triangle whose corners are farther apart than the floor without the bound: the answer

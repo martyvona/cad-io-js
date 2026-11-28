@@ -100,6 +100,17 @@ double detCos(double x) {
 struct Quality {
   double longest, sine;
 };
+/** The corner with the least sine in metric M (quality's smallest angle). */
+int smallestCorner(const Metric2& M, const Vec2 p[3]) {
+  int at = 0;
+  double least = INFINITY;
+  for (int i = 0; i < 3; i++) {
+    Vec2 u = sub(p[(i + 1) % 3], p[i]), v = sub(p[(i + 2) % 3], p[i]);
+    const double s = std::fabs(u.x * v.y - u.y * v.x) / std::max(1e-300, mlen(M, u) * mlen(M, v));
+    if (s < least) least = s, at = i;
+  }
+  return at;
+}
 Quality quality(const Metric2& M, const Vec2 p[3]) {
   double l[3], sine = 1, area = std::sqrt(std::max(0.0, M.a * M.c - M.b * M.b));
   for (int i = 0; i < 3; i++) l[i] = mlen(M, sub(p[(i + 2) % 3], p[(i + 1) % 3]));  // opposite vertex i
@@ -545,6 +556,16 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
   // The segments to split: those whose refused triangle is still there, unchanged, and either the segment itself
   // longer than sqrt 2 in its endpoints' metric or the triangle still refused by accept().
   std::set<uint64_t> split;
+  // Whether triangle t's smallest angle is the domain's own: both its edges at that corner segments, so no point and
+  // no split mends it (Mesh2Detail's kThinInput; for counts only).
+  auto inputAngle = [&](int32_t t, const Metric2& M, const Vec2 p[3]) {
+    const cdt::Tri& R = T.tris()[t];
+    const int i = smallestCorner(M, p);
+    return R.c[(i + 1) % 3] != cdt::kFree && R.c[(i + 2) % 3] != cdt::kFree;
+  };
+  // The triangles refused beside a segment within the size that stays unsplit (Mesh2Detail's kThinBeside; for counts
+  // only).
+  std::set<std::pair<int32_t, uint32_t>> besideWithin;
   for (auto [k, t, gen] : wanted) {
     const cdt::Tri& R = T.tris()[t];
     if (R.dead || R.gen != gen || split.count(k) || frozen.count(k)) continue;
@@ -560,6 +581,7 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     for (int i = 0; i < 3; i++) longest = std::max(longest, mlen(Ms, sub(p[(i + 1) % 3], p[i])));
     const double seg = mlen(Ms, sub(T.points()[v], T.points()[u]));
     if (seg > std::sqrt(2.0) || !field.accept(p) || seg > kLongSegment * longest) split.insert(k);
+    else if (detail) besideWithin.insert({t, gen});
   }
   // In segment order, each once: the domain's segments numbered as SplitWanted says.
   int32_t segment = 0;
@@ -596,6 +618,8 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     for (int i = 0; i < 3; i++)
       if (frozen.count(pairKey(R.v[(i + 1) % 3], R.v[(i + 2) % 3]))) flags |= kThinFrozen;
     if (field.belowFloor(p)) flags |= kThinFloor;
+    if (besideWithin.count({t, R.gen})) flags |= kThinBeside;
+    if (inputAngle(t, average(metricAt(R.v[0]), metricAt(R.v[1]), metricAt(R.v[2])), p)) flags |= kThinInput;
     D.thin.push_back(index), D.thinAngle.push_back(std::asin(std::clamp(q.sine, 0.0, 1.0)));
     D.thinFlags.push_back(flags);
   }

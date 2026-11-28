@@ -773,6 +773,97 @@ TEST_CASE("not a domain: crossing loops, a point on a segment, duplicate points,
   CHECK(mesh2(two, Uniform(1)).status == cadgeom::Status::invalidModel);
 }
 
+/**
+ * cylinderVast's developed rectangle (radius 8000, half its circumference by 22,600 along the axis) under its capped
+ * metric: across, sqrt(6 d r) at d 0.1, 69.3; along, 16 times that (the cap). Its circumferential sides in 320
+ * segments of 78.5 and its straight ones in 27 of 837, all within the size.
+ */
+struct CapField : SizeField {
+  Metric2 metric(Vec2) const override { return {1 / (69.28 * 69.28), 0, 1 / (16 * 69.28 * 16 * 69.28)}; }
+  bool accept(const Vec2*) const override { return true; }
+};
+Domain2 developedRectangle(int n = 320) {
+  const double w = M_PI * 8000, h = 22600;
+  std::vector<Vec2> pts;
+  for (int i = 0; i < n; i++) pts.push_back({w * i / n, 0});
+  for (int j = 0; j < 27; j++) pts.push_back({w, h * j / 27});
+  for (int i = 0; i < n; i++) pts.push_back({w * (n - i) / n, h});
+  for (int j = 0; j < 27; j++) pts.push_back({0, h * (27 - j) / 27});
+  Domain2 d;
+  addLoop(d, pts);
+  return d;
+}
+
+TEST_CASE("triangles under minAngle refused beside a segment within the size, which stays unsplit, flagged so "
+  "(kThinBeside): cylinderVast's developed rectangle at its stretch cap") {
+  // (Each a needle along a circumferential segment: every candidate encroaches it, its diametral circle in the metric
+  // reaching 16 times farther along the axis than across, and it is within the size, so not wanted split.)
+  const Domain2 d = developedRectangle();
+  Mesh2Detail detail;
+  const Mesh2 m = mesh2Detailed(d, CapField(), {}, &detail);
+  REQUIRE(m.status == cadgeom::Status::ok);
+  CHECK(m.splitWanted.empty());
+  CHECK_EQ(detail.thin.size(), size_t(8));
+  for (size_t k = 0; k < detail.thin.size(); k++) {
+    CHECK(detail.thinFlags[k] & kThinBeside);
+    CHECK(!(detail.thinFlags[k] & kThinInput));
+    // An edge of it a circumferential segment.
+    const int32_t* v = &m.triangles[3 * static_cast<size_t>(detail.thin[k])];
+    int on = 0;
+    for (int i = 0; i < 3; i++) {
+      const Vec2 a = m.points[v[i]], b = m.points[v[(i + 1) % 3]];
+      on += v[i] < 694 && v[(i + 1) % 3] < 694 && a.y == b.y && (a.y == 0 || a.y == 22600);
+    }
+    CHECK(on >= 1);
+  }
+  // Its circumferential sides in 160 segments, past the size: wanted split, so the thin triangles beside them not
+  // flagged.
+  Mesh2Detail coarse;
+  const Mesh2 c = mesh2Detailed(developedRectangle(160), CapField(), {}, &coarse);
+  CHECK(!c.splitWanted.empty());
+  CHECK(!coarse.thin.empty());
+  for (uint8_t f : coarse.thinFlags) CHECK(!(f & kThinBeside));
+  // A rectangle 1 x 0.05 by its corners at a size of 0.1: its two triangles thin, refused beside its long sides,
+  // which are past the size and wanted split, so not flagged.
+  Domain2 needle;
+  addLoop(needle, {{0, 0}, {1, 0}, {1, 0.05}, {0, 0.05}});
+  Mesh2Detail nd;
+  const Mesh2 nm = mesh2Detailed(needle, Uniform(0.1), {}, &nd);
+  CHECK(!nm.splitWanted.empty());
+  CHECK(!nd.thin.empty());
+  for (uint8_t f : nd.thinFlags) CHECK(!(f & kThinBeside));
+}
+
+TEST_CASE("a triangle whose smallest angle is the domain's own (two segments at its corner) is flagged so (kThinInput), "
+  "no other") {
+  // A wedge of 3 degrees, its sides in 20 segments of 50 at a size of 69.3.
+  const double a = 3 * M_PI / 180;
+  std::vector<Vec2> pts;
+  for (int k = 0; k <= 20; k++) pts.push_back({50.0 * k, 0});
+  for (int k = 20; k >= 1; k--) pts.push_back({50.0 * k * std::cos(a), 50.0 * k * std::sin(a)});
+  Domain2 d;
+  addLoop(d, pts);
+  struct Said : SizeField {
+    Metric2 metric(Vec2) const override { return {1 / (69.28 * 69.28), 0, 1 / (69.28 * 69.28)}; }
+    bool accept(const Vec2*) const override { return true; }
+  };
+  Mesh2Detail detail;
+  const Mesh2 m = mesh2Detailed(d, Said(), {}, &detail);
+  REQUIRE(m.status == cadgeom::Status::ok);
+  CHECK_EQ(validate(d, m, "wedge", false), 0);
+  // The apex's triangle: thin, flagged its domain's own angle.
+  const int32_t last = static_cast<int32_t>(pts.size()) - 1;
+  int apex = 0;
+  for (size_t k = 0; k < detail.thin.size(); k++) {
+    const int32_t* v = &m.triangles[3 * static_cast<size_t>(detail.thin[k])];
+    const bool atApex = (v[0] == 0 || v[1] == 0 || v[2] == 0) &&
+      (v[0] == 1 || v[1] == 1 || v[2] == 1) && (v[0] == last || v[1] == last || v[2] == last);
+    apex += atApex;
+    CHECK_EQ(atApex, (detail.thinFlags[k] & kThinInput) != 0);
+  }
+  CHECK_EQ(apex, 1);
+}
+
 TEST_CASE("a thin wedge (1 degree): meshed, the boundary kept, refinement ends") {
   Domain2 d;
   double a = M_PI / 180;

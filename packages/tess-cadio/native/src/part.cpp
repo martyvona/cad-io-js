@@ -2518,11 +2518,15 @@ struct PartMesher::Impl {
         if (samePoint(a, b) || samePoint(b, c) || samePoint(a, c)) continue;
         const double deg = detail.thinAngle[k] * 180 / M_PI;
         const uint8_t fl = detail.thinFlags[k];
+        if (fl & kThinInput) {
+          out.thinInput++;
+          continue;
+        }
         out.thin++;
         out.thinByAngle[deg < 1 ? 0 : deg < 2 ? 1 : deg < 5 ? 2 : deg < 8 ? 3 : deg < 10 ? 4 : 5]++;
         out.thinArea += 0.5 * norm(cross(b - a, c - a));
         out.thinBoundary += (fl & kThinBoundary) != 0, out.thinFrozen += (fl & kThinFrozen) != 0;
-        out.thinFloor += (fl & kThinFloor) != 0;
+        out.thinFloor += (fl & kThinFloor) != 0, out.thinBeside += (fl & kThinBeside) != 0;
       }
     std::set<int32_t> refusedHere(mesh.rejected.begin(), mesh.rejected.end());
     // A point on a crease: a copy per side of its lines a triangle lies on, each with its side's normal (the
