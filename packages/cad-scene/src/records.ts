@@ -1,8 +1,8 @@
 // Each face's record for mesh triage (docs/triage.md, "The criteria"): what a backend's mesh of the face measures by
-// criteria k, a, b, c, d, e, f, g, h and l, whoever made it. faceRecords measures a result as its backend shipped it
-// (tess-workers' worker, after the request, with TessellationRequest.records); a.2 (sewn) and j (oriented) exist only
-// once the result is joined and its shells oriented, so whoever joins it writes them (recordSewn, recordOriented).
-// Nothing chooses by the record yet.
+// criteria k, a, b, c, d, e, m, f, g, h and l, whoever made it. faceRecords measures a result as its backend shipped
+// it (tess-workers' worker, after the request, with TessellationRequest.records); a.2 (sewn) and j (oriented) exist
+// only once the result is joined and its shells oriented, so whoever joins it writes them (recordSewn,
+// recordOriented). targets.ts classes the records.
 
 import type { BrepData } from 'cad-brep';
 import { type BulgeCache, chordBulge, newBulgeCache } from './bulge.ts';
@@ -15,13 +15,16 @@ import type { FaceRecords, TessellationRequest, TessellationResult } from './tes
  * Names how faceRecords measures: bumped whenever a record's values change for some result, so a cache holding
  * records (tess-cache) measures again rather than answer with old ones.
  */
-export const RECORDS_VERSION = 3;
+export const RECORDS_VERSION = 4;
 
 /** tess-cadio's smallest angle by default (its minAngle), the true limit of (f) where a request gives none. */
 export const DEFAULT_MIN_ANGLE = 10 * Math.PI / 180;
 
-/** (b) and the other checks' classes, as FaceRecords stores them. */
-export const AREA = { pass: 0, short: 1, over: 2, unverified: 3 } as const;
+/**
+ * (b)'s classes, as FaceRecords stores them: unverified where the oracle trusts no area; unmeasurable where it trusts
+ * none and the backend's own measure of the face (TessellationResult.measures) says its geometry is unsound.
+ */
+export const AREA = { pass: 0, short: 1, over: 2, unverified: 3, unmeasurable: 4 } as const;
 /**
  * (c) and (d): unchecked (a foreign backend's, trusted); measured (the value the worst found, so the face passes
  * where it's within the limit); a lower bound (the measuring stopped at the first point past the limit); passed with
@@ -53,9 +56,9 @@ export interface RecordInputs {
  * The record of every face of `model` (by source id, a face a backend split summed over its pieces; faces the result
  * doesn't mesh have a row with no triangles), measured on `r` as shipped: k, a.1, b (against the result's area
  * oracle), c and d (the backend's own where it reports them, TessellationResult.reported; else unchecked), e (against
- * the shipped normals; unchecked without them), f, g, h (with `inputs`) and l. Positions are Float32 minus the
- * origin, compared exactly: a degenerate triangle has two corners at one position, and mesh edges are welded by
- * position.
+ * the shipped normals; unchecked without them), m (from the facets alone), f, g, h (with `inputs`) and l. Positions
+ * are Float32 minus the origin, compared exactly: a degenerate triangle has two corners at one position, and mesh
+ * edges are welded by position.
  */
 export function faceRecords(req: Pick<TessellationRequest, 'linearDeflection' | 'minAngle'>, r: TessellationResult,
   model: BrepData | undefined, inputs: RecordInputs = {}): FaceRecords {
@@ -92,8 +95,10 @@ export function faceRecords(req: Pick<TessellationRequest, 'linearDeflection' | 
   for (const f of r.faces) if (f.entityId !== null) ranges[rowOf.get(f.entityId)!]!.push(f);
   const v = (i: number, c: number) => p[3 * i + c]!;
   for (let k = 0; k < n; k++) {
-    const edges = new Map<number, { uses: number; net: number }>();  // by welded edge: uses, net direction
-    let triangles = 0, degenerate = 0, area = 0, turned = 0, below = 0, smallest = Infinity, longest = 0;
+    // By welded edge: uses, net direction, the first use's facet normal (unnormalized), triangle and its area.
+    const edges = new Map<number, { uses: number; net: number; n: number[]; t: number; a: number }>();
+    const folded = new Map<number, number>();  // (m): the smaller triangle of each fold, by triangle, its area
+    let triangles = 0, degenerate = 0, area = 0, turned = 0, below = 0, smallest = Infinity, longest = 0, folds = 0;
     for (const { start, count } of ranges[k]!) {
       for (let t = start; t < start + count; t += 3) {
         const a = ix[t]!, b = ix[t + 1]!, c = ix[t + 2]!;
@@ -120,8 +125,15 @@ export function faceRecords(req: Pick<TessellationRequest, 'linearDeflection' | 
           if (cr[0]! * s[0]! + cr[1]! * s[1]! + cr[2]! * s[2]! < 0) turned++;
         }
         for (const [x, y] of [[wa, wb], [wb, wc], [wc, wa]] as const) {
-          const e = edges.get(key(x, y)) ?? { uses: 0, net: 0 };
-          e.uses++, e.net += x < y ? 1 : -1;
+          const e = edges.get(key(x, y)) ?? { uses: 0, net: 0, n: cr, t, a: twice / 2 };
+          const dir = x < y ? 1 : -1;
+          // (m) a fold: the second use, wound the other way (consistently), its facet facing away from the first's.
+          if (e.uses === 1 && e.net === -dir && cr[0]! * e.n[0]! + cr[1]! * e.n[1]! + cr[2]! * e.n[2]! < 0) {
+            folds++;
+            if (e.a <= twice / 2) folded.set(e.t, e.a);
+            else folded.set(t, twice / 2);
+          }
+          e.uses++, e.net += dir;
           edges.set(key(x, y), e);
         }
       }
@@ -141,6 +153,10 @@ export function faceRecords(req: Pick<TessellationRequest, 'linearDeflection' | 
     out.holeEdges[k] = onPolylines ? holes : -1;
     out.area[k] = area;
     out.turned[k] = nm ? turned : -1;
+    out.folds[k] = folds;
+    let foldArea = 0;
+    for (const a of folded.values()) foldArea += a;
+    out.foldArea[k] = foldArea;
     out.minAngle[k] = smallest === Infinity ? NaN : smallest;
     out.belowMinAngle[k] = below;
     out.longestEdge[k] = longest;
@@ -162,7 +178,8 @@ function emptyRecords(ids: number[], partSize: number | undefined): FaceRecords 
     holeEdges: new Int32Array(n).fill(-1), tolerance: f64(NaN), area: f64(0), oracleArea: f64(NaN),
     areaClass: new Uint8Array(n),
     deviation: f64(NaN), deviationCheck: new Uint8Array(n), normalAngle: f64(NaN), normalCheck: new Uint8Array(n),
-    turned: new Int32Array(n).fill(-1), minAngle: f64(NaN), belowMinAngle: new Uint32Array(n), longestEdge: f64(0),
+    turned: new Int32Array(n).fill(-1), folds: new Uint32Array(n), foldArea: f64(0), minAngle: f64(NaN),
+    belowMinAngle: new Uint32Array(n), longestEdge: f64(0),
     expected: f64(NaN), expectedSource: new Uint8Array(n), unsewnEdges: new Int32Array(n).fill(-1),
     orientation: new Uint8Array(n), filled: new Uint8Array(n) };
 }
@@ -203,7 +220,8 @@ const asMesh = (r: TessellationResult): Mesh => ({ origin: r.origin, positions: 
 /**
  * (b): each face's mesh area against the result's area oracle (TessellationResult.oracle), by faceFailures' rules (a
  * face used by several shells meshed once in each; over judged against its boundary chords' bulge where `model` lets
- * it be measured, BULGE_FACTOR); unverified where the oracle trusts no area.
+ * it be measured, BULGE_FACTOR); unverified where the oracle trusts no area, unmeasurable where besides the backend's
+ * own measure finds the face unsound (TessellationResult.measures' `valid`).
  */
 function judgeAreas(out: FaceRecords, r: TessellationResult, model: BrepData | undefined, d: number): void {
   // (Each face's uses by shells, as tessellate.ts's faceUses: not imported, which would make a cycle through join.ts.)
@@ -213,11 +231,12 @@ function judgeAreas(out: FaceRecords, r: TessellationResult, model: BrepData | u
     if (id) uses.set(id, (uses.get(id) ?? 0) + 1);
   }
   const oracle = new Map((r.oracle ?? []).map((o) => [o.entityId, o]));
+  const unsound = new Set((r.measures ?? []).filter((m) => !m.valid).map((m) => m.entityId));
   let cache: BulgeCache | undefined, meshOf: Mesh | undefined;
   for (let k = 0; k < out.entityId.length; k++) {
     const id = out.entityId[k]!, o = oracle.get(id);
     if (!o || !Number.isFinite(o.area) || o.area < 0 || o.area > MAX_PLAUSIBLE_AREA || !(o.perimeter >= 0)) {
-      out.areaClass[k] = AREA.unverified;
+      out.areaClass[k] = unsound.has(id) ? AREA.unmeasurable : AREA.unverified;
       continue;
     }
     const m = uses.get(id) ?? 1, a = o.area * m, perimeter = o.perimeter * m, mesh = out.area[k]!;
