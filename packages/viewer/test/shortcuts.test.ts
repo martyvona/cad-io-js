@@ -10,7 +10,7 @@ const press = (key: string, o: Partial<Parameters<typeof shortcutOf>[0]> = {}) =
 const inside = (...starts: string[]) => ({ closest: (sel: string) => (sel.split(',').some((s) =>
   starts.some((t) => s.trim().startsWith(t))) ? {} : null) }) as unknown as EventTarget;
 
-test('shortcutOf: f, h, s, t, g, e, Escape, and 1 to 9 then 0 the views in Look Along an Axis\'s order; other '
+test('shortcutOf: f, h, s, t, g, e, Space, and 1 to 9 then 0 the views in Look Along an Axis\'s order; other '
   + 'keys none', () => {
   assert.deepEqual(press('f'), { type: 'zoom' });
   assert.deepEqual(press('h'), { type: 'hide' });
@@ -18,7 +18,7 @@ test('shortcutOf: f, h, s, t, g, e, Escape, and 1 to 9 then 0 the views in Look 
   assert.deepEqual(press('t'), { type: 'tree' });
   assert.deepEqual(press('g'), { type: 'triangleEdges' });
   assert.deepEqual(press('e'), { type: 'detail' });
-  assert.deepEqual(press('Escape'), { type: 'selectNone' });
+  assert.deepEqual(press(' '), { type: 'selectNone' });
   const views = ['front', 'back', 'left', 'right', 'top', 'bottom', 'isoFrontRight', 'isoRightBack', 'isoBackLeft',
     'isoLeftFront'];
   assert.deepEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => press(k)),
@@ -28,7 +28,7 @@ test('shortcutOf: f, h, s, t, g, e, Escape, and 1 to 9 then 0 the views in Look 
   assert.deepEqual(AXIS_VIEWS.map((v) => `${v.name} ${v.key}`), ['Front 1', 'Back 2', 'Left 3', 'Right 4', 'Top 5',
     'Bottom 6', 'Iso (top, front, right) 7', 'Iso (top, right, back) 8', 'Iso (top, back, left) 9',
     'Iso (top, left, front) 0']);
-  for (const k of ['12', 'a', 'x', 'F', 'Enter', 'Esc', 'ArrowUp', ' ']) {
+  for (const k of ['12', 'a', 'x', 'F', 'Enter', 'Esc', 'Escape', 'ArrowUp', 'Space']) {
     assert.equal(press(k), undefined, k);
   }
 });
@@ -37,7 +37,7 @@ test('shortcutOf: none with a modifier, repeated, already handled, or in a text 
   for (const m of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'repeat', 'defaultPrevented'] as const) {
     assert.equal(press('f', { [m]: true }), undefined, m);
     if (m !== 'shiftKey') assert.equal(press('1', { [m]: true }), undefined, m);
-    assert.equal(press('Escape', { [m]: true }), undefined, m);
+    assert.equal(press(' ', { [m]: true }), undefined, m);
   }
   // Shift with a view's digit (by its code: shifted, the key is another character, '!' or '"' by layout): shifted;
   // other digits and keys with shift, none; shift with ctrl, none.
@@ -50,7 +50,7 @@ test('shortcutOf: none with a modifier, repeated, already handled, or in a text 
   assert.equal(press('!', { code: 'Digit1', shiftKey: true, target: inside('input') }), undefined);
   for (const t of ['input', 'textarea', 'select', 'dialog', '[contenteditable']) {
     assert.equal(press('f', { target: inside(t) }), undefined, t);
-    assert.equal(press('Escape', { target: inside(t) }), undefined, t);
+    assert.equal(press(' ', { target: inside(t) }), undefined, t);
   }
   // Elsewhere (the page, the canvas, the tree, a control's button): taken.
   assert.deepEqual(press('f', { target: inside('div') }), { type: 'zoom' });

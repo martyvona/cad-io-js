@@ -36,7 +36,7 @@ const clickSelectsOnly: FeatureImplementation<string> = {
       const p = prev?.() ?? {};
       return { ...p, onClick: (clicked: MouseEvent) => {
         const data = tree.getDataRef().current as ClickData;
-        // (A plain object, as Space's click is: the library reads only the keys.)
+        // (A plain object, as Enter's click is: the library reads only the keys.)
         const e = data.multi?.() && !clicked.ctrlKey && !clicked.metaKey ? { shiftKey: clicked.shiftKey,
           ctrlKey: true, metaKey: false } as MouseEvent : clicked;
         const before = tree.getState().selectedItems ?? [];
@@ -149,9 +149,9 @@ export class HeadlessTreeView implements TreeView {
           return first;
         }),
         collapseOrUp: this.arrow('ArrowLeft', (id) => data.parent(id)),
-        // Space and shift-space: a click and a shift-click on the focused row (outlined), if any.
-        customClick: { hotkey: 'Space', preventDefault: true, handler: (_e, tree) => this.clickFocused(tree, false) },
-        customShiftClick: { hotkey: 'Shift+Space', preventDefault: true,
+        // Enter and shift-enter: a click and a shift-click on the focused row (outlined), if any.
+        customClick: { hotkey: 'Enter', preventDefault: true, handler: (_e, tree) => this.clickFocused(tree, false) },
+        customShiftClick: { hotkey: 'Shift+Enter', preventDefault: true,
           handler: (_e, tree) => this.clickFocused(tree, true) },
       },
     });

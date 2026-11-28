@@ -1571,7 +1571,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   hint(showControl, 's');
   hint(openControl, 't');
   hint(triangleEdges, 'g');
-  hint(noneControl, 'Esc');
+  hint(noneControl, 'Space');
   for (const c of [pickControl, detailControl, verticesControl]) hint(c, 'e');
   // The hints show where there's a mouse or trackpad (index.html), and once a physical keyboard has been seen (a class
   // on the page, remembered in this browser): a tablet's keyboard alone isn't told to the page any other way.

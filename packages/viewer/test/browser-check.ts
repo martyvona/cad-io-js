@@ -1732,9 +1732,9 @@ await check('view context menu', async () => {
 // part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
 // The cursor on the first row from the start, outlined and in the alert colour, its node alerted in the view; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
-// its node as the tree's row does. Clicks, shift-clicks and Space select as the tree's rows do, the rows drawn
-// selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no highlight.
-// Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
+// its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
+// drawn selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no
+// highlight. Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
 // Alerts in the alert colour from the start: a page whose address sets no rendering settings (as it is: not even the
 // thin edges check pages ask for), nothing changed since,
 // a failed face's outline drawn red over the model (the alerts' material, white until a setting is applied, the
@@ -1868,12 +1868,16 @@ await check('pick list', async () => {
     out.shiftClick = state();
     key('ArrowUp');
     await frame();
+    // (Space: neither a click nor Select none.)
     key(' ');
+    await frame();
+    out.spaceKey = state();
+    key('Enter');
     await frame();
     out.space = state();
     key('ArrowUp');
     await frame();
-    key(' ', { shiftKey: true });
+    key('Enter', { shiftKey: true });
     await frame();
     out.shiftSpace = state();
     await click(0, { ctrlKey: true });
@@ -1973,14 +1977,15 @@ await check('pick list', async () => {
     ids(a.click.treeSelected) === sel(1, 1), `a click: ${j}`);
   expect(s(a.shiftClick, n - 1) && ids([...a.shiftClick.picked].sort()) === ids(rows.slice(1).map((x) => x.id)
     .sort()), `a shift-click: ${j}`);
-  // (Space on a selected row: it comes out; shift-space there: the span from the anchor, row 1, comes out.)
+  // (Enter on a selected row: it comes out; shift-enter there: the span from the anchor, row 1, comes out.)
   const cur = n - 2;
+  expect(s(a.spaceKey, cur) && ids(a.spaceKey.picked) === ids(a.shiftClick.picked), `space: ${j}`);
   expect(s(a.space, cur) && !a.space.picked.includes(rows[cur]!.id) && a.space.picked.length === n - 2,
-    `space: ${j}`);
-  // (Up a row, shift-space: the rows from there to the anchor, the row Space clicked, in place of the selection.)
+    `enter: ${j}`);
+  // (Up a row, shift-enter: the rows from there to the anchor, the row Enter clicked, in place of the selection.)
   const spanned = rows.slice(cur - 1, cur + 1).map((x) => x.id);
   expect(s(a.shiftSpace, cur - 1) && ids([...a.shiftSpace.picked].sort()) === ids([...spanned].sort()),
-    `shift-space: ${j}`);
+    `shift-enter: ${j}`);
   const toggled = spanned.includes(rows[0]!.id) ? spanned.filter((x) => x !== rows[0]!.id) : [...spanned, rows[0]!.id];
   expect(s(a.ctrlClick, 0) && ids([...a.ctrlClick.picked].sort()) === ids(toggled.sort()), `a ctrl-click: ${j}`);
   expect(a.left.hovered.length === 0, `the mouse gone: ${j}`);
@@ -2006,7 +2011,7 @@ await check('pick list', async () => {
 });
 // The tree's arrow keys move its focus through the structure: up and down to the previous and next sibling, past
 // the first to the parent, past the last to the next sibling of the parent; right to the first child, unfolding it;
-// left to the parent; with the focus cleared, nowhere. Space and shift-space click and shift-click the focused row.
+// left to the parent; with the focus cleared, nowhere. Enter and shift-enter click and shift-click the focused row.
 // As1's tree, by name.
 await check('tree arrow keys', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
@@ -2042,15 +2047,15 @@ await check('tree arrow keys', async () => {
     await frame();
     seq.push(['ArrowRight', await key('ArrowRight')]);
     const selected = ui.selected().length;
-    // Space and shift-space click and shift-click the focused row (selecting and deselecting as clicks do); with the
+    // Enter and shift-enter click and shift-click the focused row (selecting and deselecting as clicks do); with the
     // focus cleared, nothing.
     const press = async (shift) => {
       const t = focused() ?? document.querySelector('#tree .tree-row');
       const ev = (type, k, code) => t.dispatchEvent(new KeyboardEvent(type, { key: k, code, shiftKey: shift,
         bubbles: true, cancelable: true }));
       if (shift) ev('keydown', 'Shift', 'ShiftLeft');
-      const allowed = ev('keydown', ' ', 'Space');
-      ev('keyup', ' ', 'Space');
+      const allowed = ev('keydown', 'Enter', 'Enter');
+      ev('keyup', 'Enter', 'Enter');
       if (shift) ev('keyup', 'Shift', 'ShiftLeft');
       await frame();
       return ui.selected().map((i) => m.pathOf(i).replace('as1/', '')).join() + (allowed ? ' (default)' : '');
@@ -2079,7 +2084,7 @@ await check('tree arrow keys', async () => {
   expect(r.after.selected === 0, `the selection unchanged: ${r.after.selected}`);
   const space = ['', 'rod-assembly_1', 'rod-assembly_1,l-bracket-assembly_1,l-bracket-assembly_2',
     'rod-assembly_1,l-bracket-assembly_1', 'rod-assembly_1'];
-  expect(r.after.space.join(' | ') === space.join(' | '), `space and shift-space: ${r.after.space.join(' | ')}`);
+  expect(r.after.space.join(' | ') === space.join(' | '), `enter and shift-enter: ${r.after.space.join(' | ')}`);
   return undefined;
 });
 // Dialogs dragged by their title: Override Appearance... moved by a mouse drag of its title, as far as the drag, a
@@ -5037,13 +5042,14 @@ await check('triangle edges on a selected face', async () => {
 });
 // The keyboard shortcuts (shortcuts.ts), each pressing its control: f zooms to the selection, or all with none; 1 to 7
 // look along the axes in Look Along an Axis's order; h and s hide and show the selection; t shows the tree or not; g
-// cycles triangle edges (selected or all to off; off to selected with a selection, else all). None in a text field,
+// cycles triangle edges (selected or all to off; off to selected with a selection, else all); Space selects none
+// (Escape is left to dialogs and menus). None in a text field,
 // with a modifier, or repeated; recorded as the controls they press. Each control shows its key, greyed, after its
 // name, whole (the names themselves, which recordings use, unchanged).
 // Multi-select (on by default, its control so named): in the tree a click adds a row and a click on a selected row
 // takes it out, a shift-click adds the span from the row last clicked to what's selected and a shift-click on a
 // selected row takes the span out; in the 3D view a click adds what's under it, a click on it again takes it out, a
-// click on nothing leaves the selection; Escape (on the tree, on the view) selects nothing, recorded as Select none.
+// click on nothing leaves the selection; Space (on the tree, on the view) selects nothing, recorded as Select none.
 // With it off, a plain click selects the row alone and a shift-click the span alone.
 await check('multi-select', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
@@ -5089,8 +5095,8 @@ await check('multi-select', async () => {
     await frame();
     out.spanOut = sel();
     out.spanOutExpected = sorted(out.span.filter((x) => !between(a, c).includes(x)));
-    // Escape on the tree's focused row.
-    const key = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true,
+    // Space on the tree's focused row.
+    const key = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true,
       cancelable: true }));
     cadViewer.record(true);
     key(document.activeElement ?? document.body);
@@ -5147,10 +5153,10 @@ await check('multi-select', async () => {
   expect(same(a.spanOut!, a.spanOutExpected!) && a.spanOut!.length < a.span!.length,
     `tree: a shift-click on a selected row takes the span out: ${j}`);
   expect(a.escTree!.length === 0 && same(a.recorded as unknown as number[], ['Selection/Select none'] as unknown as
-    number[]), `Escape in the tree: nothing selected, recorded as Select none: ${j}`);
+    number[]), `Space in the tree: nothing selected, recorded as Select none: ${j}`);
   expect(a.spots!.length === 2 && same(a.view2!, a.spots!) && a.viewRemoved!.length === 1
     && same(a.viewNothing!, a.viewRemoved!) && a.escView!.length === 0,
-    `the view: a click adds, again takes out, on nothing leaves it; Escape clears: ${j}`);
+    `the view: a click adds, again takes out, on nothing leaves it; Space clears: ${j}`);
   expect(a.offOne!.length === 1 && same(a.offSpan!, a.offSpanExpected!) && a.offView!.length === 1,
     `off: the row, the span, the pick alone: ${j}`);
   return undefined;
@@ -5642,7 +5648,10 @@ await check('keyboard shortcuts', async () => {
     out.shiftedCalls = take();
     out.h = [key('h'), hidden()];
     out.s = [key('s'), hidden()];
+    // (Escape is a dialog's: the selection kept.)
+    ui.select([part.id]);
     out.escape = [key('Escape'), ui.selected().length];
+    out.space = [key(' '), ui.selected().length];
     ui.select([part.id]);
     const tree0 = control('Show the tree').getValue();
     key('t');
@@ -5696,7 +5705,8 @@ await check('keyboard shortcuts', async () => {
   })()`, { first: `localStorage.removeItem('cad-viewer.keyboard');` }) as { after: { f: [boolean, string[]];
     fSelected: [boolean, string[]]; views: boolean[]; viewCalls: string[]; shifted: boolean[];
     shiftedCalls: string[]; e: string[];
-    h: [boolean, boolean]; s: [boolean, boolean]; escape: [boolean, number]; tree: boolean[]; g: string[];
+    h: [boolean, boolean]; s: [boolean, boolean]; escape: [boolean, number]; space: [boolean, number];
+    tree: boolean[]; g: string[];
     control: string; ignored: boolean[];
     ignoredCalls: string[]; recorded: string[]; hints: [string, string, boolean, boolean, boolean][] } };
   const a = r.after, j = JSON.stringify(a);
@@ -5708,7 +5718,8 @@ await check('keyboard shortcuts', async () => {
   expect(a.shifted.join() === 'true,true,true,true,true' && a.shiftedCalls.join() ===
     'front,isoBackLeft,isoLeftFront,fit back,left', `shift: Fit the other way: ${j}`);
   expect(a.h.join() === 'true,true' && a.s.join() === 'true,false', `h hides the selection, s shows it: ${j}`);
-  expect(a.escape.join() === 'true,0', `Escape: nothing selected: ${j}`);
+  expect(a.escape.join() === 'false,1' && a.space.join() === 'true,0',
+    `Space: nothing selected; Escape: left alone: ${j}`);
   expect(a.tree[0] !== a.tree[1] && a.tree[0] === a.tree[2], `t: the tree shown or not: ${j}`);
   expect(a.g.join() === 'off,selected,off,all,off' && a.control === 'off',
     `g: off to selected with a selection, to all without; back to off: ${j}`);
@@ -5719,7 +5730,7 @@ await check('keyboard shortcuts', async () => {
   expect(a.hints.map((h) => h.slice(0, 2).join(' ')).join() === 'Zoom all f,Zoom selected f,Front 1,Back 2,Left 3,'
     + 'Right 4,Top 5,Bottom 6,Iso (top, front, right) 7,Iso (top, right, back) 8,Iso (top, back, left) 9,'
     + 'Iso (top, left, front) 0,Show the tree t,Faces, edges, curves, vertices e,Pick e,'
-    + 'Select none Esc,Hide selected h,Show selected s,Vertices e,Triangle edges g'
+    + 'Select none Space,Hide selected h,Show selected s,Vertices e,Triangle edges g'
     && a.hints.every((h) => h[2] && h[3] && h[4]), `each control's key shown, greyed, after its name (whole): ${j}`);
   expect(a.recorded.join('|') === 'View/Look Along an Axis/Front|View/Look Along an Axis/Front shift|'
     + 'Tree/Show the tree=false|Tree/Show the tree=true|'
