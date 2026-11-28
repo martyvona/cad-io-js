@@ -65,7 +65,7 @@ struct Setup {
     em = std::make_unique<EdgeMesh>(m, eo, spacing);
     for (int f = 0; f < nf; f++)
       if (surfaces[f] && criteria[f])
-        rings[f] = facePoles(m, f, *surfaces[f], em->face(f), *em, *criteria[f], tols.face(f), d, angle);
+        rings[f] = facePoles(m, f, *surfaces[f], em->face(f), *em, *criteria[f], tols.face(f), d, angle, 0);
   }
   static cadgeom::Model load(const char* name) {
     if (const tessfixtures::Model* t = tessfixtures::model(name)) return cadgeom::Model(t->data, t->size);
@@ -81,7 +81,7 @@ struct Setup {
   /** Whether every fan triangle of face f's ring at offset r passes the criteria, checked here. */
   bool fansPass(int f, const PoleRing& ring, double r) const {
     for (auto run : ring.runs) {
-      const int pieces = ringPieces(*surfaces[f], ring, run, r, d, angle);
+      const int pieces = ringPieces(*surfaces[f], ring, run, r, d, angle, 0);
       for (int j = 0; j < pieces; j++) {
         const double qa = run.first + (run.second - run.first) * j / pieces;
         const double qb = run.first + (run.second - run.first) * (j + 1) / pieces;
@@ -220,7 +220,7 @@ TEST_CASE("a ring's pieces: each chord within the deflection of the ring, each t
   for (double angle : {0.0, 0.05}) {
     const auto run = c.runs[0];
     for (double d : {0.1, 1e-3}) {
-      const int pieces = ringPieces(*cap.surfaces[0], c, run, c.radius, d, angle);
+      const int pieces = ringPieces(*cap.surfaces[0], c, run, c.radius, d, angle, 0);
       double worst = 0, turn = 0;
       for (int j = 0; j < pieces; j++) {
         auto q = [&](double f) { return run.first + (run.second - run.first) * (j + f) / pieces; };
@@ -298,6 +298,40 @@ TEST_CASE("a ring's cuts exact all together or not at all: not where an edge's a
   CHECK(all(true));
   ring.approaches.back().second = along(0.5);
   CHECK(all(false));
+}
+
+TEST_CASE("a pole whose row reaches as far as its ring (the ring on the row): no fan (the case outside), its extent "
+  "kept; a row nearly as long whose ring stands off it keeps its ring") {
+  // poleRowFan (VW #2452's #298974): its pole a B-spline row 0.12 long at 0.123, its reach at the 0.1 floor. A true
+  // pole's row is a point: seamCone's apex keeps its ring, extent 0.
+  Setup row("poleRowFan", 0.1, 15 * M_PI / 180);
+  REQUIRE(row.rings[0].size() == 1u);
+  const PoleRing& r = row.rings[0][0];
+  CHECK(r.kase == Case::outside);
+  CHECK(r.radius == 0 && r.reach == 0);
+  // (Over the face's run along the row, v from 0 to 1: 0.11 of the row's 0.12.)
+  CHECK(r.extent > 0.1 && r.extent < 0.13);
+  // poleRowShort (LMP1 #172880's #1065578): a row 2.2e-5 long, a pole but for rounding, at a reach of 0.1: its ring.
+  Setup tiny("poleRowShort", 0.1, 15 * M_PI / 180);
+  REQUIRE(tiny.rings[0].size() == 1u);
+  CHECK(tiny.rings[0][0].kase != Case::outside);
+  CHECK(tiny.rings[0][0].radius > 0);
+  CHECK(tiny.rings[0][0].extent > 1e-6 && tiny.rings[0][0].extent < 1e-4);
+  // poleRowNear (LMP1 #172535's #1050721): rows 0.195 and 0.182 long at reaches of 0.1954 and 0.1845, each ring off
+  // its row.
+  Setup near("poleRowNear", 0.1, 15 * M_PI / 180);
+  REQUIRE(near.rings[0].size() == 2u);
+  for (const PoleRing& q : near.rings[0]) {
+    CHECK(q.kase != Case::outside);
+    CHECK(q.radius > 1e-4);
+    CHECK(q.extent > 0.9 * q.reach);
+    CHECK(q.extent < q.reach);
+  }
+  Setup cone("seamCone", 0.1, 15 * M_PI / 180);
+  bool ringed = false;
+  for (const PoleRing& q : cone.rings[0])
+    ringed = ringed || (q.kase != Case::outside && q.radius > 0 && q.extent < 1e-9);
+  CHECK(ringed);
 }
 
 TEST_CASE("one reach per pole across its faces: the least any asks, each face's radius for it") {

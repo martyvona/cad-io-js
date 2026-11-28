@@ -6,13 +6,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { openEdges, oracleMeasures, type TessellationProgress, type TessellationResult } from 'cad-scene';
+import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgress, type TessellationResult } from
+  'cad-scene';
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter, ROUNDS_HEAD,
   VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
+  poleRowFan,
   cuspPocket_, fold, halfCap, knotAtEnd,
   loopless, luneOnSeam, luneQuarter, meridianHemisphere, seamByInversion, seamFlipped, torusOuterHalf, uFold }
   from '../native/test/models.ts';
@@ -361,6 +363,50 @@ test('a request\'s analysis read (info.readsAnalysis): an edge past repair met a
   assert.ok(healed.indices.length > 0 && healed.indices.length < plain.indices.length);
 });
 
+test('init({develop}): false meshes each face in (u, v), true (the default) in its developed plane where that is the '
+  + 'nearer isotropic frame', { skip }, async () => {
+  // (cylinderVast, radius 8000: u in radians, so its developed plane divides its metric's stretch by the radius.)
+  const data = new Uint8Array(TESS_MODELS.cylinderVast().finish().buffer);
+  const mesh = async (opts: { develop?: boolean }) => {
+    const t = new CadioTessellator();
+    await t.init(opts);
+    const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1, edges: false });
+    assert.equal(failedCauses(r).size, 0);
+    return [...r.positions].join(',') + '|' + [...r.indices].join(',');
+  };
+  const plain = await mesh({}), developed = await mesh({ develop: true }), uv = await mesh({ develop: false });
+  assert.equal(plain, developed);
+  assert.notEqual(uv, developed);
+});
+
+test('init({areaBalance}): 2% by default, a narrow face\'s area within it; 0 leaves the boundary\'s chords as they are, '
+  + 'a quarter short', { skip }, async () => {
+  // (narrowSegment: an arc of radius 10 against its chord, 0.2 apart; its area 50 (a - sin a).)
+  const data = new Uint8Array(TESS_MODELS.narrowSegment().finish().buffer);
+  const a = 2 * Math.acos(1 - 0.2 / 10), exact = 50 * (a - Math.sin(a));
+  const area = async (opts: { areaBalance?: number }) => {
+    const t = new CadioTessellator();
+    await t.init(opts);
+    const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1, angularDeflection: Math.PI / 12,
+      edges: false });
+    assert.equal(failedCauses(r).size, 0);
+    const p = r.positions, ix = r.indices;
+    let s = 0;
+    for (let k = 0; k < ix.length; k += 3) {
+      const [i, j, l] = [ix[k]! * 3, ix[k + 1]! * 3, ix[k + 2]! * 3];
+      const u = [p[j]! - p[i]!, p[j + 1]! - p[i + 1]!, p[j + 2]! - p[i + 2]!];
+      const v = [p[l]! - p[i]!, p[l + 1]! - p[i + 1]!, p[l + 2]! - p[i + 2]!];
+      s += 0.5 * Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!,
+        u[0]! * v[1]! - u[1]! * v[0]!);
+    }
+    return s / exact - 1;
+  };
+  const byDefault = await area({}), at2 = await area({ areaBalance: 0.02 }), off = await area({ areaBalance: 0 });
+  assert.equal(byDefault, at2);
+  assert.ok(Math.abs(at2) <= 0.02, `at 2%: ${at2}`);
+  assert.ok(off < -0.2, `off: ${off}`);
+});
+
 test('an edge off its face\'s surface past max(d, tol): the face kept, the edge and its distance said, past the '
   + 'limits; with keepDefects off, failed for it', { skip }, async () => {
   // (edgeBulge: a 10 mm square whose top side is an arc 0.5 over it, its use placed on its feet: 50 x 0.01.)
@@ -456,6 +502,102 @@ test('init({minAngle}): the mesher\'s target smallest angle, 10 degrees by defau
     (await t.tessellate({ ...req('spheres'), linearDeflection: 0.01, minAngle })).indices.length / 3;
   assert.equal(await own(0.5), shaped);
   assert.equal(await own(0), none);
+});
+
+test('init({maxEdge}): no triangle edge longer than that fraction of the part\'s size (partSize); none by default; '
+  + 'a request\'s in its place',
+  { skip },
+  async () => {
+  // (longPlate: 100 by 4, its size the diagonal.)
+  const data = new Uint8Array(TESS_MODELS.longPlate().finish().buffer), size = Math.hypot(100, 4);
+  const longest = async (maxEdge?: number, own?: number) => {
+    const t = new CadioTessellator();
+    await t.init(maxEdge === undefined ? {} : { maxEdge });
+    const r = await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.1, angularDeflection: 0.26,
+      ...(own !== undefined ? { maxEdge: own } : {}) });
+    assert.equal(r.faces.filter((f) => f.count === 0).length, 0);
+    let l = 0;
+    const p = r.positions, ix = r.indices;
+    for (let k = 0; k < ix.length; k += 3)
+      for (let j = 0; j < 3; j++) {
+        const a = 3 * ix[k + j]!, b = 3 * ix[k + (j + 1) % 3]!;
+        l = Math.max(l, Math.hypot(p[a]! - p[b]!, p[a + 1]! - p[b + 1]!, p[a + 2]! - p[b + 2]!));
+      }
+    return l;
+  };
+  const t = new CadioTessellator();
+  await t.init();
+  assert.ok(Math.abs(t.partSize(data) - size) <= 1e-9 * size, String(t.partSize(data)));
+  assert.throws(() => t.partSize(new Uint8Array(16)), /not a cad-brep model/);
+  const limit = 0.03 * size, capped = await longest(0.03);
+  assert.ok(capped <= limit * (1 + 1e-6) && capped > 0.5 * limit, `${capped} against ${limit}`);
+  for (const off of [undefined, 0]) assert.ok(await longest(off) > 4 * limit);
+  // A request's own maxEdge (cad-scene's TessellationRequest) in place of init's, for that request.
+  assert.equal(await longest(undefined, 0.03), capped);
+  assert.ok(await longest(0.03, 0) > 4 * limit);
+});
+
+test('elementaryStretchCap: elementary faces\' stretch capped from their first meshing (more, shorter triangles on a '
+  + 'long cylinder), free-form ones not (the same tube as an extrusion); a request\'s in place of init\'s; the '
+  + 'expected counts follow it', { skip }, async () => {
+  // (Face ids, for the expected counts' map.)
+  const ided = (d: BrepData) => {
+    d.face.id.forEach((_, k) => { d.face.id[k] = 100 + k; });
+    return new Uint8Array(d.buffer);
+  };
+  const tube = { format: 'cad-brep' as const, data: ided(TESS_MODELS.longBand().finish()), linearDeflection: 0.01,
+    angularDeflection: 0.26 };
+  const swept = { ...tube, data: ided(TESS_MODELS.longSweep().finish()) };
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init();
+  await on.init({ elementaryStretchCap: 16 });
+  const tri = async (t: CadioTessellator, r: typeof tube & { elementaryStretchCap?: number }) => {
+    const x = await t.tessellate(r);
+    assert.equal(x.faces.filter((f) => f.count === 0).length, 0);
+    return x;
+  };
+  const [a, b] = [await tri(off, tube), await tri(on, tube)];
+  assert.ok(b.indices.length > 1.5 * a.indices.length, `${a.indices.length / 3} -> ${b.indices.length / 3}`);
+  // (Free-form: the same bits.)
+  const [c, d] = [await tri(off, swept), await tri(on, swept)];
+  assert.deepEqual([c.positions, c.indices], [d.positions, d.indices]);
+  // The request's: on over init's off, off (0) over init's on.
+  assert.deepEqual((await tri(off, { ...tube, elementaryStretchCap: 16 })).indices, b.indices);
+  assert.deepEqual((await tri(on, { ...tube, elementaryStretchCap: 0 })).indices, a.indices);
+  // Under 1 or not finite: none.
+  for (const x of [0.5, NaN, -1]) assert.deepEqual((await tri(off, { ...tube, elementaryStretchCap: x })).indices,
+    a.indices, String(x));
+  const sum = (m: Map<number, number>) => {
+    assert.ok(m.size > 0);
+    return [...m.values()].reduce((p, q) => p + q, 0);
+  };
+  assert.ok(sum(off.expectedCounts({ ...tube, elementaryStretchCap: 16 })) > 1.5 * sum(off.expectedCounts(tube)));
+  assert.equal(sum(off.expectedCounts({ ...swept, elementaryStretchCap: 16 })), sum(off.expectedCounts(swept)));
+});
+
+test('elementaryStretchCap with the developed plane: the cap holds there as in (u, v), and the developed frame is '
+  + 'used (longBand at 0.01)', { skip }, async () => {
+  const data = new Uint8Array(TESS_MODELS.longBand().finish().buffer);
+  const mesh = async (develop: boolean, cap: number) => {
+    const t = new CadioTessellator();
+    await t.init({ develop, elementaryStretchCap: cap });
+    const r = await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26 });
+    assert.equal(r.faces.filter((f) => f.count === 0).length, 0);
+    // The worst triangle's longest edge squared over twice its area (its longest edge over its height there).
+    let worst = 0;
+    for (let i = 0; i < r.indices.length; i += 3) {
+      const p = [0, 1, 2].map((k) => [0, 1, 2].map((c) => r.positions[3 * r.indices[i + k]! + c]!));
+      const e = [0, 1, 2].map((k) => Math.hypot(...[0, 1, 2].map((c) => p[k]![c]! - p[(k + 1) % 3]![c]!)));
+      const h = (e[0]! + e[1]! + e[2]!) / 2;
+      worst = Math.max(worst, Math.max(...e) ** 2 / (2 * Math.sqrt(h * (h - e[0]!) * (h - e[1]!) * (h - e[2]!))));
+    }
+    return { n: r.indices.length / 3, worst, key: r.indices.join(',') };
+  };
+  const [uv, dev, plain] = [await mesh(false, 16), await mesh(true, 16), await mesh(true, 0)];
+  // Uncapped its worst is past 400; capped at 16 near 50 in both frames.
+  assert.ok(plain.worst > 400, String(plain.worst));
+  for (const m of [uv, dev]) assert.ok(m.worst < 64 && m.n > 10 * plain.n, `${m.worst} ${m.n}`);
+  assert.notEqual(uv.key, dev.key);
 });
 
 test('refinement blocked by a pole ring\'s fixed segment, said with the face and its rounds: bentApex at 0.01; ' +
@@ -798,6 +940,20 @@ test('bsplineApexHole, its hole within its tolerance of the apex, meshes manifol
   }
 });
 
+test('a pole whose row reaches as far as its ring gets no fan: poleRowFan meshed, whatever '
+  + 'consistentFans and apexCorners', { skip }, async () => {
+  // (poleRowFan at medium: VW #2452's #298974, its pole a row 0.12 long, its ring's reach 0.11: folded with a fan.)
+  const data = new Uint8Array(poleRowFan().finish().buffer);
+  for (const fans of [{}, { consistentFans: false, apexCorners: false }] as Record<string, boolean>[]) {
+    const t = new CadioTessellator();
+    await t.init(fans);
+    const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1,
+      angularDeflection: 15 * Math.PI / 180 });
+    assert.equal(failedCauses(r).size, 0);
+    assert.ok(r.indices.length > 0);
+  }
+});
+
 test('init({capFloor, capMultiple, capCeiling}): a face past max(floor, multiple x its expected triangles) fails, '
   + 'its cap and expected count in the cause; by the defaults it meshes', { skip }, async () => {
   // (bumpPatch at 1e-3 mm meshes some 33,000 triangles against about 4,500 expected.)
@@ -814,3 +970,44 @@ test('init({capFloor, capMultiple, capCeiling}): a face past max(floor, multiple
   assert.equal(failedCauses(await run({})).size, 0);
   assert.equal(failedCauses(await run({ capFloor: 1000, capMultiple: 1, capCeiling: 500 })).size, 1);
 });
+
+test('reported: each meshed face\'s deviation and normal checks and point cap count, as its triage record takes '
+  + 'them; its turned triangles as the record measures them', { skip }, async () => {
+  // (Ids for the fixtures' faces, which have none: records are by id.)
+  const withIds = (d: BrepData) => {
+    d.face.id.forEach((_, k) => { d.face.id[k] = 100 + k; });
+    return d;
+  };
+  // torusOuterHalf at a cap of 4 points: kept, its triangles past the deflection and some turned.
+  const torus = withIds(torusOuterHalf().finish());
+  const t = new CadioTessellator();
+  await t.init({ maxPointsPerFace: 4, failCapped: false });
+  const tr = { ...req('cube'), data: new Uint8Array(torus.buffer), linearDeflection: 0.1 };
+  const r = await t.tessellate(tr);
+  const [x] = r.reported!;
+  assert.equal(x!.deviationCheck, CHECK.lowerBound);
+  // (The kept defect's "at least k x the larger of d and tol": its deviation over d.)
+  const what = r.defects![0]!.what;
+  const k = Number(/at least ([\d.]+) x/.exec(what)![1]);
+  assert.ok(Math.abs(x!.deviation / 0.1 - k) < 1e-3, `${x!.deviation} ${what}`);
+  assert.equal(x!.normalCheck, CHECK.failedUnmeasured);
+  const rec = faceRecords(tr, r, torus);
+  assert.equal(rec.turned[0], Number(/^(\d+) triangles turned/.exec(what)![1]), what);
+  assert.equal(rec.deviationCheck[0], CHECK.lowerBound);
+  // An edge off its face's surface (0.5 mm): at least its distance.
+  const bulge = withIds(TESS_MODELS.edgeBulge().finish());
+  const u = await tessellator();
+  const b = (await u.tessellate({ ...req('cube'), data: new Uint8Array(bulge.buffer), linearDeflection: 0.01 }))
+    .reported![0]!;
+  assert.deepEqual([b.deviationCheck, Math.round(b.deviation * 1e4) / 1e4], [CHECK.lowerBound, 0.5]);
+  // The cube's planes: every check passed, each face's count its first meshing's (no split rounds on planes).
+  const cube = await u.tessellate(req('cube'));
+  const counts = u.expectedCounts(req('cube'));
+  assert.equal(cube.reported!.length, 6);
+  for (const y of cube.reported!) {
+    assert.deepEqual([y.deviationCheck, y.normalCheck], [CHECK.passed, CHECK.passed]);
+    assert.ok(y.expected > 0);
+    assert.equal(y.expected, counts.get(y.entityId));
+  }
+});
+

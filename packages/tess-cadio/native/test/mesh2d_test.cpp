@@ -606,6 +606,105 @@ TEST_CASE("a strip narrower than its boundary's spacing: candidates outside it n
   CHECK_EQ(validate(d, m, "split strip"), 0);
 }
 
+TEST_CASE("a strip too narrow for any point to clear its sides: its long chords bisected, every edge within sqrt 2") {
+  // LMP1 #172371's #1036623 under a longest edge: a cylinder 1.5 mm wide across v, 163 mm along u (its radius about
+  // 3.3e5 mm), all 22 points on the boundary, its segments within the size; its (u, v) as the mesher has them (u less
+  // the first point's), its metric (constant there). Triangulated in (u, v), one end's 14 samples fan to the far
+  // corners, 15 chords 2.8 in the metric; every candidate encroaches a side, and the sides, within the size, aren't
+  // wanted split. With MeshOptions::bisectLong the chords bisected: one point, every edge within sqrt 2, nothing
+  // wanted; without, left as they are. Bisecting a fine square's long edges beside its boundary (4 / 3 of the size
+  // apart, within sqrt 2) leaves nothing refused there.
+  struct Strip : SizeField {
+    Metric2 metric(Vec2) const override { return {1.92e7, 0, 2.957e-4}; }
+    bool accept(const Vec2*) const override { return true; }
+  };
+  Domain2 d;
+  d.points = {
+    {0.000000e+00, 0.742499}, {8.663162e-07, 0.487393}, {1.541309e-06, 0.288625}, {1.829293e-06, 0.203822},
+    {2.088620e-06, 0.127457}, {2.546922e-06, -0.007501}, {2.866505e-06, -0.101609}, {3.167040e-06, -0.190109},
+    {3.458221e-06, -0.275854}, {3.748608e-06, -0.361365}, {4.046711e-06, -0.449148}, {4.361845e-06, -0.541947},
+    {4.705642e-06, -0.643186}, {5.093844e-06, -0.757501}, {1.638385e-04, -0.757501}, {3.225831e-04, -0.757501},
+    {4.813278e-04, -0.757501}, {6.400724e-04, -0.757501}, {6.400724e-04, 0.742499}, {4.800543e-04, 0.742499},
+    {3.200362e-04, 0.742499}, {1.600181e-04, 0.742499}};
+  d.loops.push_back({});
+  for (int32_t i = 0; i < static_cast<int32_t>(d.points.size()); i++) d.loops[0].push_back(i);
+  MeshOptions bisect;
+  bisect.bisectLong = true;
+  const Mesh2 off = mesh2(d, Strip());
+  CHECK_EQ(off.points.size(), d.points.size());
+  Mesh2 m = mesh2(d, Strip(), bisect);
+  REQUIRE(m.status == cadgeom::Status::ok);
+  CHECK_EQ(validate(d, m, "strip", false), 0);
+  CHECK(m.splitWanted.empty());
+  CHECK(m.points.size() > d.points.size());
+  double worst = 0;
+  for (size_t t = 0; t + 2 < m.triangles.size(); t += 3)
+    for (int k = 0; k < 3; k++) {
+      const Vec2 a = m.points[m.triangles[t + k]], b = m.points[m.triangles[t + (k + 1) % 3]];
+      worst = std::fmax(worst, std::sqrt(1.92e7 * (b.x - a.x) * (b.x - a.x) + 2.957e-4 * (b.y - a.y) * (b.y - a.y)));
+    }
+  CHECK(worst <= std::sqrt(2.0));
+  Domain2 sq = square(15);
+  Mesh2Detail detail;
+  const Mesh2 ms = mesh2Detailed(sq, Uniform(0.05), bisect, &detail);
+  CHECK_EQ(validate(sq, ms, "square, bisected"), 0);
+  CHECK(ms.splitWanted.empty());
+  CHECK(ms.rejected.empty());
+}
+
+TEST_CASE("bisecting long edges (MeshOptions::bisectLong) leaves segments to split alone: a coarse square's sides "
+  "wanted as before, a chord's too, frozen ends never bisected, the edges beside them shorter") {
+  MeshOptions bisect;
+  bisect.bisectLong = true;
+  // A unit square with only its corners at 0.1: every side past the size, wanted split at its middle, the points
+  // inside it; the same with bisection (its candidates encroach sides that will be split).
+  {
+    Domain2 d = square(1);
+    Mesh2 m = mesh2(d, Uniform(0.1), bisect);
+    CHECK_EQ(validate(d, m, "coarse square, bisected"), 0);
+    REQUIRE(m.splitWanted.size() == 4u);
+    for (int k = 0; k < 4; k++) CHECK_EQ(m.splitWanted[k].fraction, 0.5);
+  }
+  // A fine square with a chord across it given twice: the chord wanted, once; no point on it (bisecting beside it
+  // walks points onto it, flat triangles there).
+  {
+    Domain2 c = square(20);
+    c.segments = {5, 55, 55, 5};
+    Mesh2 m = mesh2(c, Uniform(0.05), bisect);
+    CHECK_EQ(validate(c, m, "chord twice, bisected"), 0);
+    REQUIRE(m.splitWanted.size() == 1u);
+    CHECK_EQ(m.splitWanted[0].segment, 80);
+    for (size_t i = c.points.size(); i < m.points.size(); i++) CHECK(m.points[i].x != 0.25);
+  }
+  // A strip 25 x 0.85 at a size of 0.3, its long sides in 100 segments (within the size), its ends frozen (past
+  // it): the ends kept whole, nothing wanted, and the longest edge off the ends shorter bisected than not (points
+  // crowd a frozen end, so a needle's long side along one stays: it is flatter than kFlatBisect).
+  {
+    const int n = 100;
+    Domain2 d;
+    std::vector<Vec2> pts;
+    for (int i = 0; i <= n; i++) pts.push_back({25.0 * i / n, 0});
+    for (int i = n; i >= 0; i--) pts.push_back({25.0 * i / n, 0.85});
+    addLoop(d, pts);
+    d.frozen.assign(2 * n + 2, 0);
+    d.frozen[n] = d.frozen[2 * n + 1] = 1;
+    double worst[2] = {0, 0};
+    for (bool on : {false, true}) {
+      Mesh2 m = mesh2(d, Uniform(0.3), on ? bisect : MeshOptions{});
+      CHECK_EQ(validate(d, m, on ? "frozen ends, bisected" : "frozen ends"), 0);
+      CHECK(m.splitWanted.empty());
+      for (size_t t = 0; t + 2 < m.triangles.size(); t += 3)
+        for (int k = 0; k < 3; k++) {
+          const int32_t a = m.triangles[t + k], b = m.triangles[t + (k + 1) % 3];
+          const int32_t lo = std::min(a, b), hi = std::max(a, b);
+          const bool end = (lo == n && hi == n + 1) || (lo == 0 && hi == 2 * n + 1);
+          if (!end) worst[on] = std::fmax(worst[on], Uniform::dist(m.points[a], m.points[b]));
+        }
+    }
+    CHECK(worst[1] < worst[0]);
+  }
+}
+
 TEST_CASE("an anisotropic metric: triangles stretched 100 to 1, edges about unit in it") {
   Domain2 d;
   std::vector<Vec2> pts;
@@ -1233,6 +1332,182 @@ TEST_CASE("frozen segments (ones the caller can't split) don't refuse a point, a
       CHECK((sides == std::set<int32_t>{1, 2}));
     }
   }
+}
+
+TEST_CASE("a point the field says crowds a fixed segment (SizeField::crowds) is refused: the segment wanted split, "
+  "frozen or not, told which") {
+  // A unit square, its bottom in 20 segments of 0.05; accept() refuses a triangle on the bottom of area over 0.0009
+  // (its apex over 0.036 up): refinement puts points under 0.045. A field crowding every bottom segment within 0.045
+  // of it: no point there, more triangles on the bottom refused, more of it wanted split; frozen, none wanted, still
+  // no point there, and crowds told it was frozen. Asked only of points near the segment in (u, v), within its
+  // length of it (a point across a fold or a seam can be near it in 3D, no needle).
+  struct Flat : SizeField {
+    Metric2 metric(Vec2) const override { return {1e-4, 0, 1e-4}; }
+    bool accept(const Vec2* t) const override {
+      const int low = (t[0].y == 0) + (t[1].y == 0) + (t[2].y == 0);
+      return low < 2 || std::fabs(area(t[0], t[1], t[2])) <= 0.0009;
+    }
+  };
+  struct Crowding : Flat {
+    mutable int asked = 0, askedFrozen = 0, askedFar = 0;
+    bool crowds(Vec2 a, Vec2 b, Vec2 q, bool frozen) const override {
+      if (a.y != 0 || b.y != 0) return false;
+      asked++, askedFrozen += frozen, askedFar += q.y > std::fabs(b.x - a.x);
+      return q.y < 0.045;
+    }
+  };
+  const int n = 20;
+  Domain2 d;
+  std::vector<Vec2> pts;
+  for (int i = 0; i < n; i++) pts.push_back({double(i) / n, 0});
+  pts.insert(pts.end(), {{1, 0}, {1, 1}, {0, 1}});
+  addLoop(d, pts);
+  auto lowest = [&](const Mesh2& m) {
+    double y = INFINITY;
+    for (size_t i = d.points.size(); i < m.points.size(); i++) y = std::fmin(y, m.points[i].y);
+    return y;
+  };
+  auto bottomWanted = [&](const Mesh2& m) {
+    int k = 0;
+    for (const SplitWanted& w : m.splitWanted) k += w.segment < n;
+    return k;
+  };
+  Mesh2 base = mesh2(d, Flat());
+  CHECK_EQ(validate(d, base, "uncrowded", false), 0);
+  CHECK(lowest(base) < 0.045);
+  for (bool freeze : {false, true}) {
+    d.frozen.assign(freeze ? n : 0, 1);
+    Crowding f;
+    Mesh2 m = mesh2(d, f);
+    CHECK_EQ(validate(d, m, freeze ? "crowded, frozen" : "crowded", false), 0);
+    CHECK(lowest(m) >= 0.045);
+    CHECK(m.rejected.size() > base.rejected.size());
+    if (freeze) CHECK_EQ(bottomWanted(m), 0);
+    else CHECK(bottomWanted(m) > bottomWanted(base));
+    CHECK(f.asked > 0);
+    CHECK_EQ(f.askedFrozen, freeze ? f.asked : 0);
+    CHECK_EQ(f.askedFar, 0);
+  }
+}
+
+TEST_CASE("no point inserted where a vertex already ships (SizeField::shippedAt): refined or seeded") {
+  // A unit square at size 0.02 whose points ship rounded to a grid of 0.05 (as float32 rounds them far from the
+  // origin): refinement puts several points in a cell, so without the rule many share a position. With it, every
+  // vertex ships at its own, fewer of them; of two seeds shipping as one, the second is skipped.
+  struct Coarse : Uniform {
+    Coarse() : Uniform(0.02) {}
+    bool shippedAt(Vec2 p, float out[3]) const override {
+      out[0] = static_cast<float>(std::round(p.x / 0.05)), out[1] = static_cast<float>(std::round(p.y / 0.05));
+      out[2] = 0;
+      return true;
+    }
+  };
+  // (The boundary sampled at 0.05, one point a cell.)
+  Domain2 d;
+  std::vector<Vec2> pts;
+  for (int i = 0; i < 20; i++) pts.push_back({i / 20.0, 0});
+  for (int i = 0; i < 20; i++) pts.push_back({1, i / 20.0});
+  for (int i = 0; i < 20; i++) pts.push_back({1 - i / 20.0, 1});
+  for (int i = 0; i < 20; i++) pts.push_back({0, 1 - i / 20.0});
+  addLoop(d, pts);
+  auto clashes = [](const Mesh2& m) {
+    std::set<std::pair<long, long>> at;
+    int n = 0;
+    for (const Vec2& p : m.points) n += !at.insert({std::lround(p.x / 0.05), std::lround(p.y / 0.05)}).second;
+    return n;
+  };
+  Mesh2 plain = mesh2(d, Uniform(0.02));
+  CHECK(clashes(plain) > 0);
+  Mesh2 m = mesh2(d, Coarse());
+  CHECK_EQ(validate(d, m, "shipped apart", false), 0);
+  CHECK_EQ(clashes(m), 0);
+  CHECK(m.points.size() < plain.points.size());
+  d.seeds = {{0.51, 0.51}, {0.5, 0.5}};
+  Mesh2 s = mesh2(d, Coarse());
+  CHECK_EQ(clashes(s), 0);
+  // Refused triangles broken at the field's worst point (the centroid), past the other candidates: also kept apart.
+  struct CoarseWorst : Coarse {
+    bool accept(const Vec2* t) const override { return std::fabs(area(t[0], t[1], t[2])) <= 2e-4; }
+    bool worstPoint(const Vec2 t[3], Vec2& at) const override {
+      at = {(t[0].x + t[1].x + t[2].x) / 3, (t[0].y + t[1].y + t[2].y) / 3};
+      return true;
+    }
+  };
+  {
+    Domain2 e = d;
+    e.seeds.clear();
+    Mesh2 w = mesh2(e, CoarseWorst());
+    CHECK_EQ(validate(e, w, "worst apart", false), 0);
+    CHECK_EQ(clashes(w), 0);
+  }
+  bool first = false, second = false;
+  for (size_t i = d.points.size(); i < s.points.size(); i++)
+    first = first || s.points[i].x == 0.51, second = second || s.points[i].x == 0.5;
+  CHECK(first);
+  CHECK(!second);
+}
+
+TEST_CASE("no point inserted where another face's vertex ships (Domain2::shippedNear): a triangle so kept from "
+  "mending stays refused, marked so (Mesh2::rejectedWeld), and asks no split") {
+  // (A unit square sampled at 0.05 whose points ship rounded to a grid of 0.05, its triangles refused past an area of
+  // 2e-4, broken at their centroid where refused. Another face's vertices said to ship at every interior cell: no
+  // point can go in. At the cells left of x = 0.5 only: none goes in there, refinement runs on to the right.)
+  struct Coarse : Uniform {
+    Coarse() : Uniform(0.02) {}
+    bool shippedAt(Vec2 p, float out[3]) const override {
+      out[0] = static_cast<float>(std::round(p.x / 0.05)), out[1] = static_cast<float>(std::round(p.y / 0.05));
+      out[2] = 0;
+      return true;
+    }
+    bool accept(const Vec2* t) const override { return std::fabs(area(t[0], t[1], t[2])) <= 2e-4; }
+    bool worstPoint(const Vec2 t[3], Vec2& at) const override {
+      at = {(t[0].x + t[1].x + t[2].x) / 3, (t[0].y + t[1].y + t[2].y) / 3};
+      return true;
+    }
+  };
+  Domain2 d;
+  std::vector<Vec2> pts;
+  for (int i = 0; i < 20; i++) pts.push_back({i / 20.0, 0});
+  for (int i = 0; i < 20; i++) pts.push_back({1, i / 20.0});
+  for (int i = 0; i < 20; i++) pts.push_back({1 - i / 20.0, 1});
+  for (int i = 0; i < 20; i++) pts.push_back({0, 1 - i / 20.0});
+  addLoop(d, pts);
+  const Mesh2 plain = mesh2(d, Coarse());
+  CHECK(plain.points.size() > d.points.size());
+  CHECK_EQ(plain.rejectedWeld.size(), plain.rejected.size());
+  for (uint8_t w : plain.rejectedWeld) CHECK_EQ(w, 0);
+  Domain2 all = d;
+  for (int i = 1; i < 20; i++)
+    for (int j = 1; j < 20; j++) all.shippedNear.push_back({static_cast<float>(i), static_cast<float>(j), 0});
+  const Mesh2 none = mesh2(all, Coarse());
+  CHECK_EQ(validate(all, none, "none placed", false), 0);
+  CHECK_EQ(none.points.size(), d.points.size());
+  CHECK(!none.rejected.empty());
+  CHECK_EQ(none.rejectedWeld.size(), none.rejected.size());
+  // (But the square's four corner triangles: their every point ships at the corner's own boundary point, the face's own
+  // coincidence, so they ask their segments split as before, the ones at the corners alone.)
+  int marked = 0, corners = 0;
+  auto corner = [](int32_t v) { return v == 0 || v == 20 || v == 40 || v == 60; };
+  for (size_t i = 0; i < none.rejected.size(); i++) {
+    const int32_t* v = &none.triangles[3 * none.rejected[i]];
+    marked += none.rejectedWeld[i] != 0;
+    corners += !none.rejectedWeld[i] && (corner(v[0]) || corner(v[1]) || corner(v[2]));
+  }
+  CHECK_EQ(marked + 4, static_cast<int>(none.rejected.size()));
+  CHECK_EQ(corners, 4);
+  for (const SplitWanted& w : none.splitWanted) CHECK(corner(w.a) || corner(w.b));
+  Domain2 left = d;
+  for (int i = 1; i < 10; i++)
+    for (int j = 1; j < 20; j++) left.shippedNear.push_back({static_cast<float>(i), static_cast<float>(j), 0});
+  const Mesh2 half = mesh2(left, Coarse());
+  CHECK_EQ(validate(left, half, "half placed", false), 0);
+  int inLeft = 0, inRight = 0;
+  for (size_t i = d.points.size(); i < half.points.size(); i++) {
+    const long x = std::lround(half.points[i].x / 0.05);
+    (x >= 1 && x < 10 ? inLeft : inRight)++;
+  }
+  CHECK_EQ(inLeft, 0);
+  CHECK(inRight > 0);
 }
 
 TEST_CASE("points inserted counted by what queued their triangle: size, thinness, the criteria's refusal kind") {

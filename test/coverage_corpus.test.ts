@@ -60,15 +60,14 @@ test('coverage_corpus: HEAL=1 heals the parts before meshing; without it they ar
   }
 });
 
-test('beyondRepair: the far-off cause, and healing\'s past-repair one for an edge or a vertex whatever its id and '
-  + 'sizes; nothing else', () => {
-  for (const c of ["invalidModel: a use of an edge whose curve is far off its face's surface",
+test('beyondRepair: the far-off cause (a use with no feet on its surface); nothing else, not the face kept far '
+  + 'off or failed for it without keepDefects, nor healing\'s growth past repair', () => {
+  assert.ok(beyondRepair("invalidModel: a use of an edge whose curve is far off its face's surface"));
+  for (const c of ['invalidModel: its boundary in (u, v) crossing itself (an edge and an edge)',
+    'invalidModel: an edge (#0) 0.5 mm off its surface, 50 x max(d, tol)',
+    'invalidModel: a vertex (#66) 3.32 mm off its surface, 33.22 x max(d, tol)',
     'invalidModel: an edge (#307458) whose tolerance healing grew from 1e-05 to 289 mm, past repair',
     'invalidModel: a vertex (#74) whose tolerance healing grew from 1e-05 to 3.32 mm, past repair',
-    'invalidModel: an edge (#1) whose tolerance healing grew from 0.000102 to 1.2e+03 mm, past repair']) {
-    assert.ok(beyondRepair(c), c);
-  }
-  for (const c of ['invalidModel: its boundary in (u, v) crossing itself (an edge and an edge)',
     'noConvergence: an edge (#307458) whose tolerance healing grew from 1e-05 to 289 mm, past repair',
     'invalidModel: an edge (#307458) whose tolerance healing grew from 1e-05 to 289 mm',
     'invalidModel: a face (#3) whose tolerance healing grew from 1e-05 to 289 mm, past repair',
@@ -112,7 +111,7 @@ test('coverage_corpus: HEAL=1 passes each healed part\'s analysis: faces through
 test('coverage_corpus: ROUNDS= tallies our split rounds per part and lists those from 16 up, a TSV line each',
   { timeout: 300_000, skip: MODULES.length ? `modules not built: ${MODULES.join(', ')}`
     : !fs.existsSync(path.join(THIRD_PARTY, B25415)) ? 'corpus not pulled' : false }, () => {
-  // bug25415 #418, as imported: its refinement takes 25 rounds, from 16 up, short of the cap, in a moment.
+  // bug25415 #418, as imported: its refinement takes 26 rounds, from 16 up, short of the cap, in a moment.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coverage-rounds-'));
   try {
     const list = path.join(dir, 'list.txt');
@@ -125,13 +124,13 @@ test('coverage_corpus: ROUNDS= tallies our split rounds per part and lists those
     assert.match(r.stdout, /our split rounds per part: at the cap of 48 0, 16 to 47 1, under 16 0, over 120 s CPU /,
       said(r));
     assert.match(r.stdout, /### Parts ours split in 16 or more rounds \(1\)/, said(r));
-    assert.match(r.stdout, /bug25415\S* #418 \(14 faces\): 25 rounds, \d+ faces unsplit, 6 failed, /, said(r));
+    assert.match(r.stdout, /bug25415\S* #418 \(14 faces\): 26 rounds, \d+ faces unsplit, 6 failed, /, said(r));
     const tsv = fs.readdirSync(dir).filter((f) => /^rounds\.\d+\.tsv$/.test(f));
     assert.equal(tsv.length, 1, said(r));
     const [where, rounds, , failed, cpu, triangles, status] = fs.readFileSync(path.join(dir, tsv[0]!), 'utf8').trim()
       .split('\t');
     assert.match(where!, /bug25415.* #418$/);
-    assert.deepEqual([rounds, failed, status], ['25', '6', 'partial'], said(r));
+    assert.deepEqual([rounds, failed, status], ['26', '6', 'partial'], said(r));
     assert.ok(Number(cpu) >= 0 && Number(triangles) > 0);
     // Over a CPU cap of 1 ms: by the last round its progress named (none past the first pass), at least.
     fs.rmSync(path.join(dir, tsv[0]!));

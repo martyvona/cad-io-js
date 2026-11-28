@@ -8,7 +8,7 @@ export { identity, multiply, scaling, Y_UP_METRES, yUpFrame, LENGTH_UNITS, type 
 export { badFaces, compareVerdicts, FallbackTessellator, judgeResult, pastLimits, type Verdict } from './fallback.ts';
 export { type DeviationJudge, deviationJudge, setDeviationJudge } from './deviation.ts';
 export { areaOracle, type AreaOracle, type FaceArea, modelFaceArea, OFF_SURFACE, ORACLE_DENSITY, ORACLE_DISAGREE,
-  ORACLE_RELATIVE, oracleAreas, oracleMeasures, setAreaOracle, TS_AREA_ORACLE, type OracleArea, type OracleFlag,
+  ORACLE_RELATIVE, ORACLE_REPLACE, oracleAreas, oracleMeasures, setAreaOracle, TS_AREA_ORACLE, type OracleArea, type OracleFlag,
   type OracleOptions, type OracleResult, type OracleSurface, type OracleUnsupported, trustedArea }
   from './area-oracle.ts';
 export { edgeUsers, openEdges, openEdgesCount, openEdgesDiagnostic, openEdgesMessage } from './open-edges.ts';
@@ -16,6 +16,11 @@ export { notManifoldCount, notManifoldDiagnostic, notManifoldMessage, reported, 
   type ShellDefects } from './manifold.ts';
 export { composeResults } from './compose.ts';
 export { failedMessage, FILL_WIDTH, filledMessage, fillFaces, fillResult, type Filled } from './fill.ts';
+export { AREA, CHECK, RECORDS_VERSION, composeRecords, DEFAULT_MIN_ANGLE, EXPECTED, faceRecords, ORIENTATION, type RecordInputs,
+  recordFilled, recordOriented, recordsFromJson, recordSewn, recordsJson, shareExpected } from './records.ts';
+export { chooseFace, type ClassifyContext, classify, classifyAll, compareFaces, CRITERIA, type Criterion,
+  type CriterionClass, describeTarget, type FaceClass, type FaceClasses, H_FLOOR, H_MULTIPLE, type Level,
+  resolveTarget, type Target, TARGET_NAMES, type TargetName, TARGETS, wantsFallback } from './targets.ts';
 export { JOIN_CORNER, JOIN_SNAP, joinedMessage, joinEdges, joinResult, type Joined } from './join.ts';
 export { againstHealedMessage, orientResult, shellsOriented, type Turned, turnedMessage, wrongShells }
   from './orient.ts';

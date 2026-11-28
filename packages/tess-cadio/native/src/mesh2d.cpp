@@ -17,13 +17,18 @@
 // centroid crosses first) is still in the mesh at the end and either the segment is longer than
 // sqrt 2 in the metric or accept() still refuses the triangle: a segment within the size isn't reported for the
 // angles or lengths of the triangles on it (splitting it wouldn't end that: the next one along would be wanted), so a
-// domain fine enough reports nothing. Quality near the boundary is so limited by the boundary's own spacing.
+// domain fine enough reports nothing. Quality near the boundary is so limited by the boundary's own spacing; with
+// MeshOptions::bisectLong a triangle the criteria accept with an edge past sqrt 2 beside segments within the size has
+// that edge bisected instead, so no edge stays longer than the size for want of a point clear of them.
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <map>
 #include <cmath>
 #include <queue>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 
 #include "cdt.h"
 #include "mesh2d_impl.h"
@@ -51,6 +56,8 @@ constexpr double kLongSegment = 4;
  * another point is placed for it, so it can't loop.
  */
 constexpr int kRequeues = 3;
+/** A triangle no flatter than this (its height over its longest edge, in the metric) may have that edge bisected. */
+constexpr double kFlatBisect = 1e-3;
 
 using cdt::kBoundary;
 using cdt::kGhost;
@@ -216,6 +223,47 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       cause = detail && options.refusalKinds ? static_cast<uint8_t>(2 + std::clamp(field.refusalKind(p), 0, 7)) : 2;
     queue.push({key, seq++, t, R.gen, cause});
   };
+  // Every vertex's position as shipped (SizeField::shippedAt), where the field gives them: no point is inserted at one
+  // already there. (Welded in the output, their triangles fold: edges used twice the same way, bug26889 #33's #1854,
+  // points refined to 1e-7 mm of one another 2,500 mm from the origin.)
+  struct ShippedHash {
+    size_t operator()(const std::array<uint32_t, 3>& k) const {
+      return std::hash<uint64_t>()((uint64_t(k[0]) * 0x9e3779b97f4a7c15ull ^ k[1]) * 0xff51afd7ed558ccdull ^ k[2]);
+    }
+  };
+  std::unordered_set<std::array<uint32_t, 3>, ShippedHash> shipped;
+  auto shippedKey = [&](Vec2 q, std::array<uint32_t, 3>& k) {
+    float f[3];
+    if (!field.shippedAt(q, f)) return false;
+    for (int i = 0; i < 3; i++) std::memcpy(&k[i], &f[i], 4), k[i] = f[i] == 0 ? 0 : k[i];  // (+0 and -0 one)
+    return true;
+  };
+  for (const Vec2& q : T.points()) {
+    std::array<uint32_t, 3> k;
+    if (std::isfinite(q.x) && shippedKey(q, k)) shipped.insert(k);
+  }
+  // Other faces' vertices beside the shared edges (Domain2::shippedNear), apart: a triangle whose point would weld
+  // with one stays as it is, asking no split (its edge split, the neighbour meshed again, and again: conical-surface's
+  // cone #78 beside its capped cylinder #77, 3 -> 26 rounds).
+  std::unordered_set<std::array<uint32_t, 3>, ShippedHash> beside;
+  std::set<std::array<int32_t, 3>> weldFinal;
+  for (const auto& f : domain.shippedNear) {
+    std::array<uint32_t, 3> k;
+    for (int i = 0; i < 3; i++) std::memcpy(&k[i], &f[i], 4), k[i] = f[i] == 0 ? 0 : k[i];
+    beside.insert(k);
+  }
+  auto coincidesBeside = [&](Vec2 q) {
+    std::array<uint32_t, 3> k;
+    return !beside.empty() && shippedKey(q, k) && beside.count(k) > 0;
+  };
+  auto coincides = [&](Vec2 q) {
+    std::array<uint32_t, 3> k;
+    return (!shipped.empty() && shippedKey(q, k) && shipped.count(k) > 0) || coincidesBeside(q);
+  };
+  auto ship = [&](Vec2 q) {
+    std::array<uint32_t, 3> k;
+    if (shippedKey(q, k)) shipped.insert(k);
+  };
   int steiner = 0;
   std::vector<int32_t> created;
   {
@@ -234,8 +282,11 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       const cdt::Tri& W = T.tris()[at];
       if (W.v[2] == kGhost || !W.inside) continue;
       Metric2 Mq = field.metric(q);
+      // (A point the last meshing kept may ship as one with a vertex here, its neighbours new.)
+      if (coincides(q)) continue;
       double l11 = std::sqrt(std::max(Mq.a, 1e-300)), l12 = Mq.b / l11;
       if (T.insertPoint(q, at, created, {l11, l12, std::sqrt(std::max(Mq.c - l12 * l12, 1e-300))}) < 0) continue;
+      ship(q);
       steiner++;
       D.inserted[10]++;
       if (!created.empty()) hint = created[0];
@@ -283,6 +334,13 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       bool clear;
       size_t cavity;
     };
+    // Whether q is near the segment from U to V in (u, v) at all, as a needle beside it is: within its own length of
+    // its line, along it to half that past either end (SizeField::crowds, dear, asked only then).
+    auto nearSegment = [](Vec2 U, Vec2 V, Vec2 q) {
+      const Vec2 e = sub(V, U), w = sub(q, U);
+      const double ee = e.x * e.x + e.y * e.y, t = w.x * e.x + w.y * e.y, c = w.x * e.y - w.y * e.x;
+      return t >= -0.5 * ee && t <= 1.5 * ee && c * c <= ee * ee;
+    };
     auto acceptable = [&](Vec2 q, int32_t& at, bool record) -> Verdict {
       at = T.locate(q, it.t);
       const cdt::Tri& W = T.tris()[at];
@@ -295,10 +353,14 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       const size_t cavity = T.cavityConstraints(q, at, hits, mapAt(q));
       bool clear = true;
       for (auto [u, v] : hits) {
-        if (!frozen.empty() && frozen.count(pairKey(u, v))) continue;
+        if (!clear && !record) break;  // (refused, nothing recorded: the rest can't change the verdict)
+        const bool fixed = !frozen.empty() && frozen.count(pairKey(u, v));
         Vec2 U = T.points()[u], V = T.points()[v];
         Metric2 Ms = average(metricAt(u), metricAt(v), M);
-        if (mdot(Ms, sub(q, U), sub(q, V)) <= 0) {
+        // (A point crowding the segment in 3D, SizeField::crowds, refuses where the segment is frozen too: the
+        // triangle stays as it is, judged as refused, rather than a needle beside the segment.)
+        if ((!fixed && mdot(Ms, sub(q, U), sub(q, V)) <= 0) ||
+          (nearSegment(U, V, q) && field.crowds(U, V, q, fixed))) {
           clear = false;
           if (record) encroached.push_back(pairKey(u, v));
         }
@@ -323,11 +385,13 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     // Too near a vertex of where it lands (a tenth of the triangle's shortest edge, or of a unit in the metric if
     // that's shorter): no improvement, the triangle final. Relative, since angles and the caller's criteria ask for
     // triangles below the metric's size (they end by meeting them, by the fixed boundary's limits, or by maxPoints).
-    bool nearVertex = false;
+    bool nearVertex = false, weldBeside = false;
     if (placed) {
       double floor = 0.1 * std::min(1.0, l[s]);
       for (int32_t w : T.tris()[at].v)
         if (w >= 0 && mlen(M, sub(c, T.points()[w])) < floor) placed = false, nearVertex = true;
+      if (placed && coincidesBeside(c)) placed = false, nearVertex = true, weldBeside = true;
+      if (placed && coincides(c)) placed = false, nearVertex = true;
     }
     // A triangle only a much shorter segment stands in the way of (each one it encroached shorter in the metric than
     // its longest edge over kShortSegment) is broken from inside instead, at its centroid where that's clear:
@@ -349,6 +413,8 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
         bool near = false;
         double floor = 0.1 * std::min(1.0, l[s]);
         for (int32_t w : T.tris()[at].v) near = near || (w >= 0 && mlen(M, sub(c, T.points()[w])) < floor);
+        if (!near && coincidesBeside(c)) weldBeside = true;
+        near = near || coincides(c);
         if (near) placed = false;
         else D.brokenInside++;
       }
@@ -366,8 +432,58 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
         const double area = 0.5 * std::fabs(cross(sub(p[1], p[0]), sub(p[2], p[0]))) * std::sqrt(M.a * M.c - M.b * M.b);
         double floor = 0.1 * std::min(1.0, 2 * area / std::max({l[0], l[1], l[2]}));
         for (int32_t v : T.tris()[atW].v) near = near || (v >= 0 && mlen(M, sub(w, T.points()[v])) < floor);
+        if (!near && coincidesBeside(w)) weldBeside = true;
+        near = near || coincides(w);
         if (!near) c = w, at = atW, placed = true, f = 1, D.brokenWorst++;
       }
+    }
+    // (MeshOptions::bisectLong.) Still nothing for a triangle the criteria accept whose longest edge is past sqrt 2
+    // (queued for its length or its thinness) and whose candidates encroach only segments that won't be split
+    // (within the size in their endpoints' metric, or frozen): that edge bisected where it's no segment, those
+    // segments' encroachment not asked (else the triangle stays: a cylinder's chords across a strip too narrow for
+    // any point to clear its sides). Each such point halves an edge past sqrt 2, so it ends. Not where the middle
+    // encroaches a segment longer than the size (its split, asked as for any refusal, ends it; bisecting beside it
+    // walks points onto it, edge by edge along it), nor where it crowds a segment (SizeField::crowds), nor on a
+    // triangle flatter than kFlatBisect (its corners then a run of earlier middles along one line: the halves as flat,
+    // folding as shipped); kept from vertices as any candidate is. (On by default it turns more triangles on curved
+    // B-splines, the points it adds beside the boundary making slivers that turn as shipped: docs/own-tessellator.md.)
+    auto staysWhole = [&](int32_t u, int32_t v) {
+      if (!frozen.empty() && frozen.count(pairKey(u, v))) return true;
+      const Metric2 Mu = metricAt(u), Mv = metricAt(v);
+      const Metric2 Ms{0.5 * (Mu.a + Mv.a), 0.5 * (Mu.b + Mv.b), 0.5 * (Mu.c + Mv.c)};
+      return mlen(Ms, sub(T.points()[v], T.points()[u])) <= std::sqrt(2.0);
+    };
+    const int e = l[0] >= l[1] && l[0] >= l[2] ? 0 : l[1] >= l[2] ? 1 : 2;
+    bool wholeOnly = !encroached.empty();
+    for (uint64_t k : encroached)
+      wholeOnly = wholeOnly && staysWhole(static_cast<int32_t>(k >> 32), static_cast<int32_t>(k & 0xffffffffu));
+    const double height =
+      std::fabs(cross(sub(p[1], p[0]), sub(p[2], p[0]))) * std::sqrt(M.a * M.c - M.b * M.b) / l[e];
+    if (options.bisectLong && (!placed || f < 0.05) && it.cause <= 1 && l[e] > std::sqrt(2.0) && wholeOnly &&
+      R.c[e] == cdt::kFree &&
+      height >= kFlatBisect * l[e]) {
+      const Vec2 A = p[(e + 1) % 3], B = p[(e + 2) % 3], q{0.5 * (A.x + B.x), 0.5 * (A.y + B.y)};
+      const int32_t across = R.n[e];
+      bool near = coincides(q);
+      const double floor = 0.1 * std::min(1.0, l[s]);
+      for (int32_t t : {it.t, across})
+        if (t >= 0)
+          for (int32_t w : T.tris()[t].v) near = near || (w >= 0 && mlen(M, sub(q, T.points()[w])) < floor);
+      // (Rounded, the middle may lie just across the edge: located, as insertPoint needs the triangle holding it.)
+      const int32_t atQ = T.locate(q, it.t);
+      const cdt::Tri& W = T.tris()[atQ];
+      near = near || W.v[2] == kGhost || !W.inside;
+      if (!near) {
+        T.cavityConstraints(q, atQ, hits, mapAt(q));
+        for (auto [u, v] : hits) {
+          const Vec2 U = T.points()[u], V = T.points()[v];
+          const bool fixed = !frozen.empty() && frozen.count(pairKey(u, v));
+          const Metric2 Ms = average(metricAt(u), metricAt(v), M);
+          near = near || (!staysWhole(u, v) && mdot(Ms, sub(q, U), sub(q, V)) <= 0) ||
+            (nearSegment(U, V, q) && field.crowds(U, V, q, fixed));
+        }
+      }
+      if (!near) c = q, at = atQ, placed = true, f = 1;
     }
     if (!placed || f < 0.05) {
       D.refused++;
@@ -376,6 +492,16 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       // triangle asks for nothing while refused (arm's half cylinder beside its corners).
       bool noneSplittable = true;
       for (uint64_t k : encroached) noneSplittable = noneSplittable && frozen.count(k);
+      if (weldBeside) {
+        // (Final, refused, asking no split, a segment its first candidate encroached included: the point that would
+        // mend it beside the edge welds with the neighbour's, and the edge split there brings the same again beside
+        // its new samples, round after round.)
+        std::array<int32_t, 3> v{T.tris()[it.t].v[0], T.tris()[it.t].v[1], T.tris()[it.t].v[2]};
+        std::sort(v.begin(), v.end());
+        weldFinal.insert(v);
+        finals.insert({it.t, it.gen});
+        continue;
+      }
       if (noneSplittable) {
         int32_t at2;
         acceptable(g, at2, true);
@@ -395,6 +521,7 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
       finals.insert({it.t, it.gen});
       continue;
     }
+    ship(c);
     steiner++;
     D.inserted[it.cause]++;
     for (int32_t t : created) consider(t);
@@ -458,7 +585,9 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     corners(t, p);
     int32_t index = static_cast<int32_t>(out.triangles.size() / 3);
     out.triangles.insert(out.triangles.end(), {R.v[0], R.v[1], R.v[2]});
-    if (!field.accept(p)) out.rejected.push_back(index);
+    std::array<int32_t, 3> sv{R.v[0], R.v[1], R.v[2]};
+    std::sort(sv.begin(), sv.end());
+    if (!field.accept(p)) out.rejected.push_back(index), out.rejectedWeld.push_back(weldFinal.count(sv) > 0);
     if (!detail) continue;
     const Quality q = quality(average(metricAt(R.v[0]), metricAt(R.v[1]), metricAt(R.v[2])), p);
     if (!(q.sine < minSine)) continue;

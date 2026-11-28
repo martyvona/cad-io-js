@@ -6,6 +6,7 @@
 // consistently (docs/own-tessellator.md, "Simulation of simplicity").
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -60,6 +61,27 @@ public:
     (void)tri, (void)at;
     return false;
   }
+  /**
+   * Whether a point at q would make a needle with the fixed segment from a to b: within a small band of it in 3D (a
+   * share of criteria.h's refinement floor), a needle the criteria accept below the floor and whose facet turns.
+   * Refinement treats such a q as encroaching the segment. `frozen`: the segment can't be split (Domain2::frozen),
+   * so the caller says yes only where the needle would turn as shipped, since refusing q there leaves the triangle
+   * as it is. None by default. A field wrapping another must pass it on.
+   */
+  virtual bool crowds(Vec2 a, Vec2 b, Vec2 q, bool frozen) const {
+    (void)a, (void)b, (void)q, (void)frozen;
+    return false;
+  }
+  /**
+   * The position a point at p ships at (its 3D point as the output rounds it), into `out`; false where the caller
+   * keeps none (the default). The mesher inserts no point at a position a vertex of its already ships at: the output
+   * would weld them, and its triangles there fold (edges used twice the same way). A field wrapping another must pass
+   * it on.
+   */
+  virtual bool shippedAt(Vec2 p, float out[3]) const {
+    (void)p, (void)out;
+    return false;
+  }
 };
 
 /**
@@ -86,6 +108,12 @@ struct Domain2 {
    * toward maxPoints. One not finite, outside the domain or on a vertex is skipped.
    */
   std::vector<Vec2> seeds;
+  /**
+   * Positions other faces' vertices ship at (as SizeField::shippedAt gives them), beside the edges this domain shares
+   * with them: the mesher inserts no point at one, as at its own vertices' (the output would weld the two across the
+   * edge, its segments there used by four triangles).
+   */
+  std::vector<std::array<float, 3>> shippedNear;
 };
 
 /**
@@ -109,6 +137,13 @@ struct MeshOptions {
    * the criteria evaluated again on each refused triangle queued); false counts them all as refused alike.
    */
   bool refusalKinds = true;
+  /**
+   * A triangle the criteria accept whose longest edge is past sqrt 2 in the metric, and whose every candidate
+   * encroaches only segments that won't be split (within the size, or frozen), has that edge bisected
+   * (mesh2d.cpp's rules), so no edge stays past the size beside them: for a longest-edge limit (Deflections::maxEdge).
+   * Off, such a triangle is left as it is.
+   */
+  bool bisectLong = false;
 };
 
 /**
@@ -136,6 +171,12 @@ struct Mesh2 {
   std::vector<int32_t> triangles;
   /** Triangles the criteria still reject at the end (a fixed boundary too coarse for them), for diagnostics. */
   std::vector<int32_t> rejected;
+  /**
+   * Per entry of `rejected`, whether nothing but a weld with another face's vertex (Domain2::shippedNear) stood in the
+   * way of mending it: every point that would have was refused for shipping where a neighbour's vertex does. Such a
+   * triangle asks no split; it stays refused, so its face's checks still measure it.
+   */
+  std::vector<uint8_t> rejectedWeld;
   /**
    * The segments to split for refinement to finish, each once (a segment used twice by its first index), in
    * segment order. The boundary itself is never split; status stays ok.

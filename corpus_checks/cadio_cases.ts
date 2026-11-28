@@ -11,10 +11,13 @@ import { CadioTessellator } from '../packages/tess-cadio/src/index.ts';
 import { failedCauses, keptDefects } from './cadio_causes.ts';
 
 // `needles`: also none of the faces' triangles past an aspect (its longest side over its altitude) of 1000.
-// `kept`: the faces may be kept with a defect instead (tess-cadio's keepDefects), within its limits and with at most
-// `turned` triangles turned, each face's mesh area within `area` (mm^2).
+// `kept`: the faces may be kept with a defect instead (tess-cadio's keepDefects), within its limits (past them where
+// `pastLimits`) and with at most `turned` triangles turned, each face's mesh area within `area` (mm^2).
+// `develop`: tess-cadio's init option (PartOptions::develop), for a case that tests what meshing in (u, v) does.
+// `area`: each face's mesh area within it (mm^2), for a face whose area alone goes wrong (areaBalance's).
 interface Case { file: string; part: number; faces: number[]; why: string; needles?: boolean;
-  kept?: { turned: number; area: [number, number] } }
+  kept?: { turned: number; area: [number, number]; pastLimits?: boolean }; develop?: boolean;
+  area?: [number, number] }
 const root = path.join(import.meta.dirname, '..', 'test_corpus');
 const CASES: Case[] = [
   // A pole's ring inside an arc that, one span at the start (its two ends labelled with the edges before them), the
@@ -41,8 +44,20 @@ const CASES: Case[] = [
   // mesher couldn't break: a corner of the mesher's own collapsed onto a neighbour (collapseTurned's general case).
   { file: 'third_party/gkv311-opencascade-dataset/step/trj4_k1_top-pe-214.stp', part: 4779, faces: [1529, 1759],
     why: 'a turned needle\'s corner collapsed onto a neighbour' },
-  { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [139, 142, 143],
-    why: 'a turned needle\'s corner collapsed onto a neighbour' },
+  // (Meshed in (u, v), where the needles collapseTurned mends arise. #143 kept with 3 turned, past the limits: its
+  // neighbour #40's loop, merged by coincidentEdges, refines their shared edge #1124 more finely, and #143's ring
+  // segment is fixed, blocking its refinement.)
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [139, 142],
+    why: 'a turned needle\'s corner collapsed onto a neighbour', develop: false },
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [143],
+    why: 'a turned needle\'s corner collapsed onto a neighbour', develop: false,
+    kept: { turned: 3, area: [2.9, 3.2], pastLimits: true } },
+  // (In the developed plane #139's needles are slivers beside the ring's crossing on an edge 0.0046 mm off the
+  // surface, asking only the ring's segments split, which its pole's faces never do: kept within the limits.)
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [139, 142],
+    why: 'slivers beside a pole ring\'s crossing, developed', kept: { turned: 2, area: [2.93, 3.02] } },
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [143],
+    why: 'slivers beside a pole ring\'s crossing, developed', kept: { turned: 3, area: [2.9, 3.2], pastLimits: true } },
   { file: 'third_party/gkv311-opencascade-dataset/step/bug33398.step', part: 13688, faces: [76],
     why: 'a turned needle\'s corner collapsed onto a neighbour' },
   // Poles' fans folding once welded (PartOptions::failFoldedFans fails them), at an apex with a curve through it: a fan
@@ -86,6 +101,25 @@ const CASES: Case[] = [
     why: 'crossings growing once, then mended' },
   { file: 'models/onshape/VW.step', part: 2400, faces: [293058, 293030], why: 'crossings growing, then mended' },
   { file: 'models/onshape/VW.step', part: 2391, faces: [290867], why: 'crossings growing twice 1.5 x, then mended' },
+  // Faces narrower than their chords' sag, within the deflection everywhere and 8 to 25% off their areas until their
+  // boundaries' slivers balance (part.h's areaBalance, 2%): each within 2% of the oracle's area. Two arcs sampled
+  // apart (Kuka #28709, LMP1 #1063045's cone, bug24383 #10019), an arc against a B-spline (Kuka #28140), a line
+  // against an arc (VW #291264 a single triangle, LMP1 #1095800), an arc against near-straight B-splines (LMP1
+  // #1058835's cylinder).
+  { file: 'models/onshape/Kuka.step', part: 4099, faces: [28140], why: 'a narrow face\'s slivers balanced',
+    area: [0.22289, 0.23199] },
+  { file: 'models/onshape/Kuka.step', part: 4099, faces: [28709], why: 'a narrow face\'s slivers balanced',
+    area: [2.3768, 2.4738] },
+  { file: 'models/onshape/VW.step', part: 2396, faces: [291264], why: 'a narrow face\'s slivers balanced',
+    area: [2.0010, 2.0826] },
+  { file: 'models/onshape/LMP1.step', part: 173556, faces: [1095800], why: 'a narrow face\'s slivers balanced',
+    area: [0.21432, 0.22307] },
+  { file: 'models/onshape/LMP1.step', part: 172726, faces: [1058835], why: 'a narrow face\'s slivers balanced',
+    area: [0.18328, 0.19076] },
+  { file: 'models/onshape/LMP1.step', part: 172878, faces: [1063045], why: 'a narrow face\'s slivers balanced',
+    area: [62.725, 65.285] },
+  { file: 'third_party/gkv311-opencascade-dataset/step/bug24383_224013.stp', part: 11, faces: [10019],
+    why: 'a narrow face\'s slivers balanced', area: [13.699, 14.259] },
 ];
 
 // A face's triangles past an aspect of 1000 in a result.
@@ -114,8 +148,12 @@ function needles(r: TessellationResult, face: number): number {
   return n;
 }
 
-const t = new CadioTessellator();
-await t.init();
+const tessellators = new Map<boolean, CadioTessellator>();
+async function tessellator(develop: boolean): Promise<CadioTessellator> {
+  let t = tessellators.get(develop);
+  if (!t) tessellators.set(develop, t = new CadioTessellator()), await t.init({ develop });
+  return t;
+}
 let bad = 0;
 const byFile = new Map<string, Case[]>();
 for (const c of CASES) byFile.set(c.file, [...(byFile.get(c.file) ?? []), c]);
@@ -133,6 +171,7 @@ for (const [file, cases] of byFile) {
       bad++;
       continue;
     }
+    const t = await tessellator(c.develop ?? true);
     const r = await t.tessellate({ format: 'cad-brep', data: new Uint8Array(part.brep!.model.buffer),
       origin: part.origin, ...MESH_PROFILES.medium });
     const failed = failedCauses(r), still = c.faces.filter((f) => failed.has(f)).map((f) => `#${f} ${failed.get(f)}`);
@@ -142,7 +181,8 @@ for (const [file, cases] of byFile) {
       const k = kept.get(f);
       if (k === undefined) continue;
       const turned = Number(/(\d+) triangles turned/.exec(k)?.[1] ?? 0);
-      const allowed = c.kept && !/past the limits/.test(k) && turned <= c.kept.turned && !/larger of d/.test(k);
+      const allowed = c.kept && (c.kept.pastLimits || !/past the limits/.test(k)) && turned <= c.kept.turned
+        && !/larger of d/.test(k);
       if (!allowed) still.push(`#${f} kept with defects: ${k}`);
     }
     if (c.kept) {
@@ -151,6 +191,14 @@ for (const [file, cases] of byFile) {
         const a = faceArea(r, f);
         if (!(a >= c.kept.area[0] && a <= c.kept.area[1])) still.push(`#${f} area ${a.toPrecision(4)} mm^2 outside `
           + `[${c.kept.area.join(', ')}]`);
+      }
+    }
+    if (c.area) {
+      for (const f of c.faces) {
+        if (failed.has(f)) continue;
+        const a = faceArea(r, f);
+        if (!(a >= c.area[0] && a <= c.area[1])) still.push(`#${f} area ${a.toPrecision(5)} mm^2 outside `
+          + `[${c.area.join(', ')}]`);
       }
     }
     const drop = r.diagnostics?.find((d) => d.message.includes('split requests dropped'))?.message ?? '';

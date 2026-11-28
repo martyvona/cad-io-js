@@ -85,6 +85,11 @@ struct PartOptions {
    */
   bool failFoldedFans = true;
   /**
+   * For tests only: each pole fan's first triangle made the other way round, so its ring segment is used the same way
+   * as the mesher's triangle beside it, a fold (failFoldedFans' path, whatever the rules that keep fans from folding).
+   */
+  bool turnFirstFanTriangleForTests = false;
+  /**
    * A face that would fail as past its deflection (checkDeviation), turned (failTurnedOver) or at its point cap
    * (failCapped) is kept, its mesh as meshed (manifold, on its edges' shared samples), its defect recorded
    * (FaceMesh::defectDeviation, defectTurned, defectCapped), where the defect is small: its refused triangles'
@@ -107,10 +112,28 @@ struct PartOptions {
    * (u, v) area times |S_u x S_v| at each centroid past 1 + retryRatio: a lantern, long triangles across a thin,
    * curved band) and it isn't a sliver narrower than its boundary's offset from the surface, or where its meshing
    * failed (not its boundary); after the first meshings and again after the split rounds, which then run on; kept
-   * where the better mesh (ok, and under its patch ratio before), else meshed as before.
+   * where the better mesh (ok, and under its patch ratio before), else meshed as before. A face far over its patch
+   * still is meshed once more with every triangle over its own patch by as much refused too (thinner than the
+   * refinement floor, the criteria pass it), so refinement splits their long edges (the boundary's in the rounds);
+   * kept, and the face so in the rounds after, where ok and under its patch ratio before or asking splits, else
+   * meshed as before (and so from any such meshing that ends at its point cap).
    * 0: never.
    */
   double retryStretch = 16, retryRatio = 0.1;
+  /**
+   * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
+   * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
+   * triangles, for consumers that need their shape (docs/triage.md's manufacturing and analysis targets). Free-form
+   * faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
+   */
+  double elementaryStretchCap = 0;
+  /**
+   * Each face's first meshing stops at its point cap's expected count (FaceMesh::capExpected: the criteria's integral
+   * over its domain, as the cap takes it), with no triangles, cause "expected count only", and nothing after it runs
+   * (no cap checks, retries, split rounds or checks of the meshes): the count any backend's mesh of the face is judged
+   * by (triage's h). A face that fails before it keeps its status and cause, its capExpected 0 (no count).
+   */
+  bool expectedOnly = false;
   /**
    * A face at its point cap at two meshings in a row, the second refusing no fewer triangles than the first, is
    * frozen (FaceMesh::frozen): not meshed again in the split rounds, its split requests dropped, as failCapped or
@@ -200,6 +223,28 @@ struct PartOptions {
    * change. Faces at their point cap that failCapped fails aren't tried.
    */
   bool collapseTurned = true;
+  /**
+   * Each face's domain meshed in a plane it develops to (develop.h): a cone's exact development, an isometry onto a
+   * plane sector, its apex in the face or not; any other face's under x = sqrt(E) u + F / sqrt(E) v,
+   * y = sqrt(G - F^2 / E) v, the mean E, F, G over a 9 x 9 grid of the domain's box. So the triangulation's own
+   * in-circle tests, which refinement doesn't revisit, run in (about) 3D lengths: in (u, v), on a large cylinder's
+   * narrow strip they kept chords across hundreds of boundary samples, each refused and asking splits round after
+   * round. The criteria see (u, v) as before, the domain's own points exactly. Not a face other than a cone with a
+   * pole's ring, whose first fundamental form vanishes towards the pole: one affine map is far off near it.
+   */
+  bool develop = true;
+  /**
+   * The most a face's mesh area may gain or lose from its boundary's chords, as a fraction of its area (default 2%); 0
+   * for no limit. Each chord cuts off, or adds, the sliver between it and its curve; on a face narrower than the
+   * chords' sag those slivers are its area's own size, and the mesh is within the deflection everywhere and its area
+   * far off (two arcs sampled apart, a line against an arc). After the rounds, a face past the limit has the spans
+   * whose slivers point its way split at their middles, the largest first, each matched where any face using it has
+   * another side within twice the deflection (split there too: the two chords side by side), and is meshed again, a
+   * bounded number of passes, the rounds once more after. A pass's splits are undone, with their matches, where they
+   * fail a face or leave its net sliver past both the limit and what it was; a face whose net doesn't halve over a pass
+   * is left. The refinement floor still holds.
+   */
+  double areaBalance = 0.02;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */
