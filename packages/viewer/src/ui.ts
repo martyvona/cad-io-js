@@ -999,6 +999,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
    * The node of the tree's row under the mouse, or Pick...'s list's, if any (highlighted as the 3D view's hover is).
    */
   let treeHovered: number | undefined;
+  // The node highlighted under the mouse (the tree's row, else the view's pick at the pick level), which Details
+  // describes while nothing is selected.
+  let hoveredNode: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
   // Reveal selected's name as the reveals now are (set once the Selection folder is made).
@@ -1043,8 +1046,12 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     const was = detailsElement.hidden;
     detailsElement.hidden = !selection.details;
     if (!selection.details || !viewer.nodes) return;
-    const text = details(viewer.nodes, selected, causes(), viewer.graph?.sources).join('\n');
-    if (text !== detailsElement.textContent || was) detailsShown(selected.length > 0);
+    // (Nothing selected: what's highlighted, kept shown while it is.)
+    const lit = !selected.length && hoveredNode !== undefined;
+    const ids = lit ? [hoveredNode!] : selected;
+    const text = details(viewer.nodes, ids, causes(), viewer.graph?.sources, lit ? 'Highlighted' : 'Selected')
+      .join('\n');
+    if (text !== detailsElement.textContent || was) detailsShown(ids.length > 0);
     detailsElement.textContent = text;
   };
   /** Sets the selection; from the 3D view (or code), the tree follows. */
@@ -1167,6 +1174,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       hover();
     };
     treeHovered = undefined;
+    hoveredNode = undefined;
     if (tree.detail) panel.setDetail(true);
     if (restore) {
       // Exactly the overrides before (the file's own hiding giving way to them).
@@ -1201,8 +1209,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       : hovering ? highlightForPick(nodes, hovering, selection.level) : undefined);
     // The tree marks what the view highlights (its node at the pick level; the tree's detail left as it is, so a face
     // without its node is its part's), on its row or its nearest ancestor's drawn.
-    panel?.markHovered(nodes && hovering && treeHovered === undefined ? nodeForPick(nodes, hovering.object,
-      hovering.faceIndex, selection.level, hovering.item) : undefined);
+    const picked = nodes && hovering && treeHovered === undefined ? nodeForPick(nodes, hovering.object,
+      hovering.faceIndex, selection.level, hovering.item) : undefined;
+    panel?.markHovered(picked);
+    const now = nodes ? treeHovered ?? picked : undefined;
+    if (now === hoveredNode) return;
+    hoveredNode = now;
+    if (!selected.length) describe();
   };
   viewer.onHover = (hit) => {
     hovering = hit;

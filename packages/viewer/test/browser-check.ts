@@ -6851,7 +6851,8 @@ await check('view hover in the tree', async () => {
       await frame();
       const rows = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none');
       return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
-        lit: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length };
+        lit: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length,
+        details: document.getElementById('details').textContent };
     };
     ui.setPickLevel('part');
     p.expandAll();
@@ -6860,7 +6861,12 @@ await check('view hover in the tree', async () => {
       ui.select([]); return id; })();
     p.expandAll();
     await frame();
-    const out = { part, root: m.roots[0], partRow: await hoverAt() };
+    const out = { part, partName: m.nodes[part].name, rootName: m.nodes[m.roots[0]].name, root: m.roots[0],
+      partRow: await hoverAt() };
+    // Something selected: Details keeps to the selection.
+    ui.select([m.roots[0]]);
+    out.selected = await hoverAt();
+    ui.select([]);
     // Folded: the nearest ancestor drawn (the root, all folded), nothing unfolded.
     p.collapseAll();
     await frame();
@@ -6891,6 +6897,7 @@ await check('view hover in the tree', async () => {
     await frame();
     out.left = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none')
       .length;
+    out.leftDetails = document.getElementById('details').textContent;
     ui.setPickLevel('part');
     return out;
   })()`) as { after: Record<string, any> };
@@ -6904,6 +6911,10 @@ await check('view hover in the tree', async () => {
   expect(one(a.face, a.face.faceId) && ['face', 'edge', 'vertex'].includes(a.face.kinds[0]),
     `with the tree's detail, the face's (or edge's) row: ${j}`);
   expect(a.left === 0, `none once the mouse leaves: ${j}`);
+  expect(a.partRow.details.startsWith('Highlighted: 1 part') && a.partRow.details.includes(`Name: ${a.partName} `) &&
+    a.selected.details.startsWith('Selected: 1 assembly') && a.selected.details.includes(`Name: ${a.rootName} `) &&
+    a.leftDetails === 'Nothing selected.',
+  `Details: with nothing selected the node highlighted, else the selection; nothing once the mouse leaves: ${j}`);
   return undefined;
 });
 // Hovering in the tree: the row under the mouse in the highlight's colour (text dark on yellow, light on blue), its
@@ -6936,13 +6947,14 @@ await check('tree hover', async () => {
       const part = (o) => { let n = m.nodeOf(o); while (n !== undefined && m.nodes[n].kind !== 'part')
         n = m.nodes[n].parent; return n; };
       return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
-        fg: rows[0] && getComputedStyle(rows[0]).color,
+        fg: rows[0] && getComputedStyle(rows[0]).color, details: document.getElementById('details').textContent,
         outline: h.outline.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })),
         marks: h.marks.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })) };
     };
     const kind = (k) => m.nodes.find((n) => n.kind === k).id;
     const partId = kind('part'), face = kind('face'), edge = kind('edge'), edges = kind('edges');
-    const out = { partId, face, edge, edges, faceOf: m.partOf(face), edgeOf: m.partOf(edge), edgesOf: m.partOf(edges) };
+    const out = { partId, partName: m.nodes[partId].name, face, edge, edges, faceOf: m.partOf(face),
+      edgeOf: m.partOf(edge), edgesOf: m.partOf(edges) };
     await over(partId);
     out.part = state();
     await over(face);
@@ -6976,6 +6988,10 @@ await check('tree hover', async () => {
   expect(one(a.part, a.partId) && a.part.bg === 'rgb(255, 225, 0)' && a.part.fg === 'rgb(17, 17, 17)' &&
     a.part.outline.length > 0 && a.part.outline.every((x: { part: number; ranges: number }) => x.part === a.partId &&
     x.ranges === 0) && a.part.marks.length === 0, `a part's row: ${j(a.part)}`);
+  // (Details, nothing selected: the row's node, then nothing once the mouse leaves the tree.)
+  expect(a.part.details.startsWith('Highlighted: 1 part') && a.part.details.includes(`Name: ${a.partName} `) &&
+    a.left.details === 'Nothing selected.',
+    `Details of the hovered row: ${j({ part: a.part.details, left: a.left.details })}`);
   expect(one(a.faceRow, a.face) && a.faceRow.outline.length === 1 && a.faceRow.outline[0].part === a.faceOf &&
     a.faceRow.outline[0].ranges > 0 && a.faceRow.marks.length === 0, `a face's row: ${j(a.faceRow)}`);
   expect(one(a.edgeRow, a.edge) && a.edgeRow.outline.length === 0 && a.edgeRow.marks.length === 1 &&
