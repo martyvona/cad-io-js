@@ -28,6 +28,13 @@ struct PartProgress {
   int row = 0, round = 0, facesDone = 0, facesTotal = 0;
 };
 
+/**
+ * The largest PartOptions::minAngle at which elementary faces get PartOptions::elementaryLensAngle's lens: measured
+ * (at minAngle 15, 20, 25 and 30 degrees on the 654 parts' sweep, the lens against the circle), the highest with no
+ * face newly past the limits or failed; above it the lens leaves faces past them and thins spheres' least angle.
+ */
+constexpr double kLensMaxMinAngle = 20 * M_PI / 180;
+
 struct PartOptions {
   /** The linear deflection, and the angle for faces' normals and edges' chords alike (EdgeOptions::angle). */
   Deflections d;
@@ -135,6 +142,15 @@ struct PartOptions {
    * faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
    */
   double elementaryStretchCap = 0;
+  /**
+   * Elementary faces' MeshOptions::lensAngle, in radians: a point encroaches a fixed segment only where it sees it at
+   * this angle or more in the metric, so a triangle under minAngle beside a segment within the size (a capped stretch's
+   * needles along a cylinder's circles) is mended by a point nearer it. Free-form faces keep the diametral circle:
+   * there the lens leaves faces past the limits or failed. Only where minAngle is at most kLensMaxMinAngle; above
+   * it, the circle. 0, the default: the circle everywhere (at 105 degrees a frozen strip end's fan is left refused,
+   * its candidates crowding the end: narrowStripSmall). 105 degrees is the angle measured.
+   */
+  double elementaryLensAngle = 0;
   /**
    * Each face's first meshing stops at its point cap's expected count (FaceMesh::capExpected: the criteria's integral
    * over its domain, as the cap takes it), with no triangles, cause "expected count only", and nothing after it runs
