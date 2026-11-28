@@ -90,28 +90,26 @@ None of these comes with the repository. `source env.sh` (below) checks every on
 | curl, unzip | any | the fetch scripts (the NIST corpus packages are zips) |
 | CMake | 3.10+ | configuring the OCCT build |
 | make | any | building OCCT |
-| Emscripten (emsdk) | 6.0.12 exactly, fetched | compiling OCCT and our wrapper to WebAssembly, and its `wasm-opt` optimizes the truck module; it brings its own clang, so the OCCT build needs no other C++ compiler. Not installed on the system: `scripts/fetch-emsdk.sh` installs the pinned emsdk and Emscripten into `third_party/emsdk/` (about 1.7 GB), which `env.sh` and the build scripts use whatever `emcc` the shell has |
-| a C/C++ toolchain for the host (Xcode command-line tools, or gcc) | any | the truck build: Rust links its build scripts and procedural macros, which run on the host, with the system's linker; also the optional native test of the `VBernstein` patch (`packages/tess-occt/occt_overlay/test/table_test.cpp`, which checks a computed table against the one OCCT stores) |
-| Rust, cargo (through rustup) | 1.100.0 exactly, with the `wasm32-unknown-unknown` target | the truck backend; `rust-toolchain.toml` pins the version, which rustup installs on first use in the repository |
+| Emscripten (emsdk) | 6.0.12 exactly, fetched | compiling OCCT, SMLib, our wrappers and our own C++ to WebAssembly; it brings its own clang, so the OCCT build needs no other C++ compiler. Not installed on the system: `scripts/fetch-emsdk.sh` installs the pinned emsdk and Emscripten into `third_party/emsdk/` (about 1.7 GB), which `env.sh` and the build scripts use whatever `emcc` the shell has |
+| a C/C++ toolchain for the host (Xcode command-line tools, or gcc) | any | the optional native test of the `VBernstein` patch (`packages/tess-occt/occt_overlay/test/table_test.cpp`, which checks a computed table against the one OCCT stores) |
 | python3 with `venv` | 3.8+, optional | extracting the JT, QIF and IGES specifications' text; the `VBernstein` patch's tests |
 | Typst | 0.15.1, fetched | `scripts/md2pdf.sh` (PDFs of the Markdown documents); not installed on the system: `scripts/fetch-typst.sh` fetches the official binary and the Typst packages it uses, pinned and checksummed, into `third_party/typst/` (`md2pdf.sh` does so itself on first use) |
 
-The toolchains that make the WebAssembly modules are pinned exactly, so every host builds the same bytes from the same sources, except truck's, which is the same on every host of one platform (`docs/backends.md`). It needs Node 24.6 or later (`tess-workers` reads a worker's CPU time with `Worker.cpuUsage`). The project was built and tested with Node 26.13 on an M-series Mac, and with Node 24.22 on Debian 13 (x86-64). On Linux without root, Node and CMake run from their official tarballs unpacked anywhere on `PATH`, and Debian's python3 lacks `ensurepip` (package `python3-venv`), so the optional PDF text step is skipped.
+The toolchains that make the WebAssembly modules are pinned exactly, so every host builds the same bytes from the same sources (`docs/backends.md`). It needs Node 24.6 or later (`tess-workers` reads a worker's CPU time with `Worker.cpuUsage`). The project was built and tested with Node 26.13 on an M-series Mac, and with Node 24.22 on Debian 13 (x86-64). On Linux without root, Node and CMake run from their official tarballs unpacked anywhere on `PATH`, and Debian's python3 lacks `ensurepip` (package `python3-venv`), so the optional PDF text step is skipped.
 
 ### Steps
 
 ```sh
 git clone https://github.com/martyvona/cad-io-js.git
 cd cad-io-js
-source env.sh                        # checks the tools; sets up Rust's and Emscripten's environment in this shell,
+source env.sh                        # checks the tools; sets up Emscripten's environment in this shell,
                                      # and puts node_modules/.bin (stepconv, step2json) on PATH
 npm install                          # dev dependencies (TypeScript, three, the validators) and the workspace links
-third_party/pull.sh                  # OCCT, stepcode, truck, SMLib, Eigen and reference documents, at pinned versions
+third_party/pull.sh                  # OCCT, stepcode, SMLib, Eigen and reference documents, at pinned versions
 scripts/fetch-emsdk.sh               # the pinned Emscripten into third_party/emsdk/ (~1.7 GB)
 packages/tess-occt/build-occt.sh     # OCCT's static libraries for WebAssembly (~6-12 minutes, ~850 MB)
 packages/tess-occt/build.sh          # our OCCT wrapper, linked: packages/tess-occt/dist/occt_tess.{mjs,wasm}
 packages/tess-occt/build-probe.sh    # (for step_roundtrip.ts, native_route.ts) OCCT's points by id: dist/occt_probe.*
-packages/tess-truck/build.sh         # the truck backend: packages/tess-truck/dist/tess_truck.wasm
 packages/tess-smlib/build-smlib.sh   # SMLib's static library for WebAssembly (~1.5 minutes; T=native for the host)
 packages/tess-smlib/build.sh         # the SMLib backend, linked: packages/tess-smlib/dist/smlib_tess.{mjs,wasm}
 packages/cad-geom/build.sh module    # the interrogation core: packages/cad-geom/dist/cad_geom.{mjs,wasm} (test: C++ tests)
@@ -748,7 +746,7 @@ console.log(formatReal(1e21), formatReal(-0));               // 1e+21 -0.0
 
 ### `cad-brep`
 
-One part's B-rep as one `ArrayBuffer`: the tables and columns of `src/layout.ts`, read in TypeScript as typed arrays, in C or C++ through `include/cad_brep.h` and in Rust through `include/cad_brep.rs` (generated from the layout by `node packages/cad-brep/gen/header.ts` and `gen/rust.ts`; a test checks both are current). Curves and surfaces are parameterized as ISO 10303-42 defines them, angles in radians; references are row indices; the same rows give the same bytes. The model's rules and the plan around it: `docs/brep-model.md`.
+One part's B-rep as one `ArrayBuffer`: the tables and columns of `src/layout.ts`, read in TypeScript as typed arrays, in C or C++ through `include/cad_brep.h` (generated from the layout by `node packages/cad-brep/gen/header.ts`; a test checks it's current). Curves and surfaces are parameterized as ISO 10303-42 defines them, angles in radians; references are row indices; the same rows give the same bytes. The model's rules and the plan around it: `docs/brep-model.md`.
 
 ```ts
 import { BrepBuilder, decode, openBrep, validateBrep } from 'cad-brep';

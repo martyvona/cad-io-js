@@ -6,7 +6,7 @@
 #   J=<parallel jobs> (default 4)
 # Objects are rebuilt only when older than their source. Reproducible: the project's Emscripten, the objects archived
 # in C collation (a glob's order by locale is the link's order, which changes the module), no absolute paths compiled
-# in (-ffile-prefix-map), as OCCT's and truck's builds.
+# in (-ffile-prefix-map), as OCCT's build.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")"

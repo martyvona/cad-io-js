@@ -224,7 +224,7 @@ The tessellator (and the oracle and healing) take a part's B-rep model (`brep-re
 
 They live in a companion analysis buffer (decided, (B) below), its rows keyed by the model's and tied by the model's hash to exactly the model it describes, so an edited or healed model never keeps stale analysis. The alternatives were:
 
-- **(A) Analysis tables in the model's buffer:** optional tables, empty until a model is analysed; one format and one generated header for every consumer (C, Rust, TypeScript), a format version (`MAGIC`) bump.
+- **(A) Analysis tables in the model's buffer:** optional tables, empty until a model is analysed; one format and one generated header for every consumer (C, TypeScript), a format version (`MAGIC`) bump.
 - **(B) A companion analysis buffer**, its rows keyed by the model's: the canonical format untouched, the analysis versioned apart; consumers take two buffers.
 - **(C) Computed inside each consumer:** no format change, but the oracle, healing, the tessellator and exporters can't share results, and each computes again.
 

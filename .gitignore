@@ -2,9 +2,6 @@ node_modules/
 .DS_Store
 .*.swp
 
-# cargo's output when run without packages/tess-truck/build.sh's target directory (cargo test)
-/target/
-
 # Deep dives and progress notes kept out of git history
 /workdir/
 
