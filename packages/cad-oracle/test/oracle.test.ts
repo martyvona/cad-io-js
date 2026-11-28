@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { type BrepData, BrepBuilder, curveEvaluator, decode, edgeParams, type Loop, openBrep, rowCount } from 'cad-brep';
 import { modelFaceArea, trustedArea } from '../../cad-scene/src/area-oracle.ts';
 import { MODELS } from '../../cad-brep/test/models.ts';
-import { bsplineCylinder, line2 } from '../../cad-heal/test/models.ts';
+import { bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { type Estimate, type FaceMeasure, init, MAX_MOMENT_DEGREE, Oracle, trusted } from '../src/index.ts';
 
 const pkg = path.join(import.meta.dirname, '..');
@@ -947,4 +947,16 @@ test('a B-spline cylinder face with one loop, once round it: flagged winds, its 
   b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', coedges: [{ edge: e,
     orientation: 'forward' }] }] });
   await refusedWinds(b.finish(), 'B-spline');
+});
+
+test('a loose face on a torus is the side Part 42 gives its loop: the rectangle, or the torus less it', { skip },
+  async () => {
+  const m = await init(), patch = 1 * (3 + Math.sin(1)), whole = 4 * PI * PI * 3;
+  for (const [ccw, want] of [[true, patch], [false, whole - patch]] as const) {
+    const d = looseTorusPatch(ccw).finish();
+    using o = new Oracle(m, d.buffer);
+    const f = o.face(0);
+    assert.ok(Math.abs(f.area.value - want) < 1e-6 * want, `ccw ${ccw}: ${f.area.value} against ${want}`);
+    assert.ok(!f.flags.includes('orientation'), `ccw ${ccw}: ${f.flags}`);
+  }
 });

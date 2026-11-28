@@ -179,9 +179,9 @@ ${FORMAT_LINES}
 Options:
   -o, --output <file>      the output file
   -f, --format <format>    the output format, whatever the extension
-  -b, --backend <name>     occt (default), truck, smlib or cadio (our own tessellator, tess-cadio)
+  -b, --backend <name>     cadio (our own tessellator, tess-cadio; the default), occt, truck or smlib
       --fallback <name>    the backend for parts the first fails (faces without triangles or wrong by their
-                           measures, open edges, errors): occt, truck, smlib, cadio or none (default smlib, occt
+                           measures, open edges, errors): occt, truck, smlib, cadio or none (default smlib, cadio
                            for smlib); the part keeps the better mesh (a face missing worst)
       --min-angle <deg>    cadio: the smallest angle its refinement aims for in the triangles, in degrees, 0 to
                            ${MAX_MIN_ANGLE_DEGREES} (default its own, 10; 0 none)
@@ -234,15 +234,16 @@ ${PROFILE_LINES}
                            these fixes on or off (comma-separated), healing on: strayPole, pcurveMissingOnPlane,
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
                            pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight,
-                           coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit (all on by default but the
-                           pcurveMissing ones, which make a p-curve for every bare use on planes, on cylinders,
-                           cones, spheres and tori, and on other surfaces; pcurveMissing: the last two;
+                           coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide (all on by default
+                           but the pcurveMissing ones, which make a p-curve for every bare use on planes, on
+                           cylinders, cones, spheres and tori, and on other surfaces; pcurveMissing: the last two;
                            orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
                            tightly where the loose projections collapse a face; coincidentEdges merges consecutive
                            edges within their tolerance of each other, removing a face left with no area;
                            trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
                            gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
-                           vertex whose uses meet at points apart a vertex per point)
+                           vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
+                           with one loop on a sphere or torus the side away from its neighbours)
       --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
                            than its edge's (default ${PCURVE_FIT_TOLERANCE}: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default ${defaultWorkers()}); 0: one at a time
@@ -299,7 +300,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
       options: {
         output: { type: 'string', short: 'o' },
         format: { type: 'string', short: 'f' },
-        backend: { type: 'string', short: 'b', default: 'occt' },
+        backend: { type: 'string', short: 'b', default: 'cadio' },
         fallback: { type: 'string' },
         'min-angle': { type: 'string' },
         'keep-failing': { type: 'boolean', default: false },
@@ -412,7 +413,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
     `${formatName} writes a ${format.sidecar} file beside the output, so not to standard output`);
   const backend = BACKENDS[o.backend];
   if (!backend) return usage(`unknown backend '${o.backend}'`);
-  const fallbackName = o.fallback ?? (o.backend === 'smlib' ? 'occt' : 'smlib');
+  const fallbackName = o.fallback ?? (o.backend === 'smlib' ? 'cadio' : 'smlib');
   const fallback = fallbackName === 'none' ? undefined : BACKENDS[fallbackName];
   if (fallbackName !== 'none' && !fallback) return usage(`unknown fallback backend '${fallbackName}'`);
   if (fallbackName === o.backend) {
@@ -709,6 +710,8 @@ export function listed(diagnostics: readonly Diagnostic[], all = false): string 
   const listing = kinds.flatMap((k) => diagnostics.filter((d) => d.severity === k));
   const shown = all ? listing : listing.slice(0, 20);
   let text = '';
-  for (const d of shown) text += `  ${d.severity}: ${d.source ? `#${d.source.id}: ` : ''}${d.message}\n`;
+  // (A face's own diagnostic names it first: its id not said twice.)
+  const id = (d: Diagnostic) => d.source && !d.message.startsWith(`face #${d.source.id}:`) ? `#${d.source.id}: ` : '';
+  for (const d of shown) text += `  ${d.severity}: ${id(d)}${d.message}\n`;
   return shown.length < listing.length ? `${text}  ...\n` : text;
 }

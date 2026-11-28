@@ -2,7 +2,8 @@
 // flat arrays a TessellationResult is made of, held until the next call or tc_free. Positions are minus the origin,
 // in double precision before single; faces' vertices are their own (normals differ across edges), their positions
 // on a shared edge the same numbers. A model's loose items are given too: its curve items and wire bodies' edges as
-// polylines (curves), its point items as points. The last result's diagnostics are a JSON object (tc_diag).
+// polylines (curves), its point items as points; its surface items are meshed as faces (SurfaceFaces). The last
+// result's diagnostics are a JSON object (tc_diag).
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
@@ -100,6 +101,46 @@ void put(std::vector<float>& out, Vec3 p, const double* o) {
 }
 
 /**
+ * A model's surface items (a geometric set's surfaces, no face of the model) as faces of their own, rows after the
+ * model's: no loops, so each is meshed over its surface's natural extent as any face without loops is (a B-spline's
+ * knot rectangle, a sphere, a torus), or fails with the cause that has none (a whole plane). Each under its item's id,
+ * else its surface's, as the other backends mesh them. Holds the face table's columns the model then views.
+ */
+struct SurfaceFaces {
+  std::vector<int32_t> surface, firstLoop, loopCount;
+  std::vector<uint8_t> sameSense;
+  std::vector<double> tolerance;
+  std::vector<uint32_t> id;
+  explicit SurfaceFaces(Model& m) {
+    const uint8_t* kind = m.u8(CBR_ITEM_KIND);
+    const int32_t* ref = m.i32(CBR_ITEM_REF);
+    const uint32_t* itemId = m.u32(CBR_ITEM_ID);
+    const int n = m.faces();
+    for (int i = 0; i < m.rows(CBR_ITEM_KIND); i++) {
+      if (kind[i] != CBR_ITEM_SURFACE) continue;
+      if (surface.empty()) {
+        surface.assign(m.i32(CBR_FACE_SURFACE), m.i32(CBR_FACE_SURFACE) + n);
+        firstLoop.assign(m.i32(CBR_FACE_FIRST_LOOP), m.i32(CBR_FACE_FIRST_LOOP) + n);
+        loopCount.assign(m.i32(CBR_FACE_LOOP_COUNT), m.i32(CBR_FACE_LOOP_COUNT) + n);
+        sameSense.assign(m.u8(CBR_FACE_SAME_SENSE), m.u8(CBR_FACE_SAME_SENSE) + n);
+        tolerance.assign(m.f64(CBR_FACE_TOLERANCE), m.f64(CBR_FACE_TOLERANCE) + n);
+        id.assign(m.u32(CBR_FACE_ID), m.u32(CBR_FACE_ID) + n);
+      }
+      surface.push_back(ref[i]), firstLoop.push_back(0), loopCount.push_back(0), sameSense.push_back(1);
+      tolerance.push_back(NAN), id.push_back(itemId[i] ? itemId[i] : m.u32(CBR_SURFACE_ID)[ref[i]]);
+    }
+    if (surface.empty()) return;
+    const uint32_t rows = static_cast<uint32_t>(surface.size());
+    m.replaceColumn(CBR_FACE_SURFACE, surface.data(), rows);
+    m.replaceColumn(CBR_FACE_FIRST_LOOP, firstLoop.data(), rows);
+    m.replaceColumn(CBR_FACE_LOOP_COUNT, loopCount.data(), rows);
+    m.replaceColumn(CBR_FACE_SAME_SENSE, sameSense.data(), rows);
+    m.replaceColumn(CBR_FACE_TOLERANCE, tolerance.data(), rows);
+    m.replaceColumn(CBR_FACE_ID, id.data(), rows);
+  }
+};
+
+/**
  * The options the next calls mesh `m` with (the setters' values), at these deflections: tc_tessellate's and
  * tc_expected_counts', so a face's expected count is the one its meshing caps it by. `partLength` the part's size
  * where maxEdge needs it, else 0.
@@ -141,7 +182,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 14; }
+int tc_api_version() { return 15; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -244,11 +285,12 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   // (The model's views need 8-byte alignment: a copy that has it.)
   std::vector<uint64_t> buf((static_cast<size_t>(size) + 7) / 8);
   std::memcpy(buf.data(), data, static_cast<size_t>(size));
-  const Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
+  Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
   if (!m.ok()) {
     result.diag = "{\"error\":\"not a cad-brep model\"}";
     return -1;
   }
+  const SurfaceFaces surfaceFaces(m);
   const double o[3] = {ox, oy, oz};
   double partLength = 0;
   PartOptions opts = partOptions(m, linear, angular, partLength);
@@ -315,11 +357,12 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       }
       for (int32_t v : fm.triangles) result.indices.push_back(base + static_cast<uint32_t>(v));
       for (int k = 0; k < kInsertionKinds; k++) inserted[k] += static_cast<uint32_t>(fm.inserted[k]);
-      if (fm.thin) {
+      if (fm.thin || fm.thinInput) {
         thin.insert(thin.end(), {faceId[f], static_cast<uint32_t>(fm.thin)});
         for (int k = 0; k < kThinBins; k++) thin.push_back(static_cast<uint32_t>(fm.thinByAngle[k]));
         thin.insert(thin.end(), {static_cast<uint32_t>(fm.thinBoundary), static_cast<uint32_t>(fm.thinFrozen),
-          static_cast<uint32_t>(fm.thinFloor)});
+          static_cast<uint32_t>(fm.thinFloor), static_cast<uint32_t>(fm.thinBeside),
+          static_cast<uint32_t>(fm.thinInput)});
         char a[32];
         std::snprintf(a, sizeof a, "%.6g", fm.thinArea);
         thinArea += (thinArea.size() > 1 ? "," : "") + std::string(a);
@@ -451,7 +494,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   }
   // The loose items, as the other backends give them: a curve item's polylines over its whole domain (a composite's
   // segments each one; their id the item's, else the curve's), a wire body's edges each as its samples (the edge's
-  // id; one its EdgeMesh didn't sample within the criteria left out), a point item's point.
+  // id; one its EdgeMesh didn't sample within the criteria left out), a point item's point. (Surface items are faces:
+  // SurfaceFaces.)
   std::vector<uint32_t> curvesLeftOut, curvesUnconverged;
   {
     const uint8_t* kind = m.u8(CBR_ITEM_KIND);
@@ -532,8 +576,10 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
 double tc_part_size(const uint8_t* data, int size) {
   std::vector<uint64_t> buf((static_cast<size_t>(size) + 7) / 8);
   std::memcpy(buf.data(), data, static_cast<size_t>(size));
-  const Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
-  return m.ok() ? partSize(m) : -1;
+  Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
+  if (!m.ok()) return -1;
+  const SurfaceFaces surfaceFaces(m);
+  return partSize(m);
 }
 
 /**
@@ -545,8 +591,9 @@ int tc_expected_counts(const uint8_t* data, int size, double linear, double angu
   expectedOut.clear();
   std::vector<uint64_t> buf((static_cast<size_t>(size) + 7) / 8);
   std::memcpy(buf.data(), data, static_cast<size_t>(size));
-  const Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
+  Model m(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(size));
   if (!m.ok()) return -1;
+  const SurfaceFaces surfaceFaces(m);
   double partLength = 0;
   for (const auto& [id, n] : expectedCounts(m, partOptions(m, linear, angular, partLength)))
     expectedOut.insert(expectedOut.end(), {static_cast<double>(id), n});
@@ -562,7 +609,7 @@ const float* tc_positions() { return result.positions.data(); }
 const float* tc_normals() { return result.normals.data(); }
 int tc_num_indices() { return static_cast<int>(result.indices.size()); }
 const uint32_t* tc_indices() { return result.indices.data(); }
-/** Per face row: its id (0: none), its first index, its index count. */
+/** Per face row (SurfaceFaces' after the model's): its id (0: none), its first index, its index count. */
 int tc_num_faces() { return static_cast<int>(result.faces.size() / 3); }
 const uint32_t* tc_faces() { return result.faces.data(); }
 /** Per edge: its id (0: none), its first point, its point count, its kind (shared 0, seam 1, free 2). */
@@ -587,9 +634,10 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
  * "unsettled", "sampled" (faces whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
  * "refusedBy" (the refused triangles by why: criteria.h's Refusal as indices, [0] unused), "inserted" (with
  * tc_set_count_insertions, the meshed faces' Steiner points by what queued them: part.h's FaceMesh::inserted, summed),
- * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 11 numbers
+ * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 13 numbers
  * [face id, count, by angle under 1, 2, 5, 8, 10 degrees and the rest, every corner on the boundary, an edge frozen,
- * within the floor] and its area of them in mm^2: FaceMesh::thin and the rest),
+ * within the floor, refused beside a segment within the size, exempt (the domain's own angle, not in the count)] and
+ * its area of them in mm^2: FaceMesh::thin and the rest),
  * "againstSense" (faces with a loop against their sense, meshed: FaceBoundary::againstSense), "holesOnly" (faces whose
  * edge loops are all holes, meshed as their surface's natural extent less them: FaceBoundary::holesOnly), "folded"
  * and "folds" (the faces with boundary folds repaired, and how many: FaceBoundary::foldsRepaired), "projections" (the

@@ -11,17 +11,18 @@ export type TargetName = 'rendering' | 'manufacturing' | 'analysis';
 export const TARGET_NAMES: readonly TargetName[] = ['rendering', 'manufacturing', 'analysis'];
 
 /** The criteria, in docs/triage.md's order (the tie-break's too). */
-export type Criterion = 'k' | 'a' | 'j' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'l' | 'i';
-export const CRITERIA: readonly Criterion[] = ['k', 'a', 'j', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'l', 'i'];
+export type Criterion = 'k' | 'a' | 'j' | 'b' | 'c' | 'd' | 'e' | 'm' | 'f' | 'g' | 'h' | 'l' | 'i';
+export const CRITERIA: readonly Criterion[] = ['k', 'a', 'j', 'b', 'c', 'd', 'e', 'm', 'f', 'g', 'h', 'l', 'i'];
 
 export type FaceClass = 'pass' | 'warn' | 'error' | 'unchecked' | 'unverified';
 
 /**
  * A criterion's levels: past `warn` times its true limit a face is warned of, past `error` times it the face's mesh
  * is an error; absent, never. Criteria without a magnitude (k, a, j, e, l) are past their limit or not: a level of 1.
- * (b)'s error is a fraction of the face's area (`errorFraction`) where the target sets one, else its true limit.
+ * (b)'s and (m)'s error is a fraction of the face's area (`errorFraction`) where the target sets one, else their true
+ * limit; (m)'s warning too (`warnFraction`: a fold covering no more is passed).
  */
-export interface Level { warn?: number; error?: number; errorFraction?: number }
+export interface Level { warn?: number; error?: number; errorFraction?: number; warnFraction?: number }
 
 export interface Target {
   name: TargetName;
@@ -52,14 +53,15 @@ const common = { k: { error: 1 }, j: { warn: 1 }, e: { warn: 1 }, h: { error: 1 
 export const TARGETS: Readonly<Record<TargetName, Target>> = {
   rendering: { name: 'rendering', ceiling: DESKTOP_CEILING, fallbackOn: 'error', meshing: { minAngle: deg(10) },
     levels: { ...common, a: { warn: 1 }, b: { warn: 1, errorFraction: 0.25 }, c: { warn: 1, error: 10 },
-      d: { warn: 1 }, f: { warn: 1 }, g: { warn: 1 } } },
+      d: { warn: 1 }, m: { warn: 1, warnFraction: 0.001, errorFraction: 0.05 }, f: { warn: 1 }, g: { warn: 1 } } },
   manufacturing: { name: 'manufacturing', ceiling: DESKTOP_CEILING, fallbackOn: 'error',
     meshing: { minAngle: deg(10), elementaryStretchCap: 16 }, levels: { ...common, a: { error: 1 },
-      b: { warn: 1, errorFraction: 0.15 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, f: { warn: 1 },
-      g: { warn: 1 } } },
+      b: { warn: 1, errorFraction: 0.15 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 },
+      m: { warn: 1, errorFraction: 0.01 }, f: { warn: 1 }, g: { warn: 1 } } },
   analysis: { name: 'analysis', ceiling: DESKTOP_CEILING, fallbackOn: 'warn',
     meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16 }, levels: { ...common, a: { error: 1 },
-      b: { error: 1 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, f: { warn: 1, error: 1.5 },
+      b: { error: 1 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, m: { warn: 1, errorFraction: 0.001 },
+      f: { warn: 1, error: 1.5 },
       g: { warn: 1, error: 1.5 } } },
 };
 
@@ -69,7 +71,10 @@ export interface CriterionClass {
   value?: number;
   limit?: number;
   ratio?: number;
-  /** Past the limit by an amount the backend didn't measure (c, d: tess-cadio's "failed, unmeasured"). */
+  /**
+   * Past the limit by an amount not measured: (c), (d) tess-cadio's "failed, unmeasured"; (b) unmeasurable (no value,
+   * so the choice between two such meshes goes to the next criterion).
+   */
   unmeasured?: boolean;
 }
 
@@ -108,9 +113,11 @@ export function classify(records: FaceRecords, k: number, target: Target, ctx: C
     : unsewn < 0 ? { class: 'unverified', value: 0 } : { class: 'pass', value: 0 };
   // (j) oriented: a shell turned over by orientResult (fixed, warned of).
   c.j = { class: r('orientation') === ORIENTATION.turned ? past(L.j) : 'pass' };
-  // (b) area: the record's class against the true limit, an error past the target's fraction of the area.
+  // (b) area: the record's class against the true limit, an error past the target's fraction of the area; an error
+  // where it can't be measured (the backend finds the face unsound and the oracle has no area).
   const cls = r('areaClass');
   if (cls === AREA.unverified) c.b = { class: 'unverified' };
+  else if (cls === AREA.unmeasurable) c.b = { class: 'error', unmeasured: true };
   else if (cls === AREA.pass) c.b = { class: 'pass', value: r('area'), limit: r('oracleArea') };
   else {
     const a = r('oracleArea'), m = r('area'), off = Math.abs(m - a) / a;
@@ -134,6 +141,16 @@ export function classify(records: FaceRecords, k: number, target: Target, ctx: C
   // (e) turned against the shipped normals.
   const turned = r('turned');
   c.e = turned < 0 ? { class: 'unchecked' } : { class: turned > 0 ? past(L.e) : 'pass', value: turned };
+  // (m) folds: neighbour facets facing away from each other, the folded triangles' share of the face's mesh area, an
+  // error past the target's fraction, a warning past its warning's (any fold without one).
+  const folds = r('folds'), meshArea = r('area'), share = meshArea > 0 ? r('foldArea') / meshArea : 0;
+  if (folds === 0) c.m = { class: 'pass', value: 0 };
+  else {
+    const lm = L.m;
+    const warned = lm.warn !== undefined && (lm.warnFraction === undefined || share > lm.warnFraction);
+    c.m = { class: lm.errorFraction !== undefined ? (share > lm.errorFraction ? 'error' : warned ? 'warn' : 'pass')
+      : past(lm), value: folds, ratio: share };
+  }
   // (f) smallest angle: the ratio the limit over the angle (past 1 where smaller).
   const angle = r('minAngle'), fl = target.meshing.minAngle;
   c.f = Number.isNaN(angle) ? { class: 'pass' } : { class: byRatio(L.f, fl / angle), value: angle, limit: fl,
@@ -181,10 +198,13 @@ const FORMULAS: Readonly<Record<Criterion, string>> = {
   a: 'manifold: within the face (no edge used 3+ times or twice one way, no hole) and sewn into its shell',
   j: 'oriented: a closed shell\'s mesh faces out (turned over where it faces in)',
   b: 'area: short by more than max(3 % of A, d x P), over by more than max(10 % of A, d x P) (within d x P, 1.5 x '
-    + 'its boundary chords\' bulge where measured), A the oracle\'s',
+    + 'its boundary chords\' bulge where measured), A the oracle\'s; an error in every target where the backend '
+    + 'finds the face unsound and the oracle has no area',
   c: 'distance from the surface: max(d, the face\'s tolerance) (unchecked for foreign backends)',
   d: 'angle between normals: the angular deflection (unchecked for foreign backends)',
   e: 'turned triangles (a facet against its corners\' normals): none',
+  m: 'folds (neighbour facets, wound consistently, more than 90 degrees apart): none; the smaller triangles\' share '
+    + 'of the face\'s mesh area',
   f: 'smallest triangle angle: the target\'s minAngle (the ratio the limit over the angle)',
   g: 'longest edge: the target\'s fraction of the part\'s size (partSize), where it sets one',
   h: `triangles per face: min(ceiling, max(${H_FLOOR.toLocaleString('en')}, ${H_MULTIPLE} x the face's expected `
@@ -200,7 +220,8 @@ const BINARY: ReadonlySet<Criterion> = new Set(['k', 'a', 'j', 'e', 'l']);
 function levelWords(x: Criterion, l: Level): string {
   if (BINARY.has(x)) return l.error !== undefined ? 'error' : l.warn !== undefined ? 'warn' : 'allowed';
   const parts: string[] = [];
-  if (l.warn !== undefined) parts.push(`warn past ${l.warn} x`);
+  if (l.warnFraction !== undefined) parts.push(`warn past ${100 * l.warnFraction} % of the area`);
+  else if (l.warn !== undefined) parts.push(`warn past ${l.warn} x`);
   if (l.errorFraction !== undefined) parts.push(`error past ${100 * l.errorFraction} % of the area`);
   else if (l.error !== undefined) parts.push(`error past ${l.error} x`);
   return parts.length ? parts.join('; ') : x === 'i' ? 'allowed' : 'never';

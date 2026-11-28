@@ -12,7 +12,7 @@ const deg = (d: number) => (d * Math.PI) / 180;
 function one(x: Partial<Record<keyof FaceRecords, number>> = {}): FaceRecords {
   const v = { triangles: 100, degenerate: 0, nonManifoldEdges: 0, openEdges: 4, holeEdges: 0, tolerance: 1e-5,
     area: 1, oracleArea: 1, areaClass: AREA.pass, deviation: NaN, deviationCheck: CHECK.passed, normalAngle: NaN,
-    normalCheck: CHECK.passed, turned: 0, minAngle: deg(30), belowMinAngle: 0, longestEdge: 1, expected: 50,
+    normalCheck: CHECK.passed, turned: 0, folds: 0, foldArea: 0, minAngle: deg(30), belowMinAngle: 0, longestEdge: 1, expected: 50,
     expectedSource: EXPECTED.firstMeshing, unsewnEdges: 0, orientation: ORIENTATION.asShipped, filled: 0, ...x };
   const { partSize = 100, ...cols } = v as Record<string, number>;
   return { entityId: Float64Array.of(7), partSize,
@@ -57,8 +57,35 @@ test('(b): off its area, a warning, an error past the target\'s fraction (analys
   assert.deepEqual(classes(one({ areaClass: AREA.over, area: 1.3 }), 'b'), ['error', 'error', 'error']);
   assert.deepEqual(classes(one({ areaClass: AREA.over, area: 1.2 }), 'b'), ['warn', 'error', 'error']);
   assert.deepEqual(classes(one({ areaClass: AREA.unverified }), 'b'), all('unverified'));
+  // Unmeasurable (the backend finds the face unsound, no oracle area): an error everywhere, with no value to compare.
+  assert.deepEqual(classes(one({ areaClass: AREA.unmeasurable }), 'b'), all('error'));
+  const u = classify(one({ areaClass: AREA.unmeasurable }), 0, TARGETS.rendering, ctx).criteria.b;
+  assert.deepEqual([u.unmeasured, u.value, u.ratio], [true, undefined, undefined]);
   const b = classify(one({ areaClass: AREA.short, area: 0.8 }), 0, TARGETS.manufacturing, ctx).criteria.b;
   assert.ok(Math.abs(b.ratio! - 0.2) < 1e-12);
+});
+
+test('(m): folds by the folded triangles\' share of the face\'s mesh area: warned of, an error past the target\'s '
+  + 'fraction', () => {
+  assert.deepEqual(classes(one({ folds: 0, foldArea: 0 }), 'm'), all('pass'));
+  // Rendering warns past 0.1 % and errors past 5 %, manufacturing warns on any and errors past 1 %, analysis warns on
+  // any and errors past 0.1 % (each limit itself not past it).
+  const share = (x: number) => classes(one({ folds: 2, foldArea: x, area: 1 }), 'm');
+  assert.deepEqual(TARGET_NAMES, ['rendering', 'manufacturing', 'analysis']);
+  assert.deepEqual(share(0.0005), ['pass', 'warn', 'warn']);
+  assert.deepEqual(share(0.001), ['pass', 'warn', 'warn']);
+  assert.deepEqual(share(0.002), ['warn', 'warn', 'error']);
+  assert.deepEqual(share(0.01), ['warn', 'warn', 'error']);
+  assert.deepEqual(share(0.02), ['warn', 'error', 'error']);
+  assert.deepEqual(share(0.05), ['warn', 'error', 'error']);
+  assert.deepEqual(share(0.06), all('error'));
+  assert.deepEqual(share(0), ['pass', 'warn', 'warn']);
+  assert.deepEqual(classes(one({ folds: 51, foldArea: 0.9 }), 'm'), all('error'));
+  const m = classify(one({ folds: 3, foldArea: 0.05, area: 0.5 }), 0, TARGETS.rendering, ctx).criteria.m;
+  assert.deepEqual([m.value, m.ratio], [3, 0.1]);
+  // No error level: warned of whatever the share.
+  const lax = { ...TARGETS.rendering, levels: { ...TARGETS.rendering.levels, m: { warn: 1 } } };
+  assert.equal(classify(one({ folds: 51, foldArea: 0.9 }), 0, lax, ctx).criteria.m.class, 'warn');
 });
 
 test('(c) and (d): by their ratio to max(d, the face\'s tolerance) and the angle; unmeasured a warning; foreign '
@@ -131,6 +158,8 @@ test('the targets as docs/triage.md has them; describeTarget names each criterio
   assert.match(text, /^ {2}c .*max\(d, the face's tolerance\).*: warn past 1 x; error past 2 x$/m);
   assert.match(text, /^ {2}b .*: error past 1 x$/m);
   assert.match(describeTarget(TARGETS.rendering), /^ {2}b .*: warn past 1 x; error past 25 % of the area$/m);
+  assert.match(describeTarget(TARGETS.rendering), /^ {2}m .*: warn past 0\.1 % of the area; error past 5 % of the /m);
+  assert.match(text, /^ {2}m .*: warn past 1 x; error past 0\.1 % of the area$/m);
   assert.match(text, /^ {2}k .*: error$/m);
   assert.match(text, /^ {2}i .*: allowed$/m);
   assert.match(text, /meshing limits: smallest angle 10 deg, longest edge 5 % of the part's size, elementary/);
@@ -173,6 +202,10 @@ test('compareFaces: criterion by criterion in order, by class then by the amount
   assert.ok(compareFaces(cl({ unsewnEdges: 1 }), cl({ unsewnEdges: 3 })) < 0);
   assert.ok(compareFaces(cl({ turned: 2 }), cl({ turned: 1 })) > 0);
   assert.ok(compareFaces(cl({ degenerate: 1 }), cl({ degenerate: 4 })) < 0);
+  // (m) by its share, before (f): more folded loses whatever the angle; two unmeasurable areas tie on (b).
+  assert.ok(compareFaces(cl({ folds: 1, foldArea: 0.02, minAngle: deg(9) }), cl({ folds: 3, foldArea: 0.01,
+    minAngle: deg(5) })) > 0);
+  assert.equal(compareFaces(cl({ areaClass: AREA.unmeasurable }), cl({ areaClass: AREA.unmeasurable })), 0);
   // An earlier criterion's amount decides before a later one's class differs.
   assert.ok(compareFaces(cl({ unsewnEdges: 1, minAngle: deg(2) }), cl({ unsewnEdges: 2 })) < 0);
   // Passing values aren't compared (the triangle count, a longer edge within the limit).

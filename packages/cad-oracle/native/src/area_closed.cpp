@@ -357,6 +357,10 @@ FaceMeasure Oracle::Impl::closedForm(int f) {
     // A loop a turn of v off the others: the area is the face's modulo the whole torus (the loops bound a region
     // whichever way they run, so never against the sense).
     area = std::fmod(std::fmod(area, whole) + whole, whole);
+  } else if (area < 0 && whole > 0 && loose[f]) {
+    // A loose face on a torus: its loops run clockwise about its normal, holes, so it's the torus less them, the side
+    // Part 42 gives it (healing's looseSide settles a loose face's loop by its neighbours).
+    area += whole;
   } else if (area < 0) {
     m.flags |= flagOrientation;
     area = -area;
