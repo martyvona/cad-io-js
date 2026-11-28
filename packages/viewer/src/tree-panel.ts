@@ -246,9 +246,16 @@ export class TreePanel {
   }
 
   /** Parts show their faces, edges and vertices, or not. */
+  /**
+   * Parts' faces, edges and vertices shown or not; turned on or off, the parts and everything in them folded (only
+   * assemblies stay unfolded), so their groups don't open where they were unfolded before.
+   */
   setDetail(on: boolean): void {
+    const changed = on !== this.model.hasDetail();
     this.model.setDetail(on);
-    this.view.refresh();
+    if (changed) {
+      this.view.setExpanded(this.view.expanded().filter((id) => this.model.nodes[Number(id)]?.kind === 'assembly'));
+    } else this.view.refresh();
   }
 
   /** The model's shape changed (meshes arrived). */

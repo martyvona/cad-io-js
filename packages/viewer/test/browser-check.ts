@@ -2046,6 +2046,45 @@ await check('pick list', async () => {
 // the first to the parent, past the last to the next sibling of the parent; right to the first child, unfolding it;
 // left to the parent; with the focus cleared, nowhere. Enter and shift-enter click and shift-click the focused row.
 // As1's tree, by name.
+// The tree's detail turned on (Faces, edges, curves, vertices): the parts' groups under them, the parts left folded
+// (also those unfolded while it was on before), the assemblies as they were.
+await check('tree detail folded', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const m = viewer.nodes, p = ui.panel();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 20)));
+    const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    p.expandAll();
+    await frame();
+    const kinds = () => p.expanded().map((id) => m.nodes[id].kind);
+    const rows = () => [...document.querySelectorAll('#tree .tree-row')].filter((x) => x.style.display !== 'none')
+      .length;
+    const before = { kinds: kinds(), rows: rows() };
+    control('Faces, edges, curves, vertices').setValue(true);
+    await frame();
+    const after = { kinds: kinds(), rows: rows(), groups: m.children(m.nodes.find((n) => n.kind === 'part').id)
+      .length };
+    // Unfolded with the detail on (parts and groups too), then off and on again: the parts folded again.
+    p.expandAll();
+    await frame();
+    const unfolded = kinds();
+    control('Faces, edges, curves, vertices').setValue(false);
+    await frame();
+    const off = kinds();
+    control('Faces, edges, curves, vertices').setValue(true);
+    await frame();
+    const again = { kinds: kinds(), rows: rows() };
+    return { before, after, unfolded, off, again };
+  })()`) as { after: { before: { kinds: string[]; rows: number }; after: { kinds: string[]; rows: number;
+    groups: number }; unfolded: string[]; off: string[]; again: { kinds: string[]; rows: number } } };
+  const { before, after, unfolded, again } = r.after, j = JSON.stringify(r.after);
+  expect(!before.kinds.includes('part') && after.groups > 0 && JSON.stringify(after.kinds) ===
+    JSON.stringify(before.kinds) && after.rows === before.rows, `the parts left folded: ${j}`);
+  expect(unfolded.includes('part') && JSON.stringify(again.kinds) === JSON.stringify(before.kinds) &&
+    again.rows === before.rows, `unfolded with the detail, off and on again: the parts folded: ${j}`);
+  return undefined;
+});
 await check('tree arrow keys', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
