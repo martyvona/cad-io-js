@@ -285,7 +285,10 @@ export class Viewer {
   private drawing = false;
   /** What the pointer is over changed (undefined: nothing, or it left the view). */
   onHover?: (hit: Pick | undefined) => void;
-  /** The file's axes (gnomon.ts), drawn over the view where `gnomonBox` is while a model is shown and `showGnomon`. */
+  /**
+   * The file's axes and the view cube (gnomon.ts; each shown or not by its showAxes and showCube), drawn over the view
+   * where `gnomonBox` is while a model is shown and `showGnomon`.
+   */
   readonly gnomon = new Gnomon();
   showGnomon = true;
   private gnomonElement?: HTMLElement;
@@ -296,6 +299,8 @@ export class Viewer {
   /** A click on a corner or an edge of the view cube asks for a view along it (camera.ts's cubeLook); else setView. */
   onCubeLook?: (look: { dir: readonly [number, number, number]; up: readonly [number, number, number] },
     shift: boolean) => void;
+  /** A right-click or a long press on the gnomon (one of its targets, as a click or a tap would hit), not a pick. */
+  onGnomonMenu?: (at: { clientX: number; clientY: number }) => void;
   /** The view cube's tooltip (cubeTip), made when first shown. */
   private tip?: HTMLElement;
 
@@ -432,8 +437,8 @@ export class Viewer {
       if (press) clearTimeout(press.timer);
       press = undefined;
     };
-    const contextPick = (x: number, y: number) => {
-      if (this.gnomonTarget(x, y, true)) return;
+    const contextPick = (x: number, y: number, touch: boolean) => {
+      if (this.gnomonTarget(x, y, touch)) return this.onGnomonMenu?.({ clientX: x, clientY: y });
       this.onContextPick?.(this.pickAt(x, y), { clientX: x, clientY: y });
     };
     canvas.addEventListener('pointerdown', (e) => {
@@ -444,7 +449,7 @@ export class Viewer {
         const { clientX: x, clientY: y } = e;
         press = { id: e.pointerId, fired: false, timer: setTimeout(() => {
           if (press) press.fired = true;
-          contextPick(x, y);
+          contextPick(x, y, true);
         }, LONG_PRESS_MS) };
       }
     });
@@ -462,7 +467,7 @@ export class Viewer {
       const pressed = press?.id === e.pointerId && press.fired;
       if (press?.id === e.pointerId) stopPress();
       if (!d || !single || pressed || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
-      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY);
+      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY, false);
       if (e.button > 0 || performance.now() - d.t > 600) return;
       // On the gnomon: its view (or nothing, if the view is that already), not a pick.
       const target = this.gnomonTarget(e.clientX, e.clientY, e.pointerType === 'touch');

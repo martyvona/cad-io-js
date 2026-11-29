@@ -8746,32 +8746,40 @@ await check('axes gnomon symbols', async () => {
   return undefined;
 });
 // On a phone the tree panel lies over the view: the gnomon's box moves beside it while it's open, following its width,
-// and back to the corner when it closes (eased, waited for).
+// and back to the corner when it closes (eased, waited for), drawn there each time (nothing else draws the view).
 await check('axes gnomon beside the phone tree', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
-    const at = () => {
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    // (Where it was last drawn too: the box moved alone draws nothing, the view's size unchanged.)
+    const at = async () => {
+      await frame(); await frame();
       const g = document.getElementById('gnomon').getBoundingClientRect();
       const s = document.getElementById('side').getBoundingClientRect();
-      return { left: g.left, side: s.right, open: !document.body.classList.contains('tree-closed') };
+      const c = viewer.renderer.domElement.getBoundingClientRect();
+      return { left: g.left, side: s.right, open: !document.body.classList.contains('tree-closed'),
+        drawn: viewer.gnomonDrawn ? c.left + viewer.gnomonDrawn.x : null };
     };
     const set = (open) => (ui.gui.controllersRecursive().find((c) => c._name === 'Show the tree').setValue(open),
       cadViewer.idle());
     const out = {};
-    await set(false); out.closed = at();
-    await set(true); out.open = at();
-    document.documentElement.style.setProperty('--side', '200px'); out.wider = at();
+    await set(false); out.closed = await at();
+    await set(true); out.open = await at();
+    document.documentElement.style.setProperty('--side', '200px'); out.wider = await at();
+    await set(false); out.closedAgain = await at();
     document.documentElement.style.removeProperty('--side');
     return out;
-  })()`, { phone: true }) as { after: Record<string, { left: number; side: number; open: boolean }> };
+  })()`, { phone: true }) as { after: Record<string, { left: number; side: number; open: boolean; drawn: number }> };
   const a = r.after, j = JSON.stringify(a);
+  expect(Object.values(a).every((x) => Math.abs(x.drawn - x.left) < 0.5), `drawn where its box is: ${j}`);
   expect(!a.closed!.open && a.closed!.left < 10, `closed: in the corner: ${j}`);
   expect(a.open!.open && a.open!.left >= a.open!.side + 4, `open: beside the panel and its strip: ${j}`);
   expect(a.wider!.left - a.open!.left === a.wider!.side - a.open!.side && a.wider!.side > a.open!.side,
     `following the panel's width: ${j}`);
   return undefined;
 });
-// The view cube (View's Cube, after Axes, on by default and only while the axes show; off on check pages unless
+// The view cube (View's Cube, after Axes, on by default, shown with or without the axes: alone, no lines, labels or
+// clicks at the labels' places; a finger's tap at a label the cube's, not the label's; off on check pages unless
 // ?cube=1, remembered as its own): drawn in the gnomon, its fill the labels' backing's colour, the labels clear of it
 // (in views where they'd fall on it without it); each face lettered for the face view facing it, upright and not
 // mirrored as that view shows it, a Y-up file's too (the cube made again for its axes); a face's
@@ -8796,10 +8804,6 @@ await check('view cube', async () => {
       return { dir, up: up.map((x) => x / m) };
     };
     const out = { cubeOn: control('Cube').getValue() };
-    control('Axes').setValue(false);
-    out.disabledWithoutAxes = control('Cube')._disabled;
-    control('Axes').setValue(true);
-    out.enabledWithAxes = !control('Cube')._disabled;
     // A point of the cube (its own coordinates, [0, 1] each) on the page, as last drawn.
     const at = (q) => {
       const cube = g.cube, n = cube.children[0].geometry.parameters.width;
@@ -8904,6 +8908,35 @@ await check('view cube', async () => {
     // (Through the interface, which a replay makes again.)
     const start = () => { cadViewer.view('isoZ'); return cadViewer.idle(); };
     await start();
+    // A label's place on the page (its box's centre), as last drawn.
+    const labelAt = (k) => {
+      const box = viewer.gnomonDrawn, c = canvas.getBoundingClientRect(), l = g.layout[k];
+      return { x: c.left + box.x + l.x, y: c.bottom - box.y - l.y };
+    };
+    // A finger at the Z label with the cube shown: not the label (the cube's alone); a mouse there, the label.
+    viewer.draw();
+    out.fingerOnZ = { touch: viewer.gnomonTarget(labelAt(2).x, labelAt(2).y, true) ?? null,
+      mouse: viewer.gnomonTarget(labelAt(2).x, labelAt(2).y) ?? null };
+    // The cube without the axes (Axes off, Cube still on and enabled): no lines, labels or symbol drawn, nothing at the
+    // labels' places, the cube drawn and clicked; both off, nothing drawn.
+    control('Axes').setValue(false);
+    viewer.draw();
+    out.cubeAlone = { enabled: !control('Cube')._disabled, drawn: !!viewer.gnomonDrawn,
+      lines: g.scene.children[0].children.slice(0, 3).some((l) => l.visible), labels: g.labels.some((l) => l.visible),
+      atLabels: [0, 1, 2, 3].map((k) => viewer.gnomonTarget(labelAt(k).x, labelAt(k).y) ?? null),
+      cube: g.cube.visible, face: viewer.gnomonTarget(at([0.5, 0, 0.5]).x, at([0.5, 0, 0.5]).y) ?? null };
+    // Along an axis (its symbol where the axes meet, with them): no symbol.
+    viewer.setView('front', { instant: true });
+    await cadViewer.idle();
+    viewer.draw();
+    out.cubeAlone.symbol = !!g.symbol && g.symbolMesh.visible;
+    await start();
+    control('Cube').setValue(false);
+    viewer.draw();
+    out.neither = { show: viewer.showGnomon, drawn: !!viewer.gnomonDrawn };
+    control('Cube').setValue(true);
+    control('Axes').setValue(true);
+    viewer.draw();
     out.tips = { front: await tip([0.5, 0, 0.5]), right: await tip([1, 0.5, 0.5]), top: await tip([0.5, 0.5, 1]),
       corner: await tip([0.95, 0, 0.95]), edge: await tip([0.5, 0, 0.95]) };
     send('pointerleave', at([0.5, 0, 0.5]));
@@ -9050,7 +9083,12 @@ await check('view cube', async () => {
     return out;
   })()`) as { after: Record<string, any> };
   const a = r.after, j = JSON.stringify({ ...a, rec: undefined, shots: undefined });
-  expect(a.cubeOn && a.disabledWithoutAxes && a.enabledWithAxes, `the control: ${j}`);
+  expect(a.cubeOn, `the control: ${j}`);
+  expect(a.fingerOnZ.touch !== 'z' && a.fingerOnZ.mouse === 'z', `a finger at the Z label, the cube shown: ${j}`);
+  const ca = a.cubeAlone;
+  expect(ca.enabled && ca.drawn && !ca.lines && !ca.labels && ca.atLabels.every((t: unknown) => typeof t !== 'string')
+    && ca.cube && !ca.symbol && JSON.stringify(ca.face) === '{"cube":[0,-1,0]}', `the cube alone: ${j}`);
+  expect(!a.neither.show && !a.neither.drawn, `neither: ${j}`);
   expect(a.glbFront?.letter === 'F' && a.glbFront.upright > 0.99, `a Y-up file's front: ${j}`);
   expect(a.onCube.on === 0 && a.onCube.off > 0, `the labels off the cube: ${j}`);
   expect(a.hidden.on > 0 && a.hidden.off === 0 && a.hidden.drawn === 0, `labels hidden for the cube: ${j}`);
@@ -9134,6 +9172,94 @@ await check('view cube', async () => {
   const b = replayed.after;
   expect(b.divergences.length === 0 && b.steps === b.applied && b.looks === 6 && same(b.camera, a.final),
     `replayed: ${JSON.stringify(b)} ${JSON.stringify(a.final)}`);
+  return undefined;
+});
+// The gnomon's menu: a right-click on its cube or on an axis's label, or a long press with a finger on the cube, opens
+// View's Zoom all and Zoom selected (greyed with nothing selected) and Look Along an Axis's views, not the model's menu
+// (nothing picked there, the tree's cursor where it was); each item does what its button does (Front: the button's
+// camera). A right-click on the model elsewhere: the model's menu as before.
+await check('gnomon menu', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1&cube=1`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const g = viewer.gnomon, canvas = viewer.renderer.domElement, c = canvas.getBoundingClientRect();
+    const control = (name) => ui.gui.controllersRecursive().find((x) => x._name === name);
+    const send = (type, p, o = {}) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+      isPrimary: true, pointerType: 'mouse', clientX: p.x, clientY: p.y, ...o }));
+    const menu = () => [...document.querySelectorAll('.cv-menu button')].map((b) => ({ text: b.textContent,
+      disabled: b.disabled, divider: b.classList.contains('divider') }));
+    const header = () => !!document.querySelector('.cv-menu .cv-menu-header');
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const rightClick = async (p) => {
+      send('pointerdown', p, { button: 2, buttons: 2 });
+      send('pointerup', p, { button: 2, buttons: 0 });
+      await frame();
+      return { items: menu(), header: header() };
+    };
+    cadViewer.view('isoZ');
+    await cadViewer.idle();
+    viewer.draw();
+    const box = viewer.gnomonDrawn;
+    // The front face's centre, and the Z label's.
+    const n = g.cube.children[0].geometry.parameters.width;
+    const q = g.cube.localToWorld(new viewer.camera.position.constructor(0.5 * n, 0, 0.5 * n)).project(g.camera);
+    const face = { x: c.left + box.x + (q.x + 1) / 2 * box.width, y: c.bottom - box.y - (q.y + 1) / 2 * box.height };
+    const z = { x: c.left + box.x + g.layout[2].x, y: c.bottom - box.y - g.layout[2].y };
+    const out = { targets: { face: viewer.gnomonTarget(face.x, face.y) ?? null,
+      z: viewer.gnomonTarget(z.x, z.y) ?? null } };
+    const cursor = ui.panel().cursor();
+    out.onFace = await rightClick(face);
+    out.cursorKept = ui.panel().cursor() === cursor && ui.selected().length === 0;
+    // Front, from the menu: the Front button's camera.
+    [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === 'Front').click();
+    await cadViewer.idle();
+    out.fromMenu = viewer.cameraState();
+    cadViewer.view('isoZ');
+    await cadViewer.idle();
+    control('Front').$button.click();
+    await cadViewer.idle();
+    out.fromButton = viewer.cameraState();
+    cadViewer.view('isoZ');
+    await cadViewer.idle();
+    viewer.draw();
+    out.onZ = await rightClick(z);
+    escape();
+    // Something selected: Zoom selected offered.
+    ui.select([viewer.nodes.roots[0]]);
+    out.selected = await rightClick(face);
+    escape();
+    // A finger held on the cube.
+    send('pointerdown', face, { pointerType: 'touch', pointerId: 2, button: 0, buttons: 1 });
+    await new Promise((res) => setTimeout(res, 800));
+    out.press = { items: menu(), header: header() };
+    send('pointerup', face, { pointerType: 'touch', pointerId: 2, button: 0, buttons: 0 });
+    escape();
+    // The model elsewhere: its own menu.
+    let spot;
+    for (let i = 3; i < 8 && !spot; i++) for (let k = 3; k < 8 && !spot; k++) {
+      if (cadViewer.pickAt(i / 10, k / 10)) spot = { x: c.left + i / 10 * c.width, y: c.top + k / 10 * c.height };
+    }
+    out.model = spot ? await rightClick(spot) : null;
+    escape();
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify(a);
+  const views = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom', 'Iso (top, front, right)', 'Iso (top, right, back)',
+    'Iso (top, back, left)', 'Iso (top, left, front)'];
+  const want = ['Zoom all', 'Zoom selected', ...views];
+  const items = (m: { items: { text: string }[] }) => m?.items.map((i) => i.text).join(' | ');
+  expect(JSON.stringify(a.targets.face) === '{"cube":[0,-1,0]}' && a.targets.z === 'z', `the targets: ${j}`);
+  expect(items(a.onFace) === want.join(' | ') && a.onFace.items[1].disabled && !a.onFace.items[0].disabled &&
+    a.onFace.items[2].divider && !a.onFace.header, `on the cube: ${j}`);
+  expect(a.cursorKept, `nothing picked: ${j}`);
+  const near = (x: any, y: any) => ['position', 'target', 'up'].every((k) => x[k].every((v: number, i: number) =>
+    Math.abs(v - y[k][i]) < 1e-6)) && Math.abs(x.height - y.height) < 1e-6;
+  expect(near(a.fromMenu, a.fromButton), `Front from the menu: ${j}`);
+  expect(items(a.onZ) === want.join(' | '), `on the Z label: ${j}`);
+  expect(items(a.selected) === want.join(' | ') && !a.selected.items[1].disabled, `something selected: ${j}`);
+  expect(items(a.press) === want.join(' | '), `a long press: ${j}`);
+  expect(!!a.model && a.model.items[0]?.text === 'Hide' && a.model.header, `the model's own menu: ${j}`);
   return undefined;
 });
 // The lights and specular (Rendering): the ambient light's and the headlight's intensities and every Phong face's

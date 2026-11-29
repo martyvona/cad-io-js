@@ -685,27 +685,28 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const zoomSelected = view.add({ zoom: () => ui.zoomSelected() }, 'zoom').name('Zoom selected').disable();
   // The file's axes over the view (gnomon.ts), shown or not as remembered in this browser (gnomonShown).
   const axes = { on: gnomonShown(location.search, gnomonRemembered()) };
-  viewer.showGnomon = axes.on;
-  // The view cube in the gnomon (gnomon.ts), the same way; only while the axes are shown.
+  // The view cube in the gnomon (gnomon.ts), the same way, shown with or without the axes.
   const cube = { on: gnomonShown(location.search, gnomonRemembered(CUBE_KEY), 'cube') };
-  viewer.gnomon.showCube = cube.on;
-  let cubeControl: { enable(on: boolean): unknown } | undefined;
+  const showGnomon = () => {
+    viewer.gnomon.showAxes = axes.on;
+    viewer.gnomon.showCube = cube.on;
+    viewer.showGnomon = axes.on || cube.on;
+  };
+  showGnomon();
   view.add(axes, 'on').name('Axes').onChange((on: boolean) => {
-    viewer.showGnomon = on;
-    cubeControl?.enable(on);
+    showGnomon();
     try {
       localStorage.setItem(GNOMON_KEY, on ? '1' : '0');
     } catch { /* not remembered */ }
     viewer.redraw();
   });
-  cubeControl = view.add(cube, 'on').name('Cube').onChange((on: boolean) => {
-    viewer.gnomon.showCube = on;
+  view.add(cube, 'on').name('Cube').onChange((on: boolean) => {
+    showGnomon();
     try {
       localStorage.setItem(CUBE_KEY, on ? '1' : '0');
     } catch { /* not remembered */ }
     viewer.redraw();
   });
-  cubeControl.enable(axes.on);
   // How a view that fits moves (Viewer.lookAlong): zooming out to the whole model, orbiting, zooming in; or at once.
   const looking: { fit: boolean; motion: LookMotion } = { fit: true, motion: 'steps' };
   const motionControl = view.add(looking, 'motion', { Sequential: 'steps', Simultaneous: 'together' })
@@ -1007,6 +1008,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const sidePanel = addSideHandle(treeElement.parentElement!, (open) => openControl?.setValue(open));
   const setOpen = (open: boolean) => sidePanel.show(open, instantly);
   sidePanel.show(tree.open, true);
+  // The panel's width changed (opened, closed, dragged): drawn again, for the gnomon, which follows its edge where the
+  // panel lies over the view (narrow screens: the view's size unchanged, nothing else would draw it).
+  new ResizeObserver(() => viewer.redraw()).observe(treeElement.parentElement!);
   // The selection: the tree's and the 3D view's, one; highlighted, described, zoomed to.
   let selected: readonly number[] = [];
   /**
@@ -1637,6 +1641,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   // Each control's key, greyed after its name (index.html's .cv-key; not on touch screens).
   const hint = (c: unknown, key: string) => (c as { $name: HTMLElement }).$name.append(Object.assign(
     document.createElement('span'), { className: 'cv-key', textContent: key }));
+  // The gnomon's menu (a right-click or a long press on its axes or its cube): View's zoom buttons and Look Along an
+  // Axis's views, each pressing its button (recorded as that control).
+  viewer.onGnomonMenu = ({ clientX, clientY }) => showMenu(clientX, clientY, [
+    { label: 'Zoom all', action: () => press(zoomAll) },
+    { label: 'Zoom selected', disabled: !selected.length, action: () => press(zoomSelected) },
+    ...AXIS_VIEWS.map(({ view: v, name }, i) => ({ label: name, divider: i === 0, action: () => pressView(v, false) })),
+  ]);
   hint(zoomAll, 'f');
   hint(zoomSelected, 'f');
   for (const v of AXIS_VIEWS) hint(viewControls.get(v.view), v.key);
