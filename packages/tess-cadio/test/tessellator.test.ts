@@ -11,8 +11,8 @@ import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgres
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
-import { CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter, ROUNDS_HEAD,
-  VERSION } from '../src/index.ts';
+import { type CadioFactory, CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
+  ROUNDS_HEAD, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
   poleRowFan,
@@ -91,6 +91,39 @@ test('closed models: every face meshed to its area, no open edge, every edge sha
     const got = areas(r);
     for (const o of oracleMeasures(d)) assert.ok(Math.abs(got.get(o.entityId)! - o.area) < 1e-6 * o.area, name);
   }
+});
+
+test('open edges: where its faces\' meshes miss each other, an error counting the edges (as OCCT\'s adapter says '
+  + 'it), judged by its edges whether or not they were asked for', { skip }, async () => {
+  // The module as built, but for its last triangle, collapsed to its first corner once meshed: the cube's edges that
+  // triangle had on its side are its neighbours' alone.
+  const real = (await import(new URL('../dist/tess_cadio.mjs', import.meta.url).href)).default as CadioFactory;
+  const spoilt: CadioFactory = async (o) => {
+    const m = await real(o) as Record<string, unknown> & { HEAPU32: Uint32Array };
+    const tess = m._tc_tessellate as (...a: number[]) => number;
+    const at = m._tc_indices as () => number, count = m._tc_num_indices as () => number;
+    m._tc_tessellate = (...a: number[]) => {
+      const rc = tess(...a), p = (at() >>> 0) >>> 2, n = count();
+      m.HEAPU32[p + n - 2] = m.HEAPU32[p + n - 1] = m.HEAPU32[p + n - 3]!;
+      return rc;
+    };
+    return m;
+  };
+  const t = new CadioTessellator();
+  await t.init({ glue: spoilt });
+  const d = MODELS.cube().finish();
+  const r = await t.tessellate(req('cube'));
+  const { open } = openEdges(d, r);
+  assert.ok(open.length > 0 && open.length < 12, `${open}`);
+  assert.deepEqual(r.diagnostics, [{ severity: 'error', message: `${open.length} edges along which the meshes of the `
+    + 'faces they join don\'t meet: the mesh is open there' }]);
+  const unasked = await t.tessellate(req('cube', { edges: false }));
+  assert.equal(unasked.edges, undefined);
+  assert.equal(unasked.edgePositions, undefined);
+  assert.deepEqual(unasked.diagnostics, r.diagnostics);
+  // The module as built: none.
+  const ok = await tessellator();
+  assert.deepEqual((await ok.tessellate(req('cube', { edges: false }))).diagnostics, []);
 });
 
 test('a fold of two planes, one built facing down with its sense false: both up, the dihedral 45 degrees', { skip },
