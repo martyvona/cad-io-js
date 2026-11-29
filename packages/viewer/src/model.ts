@@ -241,6 +241,8 @@ export class NodeModel {
   loadingParts?: () => { parts: ReadonlySet<number>; version: number };
   /** The nodes `loading` says are, for one version of the parts. */
   private loadingNodes?: { version: number; ids: Set<number> };
+  /** The nodes `failedWithin` says are, until a part's mesh changes (invalidate); undefined, to be worked out. */
+  private failingNodes?: Set<number>;
   /** Whether any node has `reveal: true` (kept by `apply`). */
   private reveals = false;
 
@@ -392,6 +394,7 @@ export class NodeModel {
   invalidate(object: THREE.Object3D): void {
     const id = this.byObject.get(object);
     if (id === undefined || this.nodes[id]!.kind !== 'part') return;
+    this.failingNodes = undefined;
     const groups = this.nodes[id]!.children;
     if (groups) {
       const old = groups.flatMap((g) => [g, ...this.nodes[g]!.children ?? []]);
@@ -523,6 +526,25 @@ export class NodeModel {
       if (failed || defects) return 'partly';
     }
     return undefined;
+  }
+
+  /**
+   * Whether a node holds a part with a meshing failure (`failure`, wholly or partly) and isn't a top node: the part's
+   * assemblies but the root, which the tree draws failed as it does the part (the part itself, its faces group and
+   * its faces are `failure`'s).
+   */
+  failedWithin(id: number): boolean {
+    if (!this.failingNodes) {
+      const ids = new Set<number>();
+      for (const n of this.nodes) {
+        if (n.kind !== 'part' || n.dead || !this.failure(n.id)) continue;
+        for (let k = n.parent; k >= 0 && this.nodes[k]!.parent >= 0 && !ids.has(k); k = this.nodes[k]!.parent) {
+          ids.add(k);
+        }
+      }
+      this.failingNodes = ids;
+    }
+    return this.failingNodes.has(id);
   }
 
   /**

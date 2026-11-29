@@ -3883,7 +3883,7 @@ await check('selection buttons in the tree', async () => {
 });
 // Faces that fail to mesh: every part of as1 timed out (a millisecond, the cache emptied; a part OCCT meshes within it
 // meshed) comes with its faces' outlines from the file, red, the parts and their faces marked failed in the tree (red,
-// a broken icon), the rest not, a click on an
+// a broken icon), the assemblies holding them red but the root, the rest not, a click on an
 // outline picking its face (the detail level), the details saying so; the bicycle's faces OCCT fails, outlined and
 // marked, their parts partly failed.
 // The model shown meshed again without a fallback (OCCT's meshes alone): for checks of drawing and picking whose
@@ -3936,6 +3936,14 @@ await check('failed faces', async () => {
     out.row = row ? { failed: row.classList.contains('failed'), broken: !!row.querySelector('.tree-icon.broken'),
       colour: getComputedStyle(row).color } : null;
     out.details = ui.details();
+    // Every assembly holding a part that failed (wholly or partly) red too, but the root; one without, not.
+    ui.panel().expandAll();
+    for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res));
+    const under = (id) => [id, ...m.children(id).flatMap(under)];
+    out.within = [...document.querySelectorAll('#tree .tree-row')].filter((x) => x.style.display !== 'none' &&
+      m.nodes[+x.dataset.id].kind === 'assembly').map((x) => { const id = +x.dataset.id;
+      return { id, root: m.nodes[id].parent < 0, got: x.classList.contains('failed'), want: m.nodes[id].parent >= 0 &&
+        under(id).some((k) => m.nodes[k].kind === 'part' && m.failure(k) !== undefined) }; });
     // The Alert colour; any node alerted (its lines: a part's edges, curves and outlines), then none but the failed.
     // (Rendering's controls: Alert colour; no Depth offset, its setting 0.)
     const controls = ui.gui.controllersRecursive();
@@ -3956,7 +3964,8 @@ await check('failed faces', async () => {
     return out;
   })()`) as { after: { failedCount: number; total: number; outlines: number; red: boolean; partsFailed: number;
     parts: number; meshed: number; picked: string[]; row: { failed: boolean; broken: boolean; colour: string } | null;
-    details: string[]; green: boolean; alerted: number[]; cleared: boolean } };
+    details: string[]; green: boolean; alerted: number[]; cleared: boolean;
+    within: { id: number; root: boolean; got: boolean; want: boolean }[] } };
   const a = r.after, j = JSON.stringify(a);
   expect(a.total > 0 && a.failedCount > 0 && a.outlines > 0 && a.red, `the failed parts outlined in red: ${j}`);
   expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.cleared,
@@ -3968,6 +3977,8 @@ await check('failed faces', async () => {
   expect(!!a.row?.failed && a.row.broken && red! >= 200 && red! - Math.max(green!, blue!) >= 80,
     `its row red, a broken icon: ${j}`);
   expect(a.details.some((l) => /Failed to mesh: its outline is drawn in red/.test(l)), `the details: ${j}`);
+  expect(a.within.length > 1 && a.within.every((x) => x.got === x.want) && a.within.some((x) => x.root && !x.got) &&
+    a.within.some((x) => x.want), `assemblies holding a failed part red, the root not: ${j}`);
   const b = (await page(`?url=${encodeURIComponent('/content/bicycle.stp')}&check`, `(async () => {
     await ${WITHOUT_FALLBACK};
     const m = viewer.nodes, parts = m.nodes.filter((n) => n.kind === 'part');

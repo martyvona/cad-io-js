@@ -94,7 +94,7 @@ export function nodeLabel(model: NodeModel, id: number): HTMLElement {
   const el = document.createElement('div');
   el.innerHTML = `${iconHtml(model, id)}<span class="tree-name"></span>`;
   el.lastElementChild!.textContent = model.nodes[id]!.name;
-  el.classList.toggle('failed', model.failure(id) !== undefined);
+  el.classList.toggle('failed', model.failure(id) !== undefined || model.failedWithin(id));
   return el;
 }
 
@@ -113,13 +113,16 @@ export function drawRow(model: NodeModel, id: number, content: HTMLElement): voi
     : EYE_ICON}</span>`);
   const row = content.parentElement!;
   row.classList.toggle('hidden', model.hiddenInTree(n.id));
-  row.classList.toggle('failed', failure !== undefined);
+  // (An assembly holding such a part, but the root: red too, its own icon kept.)
+  const within = failure === undefined && model.failedWithin(n.id);
+  row.classList.toggle('failed', failure !== undefined || within);
   // Still to be meshed, or holding a part that is: a spinner after the name (index.html).
   const loading = model.loading(n.id);
   row.classList.toggle('loading', loading);
-  row.title = `${n.kind}: ${n.name}${failure === 'failed' ? ' (failed to mesh: its outline drawn in red)'
-    : failure === 'partly' ? ' (some faces failed to mesh)' : ''}${own ? ` (appearance overridden: ${
-    overrideText(own)})` : ''}${loading ? ' (still meshing)' : ''}`;
+  const failed = failure === 'failed' ? ' (failed to mesh: its outline drawn in red)' : failure === 'partly'
+    ? ' (some faces failed to mesh)' : within ? ' (a part in it failed to mesh, wholly or partly)' : '';
+  row.title = `${n.kind}: ${n.name}${failed}${own ? ` (appearance overridden: ${overrideText(own)})` : ''}${
+    loading ? ' (still meshing)' : ''}`;
 }
 
 export class TreePanel {
