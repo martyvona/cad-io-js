@@ -157,11 +157,18 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     assert.ok(meshes.every((e) => e.foundEdges && e.foundEdges.length > 0));
     assert.ok(meshes.every((e) => e.mesh!.faceOutlines!.length > 0 && e.mesh!.faces.length > 1));
     assert.equal(requests[0]!.angularDeflection, MESH_PROFILES.coarse.angularDeflection);
+    assert.equal(requests[0]!.edgeAngularDeflection, MESH_PROFILES.coarse.edgeAngularDeflection);
     // Custom: the settings' deflections, degrees to radians.
     const custom = fake();
     await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, profile: 'custom', angularDeflection: 10 }, 3,
       custom.tessellation, () => {}, () => false);
     assert.equal(custom.requests[0]!.angularDeflection, 10 * Math.PI / 180);
+    // The edges' angle the settings' own, whatever the faces': not the default profile's, nor half the faces'.
+    const edges = fake();
+    await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, profile: 'custom', angularDeflection: 10,
+      edgeAngularDeflection: 2 }, 3, edges.tessellation, () => {}, () => false);
+    assert.equal(edges.requests[0]!.angularDeflection, 10 * Math.PI / 180);
+    assert.equal(edges.requests[0]!.edgeAngularDeflection, 2 * Math.PI / 180);
     // The edges found as the source says: a weld tolerance past the parts' size makes every triangle one point.
     const welded: ModelEvent[] = [];
     await loadModelIn({ input: stepInput(), edges: { angle: 10, grid: 1e6 } }, DEFAULT_SETTINGS, 3, fake().tessellation,
