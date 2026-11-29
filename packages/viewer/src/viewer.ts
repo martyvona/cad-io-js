@@ -14,8 +14,8 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { around, chooseLod, describeStretched, meshDeflections, type Diagnostic, type Mesh, type Properties,
   type Vec3 } from 'cad-scene';
-import { AXIS_VIEWS, clipTo, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs, setAspect,
-  smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
+import { AXIS_VIEWS, clipTo, cornerView, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs,
+  setAspect, smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
   from './camera.ts';
 import type { CameraState } from './view-state.ts';
 import { formatOf, type Format } from './formats.ts';
@@ -501,7 +501,9 @@ export class Viewer {
       this.gnomonPointer(e.clientX, e.clientY);
       const target = this.gnomonTarget(e.clientX, e.clientY);
       canvas.style.cursor = target ? 'pointer' : '';
-      const view = typeof target === 'object' ? this.gnomonView(target) : undefined;
+      // (A face's view, or the view a corner looks as: Look Along an Axis's, with its key.)
+      const view = typeof target === 'object' ? this.gnomonView(target) ?? cornerView(target.cube,
+        this.gnomon.axesInWorld) : undefined;
       this.cubeTip(e.pointerType === 'touch' ? undefined : view, e.clientX, e.clientY);
     });
     for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
@@ -862,7 +864,7 @@ export class Viewer {
   }
 
   /**
-   * Shows the view cube's tooltip for a face's view near a point (client pixels): the view's name and its key, the key
+   * Shows the view cube's tooltip for a face's or a corner's view near a point (client pixels): the view's name and its key, the key
    * as the controls show theirs (.cv-key); no view, hidden.
    */
   private cubeTip(view?: ViewName, x = 0, y = 0): void {

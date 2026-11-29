@@ -8798,12 +8798,12 @@ await check('axes gnomon beside the phone tree', async () => {
 // clicks at the labels' places; a finger's tap at a label the cube's, not the label's; off on check pages unless
 // ?cube=1, remembered as its own): drawn in the gnomon, its fill the labels' backing's colour, the labels clear of it
 // (in views where they'd fall on it without it); each face lettered for the face view facing it, upright and not
-// mirrored as that view shows it, a Y-up file's too (the cube made again for its axes); a face's
-// tooltip its view's name and key (the key as the controls show theirs), none over an edge or corner; what a click
-// under the mouse would take highlighted (a face tinted, an edge or a corner's stubs in the highlight colour), none for
-// a finger or once the mouse leaves; a finger's tap on a corner or an edge its face's view; a click on a face
-// presses that view's button (the same camera; recorded as the control), on a corner or an edge looks along it from
-// the cube's centre, the file's up axis up (a corner's camera an iso's where they agree; an edge's two faces
+// mirrored as that view shows it, a Y-up file's too (the cube made again for its axes); a face's tooltip its view's
+// name and key (the key as the controls show theirs), a top corner's its iso's, none over an edge or a bottom corner;
+// what a click under the mouse would take highlighted (a face tinted, an edge or a corner's stubs in the highlight
+// colour), none for a finger or once the mouse leaves; a finger's tap on a corner or an edge its face's view; a click
+// on a face presses that view's button (the same camera; recorded as the control), on a corner or an edge looks along
+// it from the cube's centre, the file's up axis up (a corner's camera an iso's where they agree; an edge's two faces
 // symmetric), fitting as the buttons do (shift the other way), the corner by the origin's box the cube's; recorded and
 // replayed; with Cube off, not drawn or clicked.
 await check('view cube', async () => {
@@ -8954,7 +8954,8 @@ await check('view cube', async () => {
     control('Axes').setValue(true);
     viewer.draw();
     out.tips = { front: await tip([0.5, 0, 0.5]), right: await tip([1, 0.5, 0.5]), top: await tip([0.5, 0.5, 1]),
-      corner: await tip([0.95, 0, 0.95]), edge: await tip([0.5, 0, 0.95]) };
+      corner: await tip([0.95, 0, 0.95]), leftCorner: await tip([0.05, 0, 0.95]),
+      bottomCorner: await tip([0.95, 0, 0.05]), edge: await tip([0.5, 0, 0.95]) };
     send('pointerleave', at([0.5, 0, 0.5]));
     out.tipGone = document.querySelector('.cv-tip')?.hidden ?? true;
     // The highlight: what a click under the mouse takes, as drawn (a pixel's colour, CSS pixels on the page).
@@ -9113,7 +9114,9 @@ await check('view cube', async () => {
     `the letters, upright: ${j}`);
   const t = a.tips;
   expect(t.front?.text === 'Front' && t.front.key === '1' && t.right?.text === 'Right' && t.right.key === '4' &&
-    t.top?.text === 'Top' && t.top.key === '5' && t.front.keyOpacity === '0.45' && t.corner === null &&
+    t.top?.text === 'Top' && t.top.key === '5' && t.front.keyOpacity === '0.45' &&
+    t.corner?.text === 'Iso (top, front, right)' && t.corner.key === '7' &&
+    t.leftCorner?.text === 'Iso (top, left, front)' && t.leftCorner.key === '0' && t.bottomCorner === null &&
     t.edge === null && a.tipGone, `the tooltips: ${j}`);
   const near = (p: number[], q: number[], e = 1e-6) => p.every((x, i) => Math.abs(x - q[i]!) < e);
   const same = (p: any, q: any) => near(p.position, q.position, 1e-6 * Math.max(1, ...p.position.map(Math.abs)))
