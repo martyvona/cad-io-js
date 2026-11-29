@@ -1,11 +1,11 @@
 // Tessellation for our loader: a pool of Web Workers running OCCT, truck, SMLib or our own tessellator (tess-cadio)
-// (the viewer's own worker entry, tess-worker.ts, so Vite bundles the backends), behind the IndexedDB cache by
-// default (never for tess-cadio's debugging switch, whose meshes the cache can't tell apart); in the model worker (its
-// workers nested in it). With a fallback backend, a second pool and cache, for the parts the first fails (cad-scene's
+// (the viewer's own worker entry, tess-worker.ts, so Vite bundles the backends), behind the IndexedDB cache by default
+// (never for tess-cadio's debugging switch, whose meshes the cache can't tell apart); in the model worker (its workers
+// nested in it). With a fallback backend, a second pool and cache, for the parts the first fails (cad-scene's
 // FallbackTessellator), each face's mesh chosen and judged by the settings' target (rendering by default: cad-scene's
-// targets.ts), a face in error withheld. The pools are made when first needed and kept for later files; changing a backend, the
-// cache or the workers' count makes new ones. Cancelling (a new file while one is meshing) terminates the workers,
-// which fails the requests still pending. The meshing settings are a profile of the library's (cad-scene's
+// targets.ts), a face in error withheld. The pools are made when first needed and kept for later files; changing a
+// backend, the cache or the workers' count makes new ones. Cancelling (a new file while one is meshing) terminates the
+// workers, which fails the requests still pending. The meshing settings are a profile of the library's (cad-scene's
 // profiles.ts), or custom deflections.
 
 import { FallbackTessellator, MESH_PROFILES, meshDeflections, TARGET_NAMES, TARGETS, type Deflections,
@@ -97,8 +97,12 @@ export { TARGET_NAMES };
 /** The default target, and an older recording's (from before there was one). */
 export const TARGET: TargetName = 'rendering';
 
-/** The target the settings mean: TARGET where they have none (an older recording's). */
-export const targetOf = (s: Partial<Pick<TessellationSettings, 'target'>>): TargetName => s.target ?? TARGET;
+/**
+ * The target the settings mesh for: TARGET where they have none (an older recording's); none while tess-cadio's
+ * debugging switch is on (keepsFailing), whose faces kept as meshed would otherwise be withheld unseen.
+ */
+export const targetOf = (s: Pick<TessellationSettings, 'backend' | 'fallback'> & Partial<Pick<TessellationSettings,
+  'target' | 'keepFailing'>>): TargetName | undefined => keepsFailing(s) ? undefined : s.target ?? TARGET;
 
 /**
  * The defaults: a profile (the device's: device.ts), tess-cadio with SMLib its fallback, cached, healed or not by
@@ -146,11 +150,13 @@ export function fallbackOf(s: Pick<TessellationSettings, 'backend' | 'fallback'>
 
 /**
  * The level the settings make, as chooseLod is asked for it: their deflections (radians), the smallest angle they ask
- * (minAngleOf, else their target's, which tessellateScene asks then) and their target (targetOf).
+ * (minAngleOf, else their target's, which tessellateScene asks then) and their target (targetOf), where they have
+ * them.
  */
-export function wantedOf(s: TessellationSettings): Deflections & { minAngle: number; target: TargetName } {
-  const target = targetOf(s);
-  return { ...meshDeflections(deflectionsOf(s)), minAngle: minAngleOf(s) ?? TARGETS[target].meshing.minAngle, target };
+export function wantedOf(s: TessellationSettings): Deflections & { minAngle?: number; target?: TargetName } {
+  const target = targetOf(s), min = minAngleOf(s) ?? (target && TARGETS[target].meshing.minAngle);
+  return { ...meshDeflections(deflectionsOf(s)), ...(min !== undefined ? { minAngle: min } : {}),
+    ...(target ? { target } : {}) };
 }
 
 /** What tessellateScene takes for the settings: the profile by name, or the custom deflections (in radians). */

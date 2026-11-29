@@ -183,6 +183,11 @@ async () => {
     minAngle: TARGETS.analysis.meshing.minAngle, target: 'analysis' });
   const { target: _, ...older } = d;
   assert.equal(wantedOf(older as typeof d).target, 'rendering');
+  // The debugging switch on: no target (its kept faces shown, not withheld), so no smallest angle but one asked.
+  assert.deepEqual(wantedOf(s({ keepFailing: true })), { linearDeflection: 0.1, angularDeflection: Math.PI / 12 });
+  assert.deepEqual(wantedOf(s({ keepFailing: true, minAngle: 0 })), { linearDeflection: 0.1,
+    angularDeflection: Math.PI / 12, minAngle: 0 });
+  assert.equal(wantedOf(s({ backend: 'occt', keepFailing: true })).target, 'rendering');
   assert.ok(!keepsFailing(s({ backend: 'occt', keepFailing: true })) && keepsFailing(s({ keepFailing: true }))
     && !keepsFailing(d));
 });

@@ -300,10 +300,10 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   const healed = await healIn(scene, settings, pool, n, emit, cancelled);
   if (cancelled()) return;
   // Faces that fail to mesh, and parts that do (errors, timeouts), outlined from the file (cad-scene's `outlines`).
-  const min = minAngleOf(settings);
+  const min = minAngleOf(settings), target = targetOf(settings);
   const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
-    ...(min !== undefined ? { minAngle: min } : {}), target: targetOf(settings), edges: true, outlines: true, concurrency: n,
-    parts: brep,
+    ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
+    concurrency: n, parts: brep,
     onPart: (part, mesh) => {
       if (cancelled()) return;
       const measures = scene.parts[part]!.measures;

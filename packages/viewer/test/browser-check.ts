@@ -3122,11 +3122,11 @@ await check('model ownership', async () => {
   return undefined;
 });
 // A node's errors and warnings in its context menu (problems.ts's itemDiagnostics): "N Errors, M Warnings..." where it
-// has any, opening the problems dialog with those alone. A node's are its own STEP ids' and everything's below it: an
-// assembly's and its descendants', a part's and its B-rep model's entities' (the model the page holds); a face's own
-// and its part's that name it; a top node's also the file's own, which no node covers. Checked against each
-// diagnostic's owners found here by brute force. The view's menu (a right-click on the 3D view) starts with a header
-// naming what was clicked as its tree row does (its icon and name); the tree's has none.
+// has any (the target's warnings not counted), opening the problems dialog with those alone. A node's are its own STEP
+// ids' and everything's below it: an assembly's and its descendants', a part's and its B-rep model's entities' (the
+// model the page holds); a face's own and its part's that name it; a top node's also the file's own, which no node
+// covers. Checked against each diagnostic's owners found here by brute force. The view's menu (a right-click on the 3D
+// view) starts with a header naming what was clicked as its tree row does (its icon and name); the tree's has none.
 await check('item errors and warnings', async () => {
   const look = (face: boolean) => `(async () => {
     await cadViewer.ready;
@@ -3152,8 +3152,11 @@ await check('item errors and warnings', async () => {
     const holders = (d) => d.source?.format !== 'step' ? [] : structure.filter((n) => ownIds(n).includes(d.source.id));
     const under = (k, top) => { for (let p = k; p >= 0; p = m.nodes[p].parent) if (p === top) return true;
       return false; };
+    // (The target's warnings not counted: problems.ts's targetWarning.)
+    const target = (d) => d.severity === 'warning' && /\\bunder the (rendering|manufacturing|analysis) target\\b/
+      .test(d.message);
     const expected = (n) => diagnostics.filter((d) => {
-      if (d.severity !== 'error' && d.severity !== 'warning') return false;
+      if (d.severity !== 'error' && d.severity !== 'warning' || target(d)) return false;
       if (n.face) return d.source?.format === 'step' && (d.source.id === n.face.source
         || (m.nodes[m.nodes[n.parent].parent].object.userData.sources ?? []).includes(d.source.id)
         && new RegExp('#' + n.face.source + '(?!\\\\d)').test(d.message));
@@ -3165,7 +3168,7 @@ await check('item errors and warnings', async () => {
     const close = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     const label = (e, w) => e + ' Error' + (e === 1 ? '' : 's') + ', ' + w + ' Warning' + (w === 1 ? '' : 's') + '...';
     const out = { nodes: [], counts: { errors: diagnostics.filter((d) => d.severity === 'error').length,
-      warnings: diagnostics.filter((d) => d.severity === 'warning').length },
+      warnings: diagnostics.filter((d) => d.severity === 'warning' && !target(d)).length },
       sources: diagnostics.map((d) => d.severity[0] + (d.source ? d.source.format + '#' + d.source.id : '')) };
     for (const n of structure) {
       ui.panel().onContextMenu(n.id, 100, 100);
@@ -3264,7 +3267,7 @@ await check('item errors and warnings', async () => {
     }
     if (file === 'face-failed.stp') {
       // (The failed face the error names; others the fallback's warnings name.)
-      const f = a.nodes.filter((e) => e.kind === 'face' && e.got?.startsWith('1 Error'));
+      const f = a.nodes.filter((e) => e.kind === 'face' && /^[1-9]\d* Errors?/.test(e.got ?? ''));
       expect(f.length === 1 && f[0]!.path.endsWith('/face#18168'), `${file}: the failed face's: ${JSON.stringify(f)}`);
     }
     const v = a.view;
@@ -3868,7 +3871,8 @@ await check('two planes', async () => {
 // colour of its own, edges off, read back after three frames and two renders) says which part each pixel shows, and
 // pickAt at the pixel's centre must pick that part (its face, or its own edge within reach) wherever a part is drawn
 // and the ray hits it. Off the parts, an edge within reach may be picked, and a wireframe in front (by design); parts
-// thinner than a pixel may be drawn where the ray misses them (at most 2% of the points). In an earlier version any
+// thinner than a pixel may be drawn where the ray misses them (at most 2% of the points), and two parts' faces where
+// they coincide (the same depth) may be drawn either way (at most 2% too). In an earlier version any
 // part's edge within 4 pixels beat the face under the point: 27 of 860 points on parts wrong on as1, 39 of 171 on the
 // bicycle (measured with a 1200 x 800 window). Everywhere, on parts or off, a line or point picked must be within reach
 // on the screen (4 pixels, pick.ts, and half a pixel for the sample's centre): under a scaled parent (a STEP file in
@@ -3916,7 +3920,7 @@ const PICK_ORACLE = `(async () => {
   const shown = (x, y) => { const i = 4 * (y * W + x);
     return px[i] + px[i + 1] + px[i + 2] < 4 ? undefined : q(px[i]) + 16 * q(px[i + 1]) + 256 * q(px[i + 2]) - 1; };
   const sx = W / rect.width, sy = H / rect.height;
-  let onParts = 0, wrong = 0, subpixel = 0, lines = 0, far = 0;
+  let onParts = 0, wrong = 0, subpixel = 0, lines = 0, far = 0, ties = 0;
   const examples = [];
   for (let gy = 1; gy < 40; gy++) for (let gx = 1; gx < 60; gx++) {
     const ox = Math.floor(W * gx / 60), oy = Math.floor(H * gy / 40);
@@ -3948,11 +3952,13 @@ const PICK_ORACLE = `(async () => {
     const alone = viewer.pickAt(rect.left + cx, rect.top + cy);
     for (const n of parts) n.object.visible = true;
     if (!alone || !alone.object.isMesh) { subpixel++; continue; }
+    // (Two parts' faces where they coincide, at the same depth: either is what's drawn, as the depth test ties.)
+    if (hit && Math.abs(hit.distance - alone.distance) <= 1e-9 * alone.distance) { ties++; continue; }
     wrong++;
     if (examples.length < 5) examples.push({ x: ox, y: oy, want: m.nodes[want]?.name, got: got === undefined ? null :
       m.nodes[got]?.name, line: hit ? !hit.object.isMesh : null });
   }
-  return { onParts, wrong, subpixel, lines, far, examples };
+  return { onParts, wrong, subpixel, lines, far, ties, examples };
 })()`;
 await check('picks match what is drawn', async () => {
   const out = [];
@@ -3963,12 +3969,14 @@ await check('picks match what is drawn', async () => {
       : PICK_ORACLE;
     const r = await page(`?url=${encodeURIComponent(`/content/${file}`)}&check`,
       wide ? `(viewer.zoomAll(), ${oracle})` : oracle, wide ? { scale: 1 } : {}) as
-      { after: { onParts: number; wrong: number; subpixel: number; lines: number; far: number; examples: unknown[] } };
+      { after: { onParts: number; wrong: number; subpixel: number; lines: number; far: number; ties: number;
+        examples: unknown[] } };
     const a = r.after;
-    expect(a.onParts > 100 && a.wrong === 0 && a.subpixel <= a.onParts / 50 && a.lines > 0 && a.far === 0,
+    expect(a.onParts > 100 && a.wrong === 0 && a.subpixel <= a.onParts / 50 && a.ties <= a.onParts / 50
+      && a.lines > 0 && a.far === 0,
       `${file}: ${JSON.stringify(a)}`);
-    out.push(`${file}${wide ? ' (wide)' : ''} ${a.onParts} (${a.subpixel} thinner than a pixel; ${a.lines} lines `
-      + 'picked)');
+    out.push(`${file}${wide ? ' (wide)' : ''} ${a.onParts} (${a.subpixel} thinner than a pixel; ${a.ties} ties; `
+      + `${a.lines} lines picked)`);
   }
   console.log(`picks match what is drawn: points on parts ${out.join(', ')}`);
   return undefined;
@@ -4784,10 +4792,10 @@ await check('link to this view', async () => {
 // Going to a face from the address, and why it failed: conical-surface with cadio alone at a deflection of 1.2e-6 mm
 // from the address (linearDeflection=: custom, in meshedWith, in the page's link), face=77 (a face cadio fails by
 // construction there, at its point cap): selected, the tree's detail on, revealed and zoomed to (the camera nearer than
-// the whole model's), its Details saying it failed and why (tess-cadio's cause), the problems dialog (check=dialogs)
-// with no error for it (kept with its defect, a warning); with keepFailing=1 and heal=1 the same link selects the
-// face meshed (triangles, no cause); part=12 the part; an id matching nothing, one that isn't an id, and a profile=
-// that names none, said in the address's problems.
+// the whole model's), its Details saying it failed and why (the target's cause), the problems dialog (check=dialogs)
+// with its error (kept with its defect, a warning, but past the rendering target's triangle ceiling, so withheld); with
+// keepFailing=1 (no target then) and heal=1 the same link selects the face meshed (triangles, no cause); part=12 the
+// part; an id matching nothing, one that isn't an id, and a profile= that names none, said in the address's problems.
 await check('go to a face', async () => {
   const look = `(async () => {
     await cadViewer.idle();
@@ -4822,11 +4830,14 @@ await check('go to a face', async () => {
     + `meshed with and linked: ${j}`);
   expect(f.selected.length === 1 && f.selected[0]!.endsWith('/face#77') && f.detail, `face=77 selected: ${j}`);
   expect(f.height < f.all, `zoomed to it: ${j}`);
-  // (At its point cap there, the face is kept with its mesh, tess-cadio's keepDefects: a warning, no error.)
-  expect(f.details.some((x) => /^Triangles: [1-9]/.test(x)) && !f.details.some((x) => x.startsWith('Failed')),
-    `its Details: ${j}`);
-  expect(f.rows.length === 0 && f.kept.length === 1 && f.kept[0]!.startsWith('warning: faces kept with defects: 1 ')
-    && f.kept[0]!.includes('#77') && /point cap/.test(f.kept[0]!), `kept with its defect said: ${j}`);
+  // (At its point cap there, tess-cadio keeps the face with its mesh, keepDefects, a warning; but its triangles are
+  // past the rendering target's ceiling, (h), so the target withholds it: failed, its error the cause.)
+  expect(f.details.includes('Failed to mesh: its outline is drawn in red') && f.details.some((x) =>
+    /^Cause: \d+ triangles, past \d+ \(tess-cadio's mesh, withheld, under the rendering target\)$/.test(x)),
+  `its Details: ${j}`);
+  expect(f.rows.length === 1 && f.rows[0]![0] === 'error #77' && f.kept.length === 1
+    && f.kept[0]!.startsWith('warning: faces kept with defects: 1 ') && f.kept[0]!.includes('#77')
+    && /point cap/.test(f.kept[0]!), `kept with its defect said, then withheld: ${j}`);
   expect(!f.status.includes('the address'), `nothing said: ${j}`);
   const k = (await page(`${url}&keepFailing=1&heal=1&face=77&check`, look) as { after: Got }).after;
   const l = JSON.stringify(k);

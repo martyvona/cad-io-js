@@ -14,7 +14,7 @@ import { applyCustomBackground, applyTheme, customBackground, hexColour, onSyste
   VIEW_BACKGROUNDS } from './theme.ts';
 import { askUrl, showBusy, showDialog } from './dialog.ts';
 import { formatIds, modelIds, nodesWithIds, parseIds, partsWithFaces, stepIdsOf } from './step-ids.ts';
-import { count, faceCausesOf, itemDiagnostics, problemCounts, showProblems } from './problems.ts';
+import { count, faceCausesOf, itemDiagnostics, problemCounts, showProblems, targetWarning } from './problems.ts';
 import { AXES, DEFAULT_SECTIONS, type SectionSettings } from './section.ts';
 import { highlightForNode, highlightForPick, Highlighter, instancesOf, nodeForPick, nodesAlong, piecesOf, sphereOf,
   type PickLevel } from './selection.ts';
@@ -1110,7 +1110,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       return m && modelIds(m);
     }) : [];
     const errors = mine.filter((d) => d.severity === 'error').length;
-    const warnings = mine.filter((d) => d.severity === 'warning').length;
+    // (The target's warnings not counted, as the problems dialog's title doesn't: problems.ts.)
+    const warnings = mine.filter((d) => d.severity === 'warning' && !targetWarning(d)).length;
     const name = nodes.nodes[id]!.name;
     const targets = selected.length > 1 && selected.includes(id) ? [...selected] : [id];
     const each = (o: (t: number) => AppearanceOverride) => {
