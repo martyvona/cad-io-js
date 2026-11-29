@@ -471,6 +471,8 @@ test("the view cube's highlight lines: an edge whole, a corner's three edges a p
 
 test('hits: a drawn box for a mouse, TOUCH_REACH for a finger, the nearest centre where reaches overlap', () => {
   const g = new Gnomon();
+  // (Without the cube: a finger hits the labels only then.)
+  g.showCube = false;
   g.set(undefined, new THREE.Matrix4());
   g.advance(FRONT, { now: 0 });
   const [, y, z, o] = g.layout as { x: number; y: number }[];
@@ -492,6 +494,24 @@ test('hits: a drawn box for a mouse, TOUCH_REACH for a finger, the nearest centr
   const mid = (o!.x + y!.x) / 2, toward = Math.sign(o!.x - y!.x);
   assert.equal(g.hit(mid + toward, o!.y, true), 'iso');
   assert.equal(g.hit(mid - toward, o!.y, true), 'y');
+});
+
+test('hits with the view cube shown: no label nor the origin for a finger; with the axes hidden, for nothing', () => {
+  const g = new Gnomon();
+  g.set(undefined, new THREE.Matrix4());
+  g.advance(FRONT, { now: 0 });
+  const [, , z, o] = g.layout as { x: number; y: number }[];
+  // (No cube drawn here, so nothing at all where a label is.)
+  assert.equal(g.hit(z!.x, z!.y), 'z');
+  assert.equal(g.hit(o!.x, o!.y), 'iso');
+  assert.equal(g.hit(z!.x, z!.y, true), undefined);
+  assert.equal(g.hit(o!.x, o!.y, true), undefined);
+  g.showCube = false;
+  assert.equal(g.hit(z!.x, z!.y, true), 'z');
+  g.showAxes = false;
+  assert.equal(g.hit(z!.x, z!.y), undefined);
+  assert.equal(g.hit(z!.x, z!.y, true), undefined);
+  assert.equal(g.hit(o!.x, o!.y), undefined);
 });
 
 test('an axis along the line of sight: a ringed dot at the viewer, a cross away, faded in from 10 to 3 degrees', () => {

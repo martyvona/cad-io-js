@@ -39,7 +39,7 @@ const firstFace = (data: Uint8Array) => {
  * A stand-in tessellator: a triangle per request, its face the model's first, after `delay` ms; its pool's jobs (the
  * healing) run here, counted.
  */
-function fake(delay = 0) {
+function fake(delay = 0, name = 'fake', backends: (string | undefined)[] = []) {
   const requests: TessellationRequest[] = [];
   const runs: string[] = [];
   const pool = { run: async <T>(job: { export: string }, input: unknown, o: { onProgress?: (m: string) => void } = {}):
@@ -50,16 +50,17 @@ function fake(delay = 0) {
       input, o.onProgress ?? (() => {}));
   } };
   const tess: Tessellator = {
-    info: { name: 'fake', version: '1', license: 'MIT', formats: ['cad-brep'], supportsFaceIds: true,
+    info: { name, version: '1', license: 'MIT', formats: ['cad-brep'], supportsFaceIds: true,
       supportsEdges: true, supportsCurves: false },
     init: async () => {},
     dispose: () => {},
     tessellate: async (req): Promise<TessellationResult> => {
+      const backend = backends[requests.length];
       requests.push(req);
       await new Promise((r) => setTimeout(r, delay));
       return { origin: req.origin ?? [0, 0, 0], positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0),
         indices: Uint32Array.of(0, 1, 2), faces: [{ entityId: firstFace(req.data), start: 0, count: 3 }],
-        diagnostics: [] };
+        diagnostics: [], ...(backend ? { backend } : {}) };
     },
   };
   return { requests, runs, tessellation: { get: async () => ({ tess, workers: 2, pool }),
@@ -176,7 +177,16 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     const weldedMeshes = welded.filter((e) => e.type === 'mesh') as Extract<ModelEvent, { type: 'mesh' }>[];
     assert.ok(weldedMeshes.length === 5 && weldedMeshes.every((e) => e.foundEdges?.length === 0));
     const done = events.at(-1) as Extract<ModelEvent, { type: 'done' }>;
-    assert.deepEqual(done.meshing, { backend: 'fake 1', pools: 1, workers: 2 });
+    assert.deepEqual(done.meshing, { backend: 'fake 1', pools: 1, workers: 2, meshedBy: { primary: 'fake',
+      parts: { primary: 5, fallback: 0, mixed: 0 } } });
+    // A primary and a fallback: each part's by its mesh's backend (the primary's with faces the fallback's: either
+    // way FallbackTessellator names it).
+    const both: ModelEvent[] = [];
+    await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, fake(0, 'tess-cadio+smlib', ['smlib 9',
+      'tess-cadio 1, with 2 faces by smlib 9', 'tess-cadio with faces from smlib', undefined, 'smlib 9']).tessellation,
+    (e) => { both.push(e); }, () => false);
+    assert.deepEqual((both.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing?.meshedBy, { primary: 'tess-cadio',
+      fallback: 'smlib', parts: { primary: 1, fallback: 2, mixed: 2 } });
     // The model's sphere: estimated in the scene event, made again from the meshes in the end's.
     assert.equal(scene.bounds?.from, 'estimated');
     assert.equal(done.bounds?.from, 'meshes');
@@ -364,11 +374,14 @@ test('meshModelIn: the scene kept by a load meshed again (Mesh again): a mesh pe
     /B-rep models are with the page/);
   takeBack(kept!, handed(loaded));
   assert.ok(meshable(kept!).every((i) => !isLent(kept!, i)));
-  const { requests, tessellation } = fake();
+  // (This time each part's the fallback's: told by this meshing's level, not the first's.)
+  const { requests, tessellation } = fake(0, 'tess-cadio+smlib', Array(5).fill('smlib 9'));
   const events: ModelEvent[] = [];
   const settings = { ...DEFAULT_SETTINGS, profile: 'custom' as const, angularDeflection: 10 };
   await meshModelIn(kept!, settings, 3, tessellation, (e) => events.push(e), () => false);
   takeBack(kept!, handed(events));
+  assert.deepEqual((events.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing?.meshedBy?.parts,
+    { primary: 0, fallback: 5, mixed: 0 });
   assert.deepEqual(events.map((e) => e.type), [...requests.map(() => 'mesh'), 'done']);
   assert.equal(requests.length, 5);
   assert.equal(requests[0]!.angularDeflection, 10 * Math.PI / 180);
