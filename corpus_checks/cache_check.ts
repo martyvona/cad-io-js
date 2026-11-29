@@ -3,27 +3,24 @@
 // single-threaded, at 0.05 file units (0.5 rad) with edges: every result through a file store (written, then read by a
 // new store) and the memory store must equal the backend's own; and the time of the backend alone, of a first run
 // through the file store (key, encoding, write), and of a second (key, read, decoding). Failed parts' results
-// (failedPart) are cached too, and read back with a note saying so, which the comparison ignores. Skips trj2_as1-id-203
-// #891, which hangs truck (phase 0), except at the end: truck in a one-worker pool with a 10 s timeout, first through
-// the file store (the timeout, cached) and then again (answered from the store). Times are only meaningful with the CPU
+// (failedPart) are cached too, and read back with a note saying so, which the comparison ignores (timeouts in a pool,
+// cached and answered from the store, are tess-cache's backends.test.ts). Times are only meaningful with the CPU
 // otherwise idle and not in low power mode. Usage: node corpus_checks/cache_check.ts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { failedPart, type Scene, TessellationError, type TessellationRequest, type TessellationResult,
-  type Tessellator } from '../packages/cad-scene/src/index.ts';
+import { failedPart, type Scene, type TessellationRequest, type TessellationResult, type Tessellator }
+  from '../packages/cad-scene/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { CachedTessellator, FileStore, MemoryStore } from '../packages/tess-cache/src/node.ts';
 import { OcctTessellator } from '../packages/tess-occt/src/index.ts';
-import { TruckTessellator } from '../packages/tess-truck/src/index.ts';
-import { WorkerTessellator } from '../packages/tess-workers/src/node.ts';
+import { SmlibTessellator } from '../packages/tess-smlib/src/index.ts';
 import { corpusFiles, repoDir } from './corpus.ts';
 import { hostLine } from '../scripts/host.ts';
 
 console.log(await hostLine());
 
-const SKIP = /trj2_as1-id-203\.stp\.absr\.891\./;
 /**
  * A subset's part as a model request: the part of its source file (the corpus file its name starts with) whose
  * representation is the one its name gives (a bare subset has no product, so isn't a part itself); undefined where
@@ -45,9 +42,8 @@ const files = ['out', 'out_bike'].flatMap((d) => {
   const dir = path.join(repoDir, 'test_corpus/subsets', d);
   return fs.readdirSync(dir).filter((f) => /\.absr\.\d+\.stp$/.test(f)).sort().map((f) => path.join(dir, f));
 });
-const all = await Promise.all(files.filter((f) => !SKIP.test(f)).map(request));
+const all = await Promise.all(files.map(request));
 const reqs = all.filter((r) => r !== undefined);
-const hang = (await request(files.find((f) => SKIP.test(f))!))!;
 /** A result read back from the cache, without the note a cached failure carries. */
 const unnoted = (r: TessellationResult): TessellationResult => (
   { ...r, diagnostics: r.diagnostics.filter((d) => !/^a cached failure from /.test(d.message)) });
@@ -62,7 +58,7 @@ async function run(t: Tessellator): Promise<{ ms: number; results: TessellationR
 
 console.log(`${reqs.length} parts, ${(payload / 2 ** 20).toFixed(1)} MB of payload (${all.length - reqs.length} `
   + 'subsets left out: their representations are no part of their files\' scenes)');
-for (const C of [TruckTessellator, OcctTessellator]) {
+for (const C of [OcctTessellator, SmlibTessellator]) {
   const backend: Tessellator = new C();
   await backend.init();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-check-'));
@@ -97,26 +93,3 @@ for (const C of [TruckTessellator, OcctTessellator]) {
   }
 }
 
-{
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-check-'));
-  const pool = new WorkerTessellator(
-    { backend: { module: new URL('../packages/tess-truck/src/index.ts', import.meta.url).href,
-    export: 'TruckTessellator' }, workers: 1, timeoutMs: 10_000 });
-  try {
-    const timed = async (t: Tessellator) => {
-      const t0 = performance.now();
-      const e = await t.tessellate(hang).then(() => undefined, (err: unknown) => err);
-      assert.ok(e instanceof TessellationError && e.timeoutMs === 10_000, String(e));
-      return { ms: performance.now() - t0, message: e.message };
-    };
-    await pool.init();
-    const first = await timed(new CachedTessellator(pool, new FileStore({ dir })));
-    const second = await timed(new CachedTessellator(pool, new FileStore({ dir })));
-    assert.match(second.message, /a cached failure from/);
-    console.log(`truck in a pool, trj2_as1-id-203 #891 (hangs): first run ${(first.ms / 1000).toFixed(2)} s `
-      + `(${first.message}), second ${(second.ms / 1000).toFixed(3)} s, from the store`);
-  } finally {
-    pool.dispose();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}

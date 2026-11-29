@@ -10,16 +10,17 @@
 // angle there is under the minimum, or the caller's accept() refuses it. Decisions use no C library function that
 // isn't correctly rounded (sqrt is; sin, tan and acos aren't, and differ between targets), so every target meshes
 // alike.
-// The boundary can't be split, so a candidate that would encroach a constrained segment (inside its diametral circle
-// in the metric) or fall outside the domain is moved back along the ray from the triangle's centroid to the last
-// point that does neither; a triangle no point improves is final. A segment is reported to split (Mesh2::splitWanted)
-// where a triangle refused for encroaching it (or for a candidate outside the domain: the segment the ray from the
-// centroid crosses first) is still in the mesh at the end and either the segment is longer than
-// sqrt 2 in the metric or accept() still refuses the triangle: a segment within the size isn't reported for the
+// The boundary can't be split, so a candidate that would encroach a constrained segment (inside its diametral circle in
+// the metric, or MeshOptions::lensAngle's lens) or fall outside the domain is moved back along the ray from the
+// triangle's centroid to the last point that does neither; a triangle no point improves is final. A segment is reported
+// to split (Mesh2::splitWanted) where a triangle refused for encroaching it (or for a candidate outside the domain: the
+// segment the ray from the centroid crosses first) is still in the mesh at the end and either the segment is longer
+// than sqrt 2 in the metric or accept() still refuses the triangle: a segment within the size isn't reported for the
 // angles or lengths of the triangles on it (splitting it wouldn't end that: the next one along would be wanted), so a
-// domain fine enough reports nothing. Quality near the boundary is so limited by the boundary's own spacing; with
-// MeshOptions::bisectLong a triangle the criteria accept with an edge past sqrt 2 beside segments within the size has
-// that edge bisected instead, so no edge stays longer than the size for want of a point clear of them.
+// domain fine enough reports nothing; a lens (MeshOptions::lensAngle) lets in the points nearer a segment that mend
+// them. Quality near the boundary is so limited by the boundary's own spacing; with MeshOptions::bisectLong a triangle
+// the criteria accept with an edge past sqrt 2 beside segments within the size has that edge bisected instead, so no
+// edge stays longer than the size for want of a point clear of them.
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -216,6 +217,9 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
   const double minAngle = std::clamp(options.minAngle, 0.0, kMaxMinAngle), minSine = detSin(minAngle);
   // (l / 2) / tan(minAngle / 2), the off-centre's height over its edge, as a factor of l.
   const double offHeight = minAngle > 0 ? 0.5 * detCos(0.5 * minAngle) / detSin(0.5 * minAngle) : 1e300;
+  // The cosine of the lens's angle, cos(pi / 2 + x) = -sin x: exactly 0 at the circle, so its test is the circle's.
+  const double lensAngle = std::isnan(options.lensAngle) ? M_PI / 2 : options.lensAngle;
+  const double lensCos = -detSin(std::clamp(lensAngle, M_PI / 2, 2 * M_PI / 3) - M_PI / 2);
   auto consider = [&](int32_t t) {
     const cdt::Tri& R = T.tris()[t];
     if (R.dead || !R.inside || R.v[2] == kGhost) return;
@@ -370,8 +374,10 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
         Metric2 Ms = average(metricAt(u), metricAt(v), M);
         // (A point crowding the segment in 3D, SizeField::crowds, refuses where the segment is frozen too: the
         // triangle stays as it is, judged as refused, rather than a needle beside the segment.)
-        if ((!fixed && mdot(Ms, sub(q, U), sub(q, V)) <= 0) ||
-          (nearSegment(U, V, q) && field.crowds(U, V, q, fixed))) {
+        // (Inside the lens: the angle at q in the metric between U and V at least the lens's, its cosine at most.)
+        const Vec2 qu = sub(q, U), qv = sub(q, V);
+        const double lens = lensCos == 0 ? 0 : lensCos * mlen(Ms, qu) * mlen(Ms, qv);
+        if ((!fixed && mdot(Ms, qu, qv) <= lens) || (nearSegment(U, V, q) && field.crowds(U, V, q, fixed))) {
           clear = false;
           if (record) encroached.push_back(pairKey(u, v));
         }

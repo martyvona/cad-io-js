@@ -1284,3 +1284,8 @@ test('an edge SMLib\'s join can\'t join (2.stp #322\'s #21160): its polyline one
   const ids = r.edges!.map((e) => e.entityId);
   assert.equal(new Set(ids).size, ids.length);
 });
+
+test('the wrong module for the glue (OCCT\'s): instantiation fails, and init rejects', { skip }, async () => {
+  const occt = path.join(import.meta.dirname, '../../tess-occt/dist/occt_tess.wasm');
+  if (fs.existsSync(occt)) await assert.rejects(new SmlibTessellator().init({ wasm: fs.readFileSync(occt) }));
+});

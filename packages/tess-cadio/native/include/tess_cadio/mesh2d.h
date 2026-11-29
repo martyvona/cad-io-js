@@ -144,6 +144,14 @@ struct MeshOptions {
    * Off, such a triangle is left as it is.
    */
   bool bisectLong = false;
+  /**
+   * The angle, in radians in the metric, at which a point sees a fixed segment's endpoints where it encroaches the
+   * segment (refinement's candidate refused or moved back for it): pi / 2, the default, the segment's diametral
+   * circle; larger, a lens about the segment, thinner the larger (Chew's and Shewchuk's diametral lenses), so a point
+   * nearer a segment within the size is let in to mend a thin triangle beside it, which the split filter wouldn't.
+   * Clamped to [pi / 2, 2 pi / 3] (2 pi / 3: the lens of 30 degrees at its base the papers analyse).
+   */
+  double lensAngle = M_PI / 2;
 };
 
 /**

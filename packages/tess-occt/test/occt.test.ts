@@ -441,9 +441,9 @@ test("a host's module: the glue and module given by URL, bytes, factory or compi
     delete m._occt_ids_u32;
     return m;
   }, wasm: bytes, version: 'x' }), /lacks _occt_ids_u32:/);
-  // The wrong glue for the module: instantiation fails, and init rejects.
-  const truck = path.join(root, 'packages/tess-truck/dist/tess_truck.wasm');
-  if (fs.existsSync(truck)) await assert.rejects(new OcctTessellator().init({ glue, wasm: fs.readFileSync(truck) }));
+  // The wrong glue for the module (SMLib's): instantiation fails, and init rejects.
+  const other = path.join(root, 'packages/tess-smlib/dist/smlib_tess.wasm');
+  if (fs.existsSync(other)) await assert.rejects(new OcctTessellator().init({ glue, wasm: fs.readFileSync(other) }));
   // In a worker pool: the options are posted to each worker, a compiled module included.
   const { WorkerTessellator } = await import('tess-workers');
   const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('tess-occt'), export: 'OcctTessellator',

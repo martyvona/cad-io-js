@@ -160,7 +160,6 @@ These can nest. The standard, the library and the corpus each allow or contain a
   - **SMLib:**
     - draws loose composites to any depth, nested ones included (up to 8 levels);
     - leaves out, with a warning, the faces of edges on composite or offset curves.
-  - **truck:** builds none of the curves or surfaces made of others; it leaves out their faces and reports them.
 - **The viewer:** names composites as themselves (`composite curve #n`). A trimmed or offset curve or surface on any basis stacks its wrapper words (`trimmed composite curve #n`, `offset trimmed circle #n`); see "Curves" and "Surfaces".
 
 **What the corpus has:** the 517 STEP files and the 31 model files, scanned as raw STEP entities. No wrapper in them ever wraps a wrapper of its own kind, and no offset curve or surface appears at all.
@@ -356,7 +355,7 @@ A kernel with its own B-rep (as OCCT) instead builds its shapes from the rows an
 ### Checking a new backend
 
 - Unit tests on `packages/cad-brep/test/models.ts`'s models (a cube, a box with a void, the seam cylinder, the spheres) and every curve and surface kind.
-- Over the corpus, against OCCT face by face, as `corpus_checks/native_route.ts` compares OCCT's two routes and `corpus_checks/truck_occt.ts` compares truck with OCCT (ids, triangles, areas, orientation, edge points on the other's mesh); and against the area oracle (`corpus_checks/area_oracle.ts`: exact face areas on elementary surfaces by Green's theorem in (u, v), independent of any backend).
+- Over the corpus, against OCCT face by face, as `corpus_checks/native_route.ts` compares OCCT's two routes (ids, triangles, areas, orientation, edge points on the other's mesh); and against the area oracle (`corpus_checks/area_oracle.ts`: exact face areas on elementary surfaces by Green's theorem in (u, v), independent of any backend).
 - Planted bugs (a semi-angle converted twice, a surface nudged, a face turned over) that the comparison must see.
 
 ## Creating and editing models
