@@ -76,6 +76,9 @@ test('areaOracle: a face whose coedges have no p-curves judged through projectio
   const moved = (r: Float64Array, row: number) => { const x = r.slice(); x[0] = row; return x; };
   assert.equal(only.areas(d, undefined, join(moved(record(bare[0]!), seam), record(bare[1]!))).size, 0);
   assert.equal(only.areas(d, undefined, join(moved(record(bare[1]!), bare[0]!), record(bare[1]!))).size, 0);
+  // Two records for one coedge: the first taken.
+  assert.deepEqual(only.areas(d, undefined, join(record(bare[0]!), moved(record(bare[1]!), bare[0]!), record(bare[1]!))),
+    areaOracle(module, { project: true }).areas(d));
   // Cut short: none taken.
   assert.equal(only.areas(d, undefined, given.slice(0, given.length - 1)).size, 0);
   // A p-curve whose pieces stop short of its edge's parameters: not that use's.
