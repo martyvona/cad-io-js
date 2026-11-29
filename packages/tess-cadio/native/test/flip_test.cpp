@@ -3,11 +3,12 @@
 // leaving rejected; the triangles' indices kept. A hexagon's fan about its centre collapsed onto a corner, and not
 // where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v). flipShape on the
 // same square and on a strip of them: flipped where `better` holds and nothing forbids it, the passes and the tail
-// ending it.
+// ending it; its later passes against passes over every triangle on random grids.
 #include "../src/flip.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <set>
 #include <vector>
 
@@ -275,7 +276,88 @@ struct Strip {
   }
 };
 
+/**
+ * flipShape's rules with every triangle visited every pass (no fixed sides, none barred, none refused): the reference
+ * its later passes (only the triangles beside the last pass's flips) must match on a valid triangulation.
+ */
+int everyPass(const std::vector<Vec2>& uv, std::vector<int32_t>& T, const FlipBetter& better, int maxPasses) {
+  const size_t nt = T.size() / 3;
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  auto area2 = [&](int32_t a, int32_t b, int32_t c) {
+    return (uv[b].x - uv[a].x) * (uv[c].y - uv[a].y) - (uv[b].y - uv[a].y) * (uv[c].x - uv[a].x);
+  };
+  int flips = 0;
+  for (int pass = 0; pass < maxPasses; pass++) {
+    std::set<std::pair<int32_t, int32_t>> sides;
+    for (size_t t = 0; t < nt; t++)
+      for (int k = 0; k < 3; k++) sides.insert(key(T[3 * t + k], T[3 * t + (k + 1) % 3]));
+    std::vector<char> done(nt, 0);
+    int now = 0;
+    for (size_t t = 0; t < nt; t++) {
+      if (done[t]) continue;
+      for (int k = 0; k < 3; k++) {
+        const int32_t a = T[3 * t + k], b = T[3 * t + (k + 1) % 3], c = T[3 * t + (k + 2) % 3];
+        size_t u = nt;
+        int32_t d = -1;
+        for (size_t w = 0; w < nt && u == nt; w++)
+          for (int j = 0; j < 3; j++)
+            if (w != t && T[3 * w + j] == b && T[3 * w + (j + 1) % 3] == a) u = w, d = T[3 * w + (j + 2) % 3];
+        if (u == nt || done[u] || sides.count(key(c, d))) continue;
+        if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0) || !better(a, b, c, d)) continue;
+        T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
+        T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
+        sides.erase(key(a, b)), sides.insert(key(c, d));
+        done[t] = done[u] = 1;
+        now++;
+        break;
+      }
+    }
+    flips += now;
+    if (now == 0) break;
+  }
+  return flips;
+}
+
 }  // namespace
+
+TEST_CASE("flipShape's later passes, only the triangles beside the last one's flips visited, as passes over every "
+  "triangle: jittered grids with random diagonals, a better that says yes to a third of the flips at random") {
+  for (unsigned seed = 1; seed <= 6; seed++) {
+    unsigned r = seed * 2654435761u;
+    auto next = [&r] { return (r = r * 1664525u + 1013904223u) >> 8; };
+    const int n = 9;
+    auto jitter = [&next] { return 0.3 * (next() % 1000 / 1000.0 - 0.5); };
+    std::vector<Vec2> uv;
+    for (int i = 0; i <= n; i++)
+      for (int j = 0; j <= n; j++) {
+        const double x = i + jitter();
+        uv.push_back({x, j + jitter()});
+      }
+    std::vector<int32_t> T;
+    for (int32_t i = 0; i < n; i++)
+      for (int32_t j = 0; j < n; j++) {
+        const int32_t a = i * (n + 1) + j, b = a + n + 1, c = b + 1, d = a + 1;
+        if (next() % 2) T.insert(T.end(), {a, b, c, a, c, d});
+        else T.insert(T.end(), {a, b, d, b, c, d});
+      }
+    REQUIRE(counterclockwise(uv, T));
+    // (Symmetric in the old diagonal's ends and in the new one's: the same answer from either triangle.)
+    auto better = [seed](int32_t a, int32_t b, int32_t c, int32_t d) {
+      const uint64_t h = (uint64_t(std::min(a, b)) * 1000003u + uint64_t(std::max(a, b))) * 1000033u +
+        uint64_t(std::min(c, d)) * 1009u + uint64_t(std::max(c, d)) + seed;
+      return (h * 0x9e3779b97f4a7c15ull >> 33) % 3 == 0;
+    };
+    for (int passes : {1, 2, 3, 5}) {
+      std::vector<int32_t> mine = T, theirs = T, rejected;
+      const std::set<std::pair<int32_t, int32_t>> none;
+      const int flips = flipShape(uv, mine, rejected, none, [](int32_t, int32_t, int32_t) { return false; }, better,
+        passes, 0);
+      CHECK_EQ(flips, everyPass(uv, theirs, better, passes));
+      CHECK(mine == theirs);
+      if (passes > 1) CHECK(flips > 0);
+    }
+  }
+}
 
 TEST_CASE("flipShape: a side flipped where better holds, both new triangles counterclockwise, the indices' triangles "
   "rewritten in place, each named in flipped; nothing where better doesn't") {

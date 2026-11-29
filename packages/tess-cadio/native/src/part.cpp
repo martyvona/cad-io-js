@@ -7,6 +7,7 @@
 #include "tess_cadio/part.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1466,13 +1467,42 @@ struct PartMesher::Impl {
       const Vec2 t[3] = {uv[a], uv[b], uv[c]};
       return criteria[f]->accept(t);
     };
+    // Each triangle's two measures once (a flip's candidates come back pass after pass, and its old triangles are
+    // its neighbours' too): by its corners from the least, in their order (a triangle's facet turns with its winding),
+    // and measured from that corner, so a value doesn't depend on which call asked first (rounding differs by corner).
+    struct Measures {
+      double normal, metric = NAN;
+    };
+    struct CornersHash {
+      size_t operator()(const std::array<int32_t, 3>& k) const {
+        const uint64_t ab = uint64_t(uint32_t(k[0])) << 32 | uint32_t(k[1]);
+        return std::hash<uint64_t>()(ab ^ (uint64_t(uint32_t(k[2])) << 17));
+      }
+    };
+    std::unordered_map<std::array<int32_t, 3>, Measures, CornersHash> measured;
+    auto measures = [&](int32_t a, int32_t b, int32_t c) -> Measures& {
+      std::array<int32_t, 3> k{a, b, c};
+      std::rotate(k.begin(), std::min_element(k.begin(), k.end()), k.end());
+      auto [it, fresh] = measured.try_emplace(k);
+      if (fresh) it->second.normal = normalAngle(k[0], k[1], k[2]);
+      return it->second;
+    };
+    auto metricOf = [&](int32_t a, int32_t b, int32_t c) {
+      Measures& x = measures(a, b, c);
+      if (std::isnan(x.metric)) {
+        std::array<int32_t, 3> k{a, b, c};
+        std::rotate(k.begin(), std::min_element(k.begin(), k.end()), k.end());
+        x.metric = leastMetric(k[0], k[1], k[2]);
+      }
+      return x.metric;
+    };
     // (Old (a, b, c) and (b, a, d), new (c, a, d) and (c, d, b): the cheap measures first, the criteria last.)
     auto better = [&](int32_t a, int32_t b, int32_t c, int32_t d) {
-      const double oldN = std::fmax(normalAngle(a, b, c), normalAngle(b, a, d));
-      const double newN = std::fmax(normalAngle(c, a, d), normalAngle(c, d, b));
+      const double oldN = std::fmax(measures(a, b, c).normal, measures(b, a, d).normal);
+      const double newN = std::fmax(measures(c, a, d).normal, measures(c, d, b).normal);
       if (newN > oldN + kFlipNormalTie) return false;
-      const double oldM = std::fmin(leastMetric(a, b, c), leastMetric(b, a, d));
-      const double newM = std::fmin(leastMetric(c, a, d), leastMetric(c, d, b));
+      const double oldM = std::fmin(metricOf(a, b, c), metricOf(b, a, d));
+      const double newM = std::fmin(metricOf(c, a, d), metricOf(c, d, b));
       if (newM < std::fmin(oldM, minAngle)) return false;
       if (!(newN < oldN - kFlipNormalTie) && !(newM > oldM)) return false;
       return inPlane(c, a, d) && inPlane(c, d, b) && !x.turned(c, a, d) && !x.turned(c, d, b) &&

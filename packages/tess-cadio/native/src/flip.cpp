@@ -82,11 +82,14 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
   };
   std::vector<char> touched(nt, 0);
+  std::vector<size_t> visit(nt), changed;
+  for (size_t t = 0; t < nt; t++) visit[t] = t;
   int flips = 0;
   for (int pass = 0; pass < maxPasses; pass++) {
     std::vector<char> done(nt, 0);
+    changed.clear();
     int now = 0;
-    for (size_t t = 0; t < nt; t++) {
+    for (size_t t : visit) {
       if (done[t]) continue;
       for (int k = 0; k < 3; k++) {
         // The side (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
@@ -122,12 +125,26 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
         by[key(c, d)].push_back(u);
         if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
         done[t] = done[u] = touched[t] = touched[u] = 1;
+        changed.push_back(t), changed.push_back(u);
         now++;
         break;
       }
     }
     flips += now;
     if (now == 0 || now < tail * static_cast<double>(nt)) break;
+    // (The next pass: the triangles rewritten and their neighbours across each side, as the mesh now stands.)
+    std::vector<char> next(nt, 0);
+    for (size_t t : changed) {
+      next[t] = 1;
+      for (int k = 0; k < 3; k++) {
+        auto it = by.find(key(T[3 * t + k], T[3 * t + (k + 1) % 3]));
+        if (it != by.end())
+          for (size_t w : it->second) next[w] = 1;
+      }
+    }
+    visit.clear();
+    for (size_t t = 0; t < nt; t++)
+      if (next[t]) visit.push_back(t);
   }
   if (flipped)
     for (size_t t = 0; t < nt; t++)
