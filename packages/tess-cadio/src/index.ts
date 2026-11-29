@@ -218,7 +218,7 @@ export interface CadioInitOptions {
   thinTiltLimit?: number;
   /**
    * Collapse each face's needles once meshed (part.h's PartOptions::collapseNeedles: thinner than the refinement
-   * floor, the corners' normals agreeing, the facet against all three); default false.
+   * floor, the corners' normals agreeing, the facet against all three); default true.
    */
   collapseNeedles?: boolean;
   /**
@@ -296,7 +296,7 @@ export class CadioTessellator implements Tessellator {
   private develop = true;
   private areaBalance = -1;
   private thinTiltLimit = -1;
-  private collapseNeedles = false;
+  private collapseNeedles = true;
   private failTurnedOver = true;
   private keepDefects = true;
   private failFoldedFans = true;
@@ -325,7 +325,7 @@ export class CadioTessellator implements Tessellator {
     this.develop = opts.develop ?? true;
     this.areaBalance = opts.areaBalance ?? -1;
     this.thinTiltLimit = opts.thinTiltLimit ?? -1;
-    this.collapseNeedles = opts.collapseNeedles ?? false;
+    this.collapseNeedles = opts.collapseNeedles ?? true;
     this.failTurnedOver = opts.failTurnedOver ?? true;
     this.keepDefects = opts.keepDefects ?? true;
     this.failFoldedFans = opts.failFoldedFans ?? true;

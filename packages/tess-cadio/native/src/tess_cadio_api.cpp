@@ -277,7 +277,7 @@ void tc_set_area_balance(double limit) { areaBalance = limit >= 0 ? limit : Part
  * the next calls (PartOptions::thinTiltLimit; default 0, never); a negative value the default.
  */
 void tc_set_thin_tilt_limit(double limit) { thinTiltLimit = limit >= 0 ? limit : PartOptions{}.thinTiltLimit; }
-/** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 0. */
+/** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 1. */
 void tc_set_collapse_needles(int on) { collapseNeedles = on != 0; }
 /**
  * Whether the next calls keep a face whose defect is small rather than failing it (PartOptions::keepDefects: a few

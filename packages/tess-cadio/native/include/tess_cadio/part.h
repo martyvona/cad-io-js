@@ -271,9 +271,9 @@ struct PartOptions {
    * edge that is no fixed segment (the boundary's, a crease's, a ring's), its end that is the mesher's own point (on
    * none of them, at no fan) moved onto the other. Kept where the result is manifold, no triangle at the merged point
    * turns in the mesher's plane (its (u, v), or its development) nor as shipped, lies past the deviation, and no more
-   * of them are refused by the criteria than before; else undone. Off by default.
+   * of them are refused by the criteria than before; else undone. On by default.
    */
-  bool collapseNeedles = false;
+  bool collapseNeedles = true;
   /**
    * Each face's domain meshed in a plane it develops to (develop.h): a cone's exact development, an isometry onto a
    * plane sector, its apex in the face or not; any other face's under x = sqrt(E) u + F / sqrt(E) v,
