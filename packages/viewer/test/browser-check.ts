@@ -2995,7 +2995,7 @@ await check('problems dialog', async () => {
     && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
-  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} errors`)
+  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
     && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
   `a face failed: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
