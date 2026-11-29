@@ -224,6 +224,13 @@ struct FaceBoundary {
    */
   bool holesOnly = false;
   /**
+   * A loop's uses wholly at one pole (every sample within the tolerance of it: an edge up to the tolerance long into a
+   * collapsed row, a loose model's): kept where another face has the edge off its own poles, so ships its samples
+   * (`keptPoleUses`); else left out, the jump between their neighbours filled along the pole line (`droppedPoleUses`),
+   * as on a face whose loops need a cut and once EdgeMesh::dropPoleUses asked it.
+   */
+  bool keptPoleUses = false, droppedPoleUses = false;
+  /**
    * Boundary folds repaired: a point whose (u, v) made a convex corner with its loop's neighbours while its 3D point
    * turns the other way about the surface's normal there (an ear on it would face against the surface: vertices off
    * their surface past its range's edge, their feet clamped), its (u, v) moved onto their (u, v) chord, at its share
@@ -316,6 +323,12 @@ public:
   const std::vector<TraceFallback>& traceFallbacks() const;
   /** Face f's boundary from the current samples (made each call: after split(), the new samples). */
   FaceBoundary face(int f) const;
+  /**
+   * Face f's boundary from now on without its loops' uses wholly at a pole (FaceBoundary::droppedPoleUses), where it
+   * kept some (keptPoleUses): kept, such a use projected can run the pole line there and back, its boundary then
+   * crossing itself (LMP1 #172440's #1041642). False where nothing changes.
+   */
+  bool dropPoleUses(int f);
 
   /**
    * The valid requests applied, the bad ones (no such edge or span, a fraction not finite) ignored: Status::ok if
