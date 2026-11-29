@@ -29,10 +29,10 @@ esac
 cd "$root"
 
 for f in packages/tess-occt/dist/occt_tess.wasm packages/tess-occt/dist/occt_tess.mjs \
-  packages/tess-truck/dist/tess_truck.wasm packages/tess-smlib/dist/smlib_tess.wasm \
+  packages/tess-smlib/dist/smlib_tess.wasm \
   packages/tess-smlib/dist/smlib_tess.mjs packages/tess-cadio/dist/tess_cadio.wasm \
   packages/tess-cadio/dist/tess_cadio.mjs; do
-  [ -f "$f" ] || { echo "deploy-viewer.sh: no $f (packages/tess-occt/build.sh, packages/tess-truck/build.sh," \
+  [ -f "$f" ] || { echo "deploy-viewer.sh: no $f (packages/tess-occt/build.sh," \
     "packages/tess-smlib/build-smlib.sh and build.sh, packages/tess-cadio/build.sh module)" >&2; exit 1; }
 done
 if [ -n "$(git status --porcelain --untracked-files=no -- . ":!$demo/catalog.json")" ]; then

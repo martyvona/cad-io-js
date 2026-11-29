@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Diagnostic } from 'cad-scene';
 import { CAUSES_HEAD } from 'tess-cadio/causes';
-import { faceCausesOf, problemCounts, problemRows } from '../src/problems.ts';
+import { faceCausesOf, problemCounts, problemIds, problemRows, targetWarning } from '../src/problems.ts';
 
 test('problem rows: one kind, in order; the source\'s id', () => {
   const src = (id: number) => ({ format: 'step', id });
@@ -55,4 +55,42 @@ test('problem rows: a failed-faces error\'s causes on a line after its message, 
     '1 faces failed to mesh: #30']);
   assert.deepEqual([...faceCausesOf(d)], [[445, 'noConvergence: meshed past its deflection'],
     [447, 'noConvergence: meshed past its deflection'], [446, 'singular: a seam\'s side'], [12, 'invalidModel: x']]);
+});
+
+test('the target\'s warnings: listed apart, not counted; the other warnings as before', () => {
+  const src = (id: number) => ({ format: 'step', id });
+  const d: Diagnostic[] = [
+    { severity: 'warning', message: '14 faces warned of (f 14) under the rendering target', source: src(3812) },
+    { severity: 'warning', message: 'face #64: folded (tess-cadio\'s mesh, under the analysis target)',
+      source: src(64) },
+    { severity: 'warning', message: 'reference beyond the largest instance id', source: src(69) },
+    // (An error under the target is an error.)
+    { severity: 'error', message: 'face #65: no triangles (tess-cadio\'s mesh, withheld, under the rendering target)',
+      source: src(65) },
+    { severity: 'warning', message: 'meshed under the plain target' },
+  ];
+  assert.deepEqual(d.map(targetWarning), [true, true, false, false, false]);
+  assert.equal(problemCounts(d), '1 error, 2 warnings');
+  assert.deepEqual(problemRows(d, 'warning'), [['warning #69', 'reference beyond the largest instance id'],
+    ['warning', 'meshed under the plain target']]);
+  assert.deepEqual(problemRows(d, 'target').map((r) => r[0]), ['warning #3812', 'warning #64']);
+  assert.deepEqual(problemIds(d, 'target'), [3812, 64]);
+  assert.equal(problemCounts(d.slice(0, 2)), '');
+});
+
+test('a failed face\'s cause: its backend\'s, else the target\'s error naming it (the face its source)', () => {
+  const src = (id: number) => ({ format: 'step', id });
+  const d: Diagnostic[] = [
+    { severity: 'info', message: `${CAUSES_HEAD}invalidModel: an edge not sampled 1 (#65)`, source: src(62) },
+    { severity: 'error', message: 'face #65: no triangles (tess-cadio\'s mesh, withheld, under the rendering target)',
+      source: src(65) },
+    { severity: 'error', message: 'face #70: folded (4 folds, 9 % of its mesh\'s area) (smlib\'s mesh, withheld, '
+      + 'under the rendering target)', source: src(70) },
+    // (Not the face's own source, nor an error: no cause.)
+    { severity: 'error', message: 'face #71: no triangles', source: src(62) },
+    { severity: 'warning', message: 'face #72: folded (tess-cadio\'s mesh, under the rendering target)',
+      source: src(72) },
+  ];
+  assert.deepEqual([...faceCausesOf(d)], [[65, 'invalidModel: an edge not sampled'],
+    [70, 'folded (4 folds, 9 % of its mesh\'s area) (smlib\'s mesh, withheld, under the rendering target)']]);
 });

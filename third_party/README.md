@@ -4,7 +4,7 @@ Source code and documents this project builds against or reads, other than npm p
 
 `pull.sh` (runnable from any directory) fetches everything at the pinned versions, or brings existing checkouts to them. To move a dependency to a new version, change its pin in `pull.sh` and run it again. About 600 MB in all.
 
-The test corpus is separate: see `../test_corpus/README.md`. The system tools these need (Emscripten, CMake, Rust, ...) are checked by `source ../env.sh`.
+The test corpus is separate: see `../test_corpus/README.md`. The system tools these need (Emscripten, CMake, ...) are checked by `source ../env.sh`.
 
 ## Checked out here
 
@@ -12,7 +12,6 @@ The test corpus is separate: see `../test_corpus/README.md`. The system tools th
 |---|---|---|---|
 | `OCCT/` | https://github.com/Open-Cascade-SAS/OCCT | `3d097a0328` (2026-08-24, 8.1.0 development) | The custom Emscripten build of the OCCT tessellation backend: `../packages/tess-occt/build-occt.sh` builds its static libraries (and `occt_overlay/test/` there links against them). |
 | `stepcode/` | https://github.com/stepcode/stepcode | `24783b4485` (2026-09-28) | `data/ap203`, `ap203e2`, `ap214e3`, `ap242`: the EXPRESS schemas `npm run gen -w step-schemas` turns into `packages/step-schemas/dict/`, and that package's freshness test (skipped if the checkout is missing). The dictionaries are committed, so this is needed only to regenerate them. |
-| `truck/` | https://github.com/ricosjp/truck | `88ed005249` (2026-09-28) | The truck tessellation backend, `../packages/tess-truck` (Cargo `path` dependencies). |
 | `usd-brep/` | https://github.com/NVIDIA-Omniverse/usd-brep | `3fd5b95485` (2026-10-21, release 1.0.1) | SMLib (`source/SMLib`) and its `SM_API` layer (`source/SM_API`), which `../packages/tess-smlib/build-smlib.sh` builds for the SMLib tessellation backend; its `.agents/` notes document SMLib's B-rep model and operations. The rest (USD, Python, tools) unused. |
 | `eigen/` | https://gitlab.com/libeigen/eigen | `bc3b39870e` (release 5.0.1) | Header-only linear algebra for `../packages/cad-geom` and the packages built on it (`tess-cadio`); their `build.sh` refuses any header outside an allow-list of modules (`Core`, `Dense`, `LU`, `Cholesky`, `QR`, `SVD`, `Eigenvalues`, `Geometry`, `Householder`, `Jacobi`). |
 | `3mf/` | https://github.com/3MFConsortium/spec_core, `spec_materials`, `spec_production` | core 1.4.0 `997b385e06`, Materials 1.2.1 `d4d42dd75c`, Production 1.2.0 `e7b7a5ab70` (their release tags) | The 3MF specifications as Markdown, for `../packages/3mf-import` and `../packages/export-3mf` (units, transforms, mesh rules, colours, model parts). Documents only. |
@@ -21,7 +20,7 @@ The test corpus is separate: see `../test_corpus/README.md`. The system tools th
 | `iges/` | https://web.archive.org/web/20120821190122/http://www.uspro.org/documents/IGES5-3_forDownload.pdf | the URL in `pull.sh` | IGES 5.3 (1996, the last version; US PRO's free download, from the Internet Archive), with a `.txt` text version, for an IGES importer (`../docs/future.md`). Documents only. |
 | `mbx-if-recpractices/` | https://www.mbx-if.org/home/cax/recpractices/ | the 21 file URLs in `pull.sh` | CAx-IF / MBx-IF recommended practices (19 PDFs and two trace-information sample zips): the guide for the semantic extractors (assembly structure, validation properties, PMI, styling). Documents only. |
 
-Licenses: OCCT is LGPL-2.1 with the Open CASCADE exception, which is why the architecture isolates it in the `tess-occt` package; stepcode is BSD-3-Clause; Eigen is MPL-2.0 (the allowed modules; `Core`'s `BFloat16.h` is Apache-2.0, whose license text goes with any distribution of a build that includes it); truck and usd-brep (SMLib) are Apache-2.0; the 3MF specifications BSD-2-Clause; `qif-community` is under the Boost Software License, and the QIF standard is free from DMSC, its XSDs claiming no proprietary rights; IGES 5.3 is "All Rights Reserved" by US PRO, which gave it away, so it is fetched, not committed. See `../CLAUDE.md`.
+Licenses: OCCT is LGPL-2.1 with the Open CASCADE exception, which is why the architecture isolates it in the `tess-occt` package; stepcode is BSD-3-Clause; Eigen is MPL-2.0 (the allowed modules; `Core`'s `BFloat16.h` is Apache-2.0, whose license text goes with any distribution of a build that includes it); usd-brep (SMLib) is Apache-2.0; the 3MF specifications BSD-2-Clause; `qif-community` is under the Boost Software License, and the QIF standard is free from DMSC, its XSDs claiming no proprietary rights; IGES 5.3 is "All Rights Reserved" by US PRO, which gave it away, so it is fetched, not committed. See `../CLAUDE.md`.
 
 ## Typst
 
@@ -37,7 +36,7 @@ They are build tools for documentation only; nothing ships with the packages. To
 
 ## Emscripten
 
-`../scripts/fetch-emsdk.sh` installs the Emscripten SDK into `emsdk/` here (git-ignored, about 1.7 GB): emsdk (https://github.com/emscripten-core/emsdk, MIT) at a pinned commit, whose manifest pins the archives it downloads, and Emscripten 6.0.12 installed and activated inside it, its config naming its tools relative to the directory. `../env.sh` and the backends' build scripts put it first on PATH (`../scripts/emsdk-env.sh`), whatever `emcc` the shell has, and stop if it holds another version, so every host compiles OCCT with the same Emscripten, clang and binaryen, and optimizes truck's module with the same `wasm-opt`. To move to a new version, change `COMMIT` and `VERSION` in `fetch-emsdk.sh` (an emsdk commit that knows the version) and run it again; OCCT then rebuilds afresh (`build-occt.sh` reconfigures a build directory made with another Emscripten).
+`../scripts/fetch-emsdk.sh` installs the Emscripten SDK into `emsdk/` here (git-ignored, about 1.7 GB): emsdk (https://github.com/emscripten-core/emsdk, MIT) at a pinned commit, whose manifest pins the archives it downloads, and Emscripten 6.0.12 installed and activated inside it, its config naming its tools relative to the directory. `../env.sh` and the backends' build scripts put it first on PATH (`../scripts/emsdk-env.sh`), whatever `emcc` the shell has, and stop if it holds another version, so every host compiles OCCT with the same Emscripten, clang and binaryen. To move to a new version, change `COMMIT` and `VERSION` in `fetch-emsdk.sh` (an emsdk commit that knows the version) and run it again; OCCT then rebuilds afresh (`build-occt.sh` reconfigures a build directory made with another Emscripten).
 
 ## A custom OCCT build for tess-occt
 

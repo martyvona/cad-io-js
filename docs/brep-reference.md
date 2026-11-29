@@ -2,7 +2,7 @@
 
 What a part's B-rep model (`cad-brep`'s `BrepData`) can hold and what every row means: each geometry and topology kind with its definition, parameterization, orientation and the values a source may leave out, then what a tessellation backend must do with a model and what code that creates or edits models must keep true. Written so that a backend or an editor can be built from this note and `packages/cad-brep` alone, without reading an existing backend. Why the model is as it is (its decisions, phases and alternatives) is in [`brep-model.md`](brep-model.md); OCCT's native builder (`packages/tess-occt/native/occt_build.cpp`) is one complete consumer, cited here only as a reference for how a kernel can take each kind.
 
-The format itself is `packages/cad-brep/src/layout.ts` (tables, columns, kinds, pool layouts), mirrored for C and C++ by the generated `packages/cad-brep/include/cad_brep.h` and for Rust by the generated `packages/cad-brep/include/cad_brep.rs` (`Brep::open`, then a typed slice per column: `edge_curve()`). The rows as TypeScript objects are `packages/cad-brep/src/types.ts`; the evaluators that define the parameterizations in code are `packages/cad-brep/src/geometry.ts`. Where this note and those files disagree, the files are the format and this note is wrong.
+The format itself is `packages/cad-brep/src/layout.ts` (tables, columns, kinds, pool layouts), mirrored for C and C++ by the generated `packages/cad-brep/include/cad_brep.h`. The rows as TypeScript objects are `packages/cad-brep/src/types.ts`; the evaluators that define the parameterizations in code are `packages/cad-brep/src/geometry.ts`. Where this note and those files disagree, the files are the format and this note is wrong.
 
 ## Where models live
 
@@ -160,7 +160,6 @@ These can nest. The standard, the library and the corpus each allow or contain a
   - **SMLib:**
     - draws loose composites to any depth, nested ones included (up to 8 levels);
     - leaves out, with a warning, the faces of edges on composite or offset curves.
-  - **truck:** builds none of the curves or surfaces made of others; it leaves out their faces and reports them.
 - **The viewer:** names composites as themselves (`composite curve #n`). A trimmed or offset curve or surface on any basis stacks its wrapper words (`trimmed composite curve #n`, `offset trimmed circle #n`); see "Curves" and "Surfaces".
 
 **What the corpus has:** the 517 STEP files and the 31 model files, scanned as raw STEP entities. No wrapper in them ever wraps a wrapper of its own kind, and no offset curve or surface appears at all.
@@ -356,7 +355,7 @@ A kernel with its own B-rep (as OCCT) instead builds its shapes from the rows an
 ### Checking a new backend
 
 - Unit tests on `packages/cad-brep/test/models.ts`'s models (a cube, a box with a void, the seam cylinder, the spheres) and every curve and surface kind.
-- Over the corpus, against OCCT face by face, as `corpus_checks/native_route.ts` compares OCCT's two routes and `corpus_checks/truck_occt.ts` compares truck with OCCT (ids, triangles, areas, orientation, edge points on the other's mesh); and against the area oracle (`corpus_checks/area_oracle.ts`: exact face areas on elementary surfaces by Green's theorem in (u, v), independent of any backend).
+- Over the corpus, against OCCT face by face, as `corpus_checks/native_route.ts` compares OCCT's two routes (ids, triangles, areas, orientation, edge points on the other's mesh); and against the area oracle (`corpus_checks/area_oracle.ts`: exact face areas on elementary surfaces by Green's theorem in (u, v), independent of any backend).
 - Planted bugs (a semi-angle converted twice, a surface nudged, a face turned over) that the comparison must see.
 
 ## Creating and editing models

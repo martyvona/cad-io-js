@@ -167,7 +167,7 @@ test("version.json: past caches; why not, when it can't be had (no answer in tim
     return answer(url, init);
   }) as typeof fetch;
   try {
-    assert.equal(await serverVersion(), 'v1');
+    assert.deepEqual(await serverVersion(), { version: 'v1' });
     assert.match(urls[0]!, /^https:\/\/example\.org\/app\/version\.json\?t=\d+$/);
     // A server that never answers: aborted.
     answer = (_, init) => new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(
@@ -181,6 +181,14 @@ test("version.json: past caches; why not, when it can't be had (no answer in tim
     await assert.rejects(serverVersion(), { message: 'the server gave no version' });
     answer = async () => new Response('{"version":3}');
     await assert.rejects(serverVersion(), { message: 'the server gave no version' });
+    // A build's: its files with their sizes; any malformed, none (the version all the same).
+    const files = [{ url: 'index.html', size: 3 }, { url: 'assets/a.wasm', size: 0 }];
+    answer = async () => new Response(JSON.stringify({ version: 'v2', files }));
+    assert.deepEqual(await serverVersion(), { version: 'v2', files });
+    for (const bad of [[{ url: 'a' }], [{ url: 1, size: 2 }], [{ url: 'a', size: -1 }], 'a.wasm', [null]]) {
+      answer = async () => new Response(JSON.stringify({ version: 'v3', files: bad }));
+      assert.deepEqual(await serverVersion(), { version: 'v3' }, JSON.stringify(bad));
+    }
   } finally {
     g.fetch = realFetch;
     delete g.document;
@@ -200,5 +208,74 @@ test('checks close together: the second skipped unless forced', async () => {
 test('the text: which version, and whether a reload shows it', () => {
   assert.equal(updateText({ ready: false }), undefined);
   assert.match(updateText({ latest: '0.3.0-abc', ready: true })!, /^Version 0\.3\.0-abc is available: reload/);
-  assert.match(updateText({ latest: '0.3.0-abc', ready: false })!, /downloading/);
+  assert.match(updateText({ latest: '0.3.0-abc', ready: false })!, /downloading it\)\.$/);
+  // Its progress, in whole percent, never 100 before it's ready.
+  assert.equal(updateText({ latest: '0.3.0-abc', ready: false, progress: 0.4271 }),
+    'Version 0.3.0-abc is available (downloading it: 42%).');
+  assert.match(updateText({ latest: '0.3.0-abc', ready: false, progress: 0.999 })!, /: 99%\)/);
+  assert.match(updateText({ latest: '0.3.0-abc', ready: false, progress: 0 })!, /: 0%\)/);
+});
+
+test("a download's progress: what has come of what was missing at first, measured while it goes; none after",
+  async () => {
+  const files = [{ url: 'a', size: 5 }, { url: 'b', size: 5 }];
+  // The share cached as the test sets it: half at first (a's unchanged since the running build).
+  let share = 0.5, measured = 0, release = () => {};
+  const seen: (number | undefined)[] = [];
+  const u = new UpdateCheck(async () => ({ version: 'b', files }), () => new Promise<void>((r) => { release = r; }),
+    'a', async (f) => {
+      assert.equal(f, files);
+      measured++;
+      return share;
+    });
+  u.progressMs = 5;
+  u.listeners.add((s) => seen.push(s.progress));
+  const checking = u.check(true);
+  const until = async (f: () => boolean) => { for (let t = 0; t < 200 && !f(); t++) await new Promise((r) =>
+    setTimeout(r, 2)); };
+  await until(() => u.state.progress === 0);
+  share = 0.75;
+  await until(() => u.state.progress === 0.5);
+  assert.equal(u.state.progress, 0.5, 'half of the half missing');
+  share = 1;
+  await until(() => u.state.progress === 1);
+  release();
+  assert.equal(await checking, 'other');
+  assert.deepEqual(u.state, { latest: 'b', ready: true });
+  const after = measured;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(measured, after, 'no more measures once it has come');
+  assert.ok(seen.includes(0) && seen.includes(0.5) && seen.at(-1) === undefined, JSON.stringify(seen));
+  // Everything cached from the start: 100% at once. A failed measure: none said. No files: no progress.
+  share = 1;
+  const v = new UpdateCheck(async () => ({ version: 'c', files }), () => new Promise<void>((r) => { release = r; }),
+    'a', async () => share);
+  v.progressMs = 5;
+  const c2 = v.check(true);
+  await until(() => v.state.progress !== undefined);
+  assert.equal(v.state.progress, 1);
+  release();
+  await c2;
+  const w = new UpdateCheck(async () => ({ version: 'd', files }), () => new Promise<void>((r) => { release = r; }),
+    'a', async () => { throw new Error('no caches'); });
+  w.progressMs = 5;
+  const c3 = w.check(true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(w.state.progress, undefined);
+  release();
+  await c3;
+  let none = 0;
+  const x = new UpdateCheck(async () => 'e', async () => {}, 'a', async () => (none++, 0));
+  await x.check(true);
+  assert.equal(none, 0);
+  // A failed download: its measures stop, the version dropped.
+  const y = new UpdateCheck(async () => ({ version: 'f', files }), () => new Promise<void>((_, j) => {
+    release = () => j(new Error('offline'));
+  }), 'a', async () => 0.2);
+  y.progressMs = 5;
+  const c4 = y.check(true);
+  await until(() => y.state.progress === 0);
+  release();
+  assert.deepEqual(await c4, { error: 'Version f could not be downloaded: offline.' });
+  assert.deepEqual(y.state, { ready: false });
 });

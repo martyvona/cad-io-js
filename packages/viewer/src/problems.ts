@@ -1,9 +1,11 @@
 // The errors and warnings of loading or meshing a model again (the importer's and the meshing's: parts that failed to
 // build or mesh, or timed out, faces that failed to mesh; OCCT's messages, shells turned over, ...), in a modal with a
 // list of each: shown once meshing is done when there are errors, and from About at any time; each failed face's cause
-// where its backend said one (tess-cadio's by-cause diagnostic, an info: tess-cadio/causes). Never in the console.
+// where its backend said one (tess-cadio's by-cause diagnostic, an info: tess-cadio/causes). The target's warnings
+// (meshes kept that miss one of its limits: cad-scene's judgeByTarget and FallbackTessellator) are listed apart and not
+// counted: nearly every mesh has some. Never in the console.
 
-import type { Diagnostic } from 'cad-scene';
+import { TARGET_NAMES, type Diagnostic } from 'cad-scene';
 import { CAUSES_HEAD, failedCauses } from 'tess-cadio/causes';
 import { showDialog } from './dialog.ts';
 import type { NodeModel } from './model.ts';
@@ -12,12 +14,18 @@ import { formatIds, nodeStepIds } from './step-ids.ts';
 /** `n` of a thing, plural unless one: `3 warnings`, `1 error`. */
 export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
-/** What the dialog lists, each kind in a list of its own. */
-export type Problem = 'error' | 'warning';
+/** What the dialog lists, each kind in a list of its own: `target` the target's warnings, the other warnings apart. */
+export type Problem = 'error' | 'warning' | 'target';
 
-const ofKind = (diagnostics: readonly Diagnostic[], kind: Problem) => diagnostics.filter((d) => d.severity === kind);
+const UNDER_TARGET = new RegExp(`\\bunder the (${TARGET_NAMES.join('|')}) target\\b`);
 
-/** How many errors and warnings, as the status line and the dialog's title say them: '' for none. */
+/** A warning of a target's judge: its message says it's under the target. */
+export const targetWarning = (d: Diagnostic) => d.severity === 'warning' && UNDER_TARGET.test(d.message);
+
+const ofKind = (diagnostics: readonly Diagnostic[], kind: Problem) => diagnostics.filter((d) => kind === 'error'
+  ? d.severity === 'error' : kind === 'warning' ? d.severity === 'warning' && !targetWarning(d) : targetWarning(d));
+
+/** How many errors and warnings (the target's not), as the status line and the dialog's title say them: '' for none. */
 export function problemCounts(diagnostics: readonly Diagnostic[]): string {
   const e = ofKind(diagnostics, 'error').length, w = ofKind(diagnostics, 'warning').length;
   return [e ? count(e, 'error') : '', w ? count(w, 'warning') : ''].filter(Boolean).join(', ');
@@ -105,8 +113,18 @@ export function itemDiagnostics(model: NodeModel, id: number, diagnostics: reado
   });
 }
 
-/** Each failed face's cause, by its STEP id, as its backend said them (tess-cadio's; none for other backends). */
-export const faceCausesOf = (diagnostics: readonly Diagnostic[]) => failedCauses({ diagnostics });
+/**
+ * Each failed face's cause, by its STEP id: as its backend said it (tess-cadio's), else as the target's judge did (its
+ * error naming the face, `face #ID: <why> (...)`, the why and after).
+ */
+export function faceCausesOf(diagnostics: readonly Diagnostic[]): Map<number, string> {
+  const out = failedCauses({ diagnostics });
+  for (const d of diagnostics) {
+    const m = d.severity === 'error' && d.source ? /^face #(\d+): ([^]*)$/.exec(d.message) : null;
+    if (m && Number(m[1]) === d.source!.id && !out.has(d.source!.id)) out.set(d.source!.id, m[2]!);
+  }
+  return out;
+}
 
 /**
  * A failed-faces error's causes, as "<status>: <cause> (#id, ...)" joined by "; ": its part's by-cause diagnostic
@@ -170,9 +188,9 @@ export async function showProblems(name: string, diagnostics: readonly Diagnosti
     div.append(h, box);
     return div;
   };
-  const copy = (kind: Problem, label: string) => {
-    const ids = problemIds(diagnostics, kind);
-    return { label, value: `copy-${kind}s`, disabled: !ids.length,
+  const copy = (kinds: Problem[], label: string) => {
+    const ids = [...new Set(kinds.flatMap((k) => problemIds(diagnostics, k)))];
+    return { label, value: `copy-${kinds[0]}s`, disabled: !ids.length,
       // The ids, as Selection's Select by ID reads them; the dialog stays open.
       action: (b: HTMLButtonElement) => void copyText(formatIds(ids), 'The STEP ids:').then((copied) => {
         if (!copied) return;
@@ -184,10 +202,11 @@ export async function showProblems(name: string, diagnostics: readonly Diagnosti
   await showDialog({ title: `${name}: ${problemCounts(diagnostics) || 'no errors or warnings'}`, error: errors > 0,
     body: [`${item ? `Those of ${item}, f` : 'F'}rom reading the file, healing it and meshing ` +
       'it; #n is the STEP instance (the part\'s shape ' +
-      'representation, or the entity itself) it came from; the Copy buttons copy them, for Selection\'s Select by ID.',
-    section('error', 'Errors'), section('warning', 'Warnings')],
+      'representation, or the entity itself) it came from; the Copy buttons copy them, for Selection\'s Select by ' +
+      'ID. The target\'s warnings, meshes kept that miss one of its limits, aren\'t counted.',
+    section('error', 'Errors'), section('warning', 'Warnings'), section('target', 'Target warnings')],
     // (Drawn right to left from the primary: Copy error IDs, Copy warning IDs, OK.)
-    buttons: [{ label: 'OK', value: 'ok', primary: true }, copy('warning', 'Copy warning IDs'),
-      copy('error', 'Copy error IDs')] });
+    buttons: [{ label: 'OK', value: 'ok', primary: true }, copy(['warning', 'target'], 'Copy warning IDs'),
+      copy(['error'], 'Copy error IDs')] });
 }
 

@@ -248,8 +248,9 @@ function reason(x: Criterion, c: CriterionClass, who: string): string {
  * each face warned of a warning of its own, but for (f) and (g) (smallest angles and longest edges, warned of on most
  * faces of most meshes: counted in the part's warning alone), its source the face (`format`'s id), saying why and
  * whose mesh it is (TessellationResult.meshedBy, else `backend`) and, where the fallback meshed a withheld face too,
- * how its mesh fails; and the part a warning counting the faces withheld and warned of by criterion. The records
- * stay the meshes' as judged, the withheld faces' included.
+ * how its mesh fails; and the part a warning counting the faces withheld and warned of by criterion. The backend's
+ * own errors that faces failed to mesh leave out the faces judged here (one diagnostic per face: a face without
+ * triangles is in error under every target). The records stay the meshes' as judged, the withheld faces' included.
  */
 export function judgeByTarget(r: TessellationResult, target: Target, ctx: { linearDeflection: number;
   angularDeflection: number; backend?: string; format?: string }): { result: TessellationResult; withheld: number[];
@@ -282,6 +283,11 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
       + `(${tally(errors, 'error')})` : '', m ? `${m} ${m === 1 ? 'face' : 'faces'} warned of `
       + `(${tally(warned, 'warn')})` : ''].filter(Boolean).join(', ') + ` under the ${target.name} target` });
   }
+  const said = new Set(diagnostics.flatMap((d) => (d.source ? [d.source.id as number] : [])));
+  const failed = new Set<number>();
+  r.records.entityId.forEach((id, k) => { if (r.records!.triangles[k] === 0) failed.add(id); });
+  const own = withoutJudged(r.diagnostics, said, failed);
+  if (own !== r.diagnostics) r = { ...r, diagnostics: own };
   if (!withheld.length) return { result: r, withheld, diagnostics };
   const out = new Set(withheld);
   const kept: number[] = [];
@@ -293,6 +299,32 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
     return { entityId: f.entityId, start, count: kept.length - start };
   });
   return { result: { ...r, indices: Uint32Array.from(kept), faces: ranges }, withheld, diagnostics };
+}
+
+const FAILED = /^(\d+) faces failed to mesh(?:: ((?:#\d+(?:, )?)*)(, \.\.\.)?)?$/;
+
+/**
+ * A backend's "N faces failed to mesh" errors (fill.ts's failedMessage, or a count alone) less the faces `said`, which
+ * the judge gives a diagnostic of their own: dropped where every face they count is, else counting and naming the
+ * rest. `failed` is the faces without triangles by the records, for the faces a message counts but doesn't name.
+ * The same array where nothing changes.
+ */
+function withoutJudged(ds: Diagnostic[], said: ReadonlySet<number>, failed: ReadonlySet<number>): Diagnostic[] {
+  let changed = false;
+  const out: Diagnostic[] = [];
+  for (const d of ds) {
+    const m = d.severity === 'error' ? FAILED.exec(d.message) : null;
+    if (!m) { out.push(d); continue; }
+    const named = [...(m[2] ?? '').matchAll(/#(\d+)/g)].map((x) => Number(x[1]));
+    const all = new Set(named.length === Number(m[1]) ? named : [...named, ...failed]);
+    const rest = [...all].filter((id) => !said.has(id));
+    const n = rest.length + Math.max(0, Number(m[1]) - all.size);
+    changed = true;
+    if (n === 0) continue;
+    const list = rest.length ? `: ${rest.slice(0, 10).map((i) => `#${i}`).join(', ')}${n > 10 ? ', ...' : ''}` : '';
+    out.push({ ...d, message: `${n} faces failed to mesh${list}` });
+  }
+  return changed ? out : ds;
 }
 
 /** How many shells use each face, by its id (faces with no id or in no shell left out). */
@@ -392,7 +424,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
           const keep = m && m.valid && Number.isFinite(m.area)
             && (!sure || Math.abs(m.area - o.area) <= ORACLE_DISAGREE * o.area);
           if (!keep) {
-            // (A face the backend didn't measure, as truck can't, isn't a disagreement.)
+            // (A face the backend didn't measure isn't a disagreement.)
             if (m) replaced++;
             add(o.entityId, { area: o.area, perimeter: o.perimeter, valid: true });
           }

@@ -16,7 +16,7 @@ export interface SubsetOptions {
   /**
    * Append a minimal product structure (8 entities with fresh ids above any the file uses) whose
    * SHAPE_DEFINITION_REPRESENTATION points at the first root, for readers that need one (occt-import-js). The
-   * custom OCCT backend and truck read bare subsets.
+   * custom OCCT backend reads bare subsets.
    */
   wrapper?: boolean;
   /** Header entities; default the source file's. */

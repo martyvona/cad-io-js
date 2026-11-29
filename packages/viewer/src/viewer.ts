@@ -51,7 +51,7 @@ import type { ImportProgress } from 'step-import';
 import { capCeilingOf, clearCache, defaultSettings, deflectionsOf, wantedOf, workerCount, type TessellationSettings }
   from './tessellation.ts';
 import { classifyDevice, DEVICE_PROFILES, deviceOverride, deviceSignals, type DeviceClass } from './device.ts';
-import { axisView, Gnomon, sameTurn, TOUCH_REACH, type GnomonTarget } from './gnomon.ts';
+import { axisView, Gnomon, sameTurn, type GnomonTarget } from './gnomon.ts';
 
 /**
  * An export ended without its meshes coming back: the model worker died, hung or failed outside the export
@@ -107,14 +107,16 @@ export interface MeshedWith {
   /** tess-cadio's smallest angle (degrees) and its debugging switch (each read only where tess-cadio meshed). */
   minAngle: number;
   keepFailing: boolean;
+  /** What the meshes were judged for (absent: an older recording's, the rendering target). */
+  target?: TessellationSettings['target'];
 }
 
 /** The settings' MeshedWith (copies). */
 export function meshedWithOf(s: TessellationSettings): MeshedWith {
   const { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal, healFixes, healFit,
-    minAngle, keepFailing } = s;
+    minAngle, keepFailing, target } = s;
   return { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal,
-    healFixes: { ...healFixes }, healFit, minAngle, keepFailing };
+    healFixes: { ...healFixes }, healFit, minAngle, keepFailing, target };
 }
 
 /** How long zoom all, zoom selected and the views take to get there, in milliseconds. */
@@ -482,16 +484,24 @@ export class Viewer {
       down.delete(e.pointerId);
       if (press?.id === e.pointerId) stopPress();
     });
-    // A hand over the gnomon's targets; over a face of the view cube, its view's name and key in a tooltip.
+    // A hand over the gnomon's targets; over a face of the view cube, its view's name and key in a tooltip; what of the
+    // cube a click there takes highlighted (a mouse's or a pen's: a finger moves only while down).
     canvas.addEventListener('pointermove', (e) => {
-      if (e.buttons) return this.cubeTip();
+      if (e.buttons) {
+        this.gnomonPointer();
+        return this.cubeTip();
+      }
+      this.gnomonPointer(e.clientX, e.clientY);
       const target = this.gnomonTarget(e.clientX, e.clientY);
       canvas.style.cursor = target ? 'pointer' : '';
       const view = typeof target === 'object' ? this.gnomonView(target) : undefined;
       this.cubeTip(e.pointerType === 'touch' ? undefined : view, e.clientX, e.clientY);
     });
     for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
-      canvas.addEventListener(type, () => this.cubeTip(), { passive: true });
+      canvas.addEventListener(type, () => {
+        this.cubeTip();
+        this.gnomonPointer();
+      }, { passive: true });
     }
     // What a mouse (or pen) is over, while no button is down: nothing while dragging, nothing for touch.
     canvas.addEventListener('pointermove', (e) => {
@@ -557,6 +567,10 @@ export class Viewer {
     this.frames = new Frames(() => this.draw(true));
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
+    // The rendering settings applied once now: the alerts' and the highlight's colours are set only here (their
+    // materials start white), and a page whose address sets none would otherwise draw a failed face's outline white
+    // until a setting changed.
+    this.setRender(this.render);
   }
 
   private aspect(): number {
@@ -801,10 +815,27 @@ export class Viewer {
    * finger's tap, which reaches further.
    */
   gnomonTarget(clientX: number, clientY: number, touch = false): GnomonTarget | undefined {
+    const p = this.gnomonPoint(clientX, clientY);
+    return p && this.gnomon.hit(p.x, p.y, touch);
+  }
+
+  /** A point (client pixels) in the gnomon's box as last drawn (CSS pixels from its lower left); none drawn, none. */
+  private gnomonPoint(clientX: number, clientY: number): { x: number; y: number } | undefined {
     const box = this.gnomonDrawn;
     if (!box) return undefined;
     const c = this.renderer.domElement.getBoundingClientRect();
-    return this.gnomon.hit(clientX - c.left - box.x, c.bottom - clientY - box.y, touch ? TOUCH_REACH : undefined);
+    return { x: clientX - c.left - box.x, y: c.bottom - clientY - box.y };
+  }
+
+  /**
+   * Where the mouse is (client pixels) for the view cube's highlight (Gnomon.pointer); none, gone. Drawn again when
+   * what it highlights changes.
+   */
+  private gnomonPointer(clientX?: number, clientY?: number): void {
+    const p = clientX === undefined ? undefined : this.gnomonPoint(clientX, clientY!);
+    this.gnomon.pointer = p;
+    const t = p && this.gnomon.hit(p.x, p.y);
+    if ((typeof t === 'object' ? t.cube.join() : '') !== (this.gnomon.lit?.join() ?? '')) this.redraw();
   }
 
   /**
@@ -873,6 +904,7 @@ export class Viewer {
     this.sections.setStyle(s.capStyle);
     this.sections.setHatchWidth(s.hatchWidth);
     this.highlights.setColor(parseInt(s.highlightColor.slice(1), 16));
+    this.gnomon.highlight.setHex(parseInt(s.highlightColor.slice(1), 16));
     this.alerts.setColor(parseInt(s.alertColor.slice(1), 16));
     this.display.traverse((o) => {
       const m = (o as THREE.Mesh).material;
@@ -1425,8 +1457,6 @@ export class Viewer {
     if (gen !== this.generation) return;
     // What it's meshed with: the settings now, which the model worker is given.
     const meshedWith = meshedWithOf(this.settings);
-    // (The deflection the worker meshes with, in mm: faces are judged by it against their measures.)
-    const meshedAt = meshDeflections(deflectionsOf(this.settings)).linearDeflection;
     let graph: SceneGraph | undefined;
     let model: ModelInfo | undefined;
     const edgesAdded = (part: number) => {
@@ -1489,7 +1519,7 @@ export class Viewer {
           for (const [k, i] of parts.entries()) {
             const lod = chooseLod(scene.parts[i]!, wanted);
             if (lod) {
-              graph.addMesh(i, lod.mesh, lod.linearDeflection);
+              graph.addMesh(i, lod.mesh);
               added(i, lod.mesh);
             }
             if (performance.now() - slice > this.sliceMs && k + 1 < parts.length) {
@@ -1509,10 +1539,10 @@ export class Viewer {
             (mesh.points?.length ?? 0) > 0;
           // A part that failed may still come with its faces' outlines (model-load.ts): shown, and counted failed,
           // unless the file's own tessellation of it is shown, which stays.
-          // (Its measures, which the worker's scene gained in meshing, first: the mesh is judged by them.)
+          // (Its measures, which the worker's scene gained in meshing, first: Details' areas.)
           if (ev.measures) graph!.scene.parts[ev.part]!.measures = ev.measures;
           if (mesh && (drawn || (mesh.faceOutlines?.length && !graph!.hasMesh(ev.part)))) {
-            graph!.addMesh(ev.part, mesh, meshedAt);
+            graph!.addMesh(ev.part, mesh);
             if (ev.foundEdges) graph!.setFoundEdges(ev.part, ev.foundEdges);
             added(ev.part, mesh);
           }
@@ -1608,7 +1638,7 @@ export class Viewer {
             (mesh.points?.length ?? 0) > 0;
           if (ev.measures) part.measures = ev.measures;
           if (drawn) {
-            graph.addMesh(ev.part, mesh, wanted.linearDeflection);
+            graph.addMesh(ev.part, mesh);
             if (ev.foundEdges) graph.setFoundEdges(ev.part, ev.foundEdges);
             this.partChanged(graph, ev.part, mesh);
           } else {
@@ -1616,10 +1646,10 @@ export class Viewer {
             parts.failed++;
             const own = chooseLod(part, wanted);
             if (own) {
-              graph.addMesh(ev.part, own.mesh, own.linearDeflection);
+              graph.addMesh(ev.part, own.mesh);
               this.partChanged(graph, ev.part, own.mesh);
             } else if (mesh?.faceOutlines?.length) {
-              graph.addMesh(ev.part, mesh, wanted.linearDeflection);
+              graph.addMesh(ev.part, mesh);
               this.partChanged(graph, ev.part, mesh);
             } else {
               graph.clearMesh(ev.part);

@@ -225,6 +225,11 @@ export class TreePanel {
     this.view.focus(id === undefined ? undefined : String(id));
   }
 
+  /** Marks a node's row as hovered (what the 3D view highlights), or its nearest ancestor's drawn; none: undefined. */
+  markHovered(id: number | undefined): void {
+    this.view.markHovered(id === undefined ? undefined : String(id));
+  }
+
   /** The expanded nodes. */
   expanded(): number[] {
     return this.view.expanded().map(Number);
@@ -246,9 +251,16 @@ export class TreePanel {
   }
 
   /** Parts show their faces, edges and vertices, or not. */
+  /**
+   * Parts' faces, edges and vertices shown or not; turned on or off, the parts and everything in them folded (only
+   * assemblies stay unfolded), so their groups don't open where they were unfolded before.
+   */
   setDetail(on: boolean): void {
+    const changed = on !== this.model.hasDetail();
     this.model.setDetail(on);
-    this.view.refresh();
+    if (changed) {
+      this.view.setExpanded(this.view.expanded().filter((id) => this.model.nodes[Number(id)]?.kind === 'assembly'));
+    } else this.view.refresh();
   }
 
   /** The model's shape changed (meshes arrived). */

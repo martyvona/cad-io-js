@@ -18,7 +18,6 @@
     "step-import": "0.3.0",
     "tess-occt": "0.3.0",
     "tess-smlib": "0.3.0",
-    "tess-truck": "0.3.0",
     "tess-workers": "0.3.0"
   }
 }
