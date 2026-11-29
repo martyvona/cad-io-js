@@ -1319,6 +1319,50 @@ export function sectorWall(h = 0.3, spline = false): BrepBuilder {
 }
 
 /**
+ * A loose model's short edges into a B-spline's pole, shared with faces that have none: a flat sector (sectorWall's
+ * construction ten times larger, its row v = 0 the pole at the origin O, faced up) bounded by the x axis from O to
+ * A (0.7, 0, 0) and on to B (10, 0, 0), its arc to C (0, 10, 0), and the y axis back down by D (0, 0.7, 0) to O; and
+ * the planes' squares beside it, below the x axis and left of the y axis, sharing O-A-B and C-D-O. Under an
+ * uncertainty of 1, OA's and DO's every sample lies within the tolerance of the pole (trj7_b1-ec #10's #6222).
+ */
+export function poleShortEdges(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 1 });
+  const arcPoles = [[10, 0, 0], [10, 10, 0], [0, 10, 0]];
+  const sector = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [2, 2], poles: arcPoles.map((q) => [[0, 0, 0], q]), uClosed: false,
+    vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const plane = b.addSurface({ kind: 'plane', position: AXIS });
+  const at = (p: number[]) => b.addVertex({ point: p });
+  const O = at([0, 0, 0]), A = at([0.7, 0, 0]), B = at([10, 0, 0]), C = at([0, 10, 0]), D = at([0, 0.7, 0]);
+  const E1 = at([0, -10, 0]), E2 = at([10, -10, 0]), F1 = at([-10, 10, 0]), F2 = at([-10, 0, 0]);
+  const pts = [[0, 0, 0], [0.7, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0.7, 0], [0, -10, 0], [10, -10, 0],
+    [-10, 10, 0], [-10, 0, 0]];
+  const vs = [O, A, B, C, D, E1, E2, F1, F2];
+  const line = (i: number, j: number) => {
+    const p = pts[i]!, q = pts[j]!, l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [(q[0]! - p[0]!) / l,
+      (q[1]! - p[1]!) / l, 0], magnitude: 1 }), start: vs[i]!, end: vs[j]!, sameSense: true, range: [0, l] });
+  };
+  const eOA = line(0, 1), eAB = line(1, 2), eCD = line(3, 4), eDO = line(4, 0);
+  const arc = b.addEdge({ curve: b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3],
+    poles: arcPoles, closed: false, selfIntersect: false, form: 'unspecified' }), start: B, end: C, sameSense: true,
+    range: [0, 1] });
+  const fw = (edge: number) => ({ edge, orientation: 'forward' as const });
+  const rv = (edge: number) => ({ edge, orientation: 'reversed' as const });
+  // (The sector's own normal is down: faced up against it.)
+  const top = b.addFace({ surface: sector, sameSense: false, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [fw(eOA), fw(eAB), fw(arc), fw(eCD), fw(eDO)] }] });
+  const below = b.addFace({ surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [fw(line(0, 5)), fw(line(5, 6)), fw(line(6, 2)), rv(eAB), rv(eOA)] }] });
+  const left = b.addFace({ surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [rv(eDO), rv(eCD), fw(line(3, 7)), fw(line(7, 8)), fw(line(8, 0))] }] });
+  const shell = b.addShell({ kind: 'open', faces: [{ face: top, sense: true }, { face: below, sense: true },
+    { face: left, sense: true }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
+
+/**
  * A whole unit sphere as a rational B-spline periodic in v: its meridian (u, 0 to 2) from the south pole to the north
  * degree 2, both ends collapsed, its circle (v) CIRCLE9's; no loops. Its natural extent with the roles of u and v
  * swapped from a sphere's; area 4 pi. With `noise`, each collapsed row's poles moved off its pole by up to that (a
@@ -3209,7 +3253,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow,
   narrowSector: () => narrowSector(), narrowSegment,
   sectorOnStrip: () => narrowSector(18.5, 0.04, 0.3, 0.001),
   pentagramLoop, mergedCornerStrip: () => mergedCornerStrip(),
-  lanternBand5: () => lanternBand(0, 5), lanternBand5Against: () => lanternBand(0, 5, true), apexSector: () => apexSector(2.5),
+  lanternBand5: () => lanternBand(0, 5), lanternBand5Against: () => lanternBand(0, 5, true),
+  poleShortEdges, apexSector: () => apexSector(2.5),
   mergedCornerStripTop: () => mergedCornerStrip(1.5, true),
   offCornerApart: () => offCornerSquare([0.5, 0], [0.3, 0.3]),
   offCornerNear: () => offCornerSquare([0.1, 0.1], [0.1, 0.1]),

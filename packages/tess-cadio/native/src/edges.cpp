@@ -489,6 +489,7 @@ struct EdgeMesh::Impl {
   /** (face row, vertex) where the face's boundary touches itself: its loops' junctions there two or more. */
   std::set<std::pair<int, int>> pinches;
   std::vector<Face> faces;
+  std::vector<char> dropPole;  // per face, EdgeMesh::dropPoleUses asked
   /** Each vertex's feet on each face it's used on, searched once (key (vertex << 32) | face row). */
   mutable EndSearchCache endFeet;
 
@@ -1923,9 +1924,11 @@ struct EdgeMesh::Impl {
   /**
    * Coedges cs less those whose every sample lies at one pole (an edge shorter than the tolerance beside a collapsed
    * row, given as a curve: LMP1 #172427's #1039657, its end edges 0.14 long at a tolerance of 0.24). Projected, such a
-   * use runs the pole line anywhere (there and back against the jump that closes the loop: its boundary through its
-   * own point); left out, the uses on either side end at that pole and the jump between them is filled the face's
-   * way. All of them at poles: cs as it is (the loop is the pole, chainPole's).
+   * use can run the pole line anywhere (there and back against the jump that closes the loop: its boundary through
+   * its own point); left out, the uses on either side end at that pole and the jump between them is filled the face's
+   * way. All of them at poles: cs as it is (the loop is the pole, chainPole's). face() keeps one still where another
+   * face has its edge off its own poles (sharedOffPole), but on a face that needs a cut or once EdgeMesh::dropPoleUses
+   * asked it: left out, that face's samples would have no match here (trj7_b1-ec #10's #6222: open edges).
    */
   std::vector<int> offPoles(int f, const std::vector<int>& cs) const {
     std::vector<int> out;
@@ -1944,6 +1947,31 @@ struct EdgeMesh::Impl {
       if (!at) out.push_back(c);
     }
     return out.empty() ? cs : out;
+  }
+
+  /**
+   * Whether coedge c's edge has a use on another face whose samples aren't all at one of that face's poles (offPoles'
+   * test there): that face ships them, so c's face must have them too for the edge to close.
+   */
+  bool sharedOffPole(int c) const {
+    const int e = m.coedgeEdge(c), f = coedges[c].face;
+    const Edge& E = edges[e];
+    for (int d : E.coedges) {
+      const int g = coedges[d].face;
+      if (d == c || g < 0 || g == f) continue;
+      int p = -1;
+      bool at = !E.s.points.empty();
+      for (const Vec3& q : E.s.points) {
+        const int a = poleAt(g, q);
+        if (a < 0 || (p >= 0 && a != p)) {
+          at = false;
+          break;
+        }
+        p = a;
+      }
+      if (!at) return true;
+    }
+    return false;
   }
 
   /** A loop's coedges that bound (not internal or external), in order. */
@@ -2675,7 +2703,22 @@ struct EdgeMesh::Impl {
         continue;
       }
       std::vector<int> internal;
-      std::vector<int> cs = offPoles(f, bounding(l, &internal));
+      // (A loop's uses wholly at a pole kept unless its face needs a cut, as makeCut found, or dropPoleUses asked:
+      // FaceBoundary::keptPoleUses.)
+      const std::vector<int> all = bounding(l, &internal), offPole = offPoles(f, all);
+      const bool drop = F.cutDir >= 0 || (f < static_cast<int>(dropPole.size()) && dropPole[f]);
+      std::vector<int> cs = all;
+      if (offPole.size() != all.size()) {
+        // (Kept, each, only where an other face has its edge off its own poles: left out there, its samples there
+        // would have no match. An edge no other face has, or each at a pole too, left out as before.)
+        const std::set<int> on(offPole.begin(), offPole.end());
+        cs.clear();
+        for (int c : all) {
+          const bool atPole = !on.count(c), keep = !atPole || (!drop && sharedOffPole(c));
+          if (keep) cs.push_back(c);
+          if (atPole) (keep ? out.keptPoleUses : out.droppedPoleUses) = true;
+        }
+      }
       for (int c : internal) {
         std::vector<BoundaryPoint> run;
         std::vector<int> owner;
@@ -2988,6 +3031,13 @@ GivenPcurveCounts EdgeMesh::givenPcurves() const {
 }
 const std::vector<TraceFallback>& EdgeMesh::traceFallbacks() const { return impl_->traceFallbacks; }
 FaceBoundary EdgeMesh::face(int f) const { return impl_->face(f); }
+
+bool EdgeMesh::dropPoleUses(int f) {
+  if (f < 0 || f >= static_cast<int>(impl_->faces.size()) || !impl_->face(f).keptPoleUses) return false;
+  impl_->dropPole.resize(impl_->faces.size(), 0);
+  impl_->dropPole[f] = 1;
+  return true;
+}
 
 bool EdgeMesh::endSpanFrozen(int e, int span) const {
   const Impl& I = *impl_;

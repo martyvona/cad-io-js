@@ -2038,6 +2038,82 @@ TEST_CASE("a face whose edge loops are all holes on a surface with no natural ex
   for (int f = 0; f < band.faces(); f++) CHECK(!pb.face(f).holesOnly);
 }
 
+TEST_CASE("a loose model's short edges into a B-spline's pole kept in its loop, as its neighbours have them: "
+  "poleShortEdges' sector and planes closed along them, the sector's triangles neither turned nor two-cornered") {
+  // (OA and DO, 0.7 long into the sector's pole under an uncertainty of 1, lie wholly within the tolerance of it:
+  // left out of the sector's loop, the planes' samples on them would have no match there, the sides open.)
+  cadgeom::Model m = load("poleShortEdges");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 0.26));
+  for (int f = 0; f < m.faces(); f++) {
+    if (pm.face(f).status != cadgeom::Status::ok) std::printf("  face %d: %s\n", f, pm.face(f).cause.c_str());
+    REQUIRE(pm.face(f).status == cadgeom::Status::ok);
+  }
+  const FaceBoundary fb = pm.edges().face(0);
+  CHECK(fb.keptPoleUses);
+  CHECK(!fb.droppedPoleUses);
+  // The welded mesh: each side on the shared edges (the axes from the origin out to 10) used twice.
+  std::map<std::array<double, 3>, int> id;
+  auto key = [&](const Vec3& q) {
+    return id.emplace(std::array<double, 3>{q.x, q.y, q.z}, int(id.size())).first->second;
+  };
+  std::map<std::pair<int, int>, int> uses;
+  std::map<int, Vec3> at;
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      for (int k = 0; k < 3; k++) {
+        const Vec3 p = fm.points[fm.triangles[t + k]], q = fm.points[fm.triangles[t + (k + 1) % 3]];
+        const int a = key(p), b = key(q);
+        at[a] = p, at[b] = q;
+        uses[{std::min(a, b), std::max(a, b)}]++;
+      }
+  }
+  auto shared = [](Vec3 p) { return (p.y == 0 && p.x >= 0 && p.x <= 10) || (p.x == 0 && p.y >= 0 && p.y <= 10); };
+  int sides = 0, open = 0;
+  for (auto [e, n] : uses)
+    if (shared(at[e.first]) && shared(at[e.second]) && (at[e.first].x == at[e.second].x) !=
+        (at[e.first].y == at[e.second].y))
+      sides++, open += n != 2;
+  CHECK(sides >= 4);
+  CHECK_EQ(open, 0);
+  // The sector's triangles: none with two corners at one point (the pole and a sample there), none facing down.
+  const FaceMesh& top = pm.face(0);
+  int twoAtOne = 0, down = 0;
+  for (size_t t = 0; t + 2 < top.triangles.size(); t += 3) {
+    const Vec3 a = top.points[top.triangles[t]], b = top.points[top.triangles[t + 1]],
+               c = top.points[top.triangles[t + 2]];
+    twoAtOne += cadgeom::norm(a - b) == 0 || cadgeom::norm(b - c) == 0 || cadgeom::norm(c - a) == 0;
+    down += cadgeom::cross(b - a, c - a).z <= 0;
+  }
+  CHECK_EQ(twoAtOne, 0);
+  CHECK_EQ(down, 0);
+  // EdgeMesh::dropPoleUses: the sector's boundary from then on without OA's and DO's samples (as a face whose kept ones
+  // cross its loop is meshed again); nothing for a face that kept none, nor asked twice.
+  EdgeOptions eo;
+  eo.deflection = 0.1;
+  EdgeMesh em(m, eo);
+  // (O, the pole, as an edge's sample, OA's start: left out, only the pole line's points are there.)
+  auto hasO = [](const FaceBoundary& b) {
+    for (const auto& loop : b.loops)
+      for (const BoundaryPoint& q : loop)
+        if (q.kind == BoundaryPoint::edgeSample && q.point.x == 0 && q.point.y == 0 && q.point.z == 0) return true;
+    return false;
+  };
+  const FaceBoundary kept = em.face(0);
+  REQUIRE(kept.status == cadgeom::Status::ok);
+  CHECK(kept.keptPoleUses);
+  CHECK(hasO(kept));
+  CHECK(!em.dropPoleUses(1));
+  CHECK(em.dropPoleUses(0));
+  const FaceBoundary dropped = em.face(0);
+  CHECK(dropped.droppedPoleUses);
+  CHECK(!dropped.keptPoleUses);
+  CHECK(!hasO(dropped));
+  CHECK(!em.dropPoleUses(0));
+  CHECK(hasO(em.face(1)));
+}
+
 TEST_CASE("flipShape (off by default): lanternBand5's facets across its thin band, tilted off the surface, flipped "
   "along it, either sense: its area nearer the exact and its worst facet nearer the torus's normal, the points and the "
   "boundary's sides kept, none refused, turned, reversed in (u, v) or thinner; a roof's ridge and a slit kept") {

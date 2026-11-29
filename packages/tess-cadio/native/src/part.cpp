@@ -2153,6 +2153,10 @@ struct PartMesher::Impl {
    */
   void meshFace(int f) {
     meshOnce(f);
+    // A loop's uses wholly at a pole are kept (FaceBoundary::keptPoleUses), as their edges' other faces have them;
+    // where the face's domain then isn't one (projected, such a use can run the pole line there and back, crossing
+    // the loop), it is meshed again without them, from then on (EdgeMesh::dropPoleUses).
+    if (faces[f].status == Status::invalidModel && em->dropPoleUses(f)) meshOnce(f);
     if (!lantern[f] || !faces[f].capped) return;
     lantern[f] = 0;
     meshOnce(f);
