@@ -25,8 +25,8 @@ export { JOIN_CORNER, JOIN_SNAP, joinedMessage, joinEdges, joinResult, type Join
 export { againstHealedMessage, orientResult, shellsOriented, type Turned, turnedMessage, wrongShells }
   from './orient.ts';
 export { tessellateScene, toMesh, type TessellateOptions, type TessellateResult } from './tessellate.ts';
-export { DEFAULT_MESH_PROFILE, MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, type Deflections,
-  type MeshProfile } from './profiles.ts';
+export { DEFAULT_MESH_PROFILE, EDGE_ANGLE_RATIO, edgeAngle, MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections,
+  meshProfileOf, type Deflections, type FullDeflections, type MeshProfile } from './profiles.ts';
 export { BOUNDARY_SLACK, dropDegenerate, EXCESS_FRACTION, faceFailures, INSIDE_OUT, manifoldProblems,
   MAX_PLAUSIBLE_AREA, MISSING_FRACTION, orientShells, scaleMesh, scalePart, weld, type FaceFailure } from './mesh.ts';
 export { exportView, placedName, pruneView, type ExportNode, type ExportPart, type ExportView,

@@ -36,8 +36,13 @@ struct PartProgress {
 constexpr double kLensMaxMinAngle = 20 * M_PI / 180;
 
 struct PartOptions {
-  /** The linear deflection, and the angle for faces' normals and edges' chords alike (EdgeOptions::angle). */
+  /** The linear deflection, and the angle between faces' normals (d.angular; edges' is edgeAngle). */
   Deflections d;
+  /**
+   * The most an edge's tangent may turn across a span, in radians (EdgeOptions::angle); 0 for none; negative: the
+   * faces' angle, d.angular. The profiles ask edges for half the faces' angle (cad-scene's profiles.ts).
+   */
+  double edgeAngle = -1;
   /** Rounds of splitting edges and meshing their faces again at most (they end once no face asks for a split). */
   int maxSplitRounds = 48;
   /**
@@ -236,6 +241,19 @@ struct PartOptions {
    */
   bool flipTurned = true;
   /**
+   * Each face's mesh, as meshed, its interior sides flipped where that lowers the worse of the two triangles' angle
+   * between facet and surface normal (at the centroid) by more than 1e-3 rad or, within that, raises their least
+   * angle in the criteria's metric in (u, v); only where both new triangles pass the criteria, face as shipped, keep
+   * their orientation in (u, v) and in the plane the face was meshed in (PartOptions::develop), and neither falls under
+   * minAngle in the metric where neither old one was. Not the boundary's, a constraint's (a crease's) or a ring's
+   * sides, nor a triangle with a point on a crease or two at one point (FaceMesh::shapeFlips). Thin facets across a
+   * curved band (a torus's) tilt off the surface and add area; the flips turn their diagonals along it. Passes to
+   * flipShapePasses, ending at a pass flipping under flipShapeTail x the face's triangles.
+   */
+  bool flipShape = false;
+  int flipShapePasses = 8;
+  double flipShapeTail = 1e-3;
+  /**
    * After every face is meshed, a triangle still turned as shipped (failTurnedOver's test) that no flip mended, its
    * apex C one of the mesher's own points and its longest edge AB a boundary span where a split at the edge's point
    * nearest C's projection would leave AP or PB under the refinement floor: C collapsed onto the nearer end of AB,
@@ -247,6 +265,15 @@ struct PartOptions {
    * change. Faces at their point cap that failCapped fails aren't tried.
    */
   bool collapseTurned = true;
+  /**
+   * After each meshing of a face, its needles collapsed: a triangle thinner across than the refinement floor whose
+   * corners' normals agree (pairwise within acos 0.9) and whose facet faces against all three, in double: its shortest
+   * edge that is no fixed segment (the boundary's, a crease's, a ring's), its end that is the mesher's own point (on
+   * none of them, at no fan) moved onto the other. Kept where the result is manifold, no triangle at the merged point
+   * turns in the mesher's plane (its (u, v), or its development) nor as shipped, lies past the deviation, and no more
+   * of them are refused by the criteria than before; else undone. Off by default.
+   */
+  bool collapseNeedles = false;
   /**
    * Each face's domain meshed in a plane it develops to (develop.h): a cone's exact development, an isometry onto a
    * plane sector, its apex in the face or not; any other face's under x = sqrt(E) u + F / sqrt(E) v,
@@ -269,6 +296,15 @@ struct PartOptions {
    * is left. The refinement floor still holds.
    */
   double areaBalance = 0.02;
+  /**
+   * A face whose mesh is over its patch (patchRatio's: its triangles' 3D area over their (u, v) area times |S_u x S_v|
+   * at each centroid) past 1 + this, after the rounds and areaBalance, meshed again with its triangles thinner than
+   * the refinement floor held to the angle too (SurfaceCriteria::setHoldThin): their facets, waived, tilt by up to
+   * the angle, each adding area by up to 1 / cos of its tilt. Kept where it's ok, not capped where it wasn't, and at
+   * most half as far over its patch (the triangles it still refuses judged as any face's); else put back as it was.
+   * Where any is kept, the rounds once more and areaBalance again (the neighbours whose edges they split). 0: never.
+   */
+  double thinTiltLimit = 0;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */
@@ -355,10 +391,14 @@ struct FaceMesh {
   int splitsWanted = 0;
   /** Its triangles turned as shipped flipped with a neighbour (PartOptions::flipTurned). */
   int turnedFlips = 0;
+  /** Its sides flipped by PartOptions::flipShape. */
+  int shapeFlips = 0;
   /** Its vertices whose normal is a fold's sides' (criteria.h's foldNormal): in a fold narrower than the tolerance. */
   int foldedNormals = 0;
   /** Its triangles turned as shipped mended by PartOptions::collapseTurned. */
   int collapsed = 0;
+  /** Its needles collapsed by PartOptions::collapseNeedles, over its meshings. */
+  int needlesCollapsed = 0;
   /**
    * The meshings (the first and each split round's) in which refinement asked for a pole ring's segment to be split,
    * which a ring's never is (it stays as the ring was cut): its triangles there refused for good.
@@ -408,6 +448,9 @@ public:
    */
   int ringsShrunk() const;
   int ringFacesRemeshed() const;
+  /** PartOptions::thinTiltLimit's faces meshed again, and those kept so. */
+  int thinRemeshed() const;
+  int thinKept() const;
   /** The most bytes the kept verdicts took at once, as estimated (PartOptions::verdictBudget): for tests. */
   size_t verdictPeak() const;
 

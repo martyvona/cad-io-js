@@ -1,7 +1,9 @@
 // flip.h on hand-made meshes in (u, v): a square's two triangles (0, 1, 2) and (0, 2, 3), the first said turned,
 // flipped to the other diagonal where every condition holds, and left where any one of them doesn't; a refused one
 // leaving rejected; the triangles' indices kept. A hexagon's fan about its centre collapsed onto a corner, and not
-// where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v).
+// where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v). flipShape on the
+// same square and on a strip of them: flipped where `better` holds and nothing forbids it, the passes and the tail
+// ending it.
 #include "../src/flip.h"
 
 #include <algorithm>
@@ -13,6 +15,7 @@
 
 using namespace tesscadio;
 using cadgeom::Vec2;
+using cadgeom::Vec3;
 
 namespace {
 
@@ -249,4 +252,277 @@ TEST_CASE("sectorKeep: a fan chain's points kept where they turn one way within 
   // No points; and no turn at all: all.
   CHECK(sectorKeep(0, {}, 90 * d, minTurn).empty());
   CHECK(sectorKeep(0, {0, 0}, 0, minTurn) == (std::vector<size_t>{0, 1}));
+}
+
+namespace {
+
+/** A strip of n unit squares along x, each two triangles (2i, 2i + 2, 2i + 3) and (2i, 2i + 3, 2i + 1). */
+struct Strip {
+  std::vector<Vec2> uv;
+  std::vector<int32_t> T, rejected;
+  std::set<std::pair<int32_t, int32_t>> fixed;
+  explicit Strip(int n) {
+    for (int i = 0; i <= n; i++) uv.push_back({double(i), 0}), uv.push_back({double(i), 1});
+    for (int32_t i = 0; i < n; i++) {
+      const int32_t a = 2 * i, b = 2 * i + 1, c = 2 * i + 2, d = 2 * i + 3;
+      T.insert(T.end(), {a, c, d, a, d, b});
+      fixed.insert({a, c}), fixed.insert({b, d}), fixed.insert({a, b});
+    }
+    fixed.insert({2 * n, 2 * n + 1});  // (every side but the diagonals)
+  }
+  int run(const FlipBetter& better, int passes, double tail, std::vector<int32_t>* flipped = nullptr,
+    const TrianglePredicate& barred = [](int32_t, int32_t, int32_t) { return false; }) {
+    return flipShape(uv, T, rejected, fixed, barred, better, passes, tail, flipped);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("flipShape: a side flipped where better holds, both new triangles counterclockwise, the indices' triangles "
+  "rewritten in place, each named in flipped; nothing where better doesn't") {
+  Strip s(1);
+  std::vector<int32_t> flipped;
+  // (The square's diagonal 0-3 to 1-2: better says yes only to that side, from that diagonal.)
+  auto toOther = [](int32_t a, int32_t b, int32_t, int32_t) { return std::min(a, b) == 0 && std::max(a, b) == 3; };
+  CHECK_EQ(s.run(toOther, 8, 0, &flipped), 1);
+  CHECK(hasEdge(s.T, 1, 2));
+  CHECK(!hasEdge(s.T, 0, 3));
+  CHECK(counterclockwise(s.uv, s.T));
+  CHECK_EQ(s.T.size(), 6u);
+  CHECK(flipped == (std::vector<int32_t>{0, 1}));
+  for (auto [a, b] : s.fixed) CHECK(hasEdge(s.T, a, b));
+  Strip n(1);
+  CHECK_EQ(n.run([](int32_t, int32_t, int32_t, int32_t) { return false; }, 8, 0), 0);
+  CHECK(hasEdge(n.T, 0, 3));
+}
+
+TEST_CASE("flipShape: no flip of a fixed side, beside a barred triangle, where the quadrilateral isn't convex, or "
+  "with no passes") {
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  {
+    Strip s(1);
+    s.fixed.insert({0, 3});
+    CHECK_EQ(s.run(always, 8, 0), 0);
+  }
+  for (int32_t corner : {0, 3}) {
+    Strip s(1);
+    auto barred = [corner](int32_t a, int32_t b, int32_t c) { return a == corner || b == corner || c == corner; };
+    // (Every triangle has 0 and 3: both barred, either way round.)
+    CHECK_EQ(s.run(always, 8, 0, nullptr, barred), 0);
+  }
+  {
+    Strip s(1);
+    s.uv[0] = {0.7, 0.7};  // (reflex at 0: the new diagonal 1-2 passes outside the quadrilateral)
+    REQUIRE(counterclockwise(s.uv, s.T));
+    CHECK_EQ(s.run(always, 8, 0), 0);
+  }
+  {
+    Strip s(1);
+    CHECK_EQ(s.run(always, 0, 0), 0);
+  }
+}
+
+TEST_CASE("flipShape: a triangle flipped once a pass; passes to maxPasses, or ending after one flipping fewer than "
+  "tail x the triangles; a refused one leaving rejected") {
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  // (better always: each square's diagonal flips back and forth, once a pass.)
+  for (int passes : {1, 2, 3}) {
+    Strip s(4);
+    CHECK_EQ(s.run(always, passes, 0), 4 * passes);
+    CHECK(counterclockwise(s.uv, s.T));
+    CHECK_EQ(hasEdge(s.T, 0, 3), passes % 2 == 0);
+  }
+  {
+    // 4 flips of 8 triangles: ends at once under a tail of 0.6, goes on under 0.5.
+    Strip s(4);
+    CHECK_EQ(s.run(always, 3, 0.6), 4);
+    Strip t(4);
+    CHECK_EQ(t.run(always, 3, 0.5), 12);
+  }
+  {
+    Strip s(2);
+    s.rejected = {1, 3};
+    auto first = [](int32_t a, int32_t b, int32_t, int32_t) { return std::min(a, b) == 0 && std::max(a, b) == 3; };
+    CHECK_EQ(s.run(first, 8, 0), 1);
+    CHECK(s.rejected == (std::vector<int32_t>{3}));
+  }
+}
+
+TEST_CASE("flipShape: a pentagon's fan, its middle triangle beside both others, flipped once in a pass; and no flip "
+  "with a neighbour wound the other way") {
+  // (Corners 0 to 4 round a regular pentagon, the fan (0, 1, 2), (0, 2, 3), (0, 3, 4); its sides 0-2 and 0-3 free.)
+  std::vector<Vec2> uv;
+  for (int k = 0; k < 5; k++) uv.push_back({std::cos(2 * M_PI * k / 5), std::sin(2 * M_PI * k / 5)});
+  std::set<std::pair<int32_t, int32_t>> fixed{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {0, 4}};
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  auto none = [](int32_t, int32_t, int32_t) { return false; };
+  std::vector<int32_t> T{0, 1, 2, 0, 2, 3, 0, 3, 4}, rejected;
+  REQUIRE(counterclockwise(uv, T));
+  CHECK_EQ(flipShape(uv, T, rejected, fixed, none, always, 1, 0), 1);
+  CHECK(counterclockwise(uv, T));
+  // A unit square's (0, 1, 2) beside (0, 3, 2), clockwise: the side 0-2 runs 2 -> 0 in both.
+  std::vector<Vec2> sq{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  std::vector<int32_t> W{0, 1, 2, 0, 3, 2};
+  CHECK_EQ(flipShape(sq, W, rejected, {{0, 1}, {1, 2}, {2, 3}, {0, 3}}, none, always, 8, 0), 0);
+  CHECK(W == (std::vector<int32_t>{0, 1, 2, 0, 3, 2}));
+}
+
+namespace {
+
+/** Whether the triangle's corners are, as a set, these. */
+bool is(int32_t a, int32_t b, int32_t c, std::vector<int32_t> want) {
+  std::vector<int32_t> s{a, b, c};
+  std::sort(s.begin(), s.end()), std::sort(want.begin(), want.end());
+  return s == want;
+}
+
+/**
+ * The hexagon's fan for collapseNeedles: (0, 1, 2) the needle, turned; the ring's edges fixed, the centre alone
+ * movable; edge lengths by `len`, (0, 1) the shortest, then (0, 2).
+ */
+struct Needles {
+  Hexagon h;
+  std::vector<char> dead;
+  std::set<std::pair<int32_t, int32_t>> fixed;
+  PointPredicate movable = [](int32_t v) { return v == 0; };
+  std::function<double(int32_t, int32_t)> len = [](int32_t a, int32_t b) {
+    const int32_t lo = std::min(a, b), hi = std::max(a, b);
+    return lo == 0 && hi == 1 ? 1.0 : lo == 0 && hi == 2 ? 2.0 : 5.0;
+  };
+  TrianglePredicate needle = [](int32_t a, int32_t b, int32_t c) { return is(a, b, c, {0, 1, 2}); };
+  TrianglePredicate turned = [](int32_t a, int32_t b, int32_t c) { return is(a, b, c, {0, 1, 2}); };
+  TrianglePredicate refused = [](int32_t, int32_t, int32_t) { return false; };
+  TrianglePredicate holds = [](int32_t, int32_t, int32_t) { return true; };
+  Needles() {
+    for (int32_t i = 1; i <= 6; i++) fixed.insert({std::min(i, i % 6 + 1), std::max(i, i % 6 + 1)});
+  }
+  int run(int sweeps = 4) {
+    return collapseNeedles(h.uv, h.T, h.T.size() / 3, dead, fixed, movable, len, needle, turned, refused, holds,
+      sweeps);
+  }
+  /** The live triangles' corners. */
+  std::vector<int32_t> live() const {
+    std::vector<int32_t> out;
+    for (size_t t = 0; t < h.T.size() / 3; t++)
+      if (!dead[t]) out.insert(out.end(), h.T.begin() + 3 * t, h.T.begin() + 3 * t + 3);
+    return out;
+  }
+};
+}  // namespace
+
+TEST_CASE("collapseNeedles: the needle's shortest edge collapsed, its movable end onto the other; the two triangles "
+  "at both marked dead, the rest taking it in place, none folding") {
+  Needles n;
+  CHECK_EQ(n.run(), 1);
+  CHECK(n.dead == (std::vector<char>{1, 0, 0, 0, 0, 1}));
+  const std::vector<int32_t> l = n.live();
+  CHECK(std::find(l.begin(), l.end(), 0) == l.end());
+  CHECK(counterclockwise(n.h.uv, l));
+  for (size_t t = 1; t < 5; t++) CHECK(is(n.h.T[3 * t], n.h.T[3 * t + 1], n.h.T[3 * t + 2], {1, int32_t(t + 1),
+    int32_t(t + 2)}));
+}
+
+TEST_CASE("collapseNeedles: a fixed shortest edge skipped for the next; none where no end is movable") {
+  {
+    Needles n;
+    n.fixed.insert({0, 1});
+    CHECK_EQ(n.run(), 1);
+    // (Onto 2: (0, 1, 2) and (0, 2, 3) dead.)
+    CHECK(n.dead == (std::vector<char>{1, 1, 0, 0, 0, 0}));
+  }
+  {
+    Needles n;
+    n.movable = [](int32_t) { return false; };
+    const std::vector<int32_t> before = n.h.T;
+    CHECK_EQ(n.run(), 0);
+    CHECK(n.h.T == before);
+  }
+}
+
+TEST_CASE("collapseNeedles: undone where a triangle would fold in (u, v), the link isn't two points, one of the "
+  "point's triangles after fails `holds`, as many are turned as before, or more are refused") {
+  auto unchanged = [](Needles& n) {
+    const std::vector<int32_t> before = n.h.T;
+    CHECK_EQ(n.run(), 0);
+    CHECK(n.h.T == before);
+    CHECK(std::count(n.dead.begin(), n.dead.end(), 1) == 0);
+  };
+  {
+    Needles n;
+    n.h.uv[2] = {10.2, 10.3};  // ((1, 2, 3) would turn clockwise collapsing onto 1)
+    n.fixed.insert({0, 2});  // (the needle's other edge from 0: only (0, 1) tried)
+    REQUIRE(counterclockwise(n.h.uv, n.h.T));
+    unchanged(n);
+  }
+  {
+    Needles n;
+    n.h.uv.push_back({13, 13});
+    n.h.T.insert(n.h.T.end(), {1, 3, 7});  // (3 a neighbour of 1 besides: the collapse would join two sheets)
+    n.fixed.insert({0, 2});  // (the needle's other edge from 0: only (0, 1) tried)
+    unchanged(n);
+  }
+  {
+    Needles n;
+    n.holds = [](int32_t a, int32_t b, int32_t c) { return !is(a, b, c, {1, 3, 4}) && !is(a, b, c, {2, 3, 4}); };
+    unchanged(n);
+  }
+  {
+    Needles n;
+    // (A triangle the collapse makes, and the one it'd make onto 2, turned: as many turned after as before.)
+    n.turned = [](int32_t a, int32_t b, int32_t c) {
+      return is(a, b, c, {0, 1, 2}) || is(a, b, c, {1, 3, 4}) || is(a, b, c, {2, 3, 4});
+    };
+    unchanged(n);
+  }
+  {
+    Needles n;
+    n.refused = [](int32_t a, int32_t b, int32_t c) { return is(a, b, c, {1, 3, 4}) || is(a, b, c, {2, 3, 4}); };
+    unchanged(n);
+  }
+}
+
+TEST_CASE("collapseNeedles: undone where the edge has one triangle, though its ends share two neighbours") {
+  Needles n;
+  n.h.T.resize(15);  // ((0, 6, 1) gone: (0, 1) on the mesh's edge)
+  n.h.uv.push_back({12, 10.5});
+  n.h.T.insert(n.h.T.end(), {1, 7, 6});  // (6 a neighbour of 1 again: 2 and 6 common to 0 and 1)
+  n.fixed.insert({0, 2});
+  const std::vector<int32_t> before = n.h.T;
+  CHECK_EQ(n.run(), 0);
+  CHECK(n.h.T == before);
+}
+
+TEST_CASE("collapseNeedles: a needle that a collapse makes, before it in index order, collapsed in the next sweep") {
+  // (0 onto 6 first, from the needle (0, 6, 1): (0, 1, 2) becomes the needle (6, 1, 2), whose (2, 6) then goes.)
+  auto run = [](int sweeps) {
+    Needles n;
+    n.movable = [](int32_t v) { return v == 0 || v == 2; };
+    n.len = [](int32_t a, int32_t b) {
+      const int32_t lo = std::min(a, b), hi = std::max(a, b);
+      return (lo == 0 && hi == 6) || (lo == 2 && hi == 6) ? 1.0 : 5.0;
+    };
+    n.needle = [](int32_t a, int32_t b, int32_t c) { return is(a, b, c, {0, 6, 1}) || is(a, b, c, {6, 1, 2}); };
+    n.turned = [](int32_t a, int32_t b, int32_t c) {
+      return is(a, b, c, {0, 6, 1}) || is(a, b, c, {0, 5, 6}) || is(a, b, c, {6, 1, 2});
+    };
+    return n.run(sweeps);
+  };
+  CHECK_EQ(run(1), 1);
+  CHECK_EQ(run(4), 2);
+}
+
+TEST_CASE("isNeedle: thinner than the floor, the normals agreeing, the facet against all three") {
+  // (Counterclockwise from +z, so the facet faces +z; the corners' normals -z.)
+  const Vec3 p[3] = {{0, 0, 0}, {10, 0, 0}, {5, 0.01, 0}}, down{0, 0, -1};
+  const Vec3 n[3] = {down, down, down};
+  CHECK(isNeedle(p, n, 0.02));
+  CHECK(!isNeedle(p, n, 0.005));
+  const Vec3 up[3] = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+  CHECK(!isNeedle(p, up, 0.02));
+  const Vec3 apart[3] = {down, {0, 0.6, -0.8}, {0, -0.6, -0.8}};  // (the last two's dot 0.28)
+  CHECK(!isNeedle(p, apart, 0.02));
+  const Vec3 one[3] = {down, down, {0, 0, 1}};
+  CHECK(!isNeedle(p, one, 0.02));
+  const Vec3 point[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+  CHECK(!isNeedle(point, n, 0.02));
 }

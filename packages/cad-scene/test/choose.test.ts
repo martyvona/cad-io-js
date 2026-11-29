@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { judgeByTarget } from '../src/tessellate.ts';
-import { chooseLod, faceRecords, FallbackTessellator, oracleMeasures, type Scene, tessellateScene, TARGETS,
-  type TessellationRequest, type TessellationResult, type Tessellator } from '../src/index.ts';
+import { CHECK, chooseLod, type Diagnostic, faceRecords, FallbackTessellator, oracleMeasures, type Scene,
+  tessellateScene, TARGETS, type TessellationRequest, type TessellationResult, type Tessellator } from '../src/index.ts';
 
 const model = cube().finish();
 const FACES = [21, 22, 23, 24, 25, 26];
@@ -310,6 +310,34 @@ test('judgeByTarget: (f) and (g) counted in the part\'s summary alone, a face wa
   }
 });
 
+test('judgeByTarget: the backend\'s errors that faces failed to mesh leave out the faces judged, dropped where '
+  + 'nothing is left, the rest counted and named; other diagnostics as they were', () => {
+  const ctx = { linearDeflection: 0.01, angularDeflection: 0.5, backend: 'a' };
+  const ten = Array.from({ length: 10 }, (_, i) => `#${101 + i}`).join(', ');
+  const error = (message: string): Diagnostic => ({ severity: 'error', message });
+  const given: Diagnostic[] = [error('1 faces failed to mesh: #23'), error('2 faces failed to mesh: #23, #99'),
+    // (Counted, not named: #23 among the 11, the records' face without triangles.)
+    error('3 faces failed to mesh'), error(`11 faces failed to mesh: ${ten}, ...`),
+    { severity: 'info', message: 'faces failed to mesh, by cause: invalidModel: x 1 (#23)' },
+    error('1 faces failed to mesh, by cause: x 1 (#23)'),
+    { severity: 'warning', message: '1 faces failed to mesh: #23' }];
+  const r = without(sound(), 23);
+  const records = faceRecords({ linearDeflection: 0.01 }, r, model, { partSize: 1000 });
+  const { result, withheld } = judgeByTarget({ ...r, records, diagnostics: given }, TARGETS.rendering, ctx);
+  assert.deepEqual(withheld, [23]);
+  assert.deepEqual(result.diagnostics.map((d) => `${d.severity}: ${d.message}`), ['error: 1 faces failed to mesh: '
+    + '#99', 'error: 2 faces failed to mesh', `error: 10 faces failed to mesh: ${ten}`, 'info: faces failed to mesh, '
+    + 'by cause: invalidModel: x 1 (#23)', 'error: 1 faces failed to mesh, by cause: x 1 (#23)',
+    'warning: 1 faces failed to mesh: #23']);
+  // Nothing withheld: a face warned of (22, a degenerate triangle) has a diagnostic of its own, so it's left out too;
+  // one the judge says nothing of stays named.
+  const s = degenerate(sound(), 22), sr = faceRecords({ linearDeflection: 0.01 }, s, model, { partSize: 1000 });
+  const kept = judgeByTarget({ ...s, records: sr, diagnostics: [error('2 faces failed to mesh: #22, #99')] },
+    TARGETS.rendering, ctx);
+  assert.deepEqual(kept.withheld, []);
+  assert.deepEqual(kept.result.diagnostics.map((d) => d.message), ['1 faces failed to mesh: #99']);
+});
+
 test('tessellateScene\'s target: its limits in each request, faces in error withheld with an error, warnings '
   + 'counted, the level keyed by the target', async () => {
   const b = fake('a', () => degenerate(without(sound(), 23), 22));
@@ -373,4 +401,24 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   const t = await tessellateScene(scene(), d, want);
   assert.equal(d.seen[0]!.target, undefined);
   assert.ok(!t.diagnostics.some((x) => /withheld|warned of/.test(x.message)));
+});
+
+test('tessellateScene\'s target judges a face\'s normals (d) against the faces\' angle, not the edges\'', async () => {
+  // (Face 22's normals 0.3 apart: within the faces' 0.5, past the edges' 0.25.)
+  const angled = (): TessellationResult => {
+    const r = sound();
+    const records = faceRecords({ linearDeflection: 0.01 }, r, model);
+    const k = Array.from(records.entityId).indexOf(22);
+    records.normalCheck[k] = CHECK.measured;
+    records.normalAngle[k] = 0.3;
+    return { ...r, records };
+  };
+  const s = scene();
+  const out = await tessellateScene(s, fake('a', angled), { target: 'rendering', linearDeflection: 0.01,
+    angularDeflection: 0.5, edgeAngularDeflection: 0.25 });
+  assert.equal(out.diagnostics.filter((d) => d.source?.id === 22).length, 0, JSON.stringify(out.diagnostics));
+  // At a faces' angle of 0.25, warned of.
+  const tight = await tessellateScene(scene(), fake('a', angled), { target: 'rendering', linearDeflection: 0.01,
+    angularDeflection: 0.25, edgeAngularDeflection: 0.25 });
+  assert.match(tight.diagnostics.find((d) => d.source?.id === 22)?.message ?? '', /^face #22: .*normals/);
 });

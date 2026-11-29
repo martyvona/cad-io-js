@@ -6,7 +6,8 @@
 //   measures: { by: string, faces: { "<face source id>": [area, perimeter, valid (1 or 0), uses?] } }  mm^2 and mm;
 //             uses (FaceMeasures.uses) only where over 1; the area oracle's area and error (FaceMeasures.oracle)
 //             not written, so a part read back shows only the area
-//   level: { linearDeflection?, angularDeflection?, backend? }   the exported level's (Lod), mm and radians
+//   level: { linearDeflection?, angularDeflection?, edgeAngularDeflection?, minAngle?, backend? }   the exported
+//          level's (Lod), mm and radians
 //   unit: not written; files of earlier versions have it, the part's unit in mm where it isn't 1, its vertices,
 //         measures and node transforms in that unit (read: unitFrom, the part then scaled to mm)
 //   box: [[x, y, z], [x, y, z]]   the exported mesh's box (Mesh.box), in its coordinates, where the format has no
@@ -54,19 +55,22 @@ export function measuresFrom(j: unknown): Measures | undefined {
 export function levelJson(l: Lod): Json {
   return { ...(l.linearDeflection !== undefined ? { linearDeflection: l.linearDeflection } : {}),
     ...(l.angularDeflection !== undefined ? { angularDeflection: l.angularDeflection } : {}),
+    ...(l.edgeAngularDeflection !== undefined ? { edgeAngularDeflection: l.edgeAngularDeflection } : {}),
     ...(l.minAngle !== undefined ? { minAngle: l.minAngle } : {}),
     ...(l.backend !== undefined ? { backend: l.backend } : {}) };
 }
 
 /** A level's settings from our extras' JSON: those that are there and of the right type. */
-export function levelFrom(j: unknown): Pick<Lod, 'linearDeflection' | 'angularDeflection' | 'minAngle' | 'backend'> {
+export function levelFrom(j: unknown): Pick<Lod, 'linearDeflection' | 'angularDeflection' | 'edgeAngularDeflection'
+  | 'minAngle' | 'backend'> {
   const o = j && typeof j === 'object' && !Array.isArray(j) ? j as Json : {};
   const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : undefined);
-  const lin = n(o.linearDeflection), ang = n(o.angularDeflection);
+  const lin = n(o.linearDeflection), ang = n(o.angularDeflection), edge = n(o.edgeAngularDeflection);
   // (A smallest angle of 0 is one: no shape asked.)
   const min = typeof o.minAngle === 'number' && Number.isFinite(o.minAngle) && o.minAngle >= 0 ? o.minAngle : undefined;
   return { ...(lin !== undefined ? { linearDeflection: lin } : {}),
     ...(ang !== undefined ? { angularDeflection: ang } : {}),
+    ...(edge !== undefined ? { edgeAngularDeflection: edge } : {}),
     ...(min !== undefined ? { minAngle: min } : {}),
     ...(typeof o.backend === 'string' ? { backend: o.backend } : {}) };
 }

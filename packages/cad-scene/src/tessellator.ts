@@ -40,6 +40,11 @@ export interface TessellationRequest {
   /** Maximum angle between adjacent mesh normals, in radians. */
   angularDeflection: number;
   /**
+   * Maximum angle an edge's tangent may turn across one of its chords, in radians (profiles.ts); absent: edgeAngle's
+   * default, half angularDeflection. Backends with one angle for both take the one their wrapper says.
+   */
+  edgeAngularDeflection?: number;
+  /**
    * The smallest angle a backend that refines for shape aims for in its triangles, in radians (tess-cadio's minAngle:
    * 10 degrees by default, at most 30). Absent: the backend's default; backends without one ignore it.
    */

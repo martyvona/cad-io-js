@@ -2995,7 +2995,7 @@ await check('problems dialog', async () => {
     && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
-  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} errors`)
+  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
     && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
   `a face failed: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
@@ -3251,11 +3251,11 @@ await check('item errors and warnings', async () => {
       : null)), `${file}: the top nodes hold them all: ${j}`);
     if (file === 'broken.stp') {
       // (Some below the top, not all: a part's of its own.) Its warning at #69, an EDGE_CURVE in the B-rep of the
-      // part whose shape representation is #62 (its error's source), is each placement's of that part, and their
-      // parents'.
+      // part whose face #65 has no triangles (that face's error, which its part holds too), is each placement's of
+      // that part, and their parents'.
       expect(a.nodes.some((e) => e.kind === 'part' && e.got) && a.nodes.some((e) => !e.got), `${file}: ${j}`);
       const holding = a.nodes.filter((e) => e.dialog?.sources.includes('warning #69')).map((e) => e.path);
-      const parts = a.nodes.filter((e) => e.kind === 'part' && e.dialog?.sources.includes('error #62'))
+      const parts = a.nodes.filter((e) => e.kind === 'part' && e.dialog?.sources.includes('error #65'))
         .map((e) => e.path);
       expect(parts.length > 0 && parts.every((p) => holding.includes(p)) && holding.every((h) => parts.some((p) =>
         p === h || p.startsWith(`${h}/`))), `${file}: #69 its part's: ${JSON.stringify({ holding, parts })}`);

@@ -11,8 +11,8 @@ import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgres
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
-import { CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter, ROUNDS_HEAD,
-  VERSION } from '../src/index.ts';
+import { type CadioFactory, CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
+  ROUNDS_HEAD, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
   poleRowFan,
@@ -91,6 +91,39 @@ test('closed models: every face meshed to its area, no open edge, every edge sha
     const got = areas(r);
     for (const o of oracleMeasures(d)) assert.ok(Math.abs(got.get(o.entityId)! - o.area) < 1e-6 * o.area, name);
   }
+});
+
+test('open edges: where its faces\' meshes miss each other, an error counting the edges (as OCCT\'s adapter says '
+  + 'it), judged by its edges whether or not they were asked for', { skip }, async () => {
+  // The module as built, but for its last triangle, collapsed to its first corner once meshed: the cube's edges that
+  // triangle had on its side are its neighbours' alone.
+  const real = (await import(new URL('../dist/tess_cadio.mjs', import.meta.url).href)).default as CadioFactory;
+  const spoilt: CadioFactory = async (o) => {
+    const m = await real(o) as Record<string, unknown> & { HEAPU32: Uint32Array };
+    const tess = m._tc_tessellate as (...a: number[]) => number;
+    const at = m._tc_indices as () => number, count = m._tc_num_indices as () => number;
+    m._tc_tessellate = (...a: number[]) => {
+      const rc = tess(...a), p = (at() >>> 0) >>> 2, n = count();
+      m.HEAPU32[p + n - 2] = m.HEAPU32[p + n - 1] = m.HEAPU32[p + n - 3]!;
+      return rc;
+    };
+    return m;
+  };
+  const t = new CadioTessellator();
+  await t.init({ glue: spoilt });
+  const d = MODELS.cube().finish();
+  const r = await t.tessellate(req('cube'));
+  const { open } = openEdges(d, r);
+  assert.ok(open.length > 0 && open.length < 12, `${open}`);
+  assert.deepEqual(r.diagnostics, [{ severity: 'error', message: `${open.length} edges along which the meshes of the `
+    + 'faces they join don\'t meet: the mesh is open there' }]);
+  const unasked = await t.tessellate(req('cube', { edges: false }));
+  assert.equal(unasked.edges, undefined);
+  assert.equal(unasked.edgePositions, undefined);
+  assert.deepEqual(unasked.diagnostics, r.diagnostics);
+  // The module as built: none.
+  const ok = await tessellator();
+  assert.deepEqual((await ok.tessellate(req('cube', { edges: false }))).diagnostics, []);
 });
 
 test('a fold of two planes, one built facing down with its sense false: both up, the dihedral 45 degrees', { skip },
@@ -356,8 +389,9 @@ test('a request\'s analysis read (info.readsAnalysis): an edge past repair met a
   await t.init();
   assert.equal(t.info.readsAnalysis, true);
   const data = new Uint8Array(TESS_MODELS.poleLunes().finish().buffer);
+  // (Edges at the faces' angle, as the fixture's counts were made: at half, the plain mesh's edges are finer too.)
   const run = (analysis?: Uint8Array) => t.tessellate({ ...req('cube'), data, linearDeflection: 0.01,
-    ...(analysis ? { analysis } : {}) });
+    edgeAngularDeflection: 0.26, ...(analysis ? { analysis } : {}) });
   const healed = await run(ANALYSES.lunesEdgePast!.data()), plain = await run();
   assert.equal(failedCauses(healed).size, 0);
   assert.equal(keptDefects(healed).size, 0);
@@ -388,8 +422,9 @@ test('init({areaBalance}): 2% by default, a narrow face\'s area within it; 0 lea
   const area = async (opts: { areaBalance?: number }) => {
     const t = new CadioTessellator();
     await t.init(opts);
+    // (The arc's edge at the faces' angle: at half, its chords alone come within a quarter.)
     const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1, angularDeflection: Math.PI / 12,
-      edges: false });
+      edgeAngularDeflection: Math.PI / 12, edges: false });
     assert.equal(failedCauses(r).size, 0);
     const p = r.positions, ix = r.indices;
     let s = 0;
@@ -608,8 +643,9 @@ test('refinement blocked by a pole ring\'s fixed segment, said with the face and
   await t.init({ checkDeviation: false, minAngle: 0.35 });
   const re = /^1 faces with refinement blocked by a fixed ring segment: #\d+ \((\d+) rounds\)$/;
   const blocked = async (d: number) => {
+    // (Edges at the faces' angle: the ring's segments as the fixture was made for.)
     const r = await t.tessellate({ ...req('cube'), data: new Uint8Array(bentApex().finish().buffer),
-      linearDeflection: d });
+      linearDeflection: d, edgeAngularDeflection: 0.26 });
     return r.diagnostics.map((x) => re.exec(x.message)).find((m) => m)?.[1];
   };
   assert.ok(Number(await blocked(0.01)) >= 2);
@@ -1095,3 +1131,99 @@ test('reported: each meshed face\'s deviation and normal checks and point cap co
   }
 });
 
+
+test('edges at the request\'s edges\' angle (edgeAngle: half the faces\' when absent), faces at the faces\'',
+  { skip }, async () => {
+    const t = await tessellator();
+    // (seamCylinder, radius 2, at 1 mm: its circles' chords set by the angle alone.)
+    const seg = async (o: object) => {
+      const r = await t.tessellate(req('seamCylinder', { linearDeflection: 1, ...o }));
+      // (Its edges have no ids: the longest polyline is a circle's.)
+      return { circle: Math.max(...(r.edges ?? []).map((e) => e.count - 1)), tris: r.indices.length / 3 };
+    };
+    const half = await seg({ angularDeflection: 0.5 });
+    assert.deepEqual(await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.25 }), half);
+    // A finer edges' angle alone: more chords on the circles; a coarser one, fewer.
+    const fine = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.1 });
+    const coarse = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.5 });
+    assert.ok(fine.circle > half.circle && half.circle > coarse.circle,
+      `${coarse.circle} ${half.circle} ${fine.circle}`);
+    // Where the angle alone sets them, at least 2 pi / the angle chords, at most a tenth more (edges.cpp's spare).
+    assert.ok(fine.circle >= 2 * Math.PI / 0.1 && fine.circle <= 2 * Math.PI / (0.9 * 0.1) + 1, `${fine.circle}`);
+  });
+
+const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
+  + 'bug24383_224013.stp');
+test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' facets tilting past the angle, a few '
+  + 'percent over their areas off, within half a percent at 1%; off by default', { timeout: 600_000,
+  skip: skip || (!fs.existsSync(B24383) ? 'corpus not pulled' : false) }, async () => {
+  const { importStep } = await import('../../step-import/src/index.ts');
+  const { init: initOracle, Oracle } = await import('../../cad-oracle/src/index.ts');
+  const { scene } = await importStep(new Uint8Array(fs.readFileSync(B24383)));
+  const p = scene.parts.find((q) => q.sources[0]?.id === 11 && q.brep)!;
+  const d = openBrep(p.brep!.model.buffer), rq = { format: 'cad-brep' as const,
+    data: new Uint8Array(p.brep!.model.buffer), origin: p.origin, linearDeflection: 0.1,
+    angularDeflection: 15 * Math.PI / 180 };
+  using o = new Oracle(await initOracle(), p.brep!.model.buffer);
+  const exact = (id: number) => o.face(Array.from(d.face.id).indexOf(id)).area.value;
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init(), await on.init({ thinTiltLimit: 0.01 });
+  const a = areas(await off.tessellate(rq)), b = areas(await on.tessellate(rq));
+  for (const id of [11519, 11258]) {
+    const before = a.get(id)! / exact(id) - 1, after = b.get(id)! / exact(id) - 1;
+    assert.ok(before > 0.02, `#${id} off: ${before}`);
+    assert.ok(Math.abs(after) <= 0.005, `#${id} at 1%: ${after}`);
+  }
+});
+
+const GKV = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/');
+/** Each face's edges of one triangle only, by position: its border, and any hole. */
+function borders(r: TessellationResult): Map<number | null, string[]> {
+  const out = new Map<number | null, string[]>();
+  for (const f of r.faces) {
+    const at = (i: number) => [0, 1, 2].map((k) => r.positions[3 * i + k]).join(',');
+    const uses = new Map<string, number>();
+    for (let t = f.start; t < f.start + f.count; t += 3)
+      for (let k = 0; k < 3; k++) {
+        const e = [at(r.indices[t + k]!), at(r.indices[t + (k + 1) % 3]!)].sort().join(' ');
+        uses.set(e, (uses.get(e) ?? 0) + 1);
+      }
+    out.set(f.entityId, [...uses].filter(([, n]) => n === 1).map(([e]) => e).sort());
+  }
+  return out;
+}
+/** Part `id` of the corpus file meshed with collapseNeedles off and on; on, no face with more turned, the same
+ * faces failed, every face's border where it was (no point on an edge moved, no hole) and as many open edges. */
+async function needlesOffOn(file: string, id: number) {
+  const { importStep } = await import('../../step-import/src/index.ts');
+  const { scene } = await importStep(new Uint8Array(fs.readFileSync(path.join(GKV, file))));
+  const p = scene.parts.find((q) => q.sources[0]?.id === id && q.brep)!;
+  const rq = { format: 'cad-brep' as const, data: new Uint8Array(p.brep!.model.buffer), origin: p.origin,
+    linearDeflection: 0.1, angularDeflection: 15 * Math.PI / 180 };
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init(), await on.init({ collapseNeedles: true });
+  const a = await off.tessellate(rq), b = await on.tessellate(rq);
+  const turned = (r: TessellationResult) => new Map([...keptDefects(r)].map(([f, w]) =>
+    [f, Number(/(\d+) triangles turned/.exec(w)?.[1] ?? 0)]));
+  const ta = turned(a), tb = turned(b);
+  for (const [f, n] of tb) assert.ok(n <= (ta.get(f) ?? 0), `#${f}: ${n} turned against ${ta.get(f) ?? 0} off`);
+  assert.deepEqual([...failedCauses(b).keys()].sort(), [...failedCauses(a).keys()].sort());
+  const ba = borders(a);
+  for (const [f, e] of borders(b)) assert.deepEqual(e, ba.get(f), `#${f}'s border`);
+  const d = openBrep(p.brep!.model.buffer);
+  assert.equal(openEdges(d, b).open.length, openEdges(d, a).open.length);
+  return { ta, tb };
+}
+const corpus = (file: string) => skip || (!fs.existsSync(path.join(GKV, file)) ? 'corpus not pulled' : false);
+test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needles collapsed: most of its turned '
+  + 'triangles gone, no face with more turned than off, the same faces failed, every border unchanged',
+  { timeout: 600_000, skip: corpus('OCC8228.stp') }, async () => {
+  const { ta, tb } = await needlesOffOn('OCC8228.stp', 10);
+  assert.ok(ta.get(64818)! > 10_000, `#64818 off: ${ta.get(64818)}`);
+  // (Under a fifth only with the fans the first sweep's collapses mend swept again.)
+  assert.ok(tb.get(64818)! < 0.2 * ta.get(64818)!, `#64818 on: ${tb.get(64818)} against ${ta.get(64818)}`);
+});
+test('init({collapseNeedles}): bug27693_cornetta #22, needles whose free end is on an edge left: every border '
+  + 'unchanged', { timeout: 120_000, skip: corpus('bug27693_cornetta-step.stp') }, async () => {
+  await needlesOffOn('bug27693_cornetta-step.stp', 22);
+});

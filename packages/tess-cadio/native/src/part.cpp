@@ -12,6 +12,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -35,6 +37,13 @@ constexpr int kRetryRounds = 16;
 constexpr int kAreaBalancePasses = 6;
 /** collapseAround's tries (a collapse checked) at most, a face: a needle field's hundreds of turned triangles. */
 constexpr int kCollapseTries = 2048;
+/**
+ * PartOptions::flipShape: the facet-to-surface normal angle (radians) within which a flip counts as neither better nor
+ * worse by it, the metric's least angle then deciding.
+ */
+constexpr double kFlipNormalTie = 1e-3;
+/** PartOptions::collapseNeedles' sweeps over a face's needles, at most. */
+constexpr int kNeedleSweeps = 4;
 
 using namespace cadgeom;
 
@@ -345,7 +354,7 @@ struct PartMesher::Impl {
   /** In the rounds: the poles whose rings were shrunk for a split asked inside them, the faces meshed again for it. */
   int ringsShrunk = 0, ringFacesRemeshed = 0;
   /** Faces meshed again by balanceArea, over its passes. */
-  int areaBalanced = 0, areaUndone = 0;
+  int areaBalanced = 0, areaUndone = 0, thinRemeshed = 0, thinKept = 0;
   /** The progress of the pass under way (PartOptions::progress). */
   PartProgress at;
   void report(const PartProgress& p) const {
@@ -363,7 +372,7 @@ struct PartMesher::Impl {
     EdgeOptions e;
     e.projectMissingPcurves = o.projectMissingPcurves;
     e.deflection = o.d.linear;
-    e.angle = o.d.angular;
+    e.angle = o.edgeAngle >= 0 ? o.edgeAngle : o.d.angular;
     if (o.d.maxEdge > 0) e.maxSpacing = o.d.maxEdge;
     e.analysis = o.analysis, e.analysisSize = o.analysisSize;
     return e;
@@ -1034,6 +1043,71 @@ struct PartMesher::Impl {
     }
   }
 
+  /** Face f's meshing as meshOnce leaves it, to put a meshing back as it was (meshing again starts from the last). */
+  struct FaceState {
+    std::optional<FaceMesh> face;
+    std::optional<std::vector<Refused>> refused;
+    std::optional<LastMesh> last;
+    std::optional<std::vector<SplitRequest>> wanted;
+    std::optional<int> splitsDropped, crossingRuns, ringBlocked;
+    std::optional<size_t> crossingsBefore, mesherTriangles;
+    std::optional<std::set<std::pair<int, int>>> creaseSplits;
+    std::optional<std::vector<CreasePiece>> creases;
+    std::optional<std::set<int>> edgesOf;
+    std::optional<double> capKeep, patchRatio;
+    std::optional<char> retriedKept, lantern, sliver;
+    std::optional<long> meshedAt;
+    std::optional<std::pair<Range, Range>> faceBox;
+    std::optional<CollapseInfo> collapse;
+  };
+  template <class T> static std::optional<T> stateOf(const std::vector<T>& v, int f) {
+    return f < static_cast<int>(v.size()) ? std::optional<T>(v[f]) : std::nullopt;
+  }
+  template <class T> static void stateTo(std::vector<T>& v, int f, const std::optional<T>& x) {
+    if (x && f < static_cast<int>(v.size())) v[f] = *x;
+  }
+  FaceState saveFace(int f) const {
+    return {stateOf(faces, f), stateOf(refused, f), stateOf(last, f), stateOf(wanted, f), stateOf(splitsDropped, f),
+      stateOf(crossingRuns, f), stateOf(ringBlocked, f), stateOf(crossingsBefore, f), stateOf(mesherTriangles, f),
+      stateOf(creaseSplits, f), stateOf(creases, f), stateOf(edgesOf, f), stateOf(capKeep, f), stateOf(patchRatio, f), stateOf(retriedKept, f),
+      stateOf(lantern, f), stateOf(sliver, f), stateOf(meshedAt, f), stateOf(faceBox, f), stateOf(collapseInfo, f)};
+  }
+  void restoreFace(int f, const FaceState& x) {
+    stateTo(faces, f, x.face), stateTo(refused, f, x.refused), stateTo(last, f, x.last), stateTo(wanted, f, x.wanted);
+    stateTo(splitsDropped, f, x.splitsDropped), stateTo(crossingRuns, f, x.crossingRuns);
+    stateTo(ringBlocked, f, x.ringBlocked), stateTo(crossingsBefore, f, x.crossingsBefore);
+    stateTo(mesherTriangles, f, x.mesherTriangles);
+    stateTo(creaseSplits, f, x.creaseSplits), stateTo(creases, f, x.creases), stateTo(edgesOf, f, x.edgesOf);
+    stateTo(capKeep, f, x.capKeep), stateTo(patchRatio, f, x.patchRatio), stateTo(retriedKept, f, x.retriedKept);
+    stateTo(lantern, f, x.lantern), stateTo(sliver, f, x.sliver), stateTo(meshedAt, f, x.meshedAt);
+    stateTo(faceBox, f, x.faceBox), stateTo(collapseInfo, f, x.collapse);
+    if (f < static_cast<int>(memos.size())) memos[f].reset();
+  }
+
+  /** PartOptions::thinTiltLimit's pass: each face far enough over its patch meshed again holding thin triangles. */
+  void holdThin() {
+    if (!(o.thinTiltLimit > 0)) return;
+    const int nf = m.faces();
+    for (int f = 0; f < nf; f++) {
+      const FaceMesh& fm = faces[f];
+      if (fm.status != Status::ok || isFrozen(f) || !criteria[f] || !surfaces[f] || fm.triangles.empty()) continue;
+      const double before = patchRatio[f];
+      if (!(before > 1 + o.thinTiltLimit)) continue;
+      const bool cappedBefore = fm.capped;
+      const FaceState was = saveFace(f);
+      criteria[f]->setHoldThin(true);
+      if (f < static_cast<int>(memos.size())) memos[f].reset();
+      meshFace(f), thinRemeshed++;
+      const FaceMesh& n = faces[f];
+      if (n.status == Status::ok && (!n.capped || cappedBefore) && patchRatio[f] - 1 <= 0.5 * (before - 1)) {
+        capCheck(f), thinKept++;
+        continue;
+      }
+      criteria[f]->setHoldThin(false);
+      restoreFace(f, was);
+    }
+  }
+
   void checkDeviation() {
     if (!o.checkDeviation) return;
     const cadgeom::Tolerances tols(m);
@@ -1292,45 +1366,151 @@ struct PartMesher::Impl {
     const std::vector<std::pair<int32_t, int32_t>>& segs, const std::set<std::pair<int32_t, int32_t>>& ringSegments,
     const std::map<int32_t, std::vector<std::pair<bool, double>>>& onCrease, bool forward) {
     if (!criteria[f] || !surfaces[f]) return 0;
-    const double* O = o.outputOrigin;
-    const bool shipped = std::isfinite(O[0]) && std::isfinite(O[1]) && std::isfinite(O[2]);
+    const FlipTests x = flipTests(f, P, N, segs, ringSegments, onCrease, forward);
+    auto accepted = [&](int32_t a, int32_t b, int32_t c) {
+      const Vec2 uv[3] = {mesh.points[a], mesh.points[b], mesh.points[c]};
+      return criteria[f]->accept(uv);
+    };
+    return flipTurned(mesh.points, mesh.triangles, mesh.rejected, x.fixed, x.turned, accepted, x.barred);
+  }
+
+  /** What flipTurnedFace and flipShapeFace share: turned, barred and the fixed sides, as flipTurnedFace says. */
+  struct FlipTests {
+    TrianglePredicate turned, barred;
+    std::set<std::pair<int32_t, int32_t>> fixed;
+  };
+  FlipTests flipTests(int f, const std::vector<Vec3>& P, const std::vector<Vec3>& N,
+    const std::vector<std::pair<int32_t, int32_t>>& segs, const std::set<std::pair<int32_t, int32_t>>& ringSegments,
+    const std::map<int32_t, std::vector<std::pair<bool, double>>>& onCrease, bool forward) const {
+    FlipTests x;
+    const Vec3 O{o.outputOrigin[0], o.outputOrigin[1], o.outputOrigin[2]};
+    const bool shipped = std::isfinite(O.x) && std::isfinite(O.y) && std::isfinite(O.z);
     auto asFloat = [](Vec3 p) {
       return Vec3{static_cast<double>(static_cast<float>(p.x)), static_cast<double>(static_cast<float>(p.y)),
         static_cast<double>(static_cast<float>(p.z))};
     };
-    std::vector<Singularity> sing;
-    surfaces[f]->singularities(sing);
+    auto sing = std::make_shared<std::vector<Singularity>>();
+    surfaces[f]->singularities(*sing);
     const double near = cadgeom::Tolerances(m).face(f);
-    auto atSingular = [&](int32_t v) {
-      for (const Singularity& g : sing)
+    auto atSingular = [&P, sing, near](int32_t v) {
+      for (const Singularity& g : *sing)
         if (g.kind != Singularity::normalVanishes && norm(P[v] - g.point) <= near) return true;
       return false;
     };
     // (Counterclockwise in (u, v) is output as (a, b, c) where the face's sense is the surface's, else (a, c, b).)
-    auto turned = [&](int32_t a, int32_t b, int32_t c) {
+    x.turned = [&P, &N, O, shipped, asFloat, atSingular, forward](int32_t a, int32_t b, int32_t c) {
       if (atSingular(a) || atSingular(b) || atSingular(c)) return false;
       if (!forward) std::swap(b, c);
       if (shipped) {
         Vec3 q[3], n{0, 0, 0};
         const int32_t v[3] = {a, b, c};
         for (int k = 0; k < 3; k++)
-          q[k] = asFloat(Vec3{P[v[k]].x - O[0], P[v[k]].y - O[1], P[v[k]].z - O[2]}), n = n + asFloat(N[v[k]]);
+          q[k] = asFloat(Vec3{P[v[k]].x - O.x, P[v[k]].y - O.y, P[v[k]].z - O.z}), n = n + asFloat(N[v[k]]);
         return facetAgainst(cross(q[1] - q[0], q[2] - q[0]), n);
       }
       return facetAgainst(cross(P[b] - P[a], P[c] - P[a]), N[a] + N[b] + N[c]);
     };
-    auto accepted = [&](int32_t a, int32_t b, int32_t c) {
-      const Vec2 uv[3] = {mesh.points[a], mesh.points[b], mesh.points[c]};
-      return criteria[f]->accept(uv);
+    auto samePoint = [&P](int32_t a, int32_t b) {
+      return P[a].x == P[b].x && P[a].y == P[b].y && P[a].z == P[b].z;
     };
-    auto samePoint = [&](int32_t a, int32_t b) { return P[a].x == P[b].x && P[a].y == P[b].y && P[a].z == P[b].z; };
-    auto barred = [&](int32_t a, int32_t b, int32_t c) {
+    x.barred = [&onCrease, samePoint](int32_t a, int32_t b, int32_t c) {
       return onCrease.count(a) || onCrease.count(b) || onCrease.count(c) || samePoint(a, b) || samePoint(b, c) ||
         samePoint(c, a);
     };
-    std::set<std::pair<int32_t, int32_t>> fixed(ringSegments.begin(), ringSegments.end());
-    for (auto [a, b] : segs) fixed.insert({std::min(a, b), std::max(a, b)});
-    return flipTurned(mesh.points, mesh.triangles, mesh.rejected, fixed, turned, accepted, barred);
+    x.fixed.insert(ringSegments.begin(), ringSegments.end());
+    for (auto [a, b] : segs) x.fixed.insert({std::min(a, b), std::max(a, b)});
+    return x;
+  }
+
+  /**
+   * PartOptions::flipShape over the face's mesh in (u, v) (flip.h's flipShape), with flipTurnedFace's tests; `plane`
+   * the development it was meshed in (inactive: (u, v)). The triangles it rewrote into `flipped`. Returns the flips.
+   */
+  int flipShapeFace(int f, Mesh2& mesh, const std::vector<Vec3>& P, const std::vector<Vec3>& N,
+    const std::vector<std::pair<int32_t, int32_t>>& segs, const std::set<std::pair<int32_t, int32_t>>& ringSegments,
+    const std::map<int32_t, std::vector<std::pair<bool, double>>>& onCrease, bool forward, const Development& plane,
+    std::vector<int32_t>& flipped) {
+    if (!criteria[f] || !surfaces[f]) return 0;
+    const FlipTests x = flipTests(f, P, N, segs, ringSegments, onCrease, forward);
+    const Surface& s = *surfaces[f];
+    const double sense = forward ? 1 : -1, minAngle = std::clamp(o.minAngle, 0.0, kMaxMinAngle);
+    const std::vector<Vec2>& uv = mesh.points;
+    auto centroid = [&](int32_t a, int32_t b, int32_t c) {
+      return Vec2{(uv[a].x + uv[b].x + uv[c].x) / 3, (uv[a].y + uv[b].y + uv[c].y) / 3};
+    };
+    // The angle between the facet as output and the surface's normal at the centroid (pi where it has none).
+    auto normalAngle = [&](int32_t a, int32_t b, int32_t c) {
+      const Vec2 g = centroid(a, b, c);
+      if (!forward) std::swap(b, c);
+      const Vec3 facet = cross(P[b] - P[a], P[c] - P[a]);
+      Vec3 n;
+      if (s.normal(g.x, g.y, n) != Status::ok || !(norm(facet) > 0) || !(norm(n) > 0)) return M_PI;
+      return std::acos(std::clamp(dot(facet, sense * n) / (norm(facet) * norm(n)), -1.0, 1.0));
+    };
+    auto leastMetric = [&](int32_t a, int32_t b, int32_t c) {
+      const Metric2 M = criteria[f]->metric(centroid(a, b, c));
+      auto dotM = [&](Vec2 p, Vec2 q) { return p.x * (M.a * q.x + M.b * q.y) + p.y * (M.b * q.x + M.c * q.y); };
+      const int32_t v[3] = {a, b, c};
+      double least = M_PI;
+      for (int k = 0; k < 3; k++) {
+        const Vec2 p = uv[v[k]], q = uv[v[(k + 1) % 3]], r = uv[v[(k + 2) % 3]];
+        const Vec2 e{q.x - p.x, q.y - p.y}, w{r.x - p.x, r.y - p.y};
+        least = std::fmin(least, std::acos(std::clamp(dotM(e, w) / std::sqrt(dotM(e, e) * dotM(w, w)), -1.0, 1.0)));
+      }
+      return least;
+    };
+    auto inPlane = [&](int32_t a, int32_t b, int32_t c) {
+      if (!plane.active()) return true;
+      const Vec2 p = plane.fwd(uv[a]), q = plane.fwd(uv[b]), r = plane.fwd(uv[c]);
+      return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0;
+    };
+    auto accepted = [&](int32_t a, int32_t b, int32_t c) {
+      const Vec2 t[3] = {uv[a], uv[b], uv[c]};
+      return criteria[f]->accept(t);
+    };
+    // (Old (a, b, c) and (b, a, d), new (c, a, d) and (c, d, b): the cheap measures first, the criteria last.)
+    auto better = [&](int32_t a, int32_t b, int32_t c, int32_t d) {
+      const double oldN = std::fmax(normalAngle(a, b, c), normalAngle(b, a, d));
+      const double newN = std::fmax(normalAngle(c, a, d), normalAngle(c, d, b));
+      if (newN > oldN + kFlipNormalTie) return false;
+      const double oldM = std::fmin(leastMetric(a, b, c), leastMetric(b, a, d));
+      const double newM = std::fmin(leastMetric(c, a, d), leastMetric(c, d, b));
+      if (newM < std::fmin(oldM, minAngle)) return false;
+      if (!(newN < oldN - kFlipNormalTie) && !(newM > oldM)) return false;
+      return inPlane(c, a, d) && inPlane(c, d, b) && !x.turned(c, a, d) && !x.turned(c, d, b) &&
+        accepted(c, a, d) && accepted(c, d, b);
+    };
+    return flipShape(uv, mesh.triangles, mesh.rejected, x.fixed, x.barred, better, o.flipShapePasses,
+      o.flipShapeTail, &flipped);
+  }
+
+  /**
+   * The thin triangles' list (Mesh2Detail::thin, by triangle index) after flips rewrote the triangles `flipped`: their
+   * entries dropped, each one measured again in the criteria's metric in (u, v) and listed where under minAngle (its
+   * flags none: the boundary's, the floor's and the rest aren't known here).
+   */
+  void rethin(int f, const Mesh2& mesh, const std::vector<int32_t>& flipped, Mesh2Detail& detail) const {
+    const std::set<int32_t> now(flipped.begin(), flipped.end());
+    size_t w = 0;
+    for (size_t k = 0; k < detail.thin.size(); k++)
+      if (!now.count(detail.thin[k]))
+        detail.thin[w] = detail.thin[k], detail.thinAngle[w] = detail.thinAngle[k],
+        detail.thinFlags[w] = detail.thinFlags[k], w++;
+    detail.thin.resize(w), detail.thinAngle.resize(w), detail.thinFlags.resize(w);
+    const double minAngle = std::clamp(o.minAngle, 0.0, kMaxMinAngle);
+    for (int32_t t : flipped) {
+      const int32_t* v = &mesh.triangles[3 * static_cast<size_t>(t)];
+      const Vec2 P[3] = {mesh.points[v[0]], mesh.points[v[1]], mesh.points[v[2]]};
+      const Metric2 M = criteria[f]->metric({(P[0].x + P[1].x + P[2].x) / 3, (P[0].y + P[1].y + P[2].y) / 3});
+      auto dotM = [&](Vec2 p, Vec2 q) { return p.x * (M.a * q.x + M.b * q.y) + p.y * (M.b * q.x + M.c * q.y); };
+      double least = M_PI;
+      for (int k = 0; k < 3; k++) {
+        const Vec2 e{P[(k + 1) % 3].x - P[k].x, P[(k + 1) % 3].y - P[k].y};
+        const Vec2 g{P[(k + 2) % 3].x - P[k].x, P[(k + 2) % 3].y - P[k].y};
+        least = std::fmin(least, std::acos(std::clamp(dotM(e, g) / std::sqrt(dotM(e, e) * dotM(g, g)), -1.0, 1.0)));
+      }
+      if (least < minAngle) detail.thin.push_back(t), detail.thinAngle.push_back(least), detail.thinFlags.push_back(0);
+    }
   }
 
   /** Whether the output triangle (a, b, c) of face f is turned as checkFacing judges it (a pole's corner aside). */
@@ -1652,6 +1832,80 @@ struct PartMesher::Impl {
     if (haveRef) refused[f] = std::move(ref);
     mesherTriangles[f] = n;
     fm.collapsed += done;
+  }
+
+  /**
+   * PartOptions::collapseNeedles on face f's mesh as just made (collapseAround's machinery): each needle (thinner than
+   * the floor across, its corners' normals agreeing, its facet against all three, in double) has its shortest edge
+   * that's no fixed segment collapsed, its free end (the mesher's own point, unpinned) onto the other, kept where the
+   * merged point's triangles hold: manifold, no (u, v) area changing sign, within the deviation, fewer turned (as
+   * shipped or in double) than before, refused by the criteria no more often. The dropped triangles out at the end.
+   */
+  void collapseNeedles(int f) {
+    FaceMesh& fm = faces[f];
+    const CollapseInfo& si = collapseInfo[f];
+    if (!si.usable || !criteria[f] || !surfaces[f]) return;
+    std::vector<Singularity> sing;
+    surfaces[f]->singularities(sing);
+    const double near = cadgeom::Tolerances(m).face(f);
+    const double floor = refinementFloor(cadgeom::Tolerances(m).part(), o.d.linear);
+    const size_t nm = mesherTriangles[f], np = si.uv.size();
+    // (Pinned: a fan's points, the fixed segments' ends; only the mesher's own points move.)
+    std::vector<char> pinned(np, 0), dead(nm, 0);
+    for (size_t t = nm; 3 * t + 2 < fm.triangles.size(); t++)
+      for (int k = 0; k < 3; k++)
+        if (static_cast<size_t>(fm.triangles[3 * t + k]) < np) pinned[fm.triangles[3 * t + k]] = 1;
+    for (auto [a, b] : si.fixed) {
+      if (static_cast<size_t>(a) < np) pinned[a] = 1;
+      if (static_cast<size_t>(b) < np) pinned[b] = 1;
+    }
+    auto movable = [&](int32_t v) { return static_cast<size_t>(v) < np && si.sample[v].first == -1 && !pinned[v]; };
+    auto length = [&](int32_t a, int32_t b) { return norm(fm.points[b] - fm.points[a]); };
+    auto needle = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 p[3] = {fm.points[i], fm.points[j], fm.points[k]}, n[3] = {fm.normals[i], fm.normals[j], fm.normals[k]};
+      return isNeedle(p, n, floor);
+    };
+    // (Turned as shipped or in double; refused by the face's criteria; within the deviation.)
+    auto turned = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 g = cross(fm.points[j] - fm.points[i], fm.points[k] - fm.points[i]);
+      return turnedAsShipped(f, i, j, k, sing, near) || dot(g, fm.normals[i] + fm.normals[j] + fm.normals[k]) < 0;
+    };
+    auto refusedBy = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec2 uv[3] = {si.uv[i], si.uv[j], si.uv[k]};
+      return !criteria[f]->accept(uv);
+    };
+    auto holds = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 p[3] = {fm.points[i], fm.points[j], fm.points[k]};
+      const Vec2 uv[3] = {si.uv[i], si.uv[j], si.uv[k]};
+      return deviationWithin(f, p, uv);
+    };
+    const int done = tesscadio::collapseNeedles(si.uv, fm.triangles, nm, dead, si.fixed, movable, length, needle,
+      turned, refusedBy, holds, kNeedleSweeps);
+    if (!done) return;
+    fm.needlesCollapsed += done;
+    std::vector<int64_t> to(nm, -1);
+    size_t n = 0;
+    for (size_t t = 0; t < nm; t++)
+      if (!dead[t]) {
+        to[t] = static_cast<int64_t>(n);
+        if (n != t)
+          std::copy(fm.triangles.begin() + 3 * t, fm.triangles.begin() + 3 * t + 3, fm.triangles.begin() + 3 * n);
+        n++;
+      }
+    fm.triangles.erase(fm.triangles.begin() + 3 * n, fm.triangles.begin() + 3 * nm);
+    const bool haveRef = refused[f].size() == fm.rejected.size();
+    std::vector<int32_t> rej;
+    std::vector<Refused> ref;
+    for (size_t k = 0; k < fm.rejected.size(); k++) {
+      const size_t r = static_cast<size_t>(fm.rejected[k]);
+      const int64_t nr = r < nm ? to[r] : static_cast<int64_t>(r - (nm - n));
+      if (nr < 0) continue;
+      rej.push_back(static_cast<int32_t>(nr));
+      if (haveRef) ref.push_back(refused[f][k]);
+    }
+    fm.rejected = std::move(rej);
+    if (haveRef) refused[f] = std::move(ref);
+    mesherTriangles[f] = n;
   }
 
   /**
@@ -2041,6 +2295,10 @@ struct PartMesher::Impl {
    */
   void meshFace(int f) {
     meshOnce(f);
+    // A loop's uses wholly at a pole are kept (FaceBoundary::keptPoleUses), as their edges' other faces have them;
+    // where the face's domain then isn't one (projected, such a use can run the pole line there and back, crossing
+    // the loop), it is meshed again without them, from then on (EdgeMesh::dropPoleUses).
+    if (faces[f].status == Status::invalidModel && em->dropPoleUses(f)) meshOnce(f);
     if (!lantern[f] || !faces[f].capped) return;
     lantern[f] = 0;
     meshOnce(f);
@@ -2523,6 +2781,14 @@ struct PartMesher::Impl {
     // triangles cost as many tries.)
     if (o.flipTurned && o.failTurnedOver && !(mesh.status == Status::noConvergence && o.failCapped))
       out.turnedFlips = flipTurnedFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0);
+    // (PartOptions::flipShape; the thin triangles' list, by triangle index, then measured again where it flipped:
+    // in the criteria's metric, their flags but the angle's lost.)
+    if (o.flipShape && !(mesh.status == Status::noConvergence && o.failCapped)) {
+      std::vector<int32_t> flipped;
+      out.shapeFlips =
+        flipShapeFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0, developed, flipped);
+      if (o.countAngles && !flipped.empty()) rethin(f, mesh, flipped, detail);
+    }
     // The thin triangles (PartOptions::countAngles), but those with two corners on a pole line (no triangle in 3D).
     if (o.countAngles)
       for (size_t k = 0; k < detail.thin.size(); k++) {
@@ -2857,9 +3123,23 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   // (The faces balanceArea meshed again may want splits of their own: the rounds once more.)
   I.balanceArea();
   if (I.areaBalanced) runRounds(I.rounds + kRetryRounds);
+  I.holdThin();
+  if (I.thinKept) {
+    // (The faces kept ask splits of their neighbours, whose boundaries change: balanced once more.)
+    runRounds(I.rounds + kRetryRounds);
+    const int balanced = I.areaBalanced;
+    I.balanceArea();
+    if (I.areaBalanced > balanced) runRounds(I.rounds + kRetryRounds);
+  }
   I.meshFrozenAgain();
   I.memos.clear();
   if (I.o.collapseTurned) I.collapseTurned();
+  // (Once, on the meshes as the rounds, areaBalance, thinTiltLimit and collapseTurned leave them: inside every
+  // meshing, collapsing changes the refused triangles and so the rounds' splits, and the meshes after can hold needles
+  // it can't mend; before collapseTurned, a needle's collapse can take away the move that mends a turned triangle.)
+  if (I.o.collapseNeedles)
+    for (int f = 0; f < nf; f++)
+      if (I.faces[f].status == Status::ok && !I.isFrozen(f)) I.collapseNeedles(f);
   I.failCapped();
   I.checkDeviation();
   I.checkOffSurface();
@@ -2874,6 +3154,8 @@ const EdgeMesh& PartMesher::edges() const { return *impl_->em; }
 int PartMesher::rounds() const { return impl_->rounds; }
 int PartMesher::ringsShrunk() const { return impl_->ringsShrunk; }
 int PartMesher::ringFacesRemeshed() const { return impl_->ringFacesRemeshed; }
+int PartMesher::thinRemeshed() const { return impl_->thinRemeshed; }
+int PartMesher::thinKept() const { return impl_->thinKept; }
 size_t PartMesher::verdictPeak() const { return impl_->memoPeak; }
 
 } // namespace tesscadio

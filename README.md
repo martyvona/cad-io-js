@@ -236,12 +236,16 @@ Options:
                            fallback meshes them; not with --cache
       --coarse, --medium, --fine
                            the meshing profile (default medium), with its deflections:
-                             coarse  0.2 mm, 30 deg
-                             medium  0.1 mm, 15 deg
-                             fine    0.05 mm, 7.5 deg
+                             coarse  0.2 mm, 30 deg, edges 15 deg
+                             medium  0.1 mm, 15 deg, edges 7.5 deg
+                             fine    0.05 mm, 7.5 deg, edges 3.75 deg
   -d, --deflection <mm>    maximum distance between mesh and surface, in millimetres (default the profile's)
       --angular-deflection <deg>
-                           maximum angle between adjacent mesh normals, in degrees (default the profile's)
+                           maximum angle between adjacent mesh normals, in degrees (default the profile's);
+                           OCCT's one angle
+      --edge-angular-deflection <deg>
+                           maximum turn of an edge's tangent across a chord, in degrees (default the profile's, or
+                           half --angular-deflection where that's given); SMLib's one angle
       --unit <mm|cm|m|in|ft>
                            the length unit written (default: STEP and 3MF the source's, else mm; glTF and three.js
                            m, their convention, which other readers assume whatever is written)
@@ -985,7 +989,15 @@ console.log(mesh.positions.length / 3, mesh.indices.length / 3, mesh.faces.lengt
   mesh.origin, diagnostics.length);  // 168 156 8 65 [ 5, 10, 1.5 ] 0
 ```
 
-The deflections come from a meshing profile (`MESH_PROFILES` in `cad-scene`, the one place they're defined): `profile: 'coarse'` (0.2 mm, 30 degrees), `'medium'` (0.1 mm, 15 degrees; `DEFAULT_MESH_PROFILE`, used when nothing is given) or `'fine'` (0.05 mm, 7.5 degrees); `linearDeflection` and `angularDeflection`, as in the example, replace the profile's values, one or both (`meshDeflections(opts)` gives the result, `meshProfileOf(deflections)` the profile they match, if any). Over the corpus with OCCT, against 0.1 mm and 28.6 degrees (the default before 2026-10-26): coarse has 0.59 times the triangles, medium 1.25 times (the median part 1.7 times), fine 3.3 times, and fine's tight angle makes 14 parts time out at 60 s.
+The deflections come from a meshing profile (`MESH_PROFILES` in `cad-scene`, the one place they're defined), each a distance, an angle between faces' normals and an angle along edges (the turn of an edge's tangent across a chord):
+
+| Profile | Distance | Faces' angle | Edges' angle |
+|---|---|---|---|
+| `coarse` | 0.2 mm | 30 degrees | 15 degrees |
+| `medium` (`DEFAULT_MESH_PROFILE`, used when nothing is given) | 0.1 mm | 15 degrees | 7.5 degrees |
+| `fine` | 0.05 mm | 7.5 degrees | 3.75 degrees |
+
+`linearDeflection`, `angularDeflection` and `edgeAngularDeflection`, as in the example, replace the profile's values, any of them; the two angles are independent, so an `angularDeflection` given alone keeps the profile's edges' angle (only deflections with no edges' angle at all, such as a backend's request made without a profile, get edges at half the faces' angle: `EDGE_ANGLE_RATIO`, `edgeAngle(d)`; `meshDeflections(opts)` gives the result, `meshProfileOf(deflections)` the profile they match, if any, `edgeAngle(d)` a request's or deflections' edges' angle). tess-cadio takes both angles; OCCT the faces' angle and SMLib the edges', each backend's one angle (`docs/backends.md`, "The profiles' angles"). Over the corpus with OCCT, against 0.1 mm and 28.6 degrees (the default before 2026-10-26): coarse has 0.59 times the triangles, medium 1.25 times (the median part 1.7 times), fine 3.3 times, and fine's tight angle makes 14 parts time out at 60 s.
 
 `tessellateScene` repairs what it can in every mesh, with a diagnostic each time, so every consumer of the scene gets the repaired mesh: faces whose meshes don't meet along a model edge but each reach the whole edge are joined exactly (`joinEdges`: the faces' points along it moved onto the edge's polyline where within the deflection of it (kept where they are if moving would turn a triangle over), their corners onto its ends where within half of it, points within 1% of the deflection made one, T-junctions split; the backend is asked for edges to join by, kept only if `edges` asks), triangles with two corners at one position are dropped, solids' shells whose closed meshes enclose volume of the wrong sign (an outer shell's negative, a void's positive: the source gives them facing into the material) are turned over in the mesh, the B-rep keeping the source's orientation (`orientResult`), and closed shells that are inside out and enclosed by nothing else (so can't be voids) are turned over; faces no backend meshed that are narrower than the deflection are filled from their rim's points (`fillFaces`: their neighbours' points along their edges, so the fill meets them; kept where its area agrees with the face's exact one), `join: false`, `fill: false`, `orient: false` and `dropDegenerate: false` keep the backend's meshes as they are, and `parts` limits it to some parts. Also: `identity()`, `multiply(a, b)`, `scaling(s)` for matrices, and `Y_UP_METRES` (millimetres and Z up to metres and Y up, the glTF and three.js exporters' root); `sha256(bytes)` (Web Crypto's, or our own `sha256Js` where Web Crypto is missing, as in pages that aren't a secure context); `weld(positions)` (vertices merged by exact position), `manifoldProblems(positions, triangles)`, `orientShells(mesh)` and `dropDegenerate(mesh)`, the mesh helpers behind the repairs and the 3MF exporter; `addLod(part, lod)` and `chooseLod(part, {linearDeflection, angularDeflection})` (a part's levels: added finest first, and the one used: ours at those settings, else the nearest not coarser, else the finest); `TessellationError`, which a backend throws for a failure that is the part's, not the host's; `FallbackTessellator(primary, fallback, { join, perFace, fill, orient })`, `judgeResult(result, model, deflection)`, `badFaces` (the faces a result meshes wrongly) and `composeResults(model, a, b, faces)` (one result with some faces another's: the per-face fallback's) (see [Tessellation](#tessellation)); `openEdges(model, result)` (the model edges a result's mesh is open along, from the result and the model alone), `openEdgesDiagnostic`, `openEdgesMessage` and `openEdgesCount`, which a backend reading models uses to give the same error as the others, and `edgeUsers(model)` (each edge's faces); `joinEdges(model, result, deflection)` (the exact join: the result joined, the edges joined, those left open and why each wasn't joined) and `joinResult` (the same with the result's diagnostics made to say what's left: `tessellateScene` and `FallbackTessellator` use it), `JOIN_SNAP`, `JOIN_CORNER`; `fillFaces(model, result, deflection)` and `fillResult` (the sliver fill, its diagnostics), `FILL_WIDTH`; `wrongShells(model, result, deflection)` (solids' shells whose meshes face into the material) and `orientResult` (those turned over, with a warning), `turnedMessage`; the area oracle on the model (`modelFaceArea(model, faceRow, opts)`, `trustedArea`, `oracleAreas(model)` and `oracleMeasures(model)`, by face id where it trusts its area: `docs/backends.md`).
 

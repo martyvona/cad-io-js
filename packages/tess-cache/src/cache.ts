@@ -3,7 +3,7 @@
 // which don't change the triangles: an entry records whether its request asked for them; nor triage records, kept
 // with the version of their measuring). Failures are cached too.
 
-import { failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, sha256 as digest, TessellationError,
+import { edgeAngle, failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, sha256 as digest, TessellationError,
   type TessellationProgress, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
   from 'cad-scene';
 
@@ -23,8 +23,8 @@ export interface CacheStore {
 }
 
 /** Changes whenever the key's contents or the encoding change, so old entries are never read. */
-const FORMAT = 5;
-const MAGIC = 0x35524354; // "TCR5", little-endian
+const FORMAT = 6;
+const MAGIC = 0x36524354; // "TCR6", little-endian
 /**
  * The start of every key of this format. Keys of earlier formats never start so (those before 4 are lower case), so a
  * store holding any key without it holds old entries, and is cleared (CachedTessellator).
@@ -48,8 +48,9 @@ export async function keyPrefix(info: TessellatorInfo): Promise<{ backend: strin
 
 /**
  * The key for a request to a backend: the backend's prefix (`keyPrefix`), then SHA-256 (hex) over the cache format,
- * the backend's name and version, the request's options (its minAngle, maxEdge and elementaryStretchCap where given;
- * not its target, which no backend reads), its payload, and its analysis
+ * the backend's name and version, the request's deflections (both angles: the edges' as edgeAngle resolves it, so a
+ * request without one keys as one naming its default), its options (its minAngle, maxEdge and elementaryStretchCap
+ * where given; not its target, which no backend reads), its payload, and its analysis
  * where given to a backend that reads it (TessellatorInfo.readsAnalysis; another's meshes don't change). Not whether it
  * asks for edges or measures: a backend's triangles don't depend on them (`Tessellator`), so one entry serves requests
  * with and without.
@@ -57,7 +58,7 @@ export async function keyPrefix(info: TessellatorInfo): Promise<{ backend: strin
 export async function cacheKey(info: TessellatorInfo, req: TessellationRequest): Promise<string> {
   const head = new TextEncoder().encode(JSON.stringify([
     FORMAT, info.name, info.version, req.format, req.rootId ?? null, req.origin ?? [0, 0, 0],
-    req.linearDeflection, req.angularDeflection,
+    req.linearDeflection, req.angularDeflection, edgeAngle(req),
     // (Only where given: a request without one keys as before, its backend's default.)
     ...(req.minAngle !== undefined ? [req.minAngle] : []),
     // (Named, so one can't be read as another when the ones before it are absent.)

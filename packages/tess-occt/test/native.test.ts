@@ -1036,3 +1036,18 @@ test('the native route: line p-curves without a coedge range (as healing\'s pcur
     pool.dispose();
   }
 });
+
+test('the wrapper gives OCCT the faces\' angle (angularDeflection), not the edges\': the mesh follows it alone',
+  { skip }, async () => {
+    const t = new OcctTessellator();
+    await t.init();
+    const data = new Uint8Array(MODELS.seamCylinder().finish().buffer);
+    const at = async (o: { angularDeflection: number; edgeAngularDeflection?: number }) => {
+      const r = await t.tessellate({ ...request(data), linearDeflection: 1, ...o });
+      return [...r.positions].join(',') + '|' + [...r.indices].join(',');
+    };
+    const base = await at({ angularDeflection: 0.5 });
+    assert.equal(await at({ angularDeflection: 0.5, edgeAngularDeflection: 0.1 }), base);
+    assert.notEqual(await at({ angularDeflection: 0.25 }), base);
+    t.dispose();
+  });

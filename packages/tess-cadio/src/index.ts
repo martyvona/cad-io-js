@@ -7,11 +7,11 @@
 
 import type { EdgeKind, TessellationProgress, TessellationRequest, TessellationResult, Tessellator, TessellatorInfo }
   from 'cad-scene';
-import { oracleMeasures, sha256 } from 'cad-scene';
+import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scene';
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 15;
+const API_VERSION = 19;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -106,6 +106,8 @@ interface CadioExports {
   _tc_set_fail_capped: Fn;
   _tc_set_develop: Fn;
   _tc_set_area_balance: Fn;
+  _tc_set_thin_tilt_limit: Fn;
+  _tc_set_collapse_needles: Fn;
   _tc_set_fail_turned_over: Fn;
   _tc_set_keep_defects: Fn;
   _tc_set_fail_folded_fans: Fn;
@@ -116,6 +118,7 @@ interface CadioExports {
   _tc_set_min_angle: Fn;
   _tc_set_max_edge: Fn;
   _tc_set_elementary_stretch_cap: Fn;
+  _tc_set_edge_angle: Fn;
   _tc_part_size: Fn;
   _tc_expected_counts: Fn;
   _tc_expected_out: Fn;
@@ -208,6 +211,17 @@ export interface CadioInitOptions {
    */
   areaBalance?: number;
   /**
+   * How far over its patch a face's mesh may be (its triangles' 3D area over their (u, v) area times |S_u x S_v|, less
+   * 1) before it's meshed again with its triangles thinner than the refinement floor held to the angle too (part.h's
+   * PartOptions::thinTiltLimit: their facets, waived, tilt by up to the angle and add area); default 0, never.
+   */
+  thinTiltLimit?: number;
+  /**
+   * Collapse each face's needles once meshed (part.h's PartOptions::collapseNeedles: thinner than the refinement
+   * floor, the corners' normals agreeing, the facet against all three); default false.
+   */
+  collapseNeedles?: boolean;
+  /**
    * Keep a face whose defect is small rather than fail it (part.h's PartOptions::keepDefects: a few triangles turned,
    * a little past its deflection, at its point cap), the defect said in a warning (KEPT_HEAD); default true.
    */
@@ -281,6 +295,8 @@ export class CadioTessellator implements Tessellator {
   private failCapped = true;
   private develop = true;
   private areaBalance = -1;
+  private thinTiltLimit = -1;
+  private collapseNeedles = false;
   private failTurnedOver = true;
   private keepDefects = true;
   private failFoldedFans = true;
@@ -308,6 +324,8 @@ export class CadioTessellator implements Tessellator {
     this.failCapped = opts.failCapped ?? true;
     this.develop = opts.develop ?? true;
     this.areaBalance = opts.areaBalance ?? -1;
+    this.thinTiltLimit = opts.thinTiltLimit ?? -1;
+    this.collapseNeedles = opts.collapseNeedles ?? false;
     this.failTurnedOver = opts.failTurnedOver ?? true;
     this.keepDefects = opts.keepDefects ?? true;
     this.failFoldedFans = opts.failFoldedFans ?? true;
@@ -363,8 +381,9 @@ export class CadioTessellator implements Tessellator {
     let rc: number;
     m.tcProgress = onProgress ? progressReporter(onProgress) : undefined;
     try {
+      // (Edges always, to judge the mesh by; left out of the result unless asked for.)
       rc = m._tc_tessellate(ptr, req.data.length, req.linearDeflection, req.angularDeflection, origin[0], origin[1],
-        origin[2], req.edges ? 1 : 0);
+        origin[2], 1);
     } finally {
       m._free(ptr);
       if (an) m._free(an);
@@ -398,18 +417,21 @@ export class CadioTessellator implements Tessellator {
     }
     // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own).
     if (req.measures) result.oracle = oracleMeasures(req.data, req.analysis);
-    if (req.edges) {
-      const ne = m._tc_num_edges();
-      const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
-      result.edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
-      result.edges = [];
-      for (let i = 0; i < ne; i++) {
-        const e: NonNullable<TessellationResult['edges']>[number] = { entityId: id(ed[4 * i]!), start: ed[4 * i + 1]!,
-          count: ed[4 * i + 2]!, kind: KINDS[ed[4 * i + 3]!]! };
-        if (angles[i]! >= 0) e.dihedral = angles[i]!;
-        result.edges.push(e);
-      }
+    const ne = m._tc_num_edges();
+    const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
+    const edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
+    const edges: NonNullable<TessellationResult['edges']> = [];
+    for (let i = 0; i < ne; i++) {
+      const e: NonNullable<TessellationResult['edges']>[number] = { entityId: id(ed[4 * i]!), start: ed[4 * i + 1]!,
+        count: ed[4 * i + 2]!, kind: KINDS[ed[4 * i + 3]!]! };
+      if (angles[i]! >= 0) e.dihedral = angles[i]!;
+      edges.push(e);
     }
+    if (req.edges) Object.assign(result, { edgePositions, edges });
+    // Faces' meshes that miss each other along an edge they share (a face's corner off the edge's end, ...): an error
+    // where they do, as OCCT's adapter says it, so the scene's join is tried and the records count them.
+    const open = openEdgesDiagnostic(req.data, { positions, indices, faces, edges, edgePositions });
+    if (open) diagnostics.push(open);
     // The model's loose items: curve items and wire bodies' edges as polylines, point items as points.
     const nc = m._tc_num_curves();
     if (nc) {
@@ -570,7 +592,8 @@ export class CadioTessellator implements Tessellator {
    * elementaryStretchCap and analysis), for tc_tessellate and tc_expected_counts alike: the analysis's copy in the
    * module's memory (0: none), to free.
    */
-  private configure(req: Pick<TessellationRequest, 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>):
+  private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
+    | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -588,6 +611,8 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_fail_capped(this.failCapped ? 1 : 0);
     m._tc_set_develop(this.develop ? 1 : 0);
     m._tc_set_area_balance(this.areaBalance);
+    m._tc_set_thin_tilt_limit(this.thinTiltLimit);
+    m._tc_set_collapse_needles(this.collapseNeedles ? 1 : 0);
     m._tc_set_fail_turned_over(this.failTurnedOver ? 1 : 0);
     m._tc_set_keep_defects(this.keepDefects ? 1 : 0);
     m._tc_set_fail_folded_fans(this.failFoldedFans ? 1 : 0);
@@ -598,6 +623,7 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_min_angle(req.minAngle ?? this.minAngle);
     m._tc_set_max_edge(req.maxEdge ?? this.maxEdge);
     m._tc_set_elementary_stretch_cap(req.elementaryStretchCap ?? this.elementaryStretchCap);
+    m._tc_set_edge_angle(edgeAngle(req));
     return an;
   }
 
@@ -606,8 +632,8 @@ export class CadioTessellator implements Tessellator {
    * tessellator's options (expected_counts.h): the count triage judges any backend's mesh of the face by (its h).
    * Faces that fail before the count (their boundary) are left out: no count, not 0.
    */
-  expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number> {
+  expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
+    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number> {
     const m = this.m;
     if (!m) throw new Error('CadioTessellator: call init() first');
     const ptr = m._malloc(req.data.length) >>> 0;

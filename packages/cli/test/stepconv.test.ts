@@ -16,7 +16,7 @@ import { importStep } from 'step-import';
 import { OcctTessellator } from 'tess-occt';
 import { CadioTessellator } from 'tess-cadio';
 import { SmlibTessellator } from 'tess-smlib';
-import { listed } from '../src/stepconv.ts';
+import { failingParts, listed } from '../src/stepconv.ts';
 import { assembly, cadioBuilt, cube, load, root, run, skip, smlibBuilt, tmp, triangles, wireframe }
   from './stepconv-helpers.ts';
 
@@ -40,7 +40,7 @@ test('stepconv: the same file as the library pipeline, in a worker pool and on t
     // 1e-3 mm, notes, not warnings.)
     assert.match(r.stderr, new RegExp(String.raw`^5 parts \(5 of 5 brep parts tessellated\), 18 placed; `
       + String.raw`8048 triangles; 0\.2 MB written\nimport [\d.]+ s, healing [\d.]+ s, tessellation [\d.]+ s `
-      + String.raw`\(medium: 0\.1 mm, 15 deg\), export [\d.]+ s\n`
+      + String.raw`\(medium: 0\.1 mm, 15 deg, edges 7\.5 deg\), export [\d.]+ s\n`
       + String.raw`0 errors, 0 warnings, 10 notes\n$`));
   }
   const loaded = load(expected);
@@ -74,11 +74,18 @@ test('stepconv: --coarse, --medium, --fine, each value replaced by -d or --angul
   await tess.init();
   const { scene } = await importStep(fs.readFileSync(assembly));
   const cases: [string[], Parameters<typeof tessellateScene>[2], string][] = [
-    [['--coarse'], { profile: 'coarse' }, 'coarse: 0.2 mm, 30 deg'],
-    [['--medium'], { profile: 'medium' }, 'medium: 0.1 mm, 15 deg'],
-    [['--fine'], { profile: 'fine' }, 'fine: 0.05 mm, 7.5 deg'],
-    [['--fine', '-d', '0.03'], { profile: 'fine', linearDeflection: 0.03 }, 'custom: 0.03 mm, 7.5 deg'],
-    [['--coarse', '--angular-deflection', '15', '-d', '0.1'], { profile: 'medium' }, 'medium: 0.1 mm, 15 deg'],
+    [['--coarse'], { profile: 'coarse' }, 'coarse: 0.2 mm, 30 deg, edges 15 deg'],
+    [['--medium'], { profile: 'medium' }, 'medium: 0.1 mm, 15 deg, edges 7.5 deg'],
+    [['--fine'], { profile: 'fine' }, 'fine: 0.05 mm, 7.5 deg, edges 3.75 deg'],
+    [['--fine', '-d', '0.03'], { profile: 'fine', linearDeflection: 0.03 },
+      'custom: 0.03 mm, 7.5 deg, edges 3.75 deg'],
+    // (An angle given alone: the profile's edges' angle kept, so this is coarse's edges with medium's other values.)
+    [['--coarse', '--angular-deflection', '15', '-d', '0.1'], { profile: 'coarse', linearDeflection: 0.1,
+      angularDeflection: Math.PI / 12 }, 'custom: 0.1 mm, 15 deg, edges 15 deg'],
+    [['--edge-angular-deflection', '10'], { profile: 'medium', edgeAngularDeflection: (10 * Math.PI) / 180 },
+      'custom: 0.1 mm, 15 deg, edges 10 deg'],
+    [['--angular-deflection', '20', '--edge-angular-deflection', '15'], { angularDeflection: (20 * Math.PI) / 180,
+      edgeAngularDeflection: (15 * Math.PI) / 180 }, 'custom: 0.1 mm, 20 deg, edges 15 deg'],
   ];
   const counts: number[] = [];
   for (const [flags, opts, label] of cases) {
@@ -187,11 +194,14 @@ test('stepconv: the cache answers a second run', { skip }, async () => {
   const second = await run([assembly, '-o', out, '--cache', cache, '--cache-size', '64', '-j', '1']);
   assert.match(second.stderr, /\ncache \(cadio\): 5 hits \(0 failures\), 0 misses\n/);
   assert.deepEqual(fs.readFileSync(out), bytes);
-  // A different deflection, linear or angular, is a different request.
+  // A different deflection, linear or either angle, is a different request.
   assert.match((await run([assembly, '-o', out, '--cache', cache, '-d', '0.05', '-j', '1'])).stderr,
     /\ncache \(cadio\): 0 hits \(0 failures\), 5 misses\n/);
   assert.match((await run([assembly, '-o', out, '--cache', cache, '--angular-deflection', '20', '-j', '1'])).stderr,
     /\ncache \(cadio\): 0 hits \(0 failures\), 5 misses\n/);
+  // So is a different edges' angle alone.
+  assert.match((await run([assembly, '-o', out, '--cache', cache, '--edge-angular-deflection', '10', '-j', '1']))
+    .stderr, /\ncache \(cadio\): 0 hits \(0 failures\), 5 misses\n/);
   // Size 0 disables the cache.
   assert.match((await run([assembly, '-o', out, '--cache', cache, '--cache-size', '0', '-j', '1'])).stderr,
     /\ncache \(cadio\): 0 hits \(0 failures\), 0 misses\n/);
@@ -342,6 +352,10 @@ test('stepconv: usage errors and failures', async () => {
   await usage([cube, '-o', scratch, '-d', '0'], /--deflection must be a positive number/);
   await usage([cube, '-o', scratch, '--angular-deflection', 'x'], /--angular-deflection must be a positive number/);
   await usage([cube, '-o', scratch, '--angular-deflection', '181'], /--angular-deflection must be at most 180 degrees/);
+  await usage([cube, '-o', scratch, '--edge-angular-deflection', '0'],
+    /--edge-angular-deflection must be a positive number/);
+  await usage([cube, '-o', scratch, '--edge-angular-deflection', '181'],
+    /--edge-angular-deflection must be at most 180 degrees/);
   await usage([cube, '-o', scratch, '--fine', '--coarse'], /--coarse, --fine: one meshing profile at most/);
   await usage([cube, '-o', scratch, '--unit', 'furlong'], /--unit must be one of mm, cm, m, in, ft, not 'furlong'/);
   // Options renamed or removed since 0.1.0 are unknown.
@@ -573,4 +587,17 @@ test('stepconv: the target by format (glTF and three.js rendering, 3MF manufactu
   assert.equal((x.stderr.match(/warning: #\d+: \d+ faces? withheld, in error \([^)]*\bf \d[^)]*\)[^\n]* under the /g)
     ?? []).length, 5);
   assert.equal(placed(x.stderr), 0);
+});
+
+test('failingParts: a part withholding faces at these deflections, not at another edges\' angle', () => {
+  const lod = (edge: number) => ({ mesh: { origin: [0, 0, 0] as [number, number, number],
+    positions: new Float32Array(), indices: new Uint32Array(), faces: [] }, from: 'tessellated' as const,
+    linearDeflection: 0.1, angularDeflection: 0.4, edgeAngularDeflection: edge, target: 'analysis', withheld: [7] });
+  const part = (edge: number) => ({ name: 'p', sources: [], properties: {}, origin: [0, 0, 0] as [number, number,
+    number], lods: [lod(edge)], brep: { format: 'step', model: new DataView(new ArrayBuffer(8)) } });
+  const scene = { parts: [part(0.2), part(0.3)] } as unknown as Parameters<typeof failingParts>[0];
+  const meshes = new Map([[0, 1], [1, 1]]);
+  assert.deepEqual(failingParts(scene, meshes, 'analysis', { linearDeflection: 0.1, angularDeflection: 0.4 }), [0]);
+  assert.deepEqual(failingParts(scene, meshes, 'analysis', { linearDeflection: 0.1, angularDeflection: 0.4,
+    edgeAngularDeflection: 0.3 }), [1]);
 });

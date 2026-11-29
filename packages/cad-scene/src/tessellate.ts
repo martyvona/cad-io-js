@@ -30,6 +30,11 @@ export interface TessellateOptions {
   linearDeflection?: number;
   /** Maximum angle between adjacent mesh normals, in radians (default the profile's). */
   angularDeflection?: number;
+  /**
+   * Maximum angle an edge's tangent may turn across a chord, in radians (default the profile's, or half
+   * angularDeflection where that's given: meshDeflections).
+   */
+  edgeAngularDeflection?: number;
   /** The smallest angle asked of the triangles, radians (TessellationRequest's minAngle); default the backend's. */
   minAngle?: number;
   edges?: boolean;
@@ -157,10 +162,11 @@ export function toMesh(r: TessellationResult): Mesh {
  * diagnostics.
  */
 function outlined(part: Part & { brep: NonNullable<Part['brep']> }, mesh: Mesh | undefined, linearDeflection: number,
-  angularDeflection: number, diagnostics: Diagnostic[], source: Diagnostic['source'], measures: Measures | undefined):
-  Mesh | undefined {
+  edgeAngularDeflection: number, diagnostics: Diagnostic[], source: Diagnostic['source'],
+  measures: Measures | undefined): Mesh | undefined {
   try {
-    const d = { linearDeflection, angularDeflection };
+    // (Outlines are edges' curves: at the edges' angle.)
+    const d = { linearDeflection, angularDeflection: edgeAngularDeflection };
     // (The face list alone first: outlines of none.)
     const all = part.brep.outline?.({ ...d, faces: new Set() }).faces;
     if (!mesh && !all?.length) return mesh;
@@ -248,8 +254,9 @@ function reason(x: Criterion, c: CriterionClass, who: string): string {
  * each face warned of a warning of its own, but for (f) and (g) (smallest angles and longest edges, warned of on most
  * faces of most meshes: counted in the part's warning alone), its source the face (`format`'s id), saying why and
  * whose mesh it is (TessellationResult.meshedBy, else `backend`) and, where the fallback meshed a withheld face too,
- * how its mesh fails; and the part a warning counting the faces withheld and warned of by criterion. The records
- * stay the meshes' as judged, the withheld faces' included.
+ * how its mesh fails; and the part a warning counting the faces withheld and warned of by criterion. The backend's
+ * own errors that faces failed to mesh leave out the faces judged here (one diagnostic per face: a face without
+ * triangles is in error under every target). The records stay the meshes' as judged, the withheld faces' included.
  */
 export function judgeByTarget(r: TessellationResult, target: Target, ctx: { linearDeflection: number;
   angularDeflection: number; backend?: string; format?: string }): { result: TessellationResult; withheld: number[];
@@ -282,6 +289,11 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
       + `(${tally(errors, 'error')})` : '', m ? `${m} ${m === 1 ? 'face' : 'faces'} warned of `
       + `(${tally(warned, 'warn')})` : ''].filter(Boolean).join(', ') + ` under the ${target.name} target` });
   }
+  const said = new Set(diagnostics.flatMap((d) => (d.source ? [d.source.id as number] : [])));
+  const failed = new Set<number>();
+  r.records.entityId.forEach((id, k) => { if (r.records!.triangles[k] === 0) failed.add(id); });
+  const own = withoutJudged(r.diagnostics, said, failed);
+  if (own !== r.diagnostics) r = { ...r, diagnostics: own };
   if (!withheld.length) return { result: r, withheld, diagnostics };
   const out = new Set(withheld);
   const kept: number[] = [];
@@ -293,6 +305,32 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
     return { entityId: f.entityId, start, count: kept.length - start };
   });
   return { result: { ...r, indices: Uint32Array.from(kept), faces: ranges }, withheld, diagnostics };
+}
+
+const FAILED = /^(\d+) faces failed to mesh(?:: ((?:#\d+(?:, )?)*)(, \.\.\.)?)?$/;
+
+/**
+ * A backend's "N faces failed to mesh" errors (fill.ts's failedMessage, or a count alone) less the faces `said`, which
+ * the judge gives a diagnostic of their own: dropped where every face they count is, else counting and naming the
+ * rest. `failed` is the faces without triangles by the records, for the faces a message counts but doesn't name.
+ * The same array where nothing changes.
+ */
+function withoutJudged(ds: Diagnostic[], said: ReadonlySet<number>, failed: ReadonlySet<number>): Diagnostic[] {
+  let changed = false;
+  const out: Diagnostic[] = [];
+  for (const d of ds) {
+    const m = d.severity === 'error' ? FAILED.exec(d.message) : null;
+    if (!m) { out.push(d); continue; }
+    const named = [...(m[2] ?? '').matchAll(/#(\d+)/g)].map((x) => Number(x[1]));
+    const all = new Set(named.length === Number(m[1]) ? named : [...named, ...failed]);
+    const rest = [...all].filter((id) => !said.has(id));
+    const n = rest.length + Math.max(0, Number(m[1]) - all.size);
+    changed = true;
+    if (n === 0) continue;
+    const list = rest.length ? `: ${rest.slice(0, 10).map((i) => `#${i}`).join(', ')}${n > 10 ? ', ...' : ''}` : '';
+    out.push({ ...d, message: `${n} faces failed to mesh${list}` });
+  }
+  return changed ? out : ds;
 }
 
 /** How many shells use each face, by its id (faces with no id or in no shell left out). */
@@ -312,7 +350,7 @@ export function faceUses(d: BrepData): Map<number, number> {
  */
 export async function tessellateScene(scene: Scene, tess: Tessellator,
   opts: TessellateOptions = {}): Promise<TessellateResult> {
-  const { linearDeflection, angularDeflection } = meshDeflections(opts);
+  const { linearDeflection, angularDeflection, edgeAngularDeflection } = meshDeflections(opts);
   const target = opts.target === undefined ? undefined : resolveTarget(opts.target);
   const minAngle = opts.minAngle ?? target?.meshing.minAngle;
   const records = opts.records || !!target;
@@ -346,7 +384,8 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       const join = opts.join ?? true, fill = opts.fill ?? true;
       let r = await tess.tessellate({
         format: 'cad-brep', data: new Uint8Array(brep.model.buffer), origin: part.origin,
-        linearDeflection, angularDeflection, ...(minAngle !== undefined ? { minAngle } : {}), ...limits,
+        linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
+        ...limits,
         ...(brep.analysis ? { analysis: new Uint8Array(brep.analysis.buffer) } : {}),
         edges: join || fill || opts.edges, ...(measure || records ? { measures: true } : {}),
         ...(records ? { records: true } : {}),
@@ -441,7 +480,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
         .filter(([, k]) => k === 'partly' || k === 'excess').map(([id]) => id).sort((a, b) => a - b);
       if (off.length) diagnostics.push({ severity: 'error', message: areaMessage(off), ...(source ? { source } : {}) });
     }
-    if (opts.outlines) mesh = outlined({ ...part, brep }, mesh, linearDeflection, angularDeflection,
+    if (opts.outlines) mesh = outlined({ ...part, brep }, mesh, linearDeflection, edgeAngularDeflection,
       diagnostics, source, part.measures);
     const box = mesh && meshBox(mesh);
     if (box) mesh!.box = box;
@@ -456,7 +495,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const meshes = new Map<number, Mesh>();
   todo.forEach((i, k) => {
     const part = scene.parts[i]!;
-    const lod = { from: 'tessellated' as const, linearDeflection, angularDeflection,
+    const lod = { from: 'tessellated' as const, linearDeflection, angularDeflection, edgeAngularDeflection,
       ...(minAngle !== undefined ? { minAngle } : {}), backend: madeBy[k]!,
       ...(target ? { target: target.name } : {}), ...(recordsOf[k] ? { records: recordsOf[k] } : {}),
       ...(withheldOf[k]?.length ? { withheld: withheldOf[k] } : {}) };
@@ -465,7 +504,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       addLod(part, { mesh: found[k], ...lod });
     } else part.lods = part.lods.filter((l) => !(l.from === 'tessellated' && l.backend === madeBy[k] &&
       l.linearDeflection === linearDeflection && l.angularDeflection === angularDeflection &&
-      l.minAngle === minAngle && l.target === target?.name));
+      l.edgeAngularDeflection === edgeAngularDeflection && l.minAngle === minAngle && l.target === target?.name));
   });
   // The model's sphere again from the meshes alone, which can shrink an estimate (decision 3); a file's kept.
   if (scene.bounds?.from !== 'source') scene.bounds = sceneBounds(scene, { meshesOnly: true }) ?? scene.bounds;

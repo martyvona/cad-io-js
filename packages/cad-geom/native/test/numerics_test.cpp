@@ -1017,6 +1017,19 @@ TEST_CASE("fit::curve2: a jump stops halving at 2^-30 of the range, not at round
   CHECK(err <= 1e-9);
 }
 
+TEST_CASE("fit::curve2: given up at its span limit, the error reported still the largest there is") {
+  // A spiral at 1e-9 past 4 spans: noConvergence after a few rounds, whose spans' searches stop once past tol; the
+  // error reported is the last fit's, every span searched in full.
+  BSpline c;
+  double err;
+  const auto f = [](double t) { return Vec2{t * std::cos(20 * t), t * std::sin(20 * t)}; };
+  CHECK(fit::curve2(f, {0, 1}, 3, 1e-9, c, err, {}, 4) == Status::noConvergence);
+  const double dense = denseError(c, f, {0, 1});
+  CHECK(dense > 1e-9);
+  CHECK(dense <= err * (1 + 1e-6));
+  CHECK(err <= dense * (1 + 1e-3));
+}
+
 TEST_CASE("fit::curve2: noConvergence below rounding, singular on non-finite values, refused arguments") {
   BSpline c;
   double err;
