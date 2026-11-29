@@ -107,14 +107,18 @@ struct Fitter {
     return norm((*lift)(Vec2{v[0], v[1]}) - q.lifted);
   }
 
-  /** The largest error found on [a, b]: the checks, then golden-section search around the worst. */
-  double spanError(const BSpline& c, double a, double b) {
+  /**
+   * The largest error found on [a, b]: the checks, then golden-section search around the worst; with `above`, as soon
+   * as one past it is found (the span is to be halved, so its search would be spent).
+   */
+  double spanError(const BSpline& c, double a, double b, double above = std::numeric_limits<double>::infinity()) {
     double worst = -1, h = (b - a) / (CHECKS - 1);
     int best = 0;
     for (int k = 0; k < CHECKS; k++) {
       double e = error(c, k + 1 == CHECKS ? b : a + k * h);
       if (e > worst) worst = e, best = k;
     }
+    if (worst > above) return worst;
     double lo = std::max(a, a + (best - 1) * h), hi = std::min(b, a + (best + 1) * h);
     const double g = 0.5 * (std::sqrt(5.0) - 1);
     double x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo), e1 = error(c, x1), e2 = error(c, x2);
@@ -128,6 +132,7 @@ struct Fitter {
         lo = x1, x1 = x2, e1 = e2, x2 = lo + g * (hi - lo), e2 = error(c, x2);
       }
       worst = std::max({worst, e1, e2});
+      if (worst > above) return worst;
     }
     return worst;
   }
@@ -155,7 +160,7 @@ Status curve2(const std::function<Vec2(double)>& f, Range r, int degree, double 
     double worst = 0;
     bool narrow = false;
     for (size_t s = 0; s + 1 < br.size(); s++) {
-      double e = fit.spanError(c, br[s], br[s + 1]);
+      double e = fit.spanError(c, br[s], br[s + 1], tol);
       worst = std::max(worst, e);
       if (e > tol) {
         narrow = narrow || br[s + 1] - br[s] < MIN_SPAN * (r.hi - r.lo);
@@ -170,7 +175,12 @@ Status curve2(const std::function<Vec2(double)>& f, Range r, int degree, double 
     // Halving stops where the spans are too many, or a span past the tolerance is narrower than MIN_SPAN of the range
     // or too narrow to halve in floating point.
     for (size_t s = 0; s + 1 < next.size(); s++) narrow = narrow || !(next[s] < next[s + 1]);
-    if (static_cast<int>(next.size()) - 1 > maxSpans || narrow) return Status::noConvergence;
+    if (static_cast<int>(next.size()) - 1 > maxSpans || narrow) {
+      // (The worst as a whole search finds it, the spans cut short searched again.)
+      maxError = 0;
+      for (size_t s = 0; s + 1 < br.size(); s++) maxError = std::max(maxError, fit.spanError(out, br[s], br[s + 1]));
+      return fit.finite ? Status::noConvergence : Status::singular;
+    }
     br = std::move(next);
   }
 }
