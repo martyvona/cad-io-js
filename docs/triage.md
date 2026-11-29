@@ -113,7 +113,7 @@ Built, off by default but with a target (the choice above reads it). A request w
 
 ## The survey
 
-Every face judged as `tessellateScene` judges it (`classifyAll` and `wantsFallback` on each level's records, after join, fill and orient), each backend alone with no fallback, for each target and profile (2026-11-29, `workdir/2026-11-28_fail/survey_report.md`, t2-oracle 206a672: the profiles' edges' angle, healed, `HEAL_VERSION` 11; the 654 parts, 49,820 faces, and the user's models, 2,811 parts, 141,102 faces). Counts only; (c) and (d) are unchecked for OCCT and SMLib, which favours them.
+Every face judged as `tessellateScene` judges it (`classifyAll` and `wantsFallback` on each level's records, after join, fill and orient), each backend alone with no fallback, for each target and profile (2026-11-29, `workdir/2026-11-28_fail/survey_report.md`, t2-oracle 206a672: the profiles' edges' angle, healed, `HEAL_VERSION` 11; the 654 parts, 49,820 faces, and the user's models, 2,811 parts, 141,102 faces). Counts only; (c) and (d) are unchecked for OCCT and SMLib, which favours them. The survey's script was checked with 12 planted bugs in its reading, counting and classifying on a 20-part subset (each caught with the count predicted, the unmutated runs identical to the survey's lines); (d)'s context wasn't exercised, the subset having no face in (d).
 
 At medium, faces in error (parts with any; under analysis, faces wanting the fallback), and faces past 2 % of the oracle's area:
 
