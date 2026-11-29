@@ -257,6 +257,81 @@ TEST_CASE("an edge's sample stepping back along a side its feet are clamped onto
   CHECK_EQ(ew.edge(0).points.size(), 4u);
 }
 
+/** Sides by 3D point over every face: undirected ones used more than twice, and directed ones used more than once. */
+static int overUsedSides(const PartMesher& pm, int nf) {
+  std::map<std::pair<Key, Key>, int> directed, undirected;
+  for (int f = 0; f < nf; f++) {
+    const FaceMesh& fm = pm.face(f);
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      for (int k = 0; k < 3; k++) {
+        const Key a = key(fm.points[fm.triangles[t + k]]), b = key(fm.points[fm.triangles[t + (k + 1) % 3]]);
+        directed[{a, b}]++;
+        undirected[{std::min(a, b), std::max(a, b)}]++;
+      }
+  }
+  int bad = 0;
+  for (auto& [s, n] : directed) bad += n > 1;
+  for (auto& [s, n] : undirected) bad += n > 2;
+  return bad;
+}
+
+/** The interior samples where an edge's polyline turns back past 90 degrees in 3D. */
+static int turnsBack(const EdgeSamples& s) {
+  int n = 0;
+  for (size_t k = 1; k + 1 < s.points.size(); k++)
+    n += cadgeom::dot(s.points[k] - s.points[k - 1], s.points[k + 1] - s.points[k]) < 0;
+  return n;
+}
+
+TEST_CASE("an edge whose curve folds back on itself in 3D, a Z (foldedEdgePair, foldedEdgeCut): the fold's samples "
+  "dropped where the chord bridging them is within the deflection, so neither face meshes the fold's pocket; a single "
+  "turn back kept (pastEndPair)") {
+  // (foldedEdgePair's shared polyline (0, 0), (0.6, 0), (0.4, 0.0002), (1, 0) on a plane: both turns go, the chord
+  // 0.0002 from the fold; at d = 0.0001 kept.)
+  cadgeom::Model m = load("foldedEdgePair");
+  REQUIRE(m.ok());
+  EdgeOptions eo;
+  eo.deflection = 0.1;
+  EdgeMesh em(m, eo);
+  CHECK_EQ(em.edge(0).points.size(), 2u);
+  eo.deflection = 0.0001;
+  EdgeMesh fine(m, eo);
+  CHECK_EQ(fine.edge(0).points.size(), 4u);
+  {
+    PartMesher pm(m, options(0.1, 0.26));
+    for (int f = 0; f < 2; f++) CHECK(pm.face(f).status == cadgeom::Status::ok);
+    CHECK(sharedEdges(m, pm, "foldedEdgePair") == 0);
+    CHECK(overUsedSides(pm, 2) == 0);
+  }
+  // (pastEndPair: the curve's sample at 1.003 past the end vertex, a single turn back, kept: it crosses nothing, and
+  // dropped, a split round would add it again.)
+  {
+    cadgeom::Model p = load("pastEndPair");
+    REQUIRE(p.ok());
+    eo.deflection = 0.1;
+    EdgeMesh ep(p, eo);
+    const EdgeSamples& s = ep.edge(0);
+    CHECK_EQ(s.points.size(), 4u);
+    CHECK_EQ(turnsBack(s), 1);
+  }
+  // (rpbp #2700's edge #22464, a B-spline: its samples 33 to 36 went forward, back and forward again, each face
+  // filling the pocket with the same triangle, wound the other way.)
+  cadgeom::Model c = load("foldedEdgeCut");
+  REQUIRE(c.ok());
+  for (double edgeAngle : {-1.0, 7.5 * M_PI / 180}) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    o.edgeAngle = edgeAngle;
+    PartMesher pm(c, o);
+    for (int f = 0; f < c.faces(); f++) CHECK(pm.face(f).status == cadgeom::Status::ok);
+    CHECK(sharedEdges(c, pm, "foldedEdgeCut") == 0);
+    CHECK(overUsedSides(pm, c.faces()) == 0);
+    int back = 0;
+    for (int e = 0; e < pm.edges().edgeCount(); e++) back += turnsBack(pm.edges().edge(e));
+    CHECK(back == 0);
+  }
+}
+
 TEST_CASE("a pole's ring inside every edge's approach to the pole (poleDip): its arc, one span with no sample of its "
   "own, its curve nearer the pole than its ends, counted by its nearest point; the face meshed") {
   // (At d = 0.1 with the angle all but off, the arc is one span: its two ends, labelled with the meridians, are all

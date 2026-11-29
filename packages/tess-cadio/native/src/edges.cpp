@@ -1030,6 +1030,20 @@ struct EdgeMesh::Impl {
         if (cs.index[j] > 0 && static_cast<size_t>(cs.index[j]) + 1 < n) drop[cs.index[j]] = 1;
       }
     }
+    // And two consecutive samples where the edge's own polyline turns back past 90 degrees in 3D, the two turns
+    // opposite ways, a Z: the curve folds back on itself (rpbp's edge #22464, 0.005 mm long), its polyline crossing
+    // itself, and each face meshes the fold's pocket, the two faces' triangles back to back on the same three points.
+    // A single turn (a V) crosses nothing, and is where a vertex lies off its curve's end: dropped, the split rounds
+    // would add it back each round. Two turns the same way are a coarse arc's (a closed edge in 3 spans).
+    std::vector<char> back(n, 0);
+    for (size_t k = 1; k + 1 < n; k++)
+      back[k] = dot(E.s.points[k] - E.s.points[k - 1], E.s.points[k + 1] - E.s.points[k]) < 0;
+    for (size_t k = 1; k + 2 < n; k++) {
+      if (!back[k] || !back[k + 1]) continue;
+      const Vec3 a = E.s.points[k] - E.s.points[k - 1], b = E.s.points[k + 1] - E.s.points[k];
+      const Vec3 c = E.s.points[k + 2] - E.s.points[k + 1];
+      if (dot(cross(a, b), cross(b, c)) <= 0) drop[k] = drop[k + 1] = 1;
+    }
     // Each block of them kept where the chord bridging it strays past the deflection from any of their points.
     bool any = false;
     for (size_t k = 1; k + 1 < n;) {

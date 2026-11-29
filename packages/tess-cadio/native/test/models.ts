@@ -532,6 +532,41 @@ export function sideWobble(y = 1.001): BrepBuilder {
 }
 
 /**
+ * Two unit squares on z = 0 either side of y = 0, sharing their edge along it: a polyline from (0, 0) that folds back
+ * on itself in a Z, (0.6, 0), (0.4, 0.0002), (1, 0), its turns not antiparallel in (u, v). pastEndPair: the shared
+ * edge's curve instead runs on past its end vertex (1, 0), (0.5, 0), (1.003, 0.0005), (1.006, 0.001), its last sample but one
+ * past the vertex beyond the tolerance (a single turn back, a V).
+ */
+export function foldedEdgePair(past = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.001 });
+  const s = b.addSurface({ kind: 'plane', position: AXIS });
+  const c = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, -1, 0], [1, -1, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const line = (i: number, j: number) => {
+    const p = c[i]!, q = c[j]!;
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!, q[1]! - p[1]!, 0],
+      magnitude: 1 }), start: v[i]!, end: v[j]!, sameSense: true, range: [0, 1] });
+  };
+  const fold = b.addEdge({ curve: b.addCurve({ kind: 'polyline', points: past ? [c[0]!, [0.5, 0, 0],
+    [1.003, 0.0005, 0], [1.006, 0.001, 0]] : [c[0]!, [0.6, 0, 0], [0.4, 0.0002, 0], c[1]!] }), start: v[0]!, end: v[1]!,
+    sameSense: true, range: [0, 3] });
+  const face = (coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) =>
+    b.addFace({ surface: s, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] });
+  const above = face([{ edge: fold, orientation: 'forward' }, { edge: line(1, 2), orientation: 'forward' },
+    { edge: line(2, 3), orientation: 'forward' }, { edge: line(3, 0), orientation: 'forward' }]);
+  const below = face([{ edge: fold, orientation: 'reversed' }, { edge: line(0, 4), orientation: 'forward' },
+    { edge: line(4, 5), orientation: 'forward' }, { edge: line(5, 1), orientation: 'forward' }]);
+  const shell = b.addShell({ kind: 'open', faces: [{ face: above, sense: true }, { face: below, sense: true }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
+/**
+ * rpbp's part #2700's B-spline face #49488 and plane #49523, healed, sharing edge #22464, a B-spline whose curve folds
+ * back on itself in a Z about 0.005 mm long near (-23.69, -16.42, -5.89).
+ */
+export const foldedEdgeCut = (): BrepBuilder => cut('rpbp-folded-edge.cbr');
+
+/**
  * A unit disc on z = 0 bounded by a closed edge with no 3D curve (its p-curve the circle, its use's range 0 to
  * 2 pi), and inside it an internal use of an edge with no curve and no vertices: the p-curve line from (-0.5, 0),
  * its use's range 0.2 to 0.8.
@@ -3547,6 +3582,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   doubledStrip: () => doubledStrip(),
   clampedCorner: () => clampedCorner(),
   clampedCornerTight: () => clampedCorner(0.01), sideWobble: () => sideWobble(), lineWobble: () => sideWobble(0.9),
+  foldedEdgePair: () => foldedEdgePair(), pastEndPair: () => foldedEdgePair(true), foldedEdgeCut,
   bandTwoSlots, poleDip, poleDipFar: () => poleDipFar(), poleDipFarLoose: () => poleDipFar(2e-3, 0.01), lensPlane,
   cylinderVast: () => halfCylinder(0, 'none', 8000, 22600), cylinderLong: () => halfCylinder(0, 'none', 2, 4000),
   cornerFoldTight, pcurveShortHair, pcurveShortFar, pcurveShortStart, bsplineTubeTinyArc, bsplineDome,
