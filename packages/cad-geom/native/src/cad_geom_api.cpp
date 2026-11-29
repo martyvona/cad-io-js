@@ -39,6 +39,8 @@ struct Projection {
   bool twin = false;
   /** The edge's curve parameters at its start and end (useRange's derivation). */
   double t0 = NAN, t1 = NAN;
+  /** Given by cg_model_give_projections, not made here: taken whether or not the API projects. */
+  bool given = false;
 };
 
 struct Entry {
@@ -808,6 +810,15 @@ const Projection& projection(int32_t h, int c) {
   return *p;
 }
 
+/**
+ * The coedge's projection as the face API takes it: one given (cg_model_give_projections), else where the API projects
+ * (cg_model_options) its own, made on first use; null otherwise.
+ */
+const Projection* projectionIf(int32_t h, int c) {
+  Entry* e = entry(h);
+  return e->project || (e->projected[c] && e->projected[c]->given) ? &projection(h, c) : nullptr;
+}
+
 /** The (u, v) of the pieces at t (the first that covers it, pole jumps aside); false where none does. */
 bool pcurveAt(const std::vector<PcurvePiece>& pieces, double t, int order, CurvePoint& out) {
   for (const PcurvePiece& q : pieces)
@@ -827,13 +838,7 @@ void putProjection(const Pcurve& p, bool twin, double t0, double t1, const doubl
   for (const std::vector<Vec2>& a : p.endAlternatives)
     for (Vec2 uv : a) scratch.push_back(uv.x), scratch.push_back(uv.y);
   for (const std::vector<PcurvePiece>* v : {&p.pieces, &p.seamTwin})
-    for (const PcurvePiece& q : *v) {
-      scratch.insert(scratch.end(), {q.t.lo, q.t.hi, double(q.kind), q.poleLine ? 1.0 : 0.0, q.from.x, q.from.y,
-        q.to.x, q.to.y, double(q.certainty), q.error, double(q.reals.size()), double(q.ints.size())});
-      scratch.insert(scratch.end(), q.affine, q.affine + 9);
-      scratch.insert(scratch.end(), q.reals.begin(), q.reals.end());
-      scratch.insert(scratch.end(), q.ints.begin(), q.ints.end());
-    }
+    for (const PcurvePiece& q : *v) writePiece(q, scratch);
   for (const std::vector<PcurvePiece>* v : {&p.pieces, &p.seamTwin}) {
     if (v == &p.seamTwin && p.seamTwin.empty()) break;
     for (int32_t i = 0; i < n; i++) {
@@ -879,7 +884,7 @@ FaceLoops faceLoops(int32_t h, int32_t face, double tol3d) {
       const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
       if (m.coedgePcurve(c) < 0) {
         // Projected: its pieces along the use (pole jumps left to geom2d, which closes them along the pole line).
-        const Projection* pr = e->project ? &projection(h, c) : nullptr;
+        const Projection* pr = projectionIf(h, c);
         if (!pr || pr->made) {
           out.status = pr ? pr->made : FACE_NO_PCURVE;
           return out;
@@ -1176,6 +1181,70 @@ int32_t cg_face_self(int32_t h, int32_t face, int32_t loop, double tol3d, int32_
 /** The coedge projections the model's face API has made (each kept one once, each other tolerance's every call). */
 int32_t cg_model_projections(int32_t h) { return entry(h) ? entry(h)->projections : -1; }
 
+/**
+ * Projections made elsewhere for this model's coedges without p-curves (by another module's copy of the model, as
+ * tess-cadio's mesher's), kept as the face API's own (made on first use otherwise) and taken whether or not it projects
+ * (cg_model_options): `data` holds n numbers, records of a coedge's row, the count of numbers that follow, then
+ * writePcurve's. Their uses' range and seam side are this API's (the edge's parameters, seamUseTakesTwin). A record is
+ * skipped where its coedge has a p-curve or a projection already, its numbers aren't a p-curve, or its pieces don't
+ * reach the edge's parameters. Before any face is asked of. Returns the records kept; -1 for a bad handle or records
+ * that don't fit in n.
+ */
+int32_t cg_model_give_projections(int32_t h, const double* data, int32_t n) {
+  Entry* e = entry(h);
+  if (!e || n < 0 || (n > 0 && !data)) return -1;
+  const Model& m = e->model;
+  int32_t kept = 0;
+  for (size_t at = 0, end = static_cast<size_t>(n); at < end;) {
+    if (end - at < 2) return -1;
+    const double rowAt = data[at], count = data[at + 1];
+    if (!(count >= 0 && count == std::floor(count) && count <= static_cast<double>(end - at - 2))) return -1;
+    const size_t len = static_cast<size_t>(count), body = at + 2;
+    at = body + len;
+    if (!(rowAt >= 0 && rowAt < m.coedges() && rowAt == std::floor(rowAt))) continue;
+    const int c = static_cast<int>(rowAt), edge = m.coedgeEdge(c), ci = m.edgeCurve(edge), face = e->coedgeFace[c];
+    if (m.coedgePcurve(c) >= 0 || e->projected[c] || ci < 0 || face < 0) continue;
+    Status s;
+    const Curve* c3 = curve(h, ci, s);
+    double t0 = NAN, t1 = NAN;
+    if (!c3 || edgeParams(h, edge, t0, t1) || !std::isfinite(t0) || !std::isfinite(t1) || t0 == t1) continue;
+    auto p = std::make_unique<Projection>();
+    size_t used = 0;
+    // (A view: the curve is the entry's, which outlives its projections.)
+    if (!readPcurve(data + body, len, std::shared_ptr<const Curve>(c3, [](const Curve*) {}), p->p, used) ||
+      used != len)
+      continue;
+    // Its pieces from the edge's lower parameter to its higher (a millionth of the range's slack), else not this use's.
+    const double lo = std::min(t0, t1), hi = std::max(t0, t1), slack = 1e-6 * (hi - lo);
+    const std::vector<PcurvePiece>& q = p->p.pieces;
+    if (p->p.status != Status::singular && (q.empty() || !(q.front().t.lo <= lo + slack) ||
+      !(q.back().t.hi >= hi - slack)))
+      continue;
+    p->t0 = t0, p->t1 = t1, p->made = 0, p->given = true;
+    const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
+    p->twin = (p->p.seamU || p->p.seamV) && seamUseTakesTwin(p->p, back ? t0 > t1 : t1 > t0, m.faceSameSense(face));
+    e->projected[c] = std::move(p);
+    kept++;
+  }
+  return kept;
+}
+
+/**
+ * The face API's own projection of a coedge (at its edge's tolerance, made once and kept, whether or not the model
+ * gives the coedge a p-curve) as a record cg_model_give_projections takes, into the scratch: the coedge's row, the
+ * count that follows, writePcurve's numbers. The numbers written, or minus why there's none (a status, a face status).
+ */
+int32_t cg_coedge_projection_record(int32_t h, int32_t coedge) {
+  Entry* e = entry(h);
+  if (!e || coedge < 0 || coedge >= e->model.coedges()) return -static_cast<int32_t>(Status::invalidModel);
+  const Projection& p = projection(h, coedge);
+  if (p.made) return -p.made;
+  scratch.assign({double(coedge), 0});
+  writePcurve(p.p, scratch);
+  scratch[1] = double(scratch.size() - 2);
+  return static_cast<int32_t>(scratch.size());
+}
+
 /** Options (bits): 1 the face API doesn't project coedges without p-curves (FACE_NO_PCURVE instead). */
 int32_t cg_model_options(int32_t h, int32_t flags) {
   Entry* e = entry(h);
@@ -1337,7 +1406,7 @@ int32_t cg_coedge_breaks(int32_t h, int32_t coedge, double lo, double hi) {
     pc->breaks({lo, hi}, br);
     out.insert(out.end(), br.begin(), br.end());
   } else {
-    const Projection* p = e->project ? &projection(h, coedge) : nullptr;
+    const Projection* p = projectionIf(h, coedge);
     if (!p || p->made) return -(p ? p->made : FACE_NO_PCURVE);
     for (const PcurvePiece& q : p->twin ? p->p.seamTwin : p->p.pieces) {
       const double a = std::max(lo, q.t.lo), b = std::min(hi, q.t.hi);
@@ -1372,7 +1441,7 @@ int32_t cg_coedge_eval(int32_t h, int32_t coedge, const double* t, int32_t n, in
     pc = curve(h, row, s);
     if (!pc) return static_cast<int32_t>(s);
   } else {
-    const Projection* p = e->project ? &projection(h, coedge) : nullptr;
+    const Projection* p = projectionIf(h, coedge);
     if (!p || p->made) return p ? p->made : FACE_NO_PCURVE;
     pieces = p->twin ? &p->p.seamTwin : &p->p.pieces;
   }

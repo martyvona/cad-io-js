@@ -4,9 +4,11 @@ import test from 'node:test';
 import { BrepBuilder } from 'cad-brep';
 import { box, cube, withVoid } from '../../cad-brep/test/models.ts';
 import { bsplineCylinder, line2 } from '../../cad-heal/test/models.ts';
-import { areaOracle, init, JUDGE_PROJECT, JUDGE_REL_TOL, JUDGE_RELATIVE, Oracle, shellVolumes } from '../src/index.ts';
+import { Geometry, init as initGeom } from '../../cad-geom/src/index.ts';
+import { areaOracle, init, JUDGE_PROJECT, JUDGE_PROJECT_BARE, JUDGE_REL_TOL, JUDGE_RELATIVE, Oracle, shellVolumes }
+  from '../src/index.ts';
 
-const module = await init();
+const module = await init(), geom = await initGeom();
 
 test('judging\'s level (JUDGE_RELATIVE, 1e-2) apart from the oracle\'s verdicts\' and healing\'s (1e-3)', async () => {
   // A cylinder's side (area 20 pi) whose bottom circle is d = 0.014 off it: its boundary's bound about d (4 pi + 10),
@@ -24,10 +26,13 @@ test('judging\'s level (JUDGE_RELATIVE, 1e-2) apart from the oracle\'s verdicts\
 });
 
 test('areaOracle: the faces trusted at JUDGE_RELATIVE by id, with their errors; faces sharing an id left out', () => {
-  // The B-spline cylinder's circles have no p-curves: by default not projected, so the face isn't judged.
+  // The B-spline cylinder's circles have no p-curves: projected for this face alone (projectBare), as with every
+  // coedge projected (project), else not judged.
   const d = bsplineCylinder(line2([1, 0], [0, 1])).finish();
   assert.equal(JUDGE_PROJECT, false);
-  assert.equal(areaOracle(module).areas(d).size, 0);
+  assert.equal(JUDGE_PROJECT_BARE, true);
+  assert.equal(areaOracle(module, { projectBare: false }).areas(d).size, 0);
+  assert.deepEqual(areaOracle(module).areas(d), areaOracle(module, { project: true }).areas(d));
   const a = areaOracle(module, { project: true }).areas(d);
   assert.deepEqual([...a.keys()], [9]);
   const f = a.get(9)!;
@@ -45,6 +50,69 @@ test('areaOracle: the faces trusted at JUDGE_RELATIVE by id, with their errors; 
   assert.equal(areaOracle(module).areas(c).size, 6);
   c.face.id[1] = c.face.id[0]!;
   assert.deepEqual([...areaOracle(module).areas(c).keys()].length, 4);
+});
+
+test('areaOracle: a face whose coedges have no p-curves judged through projections given for them (records as '
+  + 'cad-geom writes them), as through its own; records that aren\'t its coedges\', or a p-curve, left out', () => {
+  const d = bsplineCylinder(line2([1, 0], [0, 1])).finish();
+  const bare = [...d.coedge.pcurve.keys()].filter((c) => d.coedge.pcurve[c]! < 0);
+  assert.equal(bare.length, 2);
+  using g = new Geometry(geom, d.buffer);
+  const record = (c: number) => {
+    const r = g.projectionRecord(c);
+    assert.ok(r instanceof Float64Array, JSON.stringify(r));
+    return r;
+  };
+  const join = (...rs: Float64Array[]) => Float64Array.from(rs.flatMap((r) => [...r]));
+  const given = join(...bare.map(record));
+  const only = areaOracle(module, { projectBare: false });
+  // As the oracle's own projections (the same p-curves): the same area and error.
+  assert.deepEqual(only.areas(d, undefined, given), areaOracle(module, { project: true }).areas(d));
+  // One coedge's alone: the face still wants the other's p-curve.
+  assert.equal(only.areas(d, undefined, record(bare[0]!)).size, 0);
+  // A record for a coedge with a p-curve (the seam's), or another coedge's numbers under a bare one's row: taken for
+  // neither.
+  const seam = [...d.coedge.pcurve.keys()].find((c) => d.coedge.pcurve[c]! >= 0)!;
+  const moved = (r: Float64Array, row: number) => { const x = r.slice(); x[0] = row; return x; };
+  assert.equal(only.areas(d, undefined, join(moved(record(bare[0]!), seam), record(bare[1]!))).size, 0);
+  assert.equal(only.areas(d, undefined, join(moved(record(bare[1]!), bare[0]!), record(bare[1]!))).size, 0);
+  // Cut short: none taken.
+  assert.equal(only.areas(d, undefined, given.slice(0, given.length - 1)).size, 0);
+  // A p-curve whose pieces stop short of its edge's parameters: not that use's.
+  const short = (r: Float64Array) => {
+    const x = r.slice(), piece = 2 + 20 + x[2 + 15]! + 2 * (x[2 + 16]! + x[2 + 17]!);
+    x[piece + 1] = x[piece]! + 0.9 * (x[piece + 1]! - x[piece]!);
+    return x;
+  };
+  assert.equal(only.areas(d, undefined, join(short(record(bare[0]!)), record(bare[1]!))).size, 0);
+  // Skipped, so with projectBare that coedge gets the oracle's own projection.
+  assert.deepEqual(areaOracle(module).areas(d, undefined, join(short(record(bare[0]!)), record(bare[1]!))),
+    areaOracle(module, { project: true }).areas(d));
+  // A record whose count runs past its p-curve's numbers (one more, as if written by another format): not taken.
+  const longer = (r: Float64Array) => { const x = Float64Array.from([...r, 0]); x[1] = x[1]! + 1; return x; };
+  assert.equal(only.areas(d, undefined, join(longer(record(bare[0]!)), record(bare[1]!))).size, 0);
+  // A p-curve's error past what judging trusts (its boundary's bound the error x the edge's length): left out.
+  const far = join(...bare.map((c) => { const x = record(c); x[2 + 12] = 1; return x; }));
+  assert.equal(only.areas(d, undefined, far).size, 0);
+  // With projectBare, the faces the given ones don't serve get the oracle's own.
+  assert.deepEqual(areaOracle(module).areas(d, undefined, record(bare[0]!)), areaOracle(module, { project: true })
+    .areas(d));
+});
+
+test('areaOracle: a seam without p-curves, its two uses given one projection each, each taking its own side of the '
+  + 'seam by the face API\'s rule', () => {
+  // The B-spline cylinder (free-form: its area through its loops' p-curves), none of its coedges with one.
+  const d = bsplineCylinder(line2([1, 0], [0, 1])).finish();
+  const seam = [...d.coedge.pcurve.keys()].filter((c) => d.coedge.pcurve[c]! >= 0);
+  assert.equal(seam.length, 2);
+  assert.equal(d.coedge.edge[seam[0]!], d.coedge.edge[seam[1]!]);
+  for (let c = 0; c < d.coedge.pcurve.length; c++) d.coedge.pcurve[c] = -1;
+  const all = [...d.coedge.pcurve.keys()];
+  using g = new Geometry(geom, d.buffer);
+  const given = Float64Array.from(all.flatMap((c) => [...(g.projectionRecord(c) as Float64Array)]));
+  const own = areaOracle(module, { project: true }).areas(d);
+  assert.equal(own.size, 1);
+  assert.deepEqual(areaOracle(module, { projectBare: false }).areas(d, undefined, given), own);
 });
 
 test('shellVolumes: a solid\'s shells\' signed volumes, the sign known; a void facing in or out by its sign', () => {
