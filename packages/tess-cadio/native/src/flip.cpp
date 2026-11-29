@@ -1,6 +1,8 @@
 // flip.h's rule.
 #include "flip.h"
 
+#include <array>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -65,6 +67,73 @@ int flipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, st
       break;
     }
   }
+  return flips;
+}
+
+int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std::vector<int32_t>& rejected,
+  const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& barred, const FlipBetter& better,
+  int maxPasses, double tail, std::vector<int32_t>* flipped) {
+  const size_t nt = T.size() / 3;
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  std::set<size_t> refused(rejected.begin(), rejected.end());
+  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  for (size_t t = 0; t < nt; t++)
+    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+  auto area2 = [&](int32_t a, int32_t b, int32_t c) {
+    const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  };
+  std::vector<char> touched(nt, 0);
+  int flips = 0;
+  for (int pass = 0; pass < maxPasses; pass++) {
+    std::vector<char> done(nt, 0);
+    int now = 0;
+    for (size_t t = 0; t < nt; t++) {
+      if (done[t]) continue;
+      for (int k = 0; k < 3; k++) {
+        // The side (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
+        const int32_t a = T[3 * t + k], b = T[3 * t + (k + 1) % 3], c = T[3 * t + (k + 2) % 3];
+        const auto e = key(a, b);
+        if (fixed.count(e)) continue;
+        auto it = by.find(e);
+        if (it == by.end() || it->second.size() != 2) continue;
+        const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+        if (done[u]) continue;
+        int32_t d = -1;
+        for (int j = 0; j < 3; j++)
+          if (T[3 * u + j] != a && T[3 * u + j] != b) d = T[3 * u + j];
+        // (The neighbour runs b -> a: the two wound alike.)
+        bool alike = false;
+        for (int j = 0; j < 3; j++) alike = alike || (T[3 * u + j] == b && T[3 * u + (j + 1) % 3] == a);
+        if (d < 0 || !alike || by.count(key(c, d))) continue;
+        if (barred(a, b, c) || barred(T[3 * u], T[3 * u + 1], T[3 * u + 2])) continue;
+        if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0) || !better(a, b, c, d)) continue;
+        for (const auto& old : {key(b, c), key(c, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), t), w.end());
+        }
+        for (const auto& old : {key(b, d), key(d, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), u), w.end());
+        }
+        by.erase(e);
+        T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
+        T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
+        for (const auto& w : {key(c, a), key(a, d), key(d, c)}) by[w].push_back(t);
+        for (const auto& w : {key(d, b), key(b, c)}) by[w].push_back(u);
+        by[key(c, d)].push_back(u);
+        if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
+        done[t] = done[u] = touched[t] = touched[u] = 1;
+        now++;
+        break;
+      }
+    }
+    flips += now;
+    if (now == 0 || now < tail * static_cast<double>(nt)) break;
+  }
+  if (flipped)
+    for (size_t t = 0; t < nt; t++)
+      if (touched[t]) flipped->push_back(static_cast<int32_t>(t));
   return flips;
 }
 
@@ -176,6 +245,96 @@ int windingFaults(const std::vector<int32_t>& T, const std::vector<int32_t>& wel
   for (const auto& [e, n] : uses)
     if (e.first > e.second && !uses.count({e.second, e.first})) faults += n >= 2;
   return faults;
+}
+
+bool isNeedle(const cadgeom::Vec3 p[3], const cadgeom::Vec3 n[3], double floor) {
+  const cadgeom::Vec3 g = cross(p[1] - p[0], p[2] - p[0]);
+  const double longest = std::max({norm(p[1] - p[0]), norm(p[2] - p[1]), norm(p[0] - p[2])});
+  return longest > 0 && norm(g) / longest <= floor && dot(n[0], n[1]) > 0.9 && dot(n[1], n[2]) > 0.9 &&
+    dot(n[0], n[2]) > 0.9 && dot(g, n[0]) < 0 && dot(g, n[1]) < 0 && dot(g, n[2]) < 0;
+}
+
+int collapseNeedles(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& triangles, size_t count,
+  std::vector<char>& dead, const std::set<std::pair<int32_t, int32_t>>& fixed, const PointPredicate& movable,
+  const std::function<double(int32_t, int32_t)>& length, const TrianglePredicate& needle,
+  const TrianglePredicate& turned, const TrianglePredicate& refused, const TrianglePredicate& holds, int sweeps) {
+  const size_t np = uv.size();
+  dead.resize(count, 0);
+  std::vector<std::vector<size_t>> at(np);
+  for (size_t t = 0; t < count; t++)
+    for (int k = 0; k < 3; k++)
+      if (static_cast<size_t>(triangles[3 * t + k]) < np) at[triangles[3 * t + k]].push_back(t);
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  auto has = [&](size_t t, int32_t v) {
+    return triangles[3 * t] == v || triangles[3 * t + 1] == v || triangles[3 * t + 2] == v;
+  };
+  auto live = [&](int32_t v) {
+    std::vector<size_t> out;
+    for (size_t t : at[v])
+      if (!dead[t] && has(t, v) && std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+    return out;
+  };
+  auto area = [&](const int32_t v[3]) {
+    const cadgeom::Vec2 a = uv[v[0]], b = uv[v[1]], c = uv[v[2]];
+    return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+  };
+  auto count3 = [&](const std::vector<size_t>& ts, const TrianglePredicate& p) {
+    int n = 0;
+    for (size_t t : ts) n += p(triangles[3 * t], triangles[3 * t + 1], triangles[3 * t + 2]);
+    return n;
+  };
+  auto collapse = [&](int32_t C, int32_t E) {
+    const std::vector<size_t> atC = live(C), atE = live(E);
+    std::vector<size_t> both, keep;
+    for (size_t t : atC) (has(t, E) ? both : keep).push_back(t);
+    if (both.size() != 2) return false;
+    std::set<int32_t> nc, ne;
+    for (size_t t : atC) for (int k = 0; k < 3; k++) nc.insert(triangles[3 * t + k]);
+    for (size_t t : atE) for (int k = 0; k < 3; k++) ne.insert(triangles[3 * t + k]);
+    int common = 0;
+    for (int32_t x : nc) common += x != C && x != E && ne.count(x);
+    if (common != 2) return false;
+    for (size_t t : keep) {
+      int32_t v[3] = {triangles[3 * t], triangles[3 * t + 1], triangles[3 * t + 2]};
+      const double before = area(v);
+      for (int32_t& x : v) x = x == C ? E : x;
+      if (!(before * area(v) > 0)) return false;
+    }
+    const int turnedBefore = count3(atC, turned), refusedBefore = count3(atC, refused);
+    std::vector<std::array<int32_t, 3>> was;
+    for (size_t t : keep) was.push_back({triangles[3 * t], triangles[3 * t + 1], triangles[3 * t + 2]});
+    for (size_t t : keep) for (int k = 0; k < 3; k++) if (triangles[3 * t + k] == C) triangles[3 * t + k] = E;
+    if (count3(keep, holds) != static_cast<int>(keep.size()) || count3(keep, turned) >= turnedBefore ||
+      count3(keep, refused) > refusedBefore) {
+      for (size_t i = 0; i < keep.size(); i++)
+        for (int k = 0; k < 3; k++) triangles[3 * keep[i] + k] = was[i][k];
+      return false;
+    }
+    for (size_t t : both) dead[t] = 1;
+    for (size_t t : keep) at[E].push_back(t);
+    return true;
+  };
+  int done = 0;
+  // (Swept again while a sweep collapses any: a needle left in a fan another's collapse mended tried again.)
+  for (int sweep = 0, before = -1; sweep < sweeps && done != before; sweep++) {
+    before = done;
+    for (size_t t = 0; t < count; t++) {
+      if (dead[t] || !needle(triangles[3 * t], triangles[3 * t + 1], triangles[3 * t + 2])) continue;
+      const int32_t v[3] = {triangles[3 * t], triangles[3 * t + 1], triangles[3 * t + 2]};
+      int order[3] = {0, 1, 2};
+      std::sort(order, order + 3,
+        [&](int i, int j) { return length(v[i], v[(i + 1) % 3]) < length(v[j], v[(j + 1) % 3]); });
+      for (int i : order) {
+        const int32_t a = v[i], b = v[(i + 1) % 3];
+        if (fixed.count(key(a, b))) continue;
+        if ((movable(a) && collapse(a, b)) || (movable(b) && collapse(b, a))) {
+          done++;
+          break;
+        }
+      }
+    }
+  }
+  return done;
 }
 
 }  // namespace tesscadio

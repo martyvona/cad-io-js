@@ -493,7 +493,7 @@ await check('tree spinners', async () => {
 });
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
 // once: the workers are stopped), the GLB shown alone, and STEP meshes again after (a new pool), from the cache (the
-// assembly was meshed above); and with truck, then SMLib, when that's the backend chosen.
+// assembly was meshed above); and with OCCT, then SMLib, when that's the backend chosen.
 // Zooming while a model loads (docs/viewer.md): the bicycle, meshed without the cache, is fitted to its
 // estimated sphere before its first mesh is drawn, then only zooms out, at most once a second, ending fitted to all
 // that loaded; zoom all then fits the sphere made from the meshes. Moving the view stops it.
@@ -2436,17 +2436,17 @@ await check('replaced while meshing', async () => {
     const glb = { name: v.model.name, stats: v.stats() };
     await v.load(await src('as1.stp'));
     const step = { name: v.model.name, stats: v.stats(), parts: v.model.parts, ...v.model.meshing };
-    v.settings.backend = 'truck';
+    v.settings.backend = 'occt';
     await v.load(await src('as1.stp'));
-    const truck = { parts: v.model.parts, ...v.model.meshing };
+    const occt = { parts: v.model.parts, ...v.model.meshing };
     v.settings.backend = 'smlib';
     await v.load(await src('as1.stp'));
     const smlib = { parts: v.model.parts, ...v.model.meshing };
-    return { begun, firstEnded, glb, step, truck, smlib };
+    return { begun, firstEnded, glb, step, occt, smlib };
   })()`) as { after?: { begun: number; firstEnded: number; glb: { name: string; stats: { triangles: number } };
     step: { name: string; stats: { triangles: number }; parts: { done: number; failed: number }; backend: string;
       cache?: { hits: number; misses: number }; pools: number };
-    truck: { parts: { done: number; failed: number }; backend: string };
+    occt: { parts: { done: number; failed: number }; backend: string };
     smlib: { parts: { done: number; failed: number }; backend: string } } };
   const a = r.after!;
   expect(a.begun > 0 && a.begun < 112, `the bicycle wasn't caught meshing: ${a.begun} parts done`);
@@ -2455,7 +2455,7 @@ await check('replaced while meshing', async () => {
     `STEP again: ${JSON.stringify(a.step)}`);
   // The bicycle's pool was disposed when it was replaced: the assembly got a new one (the second).
   expect(a.step.pools === 2, `a new pool after replacing: ${JSON.stringify(a.step)}`);
-  expect(a.truck.backend.startsWith('truck+smlib ') && a.truck.parts.done === 5, `truck: ${JSON.stringify(a.truck)}`);
+  expect(a.occt.backend.startsWith('occt+smlib ') && a.occt.parts.done === 5, `OCCT: ${JSON.stringify(a.occt)}`);
   // (SMLib's fallback SMLib: none.)
   expect(a.smlib.backend.startsWith('smlib ') && a.smlib.parts.done === 5 && a.smlib.parts.failed === 0,
     `SMLib: ${JSON.stringify(a.smlib)}`);
@@ -2995,7 +2995,7 @@ await check('problems dialog', async () => {
     && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
-  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} errors`)
+  expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
     && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
   `a face failed: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
@@ -10031,7 +10031,9 @@ await check('screenshot', async () => {
 // tab sent behind another and brought back checks once, and the badge in the title says which; a click on it opens
 // About (the controls not folded) with the same line and Reload, fetching nothing more. Check for updates there: the
 // server unreachable (said, the version kept), back to the same (both go), unreachable or not answering in time
-// (said), another whose download fails (said, dropped), then another again (the badge back).
+// (said), another whose download fails (said, dropped), then another again (the badge back), its download's progress
+// said in About and the badge as it goes. The caches' share of a build's files (cachedShare, a revision query
+// ignored); a build's version.json listing its worker's files with their sizes, the dev server's none.
 await check('update badge', async () => {
   const first = `globalThis.versionFetches = 0;
     const real = globalThis.fetch;
@@ -10042,15 +10044,29 @@ await check('update badge', async () => {
       if (globalThis.serverVersion === 'hang') return new Promise((_, reject) => init.signal.addEventListener('abort',
         () => reject(new DOMException('aborted', 'AbortError'))));
       return globalThis.serverVersion === 'down' ? Promise.reject(new TypeError('Failed to fetch'))
-        : globalThis.serverVersion ? Promise.resolve(new Response(JSON.stringify({ version: serverVersion })))
+        : globalThis.serverVersion ? Promise.resolve(new Response(JSON.stringify({ version: serverVersion,
+          ...(globalThis.serverFiles ? { files: serverFiles } : {}) })))
         : real(input, init);
     };`;
   const r = await page('?check', `(async () => {
     await new Promise((r) => setTimeout(r, 1000));
     const title = document.querySelector('.lil-gui .title');
     const atLoad = versionFetches;
-    const served = (await (await fetch(new URL('version.json', document.baseURI))).json()).version;
-    return { version: title.textContent.replace('cad-io-js ', ''), atLoad, served };
+    const json = await (await fetch(new URL('version.json', document.baseURI))).json();
+    // (A build's lists its worker's files with their sizes; the dev server's none.)
+    const files = json.files && { n: json.files.length, bytes: json.files.reduce((t, f) => t + f.size, 0),
+      occt: json.files.some((f) => /occt_tess-.*\.wasm$/.test(f.url) && f.size > 1e6),
+      index: json.files.some((f) => f.url === 'index.html'), version: json.files.some((f) => /version/.test(f.url)) };
+    // How much of some files by size the caches hold (cachedShare, the default measure): one cached as it is, one with
+    // a revision query, one not.
+    const base = (u) => new URL(u, document.baseURI).href;
+    const cache = await caches.open('check-share');
+    await cache.put(base('check-a.bin'), new Response('a'));
+    await cache.put(base('check-b.bin') + '?__WB_REVISION__=1', new Response('b'));
+    const share = await ui.updates.measure([{ url: 'check-a.bin', size: 2 }, { url: 'check-b.bin', size: 1 },
+      { url: 'check-c.bin', size: 1 }]);
+    await caches.delete('check-share');
+    return { version: title.textContent.replace('cad-io-js ', ''), atLoad, served: json.version, files, share };
   })()`, { first, then: async (sessionId) => {
     const evaluate = async (expression: string) => {
       const e = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId) as
@@ -10123,12 +10139,20 @@ await check('update badge', async () => {
       check.click();
       for (let t = 0; t < 50 && check.disabled; t++) await wait(100);
       const lost = { text: line(), badge: !badge.hidden, reload: !reload.hidden, state: ui.updates.state };
-      // (The service worker's download made slow: what it says meanwhile.)
-      ui.updates.updateWorker = () => wait(1000);
+      // (The service worker's download made slow: what it says meanwhile, its progress measured as files come: none
+      // of what was missing, then half of it.)
+      ui.updates.updateWorker = () => wait(1500);
+      ui.updates.progressMs = 50;
+      const shares = [0.5, 0.75];
+      ui.updates.measure = async () => shares.length > 1 ? shares.shift() : shares[0];
+      globalThis.serverFiles = [{ url: 'index.html', size: 1 }];
       globalThis.serverVersion = '9.9.9-b';
       check.click();
-      await wait(300);
-      const downloading = { text: line(), reload: !reload.hidden && !reload.disabled };
+      await wait(30);
+      const early = line();
+      await wait(400);
+      const downloading = { early, text: line(), reload: !reload.hidden && !reload.disabled,
+        badge: badge.title };
       for (let t = 0; t < 50 && check.disabled; t++) await wait(100);
       const found = { downloading, text: line(), badge: badge.title,
         reload: !reload.hidden && !reload.disabled };
@@ -10143,14 +10167,16 @@ await check('update badge', async () => {
       return { away: ${JSON.stringify(away)}, behind: ${JSON.stringify(behind)}, shown, about, downSeen, same, down,
         hang, lost, found, at: [...at] };
     })()`);
-  } }) as { after?: { version: string; atLoad: number; served: string }; then?: { away: number;
+  } }) as { after?: { version: string; atLoad: number; served: string; share: number; files?: { n: number;
+    bytes: number; occt: boolean; index: boolean; version: boolean } }; then?: { away: number;
     behind: [string, number]; shown: { fetches: number; hidden: boolean; title: string; ready: boolean;
     inside: boolean }; about: { open: boolean; fetched: number; text: string | null; hidden: boolean;
     reload: boolean; check: string; folded: boolean }; downSeen: { text: string; reload: boolean; badge: boolean };
     same: { checking: string; text: string; reload: boolean;
     badge: boolean; fetched: number }; down: { text: string; badge: boolean };
     hang: { text: string; failed: boolean }; lost: { text: string; badge: boolean; reload: boolean;
-    state: { latest?: string; ready: boolean } }; found: { downloading: { text: string; reload: boolean };
+    state: { latest?: string; ready: boolean } }; found: { downloading: { early: string; text: string;
+    reload: boolean; badge: string };
     text: string; badge: string; reload: boolean; reloads: number }; at: string[] }; missing?: string };
   const a = r.after, t = r.then;
   const j = JSON.stringify({ after: a, then: t, missing: r.missing });
@@ -10179,6 +10205,14 @@ await check('update badge', async () => {
     t!.lost.state.latest === undefined, `checked, the download failed: ${j}`);
   expect(/9\.9\.9-b .*downloading/.test(t!.found.downloading.text) && !t!.found.downloading.reload,
     `checking, another downloading: ${j}`);
+  expect(/downloading it: 0%\)\.$/.test(t!.found.downloading.early) && t!.found.downloading.text ===
+    'Version 9.9.9-b is available (downloading it: 50%).' && t!.found.downloading.badge === t!.found.downloading.text,
+  `its progress, in About and the badge: ${j}`);
+  expect(a!.share === 0.75, `the caches' share of some files: ${j}`);
+  // (A build's version.json: its worker's files, OCCT's module and the page among them, not version.json itself.)
+  if (process.env.BUILD) expect(!!a!.files && a!.files.n > 10 && a!.files.bytes > 10e6 && a!.files.occt
+    && a!.files.index && !a!.files.version, `a build's files: ${j}`);
+  else expect(a!.files === undefined, `the dev server's: no files: ${j}`);
   expect(t!.found.text.includes('9.9.9-b') && t!.found.badge.includes('9.9.9-b') && t!.found.reload
     && t!.found.reloads === 1, `checked, another (Reload the automation layer's): ${j}`);
   return undefined;

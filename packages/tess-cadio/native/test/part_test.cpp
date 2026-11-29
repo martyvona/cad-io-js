@@ -2038,6 +2038,225 @@ TEST_CASE("a face whose edge loops are all holes on a surface with no natural ex
   for (int f = 0; f < band.faces(); f++) CHECK(!pb.face(f).holesOnly);
 }
 
+TEST_CASE("a loose model's short edges into a B-spline's pole kept in its loop, as its neighbours have them: "
+  "poleShortEdges' sector and planes closed along them, the sector's triangles neither turned nor two-cornered") {
+  // (OA and DO, 0.7 long into the sector's pole under an uncertainty of 1, lie wholly within the tolerance of it:
+  // left out of the sector's loop, the planes' samples on them would have no match there, the sides open.)
+  cadgeom::Model m = load("poleShortEdges");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 0.26));
+  for (int f = 0; f < m.faces(); f++) {
+    if (pm.face(f).status != cadgeom::Status::ok) std::printf("  face %d: %s\n", f, pm.face(f).cause.c_str());
+    REQUIRE(pm.face(f).status == cadgeom::Status::ok);
+  }
+  const FaceBoundary fb = pm.edges().face(0);
+  CHECK(fb.keptPoleUses);
+  CHECK(!fb.droppedPoleUses);
+  // The welded mesh: each side on the shared edges (the axes from the origin out to 10) used twice.
+  std::map<std::array<double, 3>, int> id;
+  auto key = [&](const Vec3& q) {
+    return id.emplace(std::array<double, 3>{q.x, q.y, q.z}, int(id.size())).first->second;
+  };
+  std::map<std::pair<int, int>, int> uses;
+  std::map<int, Vec3> at;
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      for (int k = 0; k < 3; k++) {
+        const Vec3 p = fm.points[fm.triangles[t + k]], q = fm.points[fm.triangles[t + (k + 1) % 3]];
+        const int a = key(p), b = key(q);
+        at[a] = p, at[b] = q;
+        uses[{std::min(a, b), std::max(a, b)}]++;
+      }
+  }
+  auto shared = [](Vec3 p) { return (p.y == 0 && p.x >= 0 && p.x <= 10) || (p.x == 0 && p.y >= 0 && p.y <= 10); };
+  int sides = 0, open = 0;
+  for (auto [e, n] : uses)
+    if (shared(at[e.first]) && shared(at[e.second]) && (at[e.first].x == at[e.second].x) !=
+        (at[e.first].y == at[e.second].y))
+      sides++, open += n != 2;
+  CHECK(sides >= 4);
+  CHECK_EQ(open, 0);
+  // The sector's triangles: none with two corners at one point (the pole and a sample there), none facing down.
+  const FaceMesh& top = pm.face(0);
+  int twoAtOne = 0, down = 0;
+  for (size_t t = 0; t + 2 < top.triangles.size(); t += 3) {
+    const Vec3 a = top.points[top.triangles[t]], b = top.points[top.triangles[t + 1]],
+               c = top.points[top.triangles[t + 2]];
+    twoAtOne += cadgeom::norm(a - b) == 0 || cadgeom::norm(b - c) == 0 || cadgeom::norm(c - a) == 0;
+    down += cadgeom::cross(b - a, c - a).z <= 0;
+  }
+  CHECK_EQ(twoAtOne, 0);
+  CHECK_EQ(down, 0);
+  // EdgeMesh::dropPoleUses: the sector's boundary from then on without OA's and DO's samples (as a face whose kept ones
+  // cross its loop is meshed again); nothing for a face that kept none, nor asked twice.
+  EdgeOptions eo;
+  eo.deflection = 0.1;
+  EdgeMesh em(m, eo);
+  // (O, the pole, as an edge's sample, OA's start: left out, only the pole line's points are there.)
+  auto hasO = [](const FaceBoundary& b) {
+    for (const auto& loop : b.loops)
+      for (const BoundaryPoint& q : loop)
+        if (q.kind == BoundaryPoint::edgeSample && q.point.x == 0 && q.point.y == 0 && q.point.z == 0) return true;
+    return false;
+  };
+  const FaceBoundary kept = em.face(0);
+  REQUIRE(kept.status == cadgeom::Status::ok);
+  CHECK(kept.keptPoleUses);
+  CHECK(hasO(kept));
+  CHECK(!em.dropPoleUses(1));
+  CHECK(em.dropPoleUses(0));
+  const FaceBoundary dropped = em.face(0);
+  CHECK(dropped.droppedPoleUses);
+  CHECK(!dropped.keptPoleUses);
+  CHECK(!hasO(dropped));
+  CHECK(!em.dropPoleUses(0));
+  CHECK(hasO(em.face(1)));
+}
+
+TEST_CASE("a face whose kept pole uses leave its domain crossing itself meshed again without them: poleUseCrossing's "
+  "B-spline ok with its use at the pole dropped, the torus beside it ok") {
+  cadgeom::Model m = load("poleUseCrossing");
+  REQUIRE(m.ok());
+  EdgeOptions eo;
+  eo.deflection = 0.1;
+  EdgeMesh em(m, eo);
+  REQUIRE(em.face(0).status == cadgeom::Status::ok);
+  CHECK(em.face(0).keptPoleUses);
+  PartMesher pm(m, options(0.1, 0.26));
+  for (int f = 0; f < m.faces(); f++) {
+    if (pm.face(f).status != cadgeom::Status::ok) std::printf("  face %d: %s\n", f, pm.face(f).cause.c_str());
+    CHECK(pm.face(f).status == cadgeom::Status::ok);
+    CHECK(!pm.face(f).triangles.empty());
+  }
+  const FaceBoundary fb = pm.edges().face(0);
+  CHECK(fb.droppedPoleUses);
+  CHECK(!fb.keptPoleUses);
+  CHECK(!pm.edges().face(1).droppedPoleUses);
+}
+
+TEST_CASE("flipShape (off by default): lanternBand5's facets across its thin band, tilted off the surface, flipped "
+  "along it, either sense: its area nearer the exact and its worst facet nearer the torus's normal, the points and the "
+  "boundary's sides kept, none refused, turned, reversed in (u, v) or thinner; a roof's ridge and a slit kept") {
+  CHECK(!PartOptions{}.flipShape);
+  const double R = 5, exact = 2 * M_PI * 0.1 * (1.6 * R + 0.2 * std::sin(0.8));
+  for (const char* name : {"lanternBand5", "lanternBand5Against"}) {
+    const bool against = name[12] == 'A';
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartOptions on = options(0.03, 0.26), off = on;
+    on.flipShape = true;
+    on.countAngles = off.countAngles = true;
+    PartMesher a(m, on), b(m, off);
+    const FaceMesh &fa = a.face(0), &fb = b.face(0);
+    REQUIRE(fa.status == cadgeom::Status::ok);
+    REQUIRE(fb.status == cadgeom::Status::ok);
+    CHECK(fa.shapeFlips > 0);
+    CHECK_EQ(fb.shapeFlips, 0);
+    // Measured here: the area; each triangle's (u, v) on the torus (u about z, v about the tube), the facet's angle
+    // to the torus's outward normal at that centroid (the face's normal, against it reversed), its orientation in
+    // (u, v), and whether the face's criteria made here accept it.
+    cadgeom::Status st;
+    auto surface = closedSurface(m, cadgeom::Tolerances(m), 0, st);
+    REQUIRE(surface);
+    auto crit = makeCriteria(m, 0, *surface, cadgeom::Box2{{-M_PI, M_PI}, {-0.8, 0.8}}, Deflections{0.03, 0.26}, st);
+    REQUIRE(crit);
+    struct Seen {
+      double area = 0, worstNormal = 0;
+      int refused = 0, reversed = 0, facing = 0;
+    };
+    auto see = [&](const FaceMesh& fm) {
+      Seen x;
+      for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+        const int32_t* v = &fm.triangles[t];
+        const Vec3 P[3] = {fm.points[v[0]], fm.points[v[1]], fm.points[v[2]]};
+        const Vec3 g = cadgeom::cross(P[1] - P[0], P[2] - P[0]);
+        x.area += 0.5 * cadgeom::norm(g);
+        x.facing += cadgeom::dot(g, fm.normals[v[0]] + fm.normals[v[1]] + fm.normals[v[2]]) <= 0;
+        Vec2 q[3];
+        for (int k = 0; k < 3; k++) {
+          q[k] = {std::atan2(P[k].y, P[k].x), std::atan2(P[k].z, std::hypot(P[k].x, P[k].y) - R)};
+          if (k) q[k].x += 2 * M_PI * std::round((q[0].x - q[k].x) / (2 * M_PI));
+        }
+        const double a2 = (q[1].x - q[0].x) * (q[2].y - q[0].y) - (q[1].y - q[0].y) * (q[2].x - q[0].x);
+        x.reversed += (a2 > 0) == against;
+        if (a2 < 0) std::swap(q[1], q[2]);
+        x.refused += !crit->accept(q);
+        const Vec2 c{(q[0].x + q[1].x + q[2].x) / 3, (q[0].y + q[1].y + q[2].y) / 3};
+        const Vec3 n = (against ? -1.0 : 1.0) *
+          Vec3{std::cos(c.y) * std::cos(c.x), std::cos(c.y) * std::sin(c.x), std::sin(c.y)};
+        x.worstNormal =
+          std::fmax(x.worstNormal, std::acos(std::clamp(cadgeom::dot(g, n) / cadgeom::norm(g), -1.0, 1.0)));
+      }
+      return x;
+    };
+    const Seen sa = see(fa), sb = see(fb);
+    const double ea = std::fabs(sa.area - exact) / exact, eb = std::fabs(sb.area - exact) / exact;
+    if (!(ea < 0.5 * eb) || !(sa.worstNormal < sb.worstNormal))
+      std::printf("  %s: |error| %.4f%% flipped, %.4f%% not; worst facet to normal %.2f against %.2f degrees\n", name,
+        100 * ea, 100 * eb, sa.worstNormal * 180 / M_PI, sb.worstNormal * 180 / M_PI);
+    CHECK(eb > 0.002);
+    CHECK(ea < 0.5 * eb);
+    CHECK(sa.worstNormal < sb.worstNormal);
+    CHECK_EQ(sb.reversed, 0);
+    CHECK_EQ(sa.reversed, 0);
+    CHECK_EQ(sb.refused, 0);
+    CHECK_EQ(sa.refused, 0);
+    CHECK_EQ(sa.facing, 0);
+    // The same points, as many triangles, every side of the unflipped mesh's boundary (sides used once) still a side.
+    REQUIRE(fa.points.size() == fb.points.size());
+    bool same = true;
+    for (size_t i = 0; i < fa.points.size(); i++) same = same && cadgeom::norm(fa.points[i] - fb.points[i]) == 0;
+    CHECK(same);
+    CHECK_EQ(fa.triangles.size(), fb.triangles.size());
+    std::map<std::pair<int32_t, int32_t>, int> ua, ub;
+    for (auto [fm, sides] : {std::pair{&fa, &ua}, std::pair{&fb, &ub}})
+      for (size_t t = 0; t + 2 < fm->triangles.size(); t += 3)
+        for (int k = 0; k < 3; k++) {
+          const int32_t u = fm->triangles[t + k], v = fm->triangles[t + (k + 1) % 3];
+          (*sides)[{std::min(u, v), std::max(u, v)}]++;
+        }
+    int lost = 0;
+    for (auto [e, n] : ub) lost += n == 1 && ua[e] != 1;
+    CHECK_EQ(lost, 0);
+    CHECK(fa.rejected.empty());
+    CHECK(fa.thin <= fb.thin);
+  }
+  // A crease's segments are fixed: the roof's ridge uncrossed with the flips on.
+  cadgeom::Model roof = load("roof");
+  PartOptions ro = options(0.01, 0.26);
+  ro.flipShape = true;
+  PartMesher pr(roof, ro);
+  REQUIRE(pr.face(0).status == cadgeom::Status::ok);
+  CHECK_EQ(roofCount(pr.face(0)).across, 0);
+  // So is an internal edge's: slitFromCorner's slit from (0, 0) to (0.5, 0.5), its samples' consecutive pairs sides.
+  cadgeom::Model slit = load("slitFromCorner");
+  PartOptions so = options(0.01, 0.26);
+  so.flipShape = true;
+  so.d.maxEdge = 0.05;
+  PartMesher ps(slit, so);
+  const FaceMesh& fs = ps.face(0);
+  REQUIRE(fs.status == cadgeom::Status::ok);
+  std::vector<std::pair<double, int32_t>> along;
+  for (size_t i = 0; i < fs.points.size(); i++)
+    if (fs.points[i].x == fs.points[i].y && fs.points[i].x <= 0.5) along.push_back({fs.points[i].x, int32_t(i)});
+  std::sort(along.begin(), along.end());
+  std::set<std::pair<int32_t, int32_t>> sides;
+  for (size_t t = 0; t + 2 < fs.triangles.size(); t += 3)
+    for (int k = 0; k < 3; k++) {
+      const int32_t u = fs.triangles[t + k], v = fs.triangles[t + (k + 1) % 3];
+      sides.insert({std::min(u, v), std::max(u, v)});
+    }
+  CHECK(along.size() >= 3);
+  int missing = 0;
+  for (size_t k = 0; k + 1 < along.size(); k++)
+    missing += !sides.count({std::min(along[k].second, along[k + 1].second),
+      std::max(along[k].second, along[k + 1].second)});
+  CHECK_EQ(missing, 0);
+  // (A plane's constrained Delaunay mesh in its uniform metric: no flip there raises the least angle, none made.)
+  CHECK_EQ(fs.shapeFlips, 0);
+}
+
 TEST_CASE("flipTurned (the default): a triangle turned as shipped flipped with its neighbour across an interior edge, "
   "both new ones within the criteria and facing the surface: cornerFoldTight at 1 meshed, failing without it") {
   // (Its corner's point 0.0085 off its (u, v), past the face's tolerance: the fold not repaired, the ear there

@@ -307,7 +307,7 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
     onPart: (part, mesh) => {
       if (cancelled()) return;
       const measures = scene.parts[part]!.measures;
-      // (A backend that gives no edges, truck: found here, with the mesh.)
+      // (A backend that gives no edges: found here, with the mesh.)
       const found = mesh && needsEdges(mesh) ? edgesOf(mesh, edges) : undefined;
       // (Meshing's last use of the part's model and analysis is over: they go to the page with the mesh.)
       const held = handOver(scene, part);
