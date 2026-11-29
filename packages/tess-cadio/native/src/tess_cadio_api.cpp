@@ -65,6 +65,8 @@ double minAngle = PartOptions{}.minAngle;
 double maxEdgeFraction = 0;
 // PartOptions::elementaryStretchCap for the next calls (0: none).
 double elementaryStretchCap = 0;
+// PartOptions::edgeAngle for the next calls (radians; negative: the faces' angle).
+double edgeAngle = -1;
 // x in JSON, round-tripping.
 std::string num(double x) {
   char b[32];
@@ -159,6 +161,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.capFloor = capFloor, opts.capMultiple = capMultiple, opts.capCeiling = capCeiling;
   opts.minAngle = minAngle;
   opts.elementaryStretchCap = elementaryStretchCap;
+  opts.edgeAngle = edgeAngle;
   opts.countInsertions = countInsertions;
   opts.countAngles = countAngles;
   opts.countExpected = countExpected;
@@ -185,7 +188,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 16; }
+int tc_api_version() { return 17; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -228,6 +231,9 @@ void tc_set_max_edge(double fraction) { maxEdgeFraction = std::isfinite(fraction
  * meshing; 0 (or under 1, or not finite): none.
  */
 void tc_set_elementary_stretch_cap(double cap) { elementaryStretchCap = std::isfinite(cap) && cap >= 1 ? cap : 0; }
+
+/** The next calls' PartOptions::edgeAngle, radians (0: none; negative or not finite: the faces' angle). */
+void tc_set_edge_angle(double radians) { edgeAngle = std::isfinite(radians) && radians >= 0 ? radians : -1; }
 
 /**
  * Whether the next calls count the mesher's insertions by what queued them (PartOptions::countInsertions; default

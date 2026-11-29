@@ -48,8 +48,11 @@ const CASES: Case[] = [
   // (Meshed in (u, v), where the needles collapseTurned mends arise. #143 kept with 3 turned, past the limits: its
   // neighbour #40's loop, merged by coincidentEdges, refines their shared edge #1124 more finely, and #143's ring
   // segment is fixed, blocking its refinement.)
+  // (#139 kept with 1 turned, within the limits: the edges' finer samples beside its pole leave a needle
+  // collapseTurned can't mend.)
   { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [139, 142],
-    why: 'a turned needle\'s corner collapsed onto a neighbour', develop: false },
+    why: 'a turned needle\'s corner collapsed onto a neighbour', develop: false,
+    kept: { turned: 1, area: [2.93, 3.02] } },
   { file: 'third_party/gkv311-opencascade-dataset/step/bug27693_cornetta-step.stp', part: 22, faces: [143],
     why: 'a turned needle\'s corner collapsed onto a neighbour', develop: false,
     kept: { turned: 3, area: [2.9, 3.2], pastLimits: true } },

@@ -135,3 +135,84 @@ test('dropSourceDegenerate: levels from the source lose triangles with two corne
     message: '1 degenerate triangle dropped (two corners at one position)', source: { format: 'f', id } })));
   assert.equal(dropSourceDegenerate(scene), 0);
 });
+
+test('levels at another edges\' angle are others; one wanted without an edges\' angle takes any; the angle kept in '
+  + 'our extras', () => {
+  const p = part();
+  const at = (edge: number | undefined, n: number): Lod => ({ mesh: mesh(n), from: 'tessellated',
+    linearDeflection: 0.1, angularDeflection: 0.26, ...(edge !== undefined ? { edgeAngularDeflection: edge } : {}),
+    backend: 'B' });
+  addLod(p, at(0.13, 10));
+  addLod(p, at(0.26, 20));
+  addLod(p, at(0.26, 21));
+  assert.deepEqual(p.lods.map(triangles).sort(), [10, 21]);
+  assert.equal(triangles(chooseLod(p, { linearDeflection: 0.1, angularDeflection: 0.26,
+    edgeAngularDeflection: 0.13 })), 10);
+  assert.equal(triangles(chooseLod(p, { linearDeflection: 0.1, angularDeflection: 0.26,
+    edgeAngularDeflection: 0.26 })), 21);
+  assert.ok([10, 21].includes(triangles(chooseLod(p, { linearDeflection: 0.1, angularDeflection: 0.26 }))));
+  assert.equal(levelFrom(levelJson(at(0.13, 1))).edgeAngularDeflection, 0.13);
+  assert.ok(!('edgeAngularDeflection' in levelFrom(levelJson(at(undefined, 1)))));
+  assert.ok(!('edgeAngularDeflection' in levelFrom({ edgeAngularDeflection: 0 })));
+});
+
+test('tessellateScene asks for and keeps the profile\'s edges\' angle, or half an angle given alone', async () => {
+  for (const [opts, edge] of [[{ profile: 'coarse' }, Math.PI / 12], [{ angularDeflection: 0.4 }, 0.2],
+    [{ angularDeflection: 0.4, edgeAngularDeflection: 0.3 }, 0.3]] as const) {
+    const scene: Scene = {
+      unit: 'millimetre', materials: [], layers: [], overrides: [], properties: {}, diagnostics: [],
+      components: [{ name: 'c', sources: [], properties: {}, parts: [{ part: 0, transform: identity() }],
+        children: [] }],
+      roots: [{ component: 0, transform: identity(), sources: [], properties: {} }],
+      parts: [{ ...part(), brep: { format: 'step', model: tagged() } }],
+    };
+    const seen: number[] = [];
+    const t = { info: { name: 'fake', version: '1', license: 'x', formats: ['cad-brep' as const],
+      supportsFaceIds: true, supportsEdges: false, supportsCurves: false }, async init() {}, dispose() {},
+    async tessellate(req: { origin?: [number, number, number]; edgeAngularDeflection?: number }) {
+      seen.push(req.edgeAngularDeflection!);
+      return { origin: req.origin ?? [0, 0, 0] as [number, number, number],
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]), faces: [],
+        diagnostics: [] };
+    } };
+    await tessellateScene(scene, t, { ...opts, orient: false, join: false, fill: false, manifold: false });
+    assert.ok(seen.length > 0);
+    for (const e of seen) assert.ok(Math.abs(e - edge) < 1e-12, `${JSON.stringify(opts)}: ${e}`);
+    for (const p of scene.parts) for (const l of p.lods.filter((x) => x.from === 'tessellated')) {
+      assert.ok(Math.abs(l.edgeAngularDeflection! - edge) < 1e-12);
+    }
+  }
+});
+
+test('tessellateScene outlines at the edges\' angle; a part failing at one edges\' angle keeps its level at '
+  + 'another', async () => {
+  const angles: number[] = [];
+  const scene: Scene = {
+    unit: 'millimetre', materials: [], layers: [], overrides: [], properties: {}, diagnostics: [],
+    components: [{ name: 'c', sources: [], properties: {}, parts: [{ part: 0, transform: identity() }],
+      children: [] }],
+    roots: [{ component: 0, transform: identity(), sources: [], properties: {} }],
+    parts: [{ ...part(), brep: { format: 'step', model: tagged(), outline: (o) => {
+      angles.push(o.angularDeflection);
+      return { faces: [], positions: new Float32Array(), outlines: [] };
+    } } }],
+  };
+  const t = { info: { name: 'fake', version: '1', license: 'x', formats: ['cad-brep' as const],
+    supportsFaceIds: true, supportsEdges: false, supportsCurves: false }, async init() {}, dispose() {},
+  async tessellate(req: { origin?: [number, number, number] }) {
+    return { origin: req.origin ?? [0, 0, 0] as [number, number, number],
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]), faces: [],
+      diagnostics: [] };
+  } };
+  const o = { linearDeflection: 0.1, angularDeflection: 0.4, orient: false, join: false, fill: false,
+    manifold: false };
+  await tessellateScene(scene, t, { ...o, edgeAngularDeflection: 0.3, outlines: true });
+  assert.ok(angles.length > 0);
+  for (const a of angles) assert.equal(a, 0.3);
+  t.tessellate = async () => { throw new Error('boom'); };
+  await tessellateScene(scene, t, { ...o, edgeAngularDeflection: 0.1 });
+  assert.deepEqual(scene.parts[0]!.lods.filter((l) => l.from === 'tessellated').map((l) => l.edgeAngularDeflection),
+    [0.3]);
+  await tessellateScene(scene, t, { ...o, edgeAngularDeflection: 0.3 });
+  assert.deepEqual(scene.parts[0]!.lods.filter((l) => l.from === 'tessellated'), []);
+});
