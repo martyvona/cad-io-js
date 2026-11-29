@@ -1,7 +1,9 @@
 // flip.h on hand-made meshes in (u, v): a square's two triangles (0, 1, 2) and (0, 2, 3), the first said turned,
 // flipped to the other diagonal where every condition holds, and left where any one of them doesn't; a refused one
 // leaving rejected; the triangles' indices kept. A hexagon's fan about its centre collapsed onto a corner, and not
-// where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v).
+// where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v). flipShape on the
+// same square and on a strip of them: flipped where `better` holds and nothing forbids it, the passes and the tail
+// ending it.
 #include "../src/flip.h"
 
 #include <algorithm>
@@ -249,4 +251,117 @@ TEST_CASE("sectorKeep: a fan chain's points kept where they turn one way within 
   // No points; and no turn at all: all.
   CHECK(sectorKeep(0, {}, 90 * d, minTurn).empty());
   CHECK(sectorKeep(0, {0, 0}, 0, minTurn) == (std::vector<size_t>{0, 1}));
+}
+
+namespace {
+
+/** A strip of n unit squares along x, each two triangles (2i, 2i + 2, 2i + 3) and (2i, 2i + 3, 2i + 1). */
+struct Strip {
+  std::vector<Vec2> uv;
+  std::vector<int32_t> T, rejected;
+  std::set<std::pair<int32_t, int32_t>> fixed;
+  explicit Strip(int n) {
+    for (int i = 0; i <= n; i++) uv.push_back({double(i), 0}), uv.push_back({double(i), 1});
+    for (int32_t i = 0; i < n; i++) {
+      const int32_t a = 2 * i, b = 2 * i + 1, c = 2 * i + 2, d = 2 * i + 3;
+      T.insert(T.end(), {a, c, d, a, d, b});
+      fixed.insert({a, c}), fixed.insert({b, d}), fixed.insert({a, b});
+    }
+    fixed.insert({2 * n, 2 * n + 1});  // (every side but the diagonals)
+  }
+  int run(const FlipBetter& better, int passes, double tail, std::vector<int32_t>* flipped = nullptr,
+    const TrianglePredicate& barred = [](int32_t, int32_t, int32_t) { return false; }) {
+    return flipShape(uv, T, rejected, fixed, barred, better, passes, tail, flipped);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("flipShape: a side flipped where better holds, both new triangles counterclockwise, the indices' triangles "
+  "rewritten in place, each named in flipped; nothing where better doesn't") {
+  Strip s(1);
+  std::vector<int32_t> flipped;
+  // (The square's diagonal 0-3 to 1-2: better says yes only to that side, from that diagonal.)
+  auto toOther = [](int32_t a, int32_t b, int32_t, int32_t) { return std::min(a, b) == 0 && std::max(a, b) == 3; };
+  CHECK_EQ(s.run(toOther, 8, 0, &flipped), 1);
+  CHECK(hasEdge(s.T, 1, 2));
+  CHECK(!hasEdge(s.T, 0, 3));
+  CHECK(counterclockwise(s.uv, s.T));
+  CHECK_EQ(s.T.size(), 6u);
+  CHECK(flipped == (std::vector<int32_t>{0, 1}));
+  for (auto [a, b] : s.fixed) CHECK(hasEdge(s.T, a, b));
+  Strip n(1);
+  CHECK_EQ(n.run([](int32_t, int32_t, int32_t, int32_t) { return false; }, 8, 0), 0);
+  CHECK(hasEdge(n.T, 0, 3));
+}
+
+TEST_CASE("flipShape: no flip of a fixed side, beside a barred triangle, where the quadrilateral isn't convex, or "
+  "with no passes") {
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  {
+    Strip s(1);
+    s.fixed.insert({0, 3});
+    CHECK_EQ(s.run(always, 8, 0), 0);
+  }
+  for (int32_t corner : {0, 3}) {
+    Strip s(1);
+    auto barred = [corner](int32_t a, int32_t b, int32_t c) { return a == corner || b == corner || c == corner; };
+    // (Every triangle has 0 and 3: both barred, either way round.)
+    CHECK_EQ(s.run(always, 8, 0, nullptr, barred), 0);
+  }
+  {
+    Strip s(1);
+    s.uv[0] = {0.7, 0.7};  // (reflex at 0: the new diagonal 1-2 passes outside the quadrilateral)
+    REQUIRE(counterclockwise(s.uv, s.T));
+    CHECK_EQ(s.run(always, 8, 0), 0);
+  }
+  {
+    Strip s(1);
+    CHECK_EQ(s.run(always, 0, 0), 0);
+  }
+}
+
+TEST_CASE("flipShape: a triangle flipped once a pass; passes to maxPasses, or ending after one flipping fewer than "
+  "tail x the triangles; a refused one leaving rejected") {
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  // (better always: each square's diagonal flips back and forth, once a pass.)
+  for (int passes : {1, 2, 3}) {
+    Strip s(4);
+    CHECK_EQ(s.run(always, passes, 0), 4 * passes);
+    CHECK(counterclockwise(s.uv, s.T));
+    CHECK_EQ(hasEdge(s.T, 0, 3), passes % 2 == 0);
+  }
+  {
+    // 4 flips of 8 triangles: ends at once under a tail of 0.6, goes on under 0.5.
+    Strip s(4);
+    CHECK_EQ(s.run(always, 3, 0.6), 4);
+    Strip t(4);
+    CHECK_EQ(t.run(always, 3, 0.5), 12);
+  }
+  {
+    Strip s(2);
+    s.rejected = {1, 3};
+    auto first = [](int32_t a, int32_t b, int32_t, int32_t) { return std::min(a, b) == 0 && std::max(a, b) == 3; };
+    CHECK_EQ(s.run(first, 8, 0), 1);
+    CHECK(s.rejected == (std::vector<int32_t>{3}));
+  }
+}
+
+TEST_CASE("flipShape: a pentagon's fan, its middle triangle beside both others, flipped once in a pass; and no flip "
+  "with a neighbour wound the other way") {
+  // (Corners 0 to 4 round a regular pentagon, the fan (0, 1, 2), (0, 2, 3), (0, 3, 4); its sides 0-2 and 0-3 free.)
+  std::vector<Vec2> uv;
+  for (int k = 0; k < 5; k++) uv.push_back({std::cos(2 * M_PI * k / 5), std::sin(2 * M_PI * k / 5)});
+  std::set<std::pair<int32_t, int32_t>> fixed{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {0, 4}};
+  auto always = [](int32_t, int32_t, int32_t, int32_t) { return true; };
+  auto none = [](int32_t, int32_t, int32_t) { return false; };
+  std::vector<int32_t> T{0, 1, 2, 0, 2, 3, 0, 3, 4}, rejected;
+  REQUIRE(counterclockwise(uv, T));
+  CHECK_EQ(flipShape(uv, T, rejected, fixed, none, always, 1, 0), 1);
+  CHECK(counterclockwise(uv, T));
+  // A unit square's (0, 1, 2) beside (0, 3, 2), clockwise: the side 0-2 runs 2 -> 0 in both.
+  std::vector<Vec2> sq{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  std::vector<int32_t> W{0, 1, 2, 0, 3, 2};
+  CHECK_EQ(flipShape(sq, W, rejected, {{0, 1}, {1, 2}, {2, 3}, {0, 3}}, none, always, 8, 0), 0);
+  CHECK(W == (std::vector<int32_t>{0, 1, 2, 0, 3, 2}));
 }

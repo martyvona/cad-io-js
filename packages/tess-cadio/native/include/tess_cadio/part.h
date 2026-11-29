@@ -236,6 +236,19 @@ struct PartOptions {
    */
   bool flipTurned = true;
   /**
+   * Each face's mesh, as meshed, its interior sides flipped where that lowers the worse of the two triangles' angle
+   * between facet and surface normal (at the centroid) by more than 1e-3 rad or, within that, raises their least
+   * angle in the criteria's metric in (u, v); only where both new triangles pass the criteria, face as shipped, keep
+   * their orientation in (u, v) and in the plane the face was meshed in (PartOptions::develop), and neither falls under
+   * minAngle in the metric where neither old one was. Not the boundary's, a constraint's (a crease's) or a ring's
+   * sides, nor a triangle with a point on a crease or two at one point (FaceMesh::shapeFlips). Thin facets across a
+   * curved band (a torus's) tilt off the surface and add area; the flips turn their diagonals along it. Passes to
+   * flipShapePasses, ending at a pass flipping under flipShapeTail x the face's triangles.
+   */
+  bool flipShape = false;
+  int flipShapePasses = 8;
+  double flipShapeTail = 1e-3;
+  /**
    * After every face is meshed, a triangle still turned as shipped (failTurnedOver's test) that no flip mended, its
    * apex C one of the mesher's own points and its longest edge AB a boundary span where a split at the edge's point
    * nearest C's projection would leave AP or PB under the refinement floor: C collapsed onto the nearer end of AB,
@@ -355,6 +368,8 @@ struct FaceMesh {
   int splitsWanted = 0;
   /** Its triangles turned as shipped flipped with a neighbour (PartOptions::flipTurned). */
   int turnedFlips = 0;
+  /** Its sides flipped by PartOptions::flipShape. */
+  int shapeFlips = 0;
   /** Its vertices whose normal is a fold's sides' (criteria.h's foldNormal): in a fold narrower than the tolerance. */
   int foldedNormals = 0;
   /** Its triangles turned as shipped mended by PartOptions::collapseTurned. */
