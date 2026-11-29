@@ -756,3 +756,66 @@ TEST_CASE("areaBalance: faces within the limit (a long band, a quarter disc) and
     }
   }
 }
+
+namespace {
+/** Whether two meshes of a face are the same bits: status, triangles and points. */
+bool sameMesh(const FaceMesh& a, const FaceMesh& b) {
+  if (a.status != b.status || a.triangles != b.triangles || a.points.size() != b.points.size()) return false;
+  for (size_t i = 0; i < a.points.size(); i++)
+    if (a.points[i].x != b.points[i].x || a.points[i].y != b.points[i].y || a.points[i].z != b.points[i].z)
+      return false;
+  return true;
+}
+}  // namespace
+
+TEST_CASE("thinTiltLimit (off by default): a face over its patch meshed again holding its thin triangles; one it "
+  "can't keep (newly capped) put back bit for bit; faces within the limit untouched") {
+  // smallTorusPatch: a small torus's patch (R 2.269, r 0.254), a little over its patch at d 0.1.
+  cadgeom::Model m = load("smallTorusPatch");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.1, 15 * M_PI / 180);
+  REQUIRE(o.thinTiltLimit == 0);
+  PartMesher off(m, o);
+  REQUIRE(off.face(0).status == cadgeom::Status::ok);
+  CHECK_EQ(off.thinRemeshed(), 0);
+  // (Under 1% over its patch: not meshed again at 1%, bit for bit as off.)
+  {
+    PartOptions p = o;
+    p.thinTiltLimit = 0.01;
+    PartMesher within(m, p);
+    CHECK_EQ(within.thinRemeshed(), 0);
+    CHECK(sameMesh(within.face(0), off.face(0)));
+  }
+  // (At any limit under its excess it's meshed again; capped at its first meshing's points, the second is capped and
+  // not kept: the first put back, as with the limit off.)
+  o.thinTiltLimit = 1e-9;
+  o.maxPointsPerFace = static_cast<int>(off.face(0).points.size());
+  PartOptions capOff = o;
+  capOff.thinTiltLimit = 0;
+  PartMesher cappedOff(m, capOff);
+  REQUIRE(cappedOff.face(0).status == cadgeom::Status::ok);
+  REQUIRE(!cappedOff.face(0).capped);
+  PartMesher capped(m, o);
+  CHECK_EQ(capped.thinRemeshed(), 1);
+  CHECK_EQ(capped.thinKept(), 0);
+  CHECK(sameMesh(capped.face(0), cappedOff.face(0)));
+  // (Uncapped, kept: its thin triangles held, so no fewer points.)
+  o.maxPointsPerFace = -1;
+  PartMesher kept(m, o);
+  CHECK_EQ(kept.thinRemeshed(), 1);
+  if (kept.thinKept() == 1) CHECK(kept.face(0).points.size() >= off.face(0).points.size());
+  // (Faces within the limit: no meshing again, bit for bit as off.)
+  for (const char* name : {"longBand", "quarterDisc", "wholeTorus", "torusOuterBand"}) {
+    cadgeom::Model n = load(name);
+    REQUIRE(n.ok());
+    PartOptions p = options(0.1, 15 * M_PI / 180);
+    PartMesher a(n, p);
+    p.thinTiltLimit = 0.01;
+    PartMesher b(n, p);
+    CHECK_EQ(b.thinRemeshed(), 0);
+    for (int f = 0; f < n.faces(); f++) {
+      if (!sameMesh(a.face(f), b.face(f))) std::printf("  %s face %d: other bits with thinTiltLimit\n", name, f);
+      CHECK(sameMesh(a.face(f), b.face(f)));
+    }
+  }
+}

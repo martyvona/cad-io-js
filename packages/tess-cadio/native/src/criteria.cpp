@@ -15,8 +15,12 @@
 // makeCriteria says why). The normals are sampled: the corners' within the angle of one another and of the facet's
 // own (a triangle turned over in 3D). No check of the facet's tilt for area: with its corners on the surface and its
 // normal within the angle of theirs, the patch it stands for is a graph over it, whose area (the integral of
-// 1 / cos of the normals' tilt) is at least the facet's; a mesh's area exceeds its face's only where the boundary's
-// chords stand for a region past the boundary curve (a band's on a sphere), not through a facet's tilt.
+// 1 / cos of the normals' tilt) is at least the facet's. But a triangle thinner than the refinement floor is held only
+// to its corners' side, not to the angle (cornerNormalsRefusal), and its facet, tilted past the angle, adds area by up
+// to 1 / cos of its tilt: on a small torus (bug24383 #11's #11519, minor radius 0.254 mm) such facets put the face
+// over its area by percents (PartOptions::thinTiltLimit meshes such a face again holding them). A mesh's area
+// exceeds its face's also where the boundary's chords stand for a region past the boundary curve (a band's on a
+// sphere: PartOptions::areaBalance).
 #include "tess_cadio/criteria.h"
 
 #include "cad_geom/folds.h"
@@ -214,6 +218,8 @@ public:
     return std::sqrt(std::max(0.0, g.a * g.c - g.b * g.b));
   }
   void setCreases(std::vector<Crease> lines) override { creases_ = std::move(lines); }
+  void setHoldThin(bool hold) override { holdThin_ = hold; }
+  bool holdThin_ = false;
   /** Whether the surface is a plane (the narrow face's size cap, setBoundaryLoops). */
   void setPlane(bool plane) { plane_ = plane; }
   /** The face's folds (cad-geom's folds.h) as 3D polylines, the surface's points at their crossings. */
@@ -650,7 +656,7 @@ private:
     // (A facet with two corners on a pole line has rounding for a normal: no direction to judge.)
     double gl = norm(g), c = d_.angular > 0 ? std::cos(d_.angular) : 0;
     double longest = std::max({norm(p[1] - p[0]), norm(p[2] - p[1]), norm(p[0] - p[2])});
-    bool facet = gl > 1e-9 * longest * longest, thin = !fan && gl / longest <= floor_;
+    bool facet = gl > 1e-9 * longest * longest, thin = !fan && !holdThin_ && gl / longest <= floor_;
     // (Near a fold the corners' normals turn back across it, so neither their facet nor their spread says anything:
     // refining there makes thinner triangles across it without end. Not a pole's fan, sized for its angle.)
     if (!fan && nearFold(p)) return Refusal::none;
