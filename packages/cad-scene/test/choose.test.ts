@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { judgeByTarget } from '../src/tessellate.ts';
-import { chooseLod, faceRecords, FallbackTessellator, oracleMeasures, type Scene, tessellateScene, TARGETS,
+import { CHECK, chooseLod, faceRecords, FallbackTessellator, oracleMeasures, type Scene, tessellateScene, TARGETS,
   type TessellationRequest, type TessellationResult, type Tessellator } from '../src/index.ts';
 
 const model = cube().finish();
@@ -373,4 +373,24 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   const t = await tessellateScene(scene(), d, want);
   assert.equal(d.seen[0]!.target, undefined);
   assert.ok(!t.diagnostics.some((x) => /withheld|warned of/.test(x.message)));
+});
+
+test('tessellateScene\'s target judges a face\'s normals (d) against the faces\' angle, not the edges\'', async () => {
+  // (Face 22's normals 0.3 apart: within the faces' 0.5, past the edges' 0.25.)
+  const angled = (): TessellationResult => {
+    const r = sound();
+    const records = faceRecords({ linearDeflection: 0.01 }, r, model);
+    const k = Array.from(records.entityId).indexOf(22);
+    records.normalCheck[k] = CHECK.measured;
+    records.normalAngle[k] = 0.3;
+    return { ...r, records };
+  };
+  const s = scene();
+  const out = await tessellateScene(s, fake('a', angled), { target: 'rendering', linearDeflection: 0.01,
+    angularDeflection: 0.5, edgeAngularDeflection: 0.25 });
+  assert.equal(out.diagnostics.filter((d) => d.source?.id === 22).length, 0, JSON.stringify(out.diagnostics));
+  // At a faces' angle of 0.25, warned of.
+  const tight = await tessellateScene(scene(), fake('a', angled), { target: 'rendering', linearDeflection: 0.01,
+    angularDeflection: 0.25, edgeAngularDeflection: 0.25 });
+  assert.match(tight.diagnostics.find((d) => d.source?.id === 22)?.message ?? '', /^face #22: .*normals/);
 });
