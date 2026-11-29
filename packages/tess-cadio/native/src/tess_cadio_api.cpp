@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "cad_geom/project.h"
 #include "cad_geom/surface.h"
 #include "tess_cadio/expected_counts.h"
 #include "tess_cadio/part.h"
@@ -45,6 +46,11 @@ struct Result {
    * last meshing (FaceMesh::capExpected): 6 numbers each.
    */
   std::vector<double> reported;
+  /**
+   * The uses this mesh projected (EdgeMesh::projection), as the area oracle takes them (cad-geom's
+   * cg_model_give_projections: a coedge's row, the count that follows, writePcurve's numbers), where asked for.
+   */
+  std::vector<double> projections;
   std::string diag;
 };
 Result result;
@@ -77,6 +83,7 @@ bool countInsertions = false;
 bool countAngles = false;
 // Whether the next calls list each face's poles in the diagnostics ("poles").
 bool listPoles = false;
+bool giveProjections = false;
 // PartOptions::countExpected for the next calls.
 bool countExpected = false;
 // PartOptions::failCapped and failTurnedOver for the next calls.
@@ -182,7 +189,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 15; }
+int tc_api_version() { return 18; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -241,6 +248,11 @@ void tc_set_count_angles(int on) { countAngles = on != 0; }
  * the one checkFacing exempts corners at), in the diagnostics ("poles"; default 0).
  */
 void tc_set_list_poles(int on) { listPoles = on != 0; }
+/**
+ * Whether the next calls give the uses they projected for the area oracle (tc_projections; default 0): the p-curves
+ * the mesh's edges were placed by, so the oracle measures those faces without projecting them again.
+ */
+void tc_set_give_projections(int on) { giveProjections = on != 0; }
 /**
  * Whether the next calls give each meshed face's triangles as its own size metric expects them
  * (PartOptions::countExpected) in the diagnostics ("expected"; default 0).
@@ -492,6 +504,17 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       result.edgeAngles.push_back(angle);
     }
   }
+  if (giveProjections)
+    for (int c = 0; c < m.coedges(); c++) {
+      const Pcurve* p = nullptr;
+      bool twin = false;
+      double within = 0;
+      if (!pm.edges().projection(c, p, twin, within)) continue;
+      const size_t at = result.projections.size();
+      result.projections.insert(result.projections.end(), {double(c), 0});
+      writePcurve(*p, result.projections);
+      result.projections[at + 1] = double(result.projections.size() - at - 2);
+    }
   // The loose items, as the other backends give them: a curve item's polylines over its whole domain (a composite's
   // segments each one; their id the item's, else the curve's), a wire body's edges each as its samples (the edge's
   // id; one its EdgeMesh didn't sample within the criteria left out), a point item's point. (Surface items are faces:
@@ -602,6 +625,9 @@ int tc_expected_counts(const uint8_t* data, int size, double linear, double angu
 const double* tc_expected_out() { return expectedOut.data(); }
 
 int tc_num_reported() { return static_cast<int>(result.reported.size() / 6); }
+/** tc_set_give_projections' records: their numbers in all, and where they are. */
+int tc_num_projections() { return static_cast<int>(result.projections.size()); }
+const double* tc_projections() { return result.projections.data(); }
 const double* tc_reported() { return result.reported.data(); }
 
 int tc_num_vertices() { return static_cast<int>(result.positions.size() / 3); }

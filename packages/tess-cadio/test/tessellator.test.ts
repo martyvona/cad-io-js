@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgress, type TessellationResult } from
-  'cad-scene';
+import { CHECK, faceRecords, openEdges, oracleMeasures, setAreaOracle, type TessellationProgress,
+  type TessellationResult } from 'cad-scene';
 import { MODELS } from '../../cad-brep/test/models.ts';
-import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
+import { ballWithFlat, bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';
+import { areaOracle, init as initOracle } from '../../cad-oracle/src/index.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { type CadioFactory, CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
   ROUNDS_HEAD, VERSION } from '../src/index.ts';
@@ -70,6 +71,35 @@ test('measures: the area oracle\'s areas (this thread\'s oracleMeasures), none o
   assert.equal(r.oracle!.length, 6);
   assert.equal(r.measures, undefined);
   assert.equal((await t.tessellate(req('cube'))).oracle, undefined);
+});
+
+test('measures: the uses it projected handed to the area oracle (one record each), so it measures those faces '
+  + 'through them; none where every use has a p-curve', { skip }, async () => {
+  const t = await tessellator();
+  // The B-spline cylinder with none of its four uses given a p-curve.
+  const d = bsplineCylinder(line2([1, 0], [0, 1])).finish();
+  for (let c = 0; c < d.coedge.pcurve.length; c++) d.coedge.pcurve[c] = -1;
+  const data = new Uint8Array(d.buffer);
+  const seen: (Float64Array | undefined)[] = [];
+  setAreaOracle({ name: 'spy', areas: (_m, _a, pr) => { seen.push(pr); return new Map(); } });
+  try {
+    await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26, measures: true });
+    // (The seam cylinder's every use has a p-curve; without measures nothing is asked.)
+    await t.tessellate({ ...req('seamCylinder'), measures: true });
+    await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26 });
+  } finally {
+    setAreaOracle(undefined);
+  }
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1], undefined);
+  const given = seen[0]!, rows: number[] = [];
+  for (let at = 0; at < given.length; at += 2 + given[at + 1]!) rows.push(given[at]!);
+  assert.deepEqual(rows, [0, 1, 2, 3]);
+  // Through them alone (the oracle's own projections off): the face's area, 20 pi, trusted.
+  const a = areaOracle(await initOracle(), { projectBare: false });
+  assert.equal(a.areas(d).size, 0);
+  const f = a.areas(d, undefined, given).get(9);
+  assert.ok(f && Math.abs(f.area - 20 * Math.PI) <= f.error + 1e-6 * f.area, JSON.stringify(f));
 });
 
 test('closed models: every face meshed to its area, no open edge, every edge shared at its dihedral', { skip },

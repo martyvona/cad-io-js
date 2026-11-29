@@ -11,7 +11,7 @@ import { openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scene';
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 15;
+const API_VERSION = 18;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -102,6 +102,7 @@ interface CadioExports {
   _tc_set_count_insertions: Fn;
   _tc_set_count_angles: Fn;
   _tc_set_list_poles: Fn;
+  _tc_set_give_projections: Fn;
   _tc_set_count_expected: Fn;
   _tc_set_fail_capped: Fn;
   _tc_set_develop: Fn;
@@ -120,6 +121,8 @@ interface CadioExports {
   _tc_expected_counts: Fn;
   _tc_expected_out: Fn;
   _tc_num_reported: Fn;
+  _tc_num_projections: Fn;
+  _tc_projections: Fn;
   _tc_reported: Fn;
   /** Set for a call: tess_cadio_api.cpp's progress (js_progress, progressReporter's). */
   tcProgress?: ProgressHook;
@@ -397,8 +400,13 @@ export class CadioTessellator implements Tessellator {
       for (let i = 0; i < nr; i++) result.reported.push({ entityId: x[6 * i]!, deviationCheck: x[6 * i + 1]!,
         deviation: x[6 * i + 2]!, normalCheck: x[6 * i + 3]!, normalAngle: x[6 * i + 4]!, expected: x[6 * i + 5]! });
     }
-    // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own).
-    if (req.measures) result.oracle = oracleMeasures(req.data, req.analysis);
+    // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own),
+    // through the projections this mesh made of the uses without p-curves where it made them (tc_projections),
+    // so the oracle needn't make them again; they aren't kept in the result.
+    if (req.measures) {
+      const n = m._tc_num_projections(), at = (m._tc_projections() >>> 0) >>> 3;
+      result.oracle = oracleMeasures(req.data, req.analysis, n ? m.HEAPF64.slice(at, at + n) : undefined);
+    }
     const ne = m._tc_num_edges();
     const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
     const edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
@@ -574,7 +582,8 @@ export class CadioTessellator implements Tessellator {
    * elementaryStretchCap and analysis), for tc_tessellate and tc_expected_counts alike: the analysis's copy in the
    * module's memory (0: none), to free.
    */
-  private configure(req: Pick<TessellationRequest, 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>):
+  private configure(req: Pick<TessellationRequest, 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'
+    | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -588,6 +597,7 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_count_insertions(this.countInsertions ? 1 : 0);
     m._tc_set_count_angles(this.countAngles ? 1 : 0);
     m._tc_set_list_poles(this.listPoles ? 1 : 0);
+    m._tc_set_give_projections(req.measures ? 1 : 0);
     m._tc_set_count_expected(this.countExpected ? 1 : 0);
     m._tc_set_fail_capped(this.failCapped ? 1 : 0);
     m._tc_set_develop(this.develop ? 1 : 0);

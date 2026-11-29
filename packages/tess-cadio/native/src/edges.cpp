@@ -3032,6 +3032,17 @@ GivenPcurveCounts EdgeMesh::givenPcurves() const {
 const std::vector<TraceFallback>& EdgeMesh::traceFallbacks() const { return impl_->traceFallbacks; }
 FaceBoundary EdgeMesh::face(int f) const { return impl_->face(f); }
 
+bool EdgeMesh::projection(int c, const Pcurve*& out, bool& twin, double& madeWithin) const {
+  if (c < 0 || c >= static_cast<int>(impl_->coedges.size())) return false;
+  const Impl::Coedge& C = impl_->coedges[c];
+  if (!C.projected || C.pcurveOff || !C.pcurve) return false;
+  // (Healing's p-curves, marked projected too, are the model's: not this mesh's to hand on.)
+  const auto* pc = dynamic_cast<const ProjectedCurve*>(C.pcurve.get());
+  if (!pc) return false;
+  out = &pc->p, twin = pc->twin, madeWithin = C.projectedTol;
+  return true;
+}
+
 bool EdgeMesh::dropPoleUses(int f) {
   if (f < 0 || f >= static_cast<int>(impl_->faces.size()) || !impl_->face(f).keptPoleUses) return false;
   impl_->dropPole.resize(impl_->faces.size(), 0);
