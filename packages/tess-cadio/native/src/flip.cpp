@@ -68,6 +68,73 @@ int flipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, st
   return flips;
 }
 
+int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std::vector<int32_t>& rejected,
+  const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& barred, const FlipBetter& better,
+  int maxPasses, double tail, std::vector<int32_t>* flipped) {
+  const size_t nt = T.size() / 3;
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  std::set<size_t> refused(rejected.begin(), rejected.end());
+  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  for (size_t t = 0; t < nt; t++)
+    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+  auto area2 = [&](int32_t a, int32_t b, int32_t c) {
+    const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  };
+  std::vector<char> touched(nt, 0);
+  int flips = 0;
+  for (int pass = 0; pass < maxPasses; pass++) {
+    std::vector<char> done(nt, 0);
+    int now = 0;
+    for (size_t t = 0; t < nt; t++) {
+      if (done[t]) continue;
+      for (int k = 0; k < 3; k++) {
+        // The side (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
+        const int32_t a = T[3 * t + k], b = T[3 * t + (k + 1) % 3], c = T[3 * t + (k + 2) % 3];
+        const auto e = key(a, b);
+        if (fixed.count(e)) continue;
+        auto it = by.find(e);
+        if (it == by.end() || it->second.size() != 2) continue;
+        const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+        if (done[u]) continue;
+        int32_t d = -1;
+        for (int j = 0; j < 3; j++)
+          if (T[3 * u + j] != a && T[3 * u + j] != b) d = T[3 * u + j];
+        // (The neighbour runs b -> a: the two wound alike.)
+        bool alike = false;
+        for (int j = 0; j < 3; j++) alike = alike || (T[3 * u + j] == b && T[3 * u + (j + 1) % 3] == a);
+        if (d < 0 || !alike || by.count(key(c, d))) continue;
+        if (barred(a, b, c) || barred(T[3 * u], T[3 * u + 1], T[3 * u + 2])) continue;
+        if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0) || !better(a, b, c, d)) continue;
+        for (const auto& old : {key(b, c), key(c, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), t), w.end());
+        }
+        for (const auto& old : {key(b, d), key(d, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), u), w.end());
+        }
+        by.erase(e);
+        T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
+        T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
+        for (const auto& w : {key(c, a), key(a, d), key(d, c)}) by[w].push_back(t);
+        for (const auto& w : {key(d, b), key(b, c)}) by[w].push_back(u);
+        by[key(c, d)].push_back(u);
+        if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
+        done[t] = done[u] = touched[t] = touched[u] = 1;
+        now++;
+        break;
+      }
+    }
+    flips += now;
+    if (now == 0 || now < tail * static_cast<double>(nt)) break;
+  }
+  if (flipped)
+    for (size_t t = 0; t < nt; t++)
+      if (touched[t]) flipped->push_back(static_cast<int32_t>(t));
+  return flips;
+}
+
 std::vector<size_t> sectorKeep(double ta, const std::vector<double>& th, double tb, double minTurn) {
   auto wrap = [](double t) {
     while (t > M_PI) t -= 2 * M_PI;

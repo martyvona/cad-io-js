@@ -2244,9 +2244,10 @@ export function torusOuterHalf(): BrepBuilder {
  * apart, their chords sagging about as far as the tube's radius, and triangles laid along the band stand across the
  * tube (LMP1 #172690's #1056598). Its area 2 pi 0.1 (1.6 x 29 + 0.2 sin 0.8). With `off`, both circles that far
  * outside the tube (radius rho + off), within their edges' and vertices' tolerance (2 off): a sliver, its boundary
- * farther from its surface than the band is wide. With `R`, that major radius instead.
+ * farther from its surface than the band is wide. With `R`, that major radius instead; `against`, the face's sense
+ * against the surface's, its loops reversed with it.
  */
-export function lanternBand(off = 0, R = 29): BrepBuilder {
+export function lanternBand(off = 0, R = 29, against = false): BrepBuilder {
   const b = new BrepBuilder();
   const r = 0.1, v = 0.8, rho = R + r * Math.cos(v) + off, z = r * Math.sin(v);
   const tolerance = off > 0 ? 2 * off : undefined;
@@ -2255,9 +2256,11 @@ export function lanternBand(off = 0, R = 29): BrepBuilder {
   const eb = b.addEdge({ curve: circle(-z), start: v0, end: v0, sameSense: true, tolerance });
   const et = b.addEdge({ curve: circle(z), start: v1, end: v1, sameSense: true, tolerance });
   sheet(b, b.addFace({ surface: b.addSurface({ kind: 'torus', position: AXIS, majorRadius: R, minorRadius: r }),
-    sameSense: true, loops: [
-      { kind: 'edge', bound: 'outer', sense: true, coedges: [{ edge: eb, orientation: 'forward' }] },
-      { kind: 'edge', bound: 'inner', sense: true, coedges: [{ edge: et, orientation: 'reversed' }] }] }));
+    sameSense: !against, loops: [
+      { kind: 'edge', bound: 'outer', sense: true,
+        coedges: [{ edge: eb, orientation: against ? 'reversed' : 'forward' }] },
+      { kind: 'edge', bound: 'inner', sense: true,
+        coedges: [{ edge: et, orientation: against ? 'forward' : 'reversed' }] }] }));
   return b;
 }
 
@@ -3206,7 +3209,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow,
   narrowSector: () => narrowSector(), narrowSegment,
   sectorOnStrip: () => narrowSector(18.5, 0.04, 0.3, 0.001),
   pentagramLoop, mergedCornerStrip: () => mergedCornerStrip(),
-  lanternBand5: () => lanternBand(0, 5), apexSector: () => apexSector(2.5),
+  lanternBand5: () => lanternBand(0, 5), lanternBand5Against: () => lanternBand(0, 5, true), apexSector: () => apexSector(2.5),
   mergedCornerStripTop: () => mergedCornerStrip(1.5, true),
   offCornerApart: () => offCornerSquare([0.5, 0], [0.3, 0.3]),
   offCornerNear: () => offCornerSquare([0.1, 0.1], [0.1, 0.1]),
