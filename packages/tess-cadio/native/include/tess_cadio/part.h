@@ -36,8 +36,13 @@ struct PartProgress {
 constexpr double kLensMaxMinAngle = 20 * M_PI / 180;
 
 struct PartOptions {
-  /** The linear deflection, and the angle for faces' normals and edges' chords alike (EdgeOptions::angle). */
+  /** The linear deflection, and the angle between faces' normals (d.angular; edges' is edgeAngle). */
   Deflections d;
+  /**
+   * The most an edge's tangent may turn across a span, in radians (EdgeOptions::angle); 0 for none; negative: the
+   * faces' angle, d.angular. The profiles ask edges for half the faces' angle (cad-scene's profiles.ts).
+   */
+  double edgeAngle = -1;
   /** Rounds of splitting edges and meshing their faces again at most (they end once no face asks for a split). */
   int maxSplitRounds = 48;
   /**

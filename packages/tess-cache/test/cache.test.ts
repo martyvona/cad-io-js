@@ -68,9 +68,12 @@ test('a result survives encoding, with or without normals, edges, curves and poi
 
 test("an older format's entry doesn't decode", () => {
   const bytes = encodeEntry({ at: 1, result: result(true), edges: true, measures: true });
-  // Format 4's magic number, "TCR4" (its entries have no defects: read, they'd say a face had none).
-  new DataView(bytes.buffer).setUint32(0, 0x34524354, true);
-  assert.throws(() => decodeEntry(bytes), /not a cache entry/);
+  // Format 4's magic number, "TCR4" (its entries have no defects: read, they'd say a face had none), and format 5's,
+  // "TCR5" (keyed without the edges' angle).
+  for (const magic of [0x34524354, 0x35524354]) {
+    new DataView(bytes.buffer).setUint32(0, magic, true);
+    assert.throws(() => decodeEntry(bytes), /not a cache entry/);
+  }
 });
 
 test('a thrown error survives encoding, with or without its time limit', () => {
@@ -103,22 +106,22 @@ test('keys are the same where crypto.subtle is missing (insecure contexts), and 
     assert.equal(await cacheKey(info, req), k);
     assert.deepEqual(await keyPrefix(info), p);
   } finally { Object.defineProperty(globalThis, 'crypto', own); }
-  const prefix = createHash('sha256').update(JSON.stringify([5, 'fake', '1'])).digest('hex').slice(0, 12);
-  assert.equal(p.version, `F5_fake_${prefix}_`);
-  assert.equal(FORMAT_TAG, 'F5_');
+  const prefix = createHash('sha256').update(JSON.stringify([6, 'fake', '1'])).digest('hex').slice(0, 12);
+  assert.equal(p.version, `F6_fake_${prefix}_`);
+  assert.equal(FORMAT_TAG, 'F6_');
 });
 
 test('the key changes with the backend, every request option and the payload, and only with them', async () => {
   const k = await cacheKey(info, req);
-  assert.match(k, /^F5_fake_[0-9a-f]{12}_[0-9a-f]{64}$/);
+  assert.match(k, /^F6_fake_[0-9a-f]{12}_[0-9a-f]{64}$/);
   const p = await keyPrefix(info);
-  assert.equal(p.backend, 'F5_fake_');
+  assert.equal(p.backend, 'F6_fake_');
   assert.ok(k.startsWith(p.version) && p.version.startsWith(p.backend));
-  assert.equal((await keyPrefix({ ...info, version: '2' })).backend, 'F5_fake_');
+  assert.equal((await keyPrefix({ ...info, version: '2' })).backend, 'F6_fake_');
   assert.notEqual((await keyPrefix({ ...info, version: '2' })).version, p.version);
-  assert.equal((await keyPrefix({ ...info, name: 'OCCT 8.1 (x)_y' })).backend, 'F5_occt-8-1-x-y_');
-  assert.equal((await keyPrefix({ ...info, name: '' })).backend, 'F5_-_');
-  assert.equal((await keyPrefix({ ...info, name: 'a'.repeat(40) })).backend, `F5_${'a'.repeat(32)}_`);
+  assert.equal((await keyPrefix({ ...info, name: 'OCCT 8.1 (x)_y' })).backend, 'F6_occt-8-1-x-y_');
+  assert.equal((await keyPrefix({ ...info, name: '' })).backend, 'F6_-_');
+  assert.equal((await keyPrefix({ ...info, name: 'a'.repeat(40) })).backend, `F6_${'a'.repeat(32)}_`);
   assert.equal(await cacheKey({ ...info }, { ...req, data: new Uint8Array([1, 2, 3]) }), k);
   // Nor do edges and measures (an entry records whether its request asked for them).
   assert.equal(await cacheKey(info, { ...req, measures: true }), k);
@@ -129,6 +132,8 @@ test('the key changes with the backend, every request option and the payload, an
   // Likewise the other meshing limits; and the target, which no backend reads (its limits are those fields).
   assert.equal(await cacheKey(info, { ...req, maxEdge: undefined, elementaryStretchCap: undefined }), k);
   assert.equal(await cacheKey(info, { ...req, target: TARGETS.analysis }), k);
+  // A request without an edges' angle keys as one naming its default, half the faces' (edgeAngle).
+  assert.equal(await cacheKey(info, { ...req, edgeAngularDeflection: req.angularDeflection / 2 }), k);
   // An analysis only for a backend that reads it (TessellatorInfo.readsAnalysis): ignored by another's, and a
   // request without one keys as before for either.
   const reads = { ...info, readsAnalysis: true };
@@ -145,6 +150,8 @@ test('the key changes with the backend, every request option and the payload, an
     [info, { ...req, origin: undefined }],
     [info, { ...req, linearDeflection: 0.2 }],
     [info, { ...req, angularDeflection: 0.4 }],
+    [info, { ...req, edgeAngularDeflection: 0.1 }],
+    [info, { ...req, angularDeflection: 0.4, edgeAngularDeflection: 0.25 }],
     [info, { ...req, minAngle: 0.2 }],
     [info, { ...req, minAngle: 0 }],
     [info, { ...req, maxEdge: 0.05 }],
@@ -263,6 +270,21 @@ test('a store holding an older format\'s entries is cleared on first use, once; 
         fs.rmSync(dir, { recursive: true, force: true });
       }
     }
+  });
+
+test('an entry stored under format 5\'s key (no edges\' angle) is never served: the store is cleared, the backend '
+  + 'asked', async () => {
+    const store = new MemoryStore();
+    const fake = new Fake();
+    const now = await cacheKey(fake.info, r0());
+    const old = now.replace(/^F6_/, 'F5_');
+    assert.notEqual(old, now);
+    // (A well-formed entry, so only its key keeps it from being read.)
+    await store.set(old, encodeEntry({ at: 1, result: result(true), edges: true, measures: true }));
+    await new CachedTessellator(fake, store).tessellate(r0());
+    assert.equal(fake.calls, 1);
+    assert.equal(await store.get(old), undefined);
+    assert.ok(await store.get(now));
   });
 
 test('a result without measures doesn\'t answer a request for them; one with them answers both kinds', async () => {

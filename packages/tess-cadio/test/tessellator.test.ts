@@ -389,8 +389,9 @@ test('a request\'s analysis read (info.readsAnalysis): an edge past repair met a
   await t.init();
   assert.equal(t.info.readsAnalysis, true);
   const data = new Uint8Array(TESS_MODELS.poleLunes().finish().buffer);
+  // (Edges at the faces' angle, as the fixture's counts were made: at half, the plain mesh's edges are finer too.)
   const run = (analysis?: Uint8Array) => t.tessellate({ ...req('cube'), data, linearDeflection: 0.01,
-    ...(analysis ? { analysis } : {}) });
+    edgeAngularDeflection: 0.26, ...(analysis ? { analysis } : {}) });
   const healed = await run(ANALYSES.lunesEdgePast!.data()), plain = await run();
   assert.equal(failedCauses(healed).size, 0);
   assert.equal(keptDefects(healed).size, 0);
@@ -421,8 +422,9 @@ test('init({areaBalance}): 2% by default, a narrow face\'s area within it; 0 lea
   const area = async (opts: { areaBalance?: number }) => {
     const t = new CadioTessellator();
     await t.init(opts);
+    // (The arc's edge at the faces' angle: at half, its chords alone come within a quarter.)
     const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1, angularDeflection: Math.PI / 12,
-      edges: false });
+      edgeAngularDeflection: Math.PI / 12, edges: false });
     assert.equal(failedCauses(r).size, 0);
     const p = r.positions, ix = r.indices;
     let s = 0;
@@ -641,8 +643,9 @@ test('refinement blocked by a pole ring\'s fixed segment, said with the face and
   await t.init({ checkDeviation: false, minAngle: 0.35 });
   const re = /^1 faces with refinement blocked by a fixed ring segment: #\d+ \((\d+) rounds\)$/;
   const blocked = async (d: number) => {
+    // (Edges at the faces' angle: the ring's segments as the fixture was made for.)
     const r = await t.tessellate({ ...req('cube'), data: new Uint8Array(bentApex().finish().buffer),
-      linearDeflection: d });
+      linearDeflection: d, edgeAngularDeflection: 0.26 });
     return r.diagnostics.map((x) => re.exec(x.message)).find((m) => m)?.[1];
   };
   assert.ok(Number(await blocked(0.01)) >= 2);
@@ -1128,6 +1131,26 @@ test('reported: each meshed face\'s deviation and normal checks and point cap co
   }
 });
 
+
+test('edges at the request\'s edges\' angle (edgeAngle: half the faces\' when absent), faces at the faces\'',
+  { skip }, async () => {
+    const t = await tessellator();
+    // (seamCylinder, radius 2, at 1 mm: its circles' chords set by the angle alone.)
+    const seg = async (o: object) => {
+      const r = await t.tessellate(req('seamCylinder', { linearDeflection: 1, ...o }));
+      // (Its edges have no ids: the longest polyline is a circle's.)
+      return { circle: Math.max(...(r.edges ?? []).map((e) => e.count - 1)), tris: r.indices.length / 3 };
+    };
+    const half = await seg({ angularDeflection: 0.5 });
+    assert.deepEqual(await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.25 }), half);
+    // A finer edges' angle alone: more chords on the circles; a coarser one, fewer.
+    const fine = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.1 });
+    const coarse = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.5 });
+    assert.ok(fine.circle > half.circle && half.circle > coarse.circle,
+      `${coarse.circle} ${half.circle} ${fine.circle}`);
+    // Where the angle alone sets them, at least 2 pi / the angle chords, at most a tenth more (edges.cpp's spare).
+    assert.ok(fine.circle >= 2 * Math.PI / 0.1 && fine.circle <= 2 * Math.PI / (0.9 * 0.1) + 1, `${fine.circle}`);
+  });
 
 const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
   + 'bug24383_224013.stp');

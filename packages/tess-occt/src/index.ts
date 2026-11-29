@@ -230,6 +230,8 @@ export class OcctTessellator implements Tessellator {
     const messages = this.messages = new Messages();
     m._occt_set_measures?.(req.measures ? 1 : 0);
     try {
+      // (OCCT's one angle is the faces' angle, angularDeflection: it turns half of it per chord along edges, as the
+      // profiles' edge angle asks: docs/backends.md, "The profiles' angles".)
       rc = native ? m._occt_tessellate_model!(ptr, req.data.length, req.linearDeflection, req.angularDeflection,
         origin[0], origin[1], origin[2])
         : m._occt_tessellate(ptr, req.data.length, req.rootId ?? 0, req.linearDeflection, req.angularDeflection, 0,

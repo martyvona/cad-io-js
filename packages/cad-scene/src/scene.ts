@@ -249,6 +249,8 @@ export interface Lod {
   linearDeflection?: number;
   /** Maximum angle between adjacent normals, radians: likewise. */
   angularDeflection?: number;
+  /** Maximum turn of an edge's tangent across a chord, radians: as tessellated (sources state none). */
+  edgeAngularDeflection?: number;
   /** The smallest angle asked of its triangles, radians (TessellationRequest's minAngle), where one was given. */
   minAngle?: number;
   /** The tessellator that made it: its name and version. */

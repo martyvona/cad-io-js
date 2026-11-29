@@ -4,7 +4,7 @@
 // only bundle modules imported statically.
 
 import { openBrep } from 'cad-brep';
-import { faceRecords, type RecordInputs, setAreaOracle, sha256, TessellationError, type TessellationRequest,
+import { edgeAngle, faceRecords, type RecordInputs, setAreaOracle, sha256, TessellationError, type TessellationRequest,
   type TessellationResult, type Tessellator, type TessellatorInfo } from 'cad-scene';
 import { AREA_ORACLE_ID, areaOracle, init as initOracle } from 'cad-oracle';
 import { CadioTessellator } from 'tess-cadio';
@@ -53,8 +53,8 @@ function buffers(r: TessellationResult): ArrayBuffer[] {
 /** What tess-cadio gives a face's record (g, h): its part size and each face's expected count, for a request. */
 interface RecordHelper {
   partSize(data: Uint8Array): number;
-  expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number>;
+  expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
+    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number>;
 }
 const isHelper = (t: unknown): t is RecordHelper => typeof (t as RecordHelper | undefined)?.expectedCounts
   === 'function' && typeof (t as RecordHelper).partSize === 'function';
@@ -90,7 +90,8 @@ async function withRecords(tess: Tessellator, req: TessellationRequest, r: Tesse
   const hex = async (u: Uint8Array) => Array.from(await sha256(new Uint8Array(u)), (x) => x.toString(16)
     .padStart(2, '0')).join('');
   const key = `${isHelper(tess) ? 'own' : 'helper'}:${req.recordExpected ? 1 : 0}:${req.linearDeflection},`
-    + `${req.angularDeflection},${req.minAngle ?? ''},${req.maxEdge ?? ''},${req.elementaryStretchCap ?? ''}:`
+    + `${req.angularDeflection},${edgeAngle(req)},${req.minAngle ?? ''},${req.maxEdge ?? ''},`
+    + `${req.elementaryStretchCap ?? ''}:`
     + `${await hex(data)}:${req.analysis ? await hex(req.analysis) : ''}`;
   let inputs = inputsCache.get(key);
   if (!inputs) {
