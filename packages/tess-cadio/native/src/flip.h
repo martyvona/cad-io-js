@@ -87,4 +87,28 @@ using UvOf = std::function<bool(int32_t, cadgeom::Vec2&)>;
 bool collapseVertex(const UvOf& uv, std::vector<int32_t>& triangles, int32_t C, int32_t E,
   const std::set<std::pair<int32_t, int32_t>>& fixed, std::vector<size_t>& gone);
 
+/**
+ * Whether the triangle at points p with normals n is a needle for collapseNeedles: no wider across its longest edge
+ * than `floor`, its corners' normals agreeing (each pair's dot past 0.9), its facet facing against all three.
+ */
+bool isNeedle(const cadgeom::Vec3 p[3], const cadgeom::Vec3 n[3], double floor);
+
+/** A point of the mesh: whether something holds of it. */
+using PointPredicate = std::function<bool(int32_t)>;
+
+/**
+ * A face's needles collapsed (part.h's PartOptions::collapseNeedles), over the first `count` triangles of `triangles`
+ * (counterclockwise in `uv`, three indices each) less those `dead` marks: each that `needle` holds of, in index order,
+ * has its edges tried shortest first (by `length`), each not in `fixed` (pairs low index first), its end that
+ * `movable` holds of collapsed onto the other. A collapse of C onto E holds where C and E share exactly two triangles
+ * and two neighbours (the result manifold), every other triangle at C keeps the sign of its (u, v) area taking E, and
+ * of C's triangles after it (those that took E) `holds` holds of each, fewer are `turned` than of C's triangles
+ * before, and no more are `refused`; else it's undone. The two triangles each collapse leaves are marked in `dead`,
+ * the rest at C take E in place. Swept again while a sweep collapses any, `sweeps` at most. Returns the collapses.
+ */
+int collapseNeedles(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& triangles, size_t count,
+  std::vector<char>& dead, const std::set<std::pair<int32_t, int32_t>>& fixed, const PointPredicate& movable,
+  const std::function<double(int32_t, int32_t)>& length, const TrianglePredicate& needle,
+  const TrianglePredicate& turned, const TrianglePredicate& refused, const TrianglePredicate& holds, int sweeps);
+
 }  // namespace tesscadio

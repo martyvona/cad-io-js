@@ -5,6 +5,12 @@ import type { Coedge, Curve, Loop } from '../../../cad-brep/src/types.ts';
 import type { BrepJson } from '../../../cad-brep/src/json.ts';
 import { ANALYSIS_TABLES } from '../../../cad-brep/src/analysis-layout.ts';
 import { type AnalysisRows, writeAnalysis } from '../../../cad-brep/src/analysis.ts';
+import { Copier } from '../../../cad-brep/src/copy.ts';
+import { openBrep } from '../../../cad-brep/src/data.ts';
+import { part } from '../../../cad-brep/src/decode.ts';
+import { IDENTITY } from '../../../cad-brep/src/transform.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const AXIS = { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
 const line2 = (point: number[], direction: number[]): Curve => ({ kind: 'line', point, direction, magnitude: 1 });
@@ -3325,10 +3331,23 @@ function distortedStrip(w: number): BrepBuilder {
     { edge: left, orientation: 'reversed', pcurve: pc([0, 0], [0, 1 / w]) }] }] }));
   return b;
 }
+/** A model cut out of a corpus part (data/<file>: a sheet of some of its faces, as a part's rows) into a builder. */
+function cut(file: string): BrepBuilder {
+  const d = openBrep(new Uint8Array(fs.readFileSync(path.join(import.meta.dirname, 'data', file))));
+  const b = new BrepBuilder(part(d));
+  new Copier(d, b, IDENTITY, (_t, _r, id) => id, []).item({ kind: 'body', ref: 0, T: IDENTITY });
+  return b;
+}
+/**
+ * LMP1 #172440's B-spline #1040745 with its neighbour #1040744 and #1040776 (whose vertices set the box, so the
+ * output's origin, the float32 rounding a facet turns in): needles that collapseNeedles, run before collapseTurned,
+ * mends into one turned triangle collapseTurned can't, where after it none is left.
+ */
+export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
-export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch,
+export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
   capBelow: () => cap(false, false, true),
