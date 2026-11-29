@@ -98,6 +98,8 @@ export interface MeshedWith {
   profile: TessellationSettings['profile'];
   linearDeflection: number;
   angularDeflection: number;
+  /** Absent: an older recording's, from before edges had an angle of their own (tessellation.ts's withEdgeAngle). */
+  edgeAngularDeflection?: number;
   /** Seconds a part could take (which decides which parts time out). */
   timeout: number;
   /** Whether the models were healed, and with which fixes. */
@@ -113,9 +115,9 @@ export interface MeshedWith {
 
 /** The settings' MeshedWith (copies). */
 export function meshedWithOf(s: TessellationSettings): MeshedWith {
-  const { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal, healFixes, healFit,
-    minAngle, keepFailing, target } = s;
-  return { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal,
+  const { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
+    healFixes, healFit, minAngle, keepFailing, target } = s;
+  return { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
     healFixes: { ...healFixes }, healFit, minAngle, keepFailing, target };
 }
 

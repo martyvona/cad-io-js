@@ -105,6 +105,8 @@ export interface Ui {
   currentUrl(): string | undefined;
   /** Settles once the tree, the highlight and the restored state have caught up with the meshes that arrived. */
   refreshed(): Promise<void>;
+  /** Settles once the tree panel is done opening or closing. */
+  treeSettled(): Promise<void>;
   /** Settles once the last model opened, by any means, has loaded or failed. */
   opened(): Promise<unknown>;
   /** The current model's source: its name, size, SHA-256, and its File or URL. */
@@ -233,8 +235,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   Ui {
   const gui = new GUI({ title: `cad-io-js ${VERSION}`.trim() });
   // A badge after the version in the title while the server has another (update-check.ts: checked when the tab becomes
-  // active again), saying which in its tooltip; a click on it opens About (which says so too, as touch screens have no tooltips) and doesn't fold the
-  // controls as the title does. Set lil-gui's title only by this: its title() replaces the badge.
+  // active again), saying which in its tooltip; a click on it opens About (which says so too, as touch screens have no
+  // tooltips) and doesn't fold the controls as the title does. Set lil-gui's title only by this: its title() replaces
+  // the badge.
   const updates = new UpdateCheck();
   const badge = document.createElement('span');
   badge.className = 'update-badge';
@@ -961,13 +964,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       if (p !== 'custom') Object.assign(settings, profileSettings(p));
       shown();
     });
-  // Either deflection moved: custom.
+  // Any deflection moved: custom (the others as they were: the angles are independent).
   const custom = () => {
     settings.profile = 'custom';
     shown();
   };
   step.add(settings, 'linearDeflection', 0.001, 10).name('Deflection (mm)').onChange(custom);
   step.add(settings, 'angularDeflection', 1, 90).name('Angle (degrees)').onChange(custom);
+  step.add(settings, 'edgeAngularDeflection', 1, 90).name('Edge angle (degrees)').onChange(custom);
   step.add(settings, 'timeout', 0, 600, 1).name('Timeout (s, 0: none)');
   step.add(settings, 'cache').name('Cache (IndexedDB)');
   // Healing (cad-heal), before meshing; its fixes under a disclosure, closed.
@@ -992,10 +996,17 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const narrow = matchMedia('(max-width: 700px)').matches;
   if (narrow) gui.close();
   const tree = { open: false, detail: false, closedByHand: false };
-  const setOpen = (open: boolean) => document.body.classList.toggle('tree-closed', !open);
-  addSideHandle(treeElement.parentElement!);
-  setOpen(tree.open);
   let openControl: { setValue(v: boolean): unknown } | undefined;
+  // Opened and closed eased when the user does it (the control, its key, the panel's tab), at once otherwise (a link,
+  // the API, a model opening it).
+  let instantly = false;
+  const instant = (f: () => void) => {
+    instantly = true;
+    try { f(); } finally { instantly = false; }
+  };
+  const sidePanel = addSideHandle(treeElement.parentElement!, (open) => openControl?.setValue(open));
+  const setOpen = (open: boolean) => sidePanel.show(open, instantly);
+  sidePanel.show(tree.open, true);
   // The selection: the tree's and the 3D view's, one; highlighted, described, zoomed to.
   let selected: readonly number[] = [];
   /**
@@ -1187,7 +1198,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       restoreNodes();
       anchorTree();
     } else resetPlanes();
-    if (!narrow && !tree.closedByHand && !tree.open) openControl?.setValue(true);
+    if (!narrow && !tree.closedByHand && !tree.open) instant(() => openControl?.setValue(true));
     nameReveal();
     describe();
   };
@@ -1483,6 +1494,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     openFiles: async (files, read) => (await openFiles(files, read)) ?? { error: 'no files' },
     currentUrl: () => last?.url,
     refreshed: () => refreshed,
+    treeSettled: () => sidePanel.settled(),
     opened: () => opening,
     source: () => last,
     linkDeviceDefaults: () => linkDefaults.on,
@@ -1503,7 +1515,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     },
     setTree: (t) => {
       if (t.detail !== undefined && t.detail !== tree.detail) detailControl?.setValue(t.detail);
-      if (t.open !== undefined && t.open !== tree.open) openControl?.setValue(t.open);
+      const open = t.open;
+      if (open !== undefined && open !== tree.open) instant(() => openControl?.setValue(open));
     },
     setPickLevel: (level) => {
       selection.level = level;

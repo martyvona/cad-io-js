@@ -29,14 +29,14 @@
       --view-bg: #404040; --panel-bg: #1f1f1f; --panel-fg: #ddd; --panel-border: #111; --muted: #777;
       --muted-icon: #666; --expander: #aaa; --icon: #9bb4cc; --row-selected: #2c5d87; --row-focus: #6a9fd0;
       --overlay-fg: #ddd; --status-bg: rgba(0, 0, 0, 0.5); --details-bg: rgba(0, 0, 0, 0.7); --error-fg: #ff8a80;
-      --failed-fg: #ff6b6b; --grip: rgba(255, 255, 255, 0.35); --input-fg: #eee; --input-bg: #2a2a2a; --border: #555;
+      --failed-fg: #ff6b6b; --input-fg: #eee; --input-bg: #2a2a2a; --border: #555;
       --button-bg: #333; --button-hover: #3c3c3c; --link: #8ab4f8;
     }
     :root[data-theme="light"] {
       --view-bg: #ffffff; --panel-bg: #f4f4f4; --panel-fg: #222; --panel-border: #c4c4c4; --muted: #999;
       --muted-icon: #aaa; --expander: #666; --icon: #4a7096; --row-selected: #b3d4f0; --row-focus: #4a86c5;
       --overlay-fg: #222; --status-bg: rgba(255, 255, 255, 0.75); --details-bg: rgba(255, 255, 255, 0.85);
-      --error-fg: #c62828; --failed-fg: #d32f2f; --grip: rgba(0, 0, 0, 0.3); --input-fg: #111; --input-bg: #fff;
+      --error-fg: #c62828; --failed-fg: #d32f2f; --input-fg: #111; --input-bg: #fff;
       --border: #bbb; --button-bg: #e8e8e8; --button-hover: #dcdcdc; --link: #1a5fb4;
     }
     /* lil-gui's own light theme (its documentation's). */
@@ -57,39 +57,50 @@
       overscroll-behavior: none; }
     /* No long-press menu or text selection on the model. */
     #view { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    /* The tree panel: --side its open width, --side-now the width shown while closed or moving (side-handle.ts). */
     #side {
-      position: absolute; left: 0; top: 0; bottom: 0; width: var(--side); background: var(--panel-bg);
+      position: absolute; left: 0; top: 0; bottom: 0; width: var(--side-now, var(--side)); background: var(--panel-bg);
       color: var(--panel-fg);
       font: 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif; border-right: 1px solid var(--panel-border);
     }
-    #tree { position: absolute; inset: 0; }
-    /* The handle that drags the panel's width (side-handle.ts), over its right edge. */
+    #tree { position: absolute; inset: 0; overflow: hidden; }
+    /* Shut: no border, nothing in it to focus; its tab stays. */
+    body.tree-closed #side { border-right: 0; box-shadow: none; }
+    body.tree-closed #tree, body.tree-closed #side-handle { visibility: hidden; }
+    /* The strip that drags the panel's width (side-handle.ts), over its right edge; mouse screens only. */
     #side-handle {
       position: absolute; top: 0; bottom: 0; right: -4px; width: 7px; z-index: 3; cursor: col-resize;
       touch-action: none;
     }
     #side-handle:hover, #side-handle.dragging { background: rgba(255, 154, 46, 0.5); }
-    /* Touch: no hover to show it, and a finger is wide: a wider grip, always shown. */
-    @media (pointer: coarse) {
-      #side-handle { right: -12px; width: 24px; }
-      #side-handle::after {
-        content: ''; position: absolute; left: 9px; top: 50%; width: 6px; height: 48px; margin-top: -24px;
-        border-radius: 3px; background: var(--grip);
-      }
-      #side-handle:hover { background: none; }
+    /* The tab at the middle of its right edge (side-handle.ts): a tap toggles the panel, a drag resizes it; its
+       chevron points the way a tap would move it. */
+    #side-tab {
+      position: absolute; top: 50%; left: 100%; width: 14px; height: 44px; margin-top: -22px; z-index: 4;
+      display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+      background: var(--panel-bg); color: var(--expander); border: 1px solid var(--panel-border); border-left: 0;
+      border-radius: 0 6px 6px 0; cursor: pointer; touch-action: none;
     }
-    #view { position: absolute; top: 0; bottom: 0; right: 0; left: var(--side); }
-    body.tree-closed #side { display: none; }
-    body.tree-closed #view { left: 0; }
-    /* Narrow screens (phones): the tree over the view, when open, at the narrowest it can be dragged to by default
-       (side-handle.ts's MIN), and at most to 40 pixels from the right edge. */
+    #side-tab:hover, #side-tab.dragging { color: var(--panel-fg); background: var(--button-hover, #333); }
+    #side-tab.opens svg { transform: scaleX(-1); }
+    /* Touch: a finger is wide and there's no hover: a bigger tab, and no strip. */
+    @media (pointer: coarse) {
+      #side-handle { display: none; }
+      #side-tab { width: 24px; height: 56px; margin-top: -28px; }
+      #side-tab svg { width: 10px; height: 15px; }
+      #side-tab:hover { color: var(--expander); background: var(--panel-bg); }
+    }
+    #view { position: absolute; top: 0; bottom: 0; right: 0; left: var(--side-now, var(--side)); }
+    /* Narrow screens (phones): the tree over the view, 140 pixels by default, and at most to 40 pixels from the right
+       edge. */
     @media (max-width: 700px) {
       :root { --side: 140px; }
       #view { left: 0; }
-      #side { width: min(var(--side), calc(100% - 40px)); z-index: 2; box-shadow: 4px 0 12px rgba(0, 0, 0, 0.5); }
-      /* The gnomon beside the open panel, past its handle (the touch grip reaches 12px beyond its edge); the same
-         width as #side's, the view being the page's width here. */
-      body:not(.tree-closed) #gnomon { left: calc(min(var(--side), 100% - 40px) + 16px); }
+      #side { width: min(var(--side-now, var(--side)), calc(100% - 40px)); z-index: 2;
+        box-shadow: 4px 0 12px rgba(0, 0, 0, 0.5); }
+      /* The gnomon beside the panel, past its strip (which reaches 4px beyond its edge); the same width as #side's,
+         the view being the page's width here (body: over #gnomon's own rule below). */
+      body #gnomon { left: calc(min(var(--side-now, var(--side)), 100% - 40px) + 8px); }
     }
     #view canvas { display: block; }
     /* The controls flush with the right edge (lil-gui leaves 15 pixels; past a notch's safe area on phones). */
