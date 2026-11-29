@@ -1,15 +1,14 @@
 # no shebang, this script is designed only to be sourced
 
 # cad-io-js development environment: checks that the tools this repository expects are installed and recent enough,
-# and sets up their environment (Rust's ~/.cargo/env, the project's Emscripten SDK) in the current shell.
+# and sets up their environment (the project's Emscripten SDK) in the current shell.
 # Prints the commands to install or update anything that's missing or too old, for macOS or Linux.
 #
 # Usage: source env.sh    (bash or zsh; running it as a script only checks, since it can't change your shell)
 #
 # Minimum versions are known requirements (Node 24.6 from package.json, for Worker.cpuUsage; CMake 3.10 from OCCT).
-# The toolchains that make the WebAssembly modules are exact, so every host builds the same bytes: Rust as
-# rust-toolchain.toml pins it (rustup installs it), Emscripten (with the wasm-opt truck's build uses) the project's own,
-# third_party/emsdk, as scripts/fetch-emsdk.sh pins it.
+# The toolchain that makes the WebAssembly modules is exact, so every host builds the same bytes: Emscripten, the
+# project's own, third_party/emsdk, as scripts/fetch-emsdk.sh pins it.
 
 script_dir="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
@@ -107,11 +106,6 @@ _sj_have() {
 
 # --- Environment setup -------------------------------------------------------------------------------------------
 
-# Rust: rustup's installer puts the tools in ~/.cargo/bin, added to PATH by ~/.cargo/env.
-if ! command -v cargo >/dev/null 2>&1 && [ -f "${CARGO_HOME:-$HOME/.cargo}/env" ]; then
-  . "${CARGO_HOME:-$HOME/.cargo}/env"
-fi
-
 # Node through nvm, if node isn't on PATH yet.
 if ! command -v node >/dev/null 2>&1 && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
   . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
@@ -148,7 +142,7 @@ _sj_report error curl "$(_sj_have curl --version)" "" "downloads in the pull scr
 _sj_report error unzip "$(_sj_have unzip -v)" "" "NIST packages in test_corpus/third_party/pull.sh" ||
   _sj_fix_pkg unzip "brew install unzip" unzip unzip
 
-# Native builds: the OCCT WebAssembly build and the Rust backends.
+# Native builds: the WebAssembly builds of OCCT and SMLib.
 _sj_report error cmake "$(_sj_have cmake --version)" 3.10.0 "configures the OCCT build" ||
   _sj_fix_pkg cmake "brew install cmake    # or: brew upgrade cmake" cmake cmake
 _sj_report error make "$(_sj_have make --version)" "" "builds OCCT (Unix Makefiles generator)" ||
@@ -159,36 +153,8 @@ _sj_emcc=
 _sj_emv=$_sj_repo/third_party/emsdk/upstream/emscripten/emscripten-version.txt
 [ -f "$_sj_emv" ] && _sj_emcc=$(tr -d '"' < "$_sj_emv")
 _sj_report error emscripten "$_sj_emcc" "=$(sed -nE 's/^VERSION=//p' "$_sj_repo/scripts/fetch-emsdk.sh")" \
-  "compiles OCCT; its wasm-opt optimizes truck (third_party/emsdk)" ||
+  "compiles the WebAssembly modules (third_party/emsdk)" ||
   _sj_fix "\"$_sj_repo/scripts/fetch-emsdk.sh\" && source \"$_sj_repo/env.sh\""
-
-# Rust: the version rust-toolchain.toml pins, which rustup selects (and installs) inside the repository. The version
-# only from a --version that succeeds: rustup's error for a toolchain it lacks names that toolchain's version.
-_sj_rust=$(sed -nE 's/^channel = "(.*)"/\1/p' "$_sj_repo/rust-toolchain.toml")
-_sj_rust_fix() {
-  if command -v rustup >/dev/null 2>&1; then
-    _sj_fix "(cd \"$_sj_repo\" && rustup toolchain install)"
-  else
-    _sj_fix "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . \"\$HOME/.cargo/env\""
-  fi
-}
-_sj_report error rustc "$(cd "$_sj_repo" && rustc --version 2>/dev/null | cut -d" " -f2)" "=$_sj_rust" \
-  "builds the truck backend" || _sj_rust_fix
-_sj_report error cargo "$(cd "$_sj_repo" && cargo --version 2>/dev/null | cut -d" " -f2)" "=$_sj_rust" \
-  "Rust package manager" || _sj_rust_fix
-if command -v rustup >/dev/null 2>&1; then
-  if (cd "$_sj_repo" && rustup target list --installed 2>/dev/null) | grep -qx wasm32-unknown-unknown; then
-    printf '  %-8s %-12s %s\n' ok wasm32 "rustup target wasm32-unknown-unknown"
-  else
-    printf '  %-8s %-12s %s\n' MISSING wasm32 "(rustup target wasm32-unknown-unknown, for the truck backend)"
-    _sj_errors=$((_sj_errors + 1))
-    _sj_fix "(cd \"$_sj_repo\" && rustup toolchain install)"
-  fi
-elif command -v rustc >/dev/null 2>&1; then
-  printf '  %-8s %-12s %s\n' missing rustup "(rustc isn't managed by rustup, which rust-toolchain.toml needs)"
-  _sj_warnings=$((_sj_warnings + 1))
-  _sj_fix "# replace the system Rust with rustup: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
-fi
 
 # Optional tools.
 # Python: third_party/pull.sh installs pypdf into a local venv (third_party/.venv) to extract the JT, QIF and IGES
@@ -229,7 +195,7 @@ if [ ! -d "$_sj_repo/node_modules/typescript" ]; then
   _sj_fix "(cd \"$_sj_repo\" && npm install)"
 fi
 if [ ! -d "$_sj_repo/third_party/OCCT/.git" ] || [ ! -d "$_sj_repo/third_party/stepcode/.git" ]; then
-  printf '  %-8s %-12s %s\n' missing third_party "(OCCT, stepcode, truck, ... checkouts)"
+  printf '  %-8s %-12s %s\n' missing third_party "(OCCT, stepcode, usd-brep, ... checkouts)"
   _sj_warnings=$((_sj_warnings + 1))
   _sj_fix "\"$_sj_repo/third_party/pull.sh\""
 fi
@@ -257,8 +223,8 @@ fi
   echo "(env.sh was run, not sourced: the environment changes above don't persist. Use: source env.sh)"
 
 _sj_status=$((_sj_errors > 0))
-unset -f _sj_version _sj_ge _sj_fix _sj_fix_pkg _sj_report _sj_have _sj_rust_fix
-unset _sj_os _sj_pkg _sj_errors _sj_warnings _sj_fixes _sj_emcc _sj_emv _sj_rust _sj_repo _sj_py _sj_typst _sj_timeout
+unset -f _sj_version _sj_ge _sj_fix _sj_fix_pkg _sj_report _sj_have
+unset _sj_os _sj_pkg _sj_errors _sj_warnings _sj_fixes _sj_emcc _sj_emv _sj_repo _sj_py _sj_typst _sj_timeout
 if [ $_sj_sourced = 1 ]; then
   unset _sj_sourced
   return $_sj_status 2>/dev/null || true

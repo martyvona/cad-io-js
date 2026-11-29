@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { analysisHeaderText } from '../gen/header.ts';
-import { analysisRustText } from '../gen/rust.ts';
 import {
   ANALYSIS_COLUMNS, ANALYSIS_MAGIC, ANALYSIS_TABLES, analysisFor, analysisRowCount, type AnalysisRows,
   type AnalysisTableName, type BrepAnalysis, type BrepData, BrepFormatError, COLUMNS, CONTINUITY, FACING,
@@ -57,15 +56,13 @@ const sameValues = (a: ArrayLike<number>, b: ArrayLike<number>, what: string) =>
   for (let i = 0; i < a.length; i++) assert.ok(Object.is(a[i], b[i]), `${what}[${i}]: ${a[i]} vs ${b[i]}`);
 };
 
-test('include/cad_analysis.h is what gen/header.ts writes, include/cad_analysis.rs what gen/rust.ts writes', () => {
+test('include/cad_analysis.h is what gen/header.ts writes', () => {
   assert.equal(readFileSync(join(here, '../include/cad_analysis.h'), 'utf8'), analysisHeaderText(),
     'stale: run node packages/cad-brep/gen/header.ts');
-  assert.equal(readFileSync(join(here, '../include/cad_analysis.rs'), 'utf8'), analysisRustText(),
-    'stale: run node packages/cad-brep/gen/rust.ts');
 });
 
 test('the generated headers name every column and enum value of analysis-layout.ts, in order', () => {
-  const h = analysisHeaderText(), rs = analysisRustText();
+  const h = analysisHeaderText();
   const snake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   const names = ANALYSIS_COLUMNS.map((c) => `CBA_${snake(c.table)}_${snake(c.column)}`.toUpperCase());
   const enumBody = h.slice(h.indexOf('enum cba_column {'), h.indexOf('CBA_COLUMN_COUNT\n'));
@@ -73,16 +70,8 @@ test('the generated headers name every column and enum value of analysis-layout.
   assert.deepEqual([...enumBody.matchAll(/^ {2}(CBA_\w+), \/\* (\w+) x (\d+) \*\//gm)].map((m) => m.slice(1)),
     ANALYSIS_COLUMNS.map((c, k) => [names[k], C_TYPES[c.type], String(c.width)]));
   assert.match(h, new RegExp(`#define CBA_MAGIC "${ANALYSIS_MAGIC}"`));
-  assert.match(rs, new RegExp(`pub const MAGIC: &\\[u8; 4\\] = b"${ANALYSIS_MAGIC}";`));
-  assert.match(rs, new RegExp(`pub const COLUMN_COUNT: usize = ${ANALYSIS_COLUMNS.length};`));
   const header = 8 + 8 * ANALYSIS_COLUMNS.length;
   assert.match(h, new RegExp(`#define CBA_HEADER_BYTES ${header}\n`));
-  assert.match(rs, new RegExp(`pub const HEADER_BYTES: usize = ${header};`));
-  const letters = ANALYSIS_COLUMNS.map((c) => ({ u8: 'b', i32: 'i', u32: 'u', f64: 'f' })[c.type]).join('');
-  assert.match(rs, new RegExp(`const TYPES: &\\[u8; COLUMN_COUNT\\] = b"${letters}";`));
-  // Each accessor returns its column's type, at its index.
-  ANALYSIS_COLUMNS.forEach((c, k) => assert.ok(rs.includes(`pub fn ${snake(c.table).toLowerCase()}_`
-    + `${snake(c.column).toLowerCase()}(&self) -> &[${c.type}] { self.slice(${k}) }`), `${c.table}.${c.column}`));
   const bytes = h.slice(h.indexOf('bytes[CBA_COLUMN_COUNT] = {'), h.indexOf('};', h.indexOf('bytes[CBA_COLUMN')));
   assert.deepEqual(bytes.match(/\d+(?=,)/g)!.map(Number), ANALYSIS_COLUMNS.map((c) => BYTES[c.type]));
   for (const [name, table] of [['PROVENANCE', PROVENANCE], ['TRUST', MEASURE_TRUST], ['CONTINUITY', CONTINUITY],
@@ -363,29 +352,6 @@ function corrupt(a: BrepAnalysis): Uint8Array[] {
 const kinds = [PROVENANCE.healed, MEASURE_TRUST.exact, CONTINUITY.g2, SINGULARITY.normalVanishes, FACING.in,
   FACING_FROM.both, LOGICAL.unknown, COLUMNS.length].map(String);
 const words = (a: BrepAnalysis) => Array.from(a.analysis.model, (w) => w.toString(16).padStart(8, '0'));
-
-const rustc = spawnSync('rustc', ['--version']).status === 0;
-
-test('a Rust reader sees through cad_analysis.rs what the views see', { skip: !rustc && 'no rustc' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cad-analysis-rs-'));
-  try {
-    const exe = join(dir, 'reader-rs');
-    execFileSync('rustc', ['--edition', '2021', '-D', 'warnings', '-O', join(here, 'reader_analysis.rs'), '-o', exe]);
-    for (const [name, a, file] of await samples(dir)) {
-      const lines = execFileSync(exe, [file]).toString().trim().split('\n').map((line) => line.split(' '));
-      assert.deepEqual(lines.slice(0, -3).map(([k, n, sum, bad]) => [k, n, Number(sum), bad]), expectedSums(a), name);
-      assert.deepEqual(lines.at(-3), ['model', ...words(a)], name);
-      assert.deepEqual(lines.at(-2), ['coedge.face', Array.from(a.coedge.face).join(',')], name);
-      assert.deepEqual(lines.at(-1), ['kinds', ...kinds]);
-      for (const bad of corrupt(a)) {
-        writeFileSync(file, bad);
-        assert.equal(spawnSync(exe, [file]).status, 2, `${name}: refused`);
-      }
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 const compilers = [['cc', '-std=c99', '-x', 'c'], ['c++', '-std=c++17', '-x', 'c++']].filter(([cc]) =>
   spawnSync(cc!, ['--version']).status === 0);

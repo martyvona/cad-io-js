@@ -42,9 +42,6 @@ export const MODULES: { module: string; rebuild: string; inputs: string[] }[] = 
     + 'OCCT or its patches changed)', inputs: [...occt, 'packages/tess-occt/build-probe.sh', ...brep, ...toolchain] },
   { module: 'packages/tess-smlib/dist/smlib_tess.wasm', rebuild: 'tess-smlib (build.sh; build-smlib.sh first if '
     + 'SMLib or its build changed)', inputs: [...smlib, ...brep, ...toolchain] },
-  { module: 'packages/tess-truck/dist/tess_truck.wasm', rebuild: 'tess-truck (build.sh)',
-    inputs: ['packages/tess-truck/native', 'packages/tess-truck/build.sh', 'Cargo.toml', 'Cargo.lock',
-      'rust-toolchain.toml', 'third_party/pull.sh', 'scripts/emsdk-env.sh', 'scripts/fetch-emsdk.sh'] },
 ];
 
 /** The hash of the tracked files under paths, by their paths and their contents in the working tree. */
