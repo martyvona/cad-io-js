@@ -821,3 +821,36 @@ TEST_CASE("thinTiltLimit (off by default): a face over its patch meshed again ho
     }
   }
 }
+
+TEST_CASE("collapseNeedles (on by default): no face left more turned than off; run after collapseTurned, which it "
+  "would take a mend from before it (lmp1NeedleOrder's #1040745)") {
+  cadgeom::Model m = load("lmp1NeedleOrder");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.1, 15 * M_PI / 180);
+  REQUIRE(o.collapseNeedles);
+  o.collapseNeedles = false;
+  // (The output's origin as the importer sets it, the centre of the vertices' box: the needles turn as shipped.)
+  Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+  for (int i = 0; i < m.vertices(); i++) {
+    const Vec3 p = m.vertexPoint(i);
+    lo = {std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z)};
+    hi = {std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z)};
+  }
+  o.outputOrigin[0] = 0.5 * (lo.x + hi.x), o.outputOrigin[1] = 0.5 * (lo.y + hi.y);
+  o.outputOrigin[2] = 0.5 * (lo.z + hi.z);
+  PartMesher off(m, o);
+  o.collapseNeedles = true;
+  PartMesher on(m, o);
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  int seen = 0;
+  for (int f = 0; f < m.faces(); f++) {
+    REQUIRE(off.face(f).status == cadgeom::Status::ok);
+    REQUIRE(on.face(f).status == cadgeom::Status::ok);
+    CHECK(on.face(f).defectTurned <= off.face(f).defectTurned);
+    if (id[f] == 1040745) {
+      seen++;
+      CHECK_EQ(on.face(f).defectTurned, 0);
+    }
+  }
+  CHECK_EQ(seen, 1);
+}

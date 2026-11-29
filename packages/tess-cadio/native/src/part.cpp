@@ -43,6 +43,8 @@ constexpr int kCollapseTries = 2048;
  * worse by it, the metric's least angle then deciding.
  */
 constexpr double kFlipNormalTie = 1e-3;
+/** PartOptions::collapseNeedles' sweeps over a face's needles, at most. */
+constexpr int kNeedleSweeps = 4;
 
 using namespace cadgeom;
 
@@ -1873,6 +1875,80 @@ struct PartMesher::Impl {
   }
 
   /**
+   * PartOptions::collapseNeedles on face f's mesh as just made (collapseAround's machinery): each needle (thinner than
+   * the floor across, its corners' normals agreeing, its facet against all three, in double) has its shortest edge
+   * that's no fixed segment collapsed, its free end (the mesher's own point, unpinned) onto the other, kept where the
+   * merged point's triangles hold: manifold, no (u, v) area changing sign, within the deviation, fewer turned (as
+   * shipped or in double) than before, refused by the criteria no more often. The dropped triangles out at the end.
+   */
+  void collapseNeedles(int f) {
+    FaceMesh& fm = faces[f];
+    const CollapseInfo& si = collapseInfo[f];
+    if (!si.usable || !criteria[f] || !surfaces[f]) return;
+    std::vector<Singularity> sing;
+    surfaces[f]->singularities(sing);
+    const double near = cadgeom::Tolerances(m).face(f);
+    const double floor = refinementFloor(cadgeom::Tolerances(m).part(), o.d.linear);
+    const size_t nm = mesherTriangles[f], np = si.uv.size();
+    // (Pinned: a fan's points, the fixed segments' ends; only the mesher's own points move.)
+    std::vector<char> pinned(np, 0), dead(nm, 0);
+    for (size_t t = nm; 3 * t + 2 < fm.triangles.size(); t++)
+      for (int k = 0; k < 3; k++)
+        if (static_cast<size_t>(fm.triangles[3 * t + k]) < np) pinned[fm.triangles[3 * t + k]] = 1;
+    for (auto [a, b] : si.fixed) {
+      if (static_cast<size_t>(a) < np) pinned[a] = 1;
+      if (static_cast<size_t>(b) < np) pinned[b] = 1;
+    }
+    auto movable = [&](int32_t v) { return static_cast<size_t>(v) < np && si.sample[v].first == -1 && !pinned[v]; };
+    auto length = [&](int32_t a, int32_t b) { return norm(fm.points[b] - fm.points[a]); };
+    auto needle = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 p[3] = {fm.points[i], fm.points[j], fm.points[k]}, n[3] = {fm.normals[i], fm.normals[j], fm.normals[k]};
+      return isNeedle(p, n, floor);
+    };
+    // (Turned as shipped or in double; refused by the face's criteria; within the deviation.)
+    auto turned = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 g = cross(fm.points[j] - fm.points[i], fm.points[k] - fm.points[i]);
+      return turnedAsShipped(f, i, j, k, sing, near) || dot(g, fm.normals[i] + fm.normals[j] + fm.normals[k]) < 0;
+    };
+    auto refusedBy = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec2 uv[3] = {si.uv[i], si.uv[j], si.uv[k]};
+      return !criteria[f]->accept(uv);
+    };
+    auto holds = [&](int32_t i, int32_t j, int32_t k) {
+      const Vec3 p[3] = {fm.points[i], fm.points[j], fm.points[k]};
+      const Vec2 uv[3] = {si.uv[i], si.uv[j], si.uv[k]};
+      return deviationWithin(f, p, uv);
+    };
+    const int done = tesscadio::collapseNeedles(si.uv, fm.triangles, nm, dead, si.fixed, movable, length, needle,
+      turned, refusedBy, holds, kNeedleSweeps);
+    if (!done) return;
+    fm.needlesCollapsed += done;
+    std::vector<int64_t> to(nm, -1);
+    size_t n = 0;
+    for (size_t t = 0; t < nm; t++)
+      if (!dead[t]) {
+        to[t] = static_cast<int64_t>(n);
+        if (n != t)
+          std::copy(fm.triangles.begin() + 3 * t, fm.triangles.begin() + 3 * t + 3, fm.triangles.begin() + 3 * n);
+        n++;
+      }
+    fm.triangles.erase(fm.triangles.begin() + 3 * n, fm.triangles.begin() + 3 * nm);
+    const bool haveRef = refused[f].size() == fm.rejected.size();
+    std::vector<int32_t> rej;
+    std::vector<Refused> ref;
+    for (size_t k = 0; k < fm.rejected.size(); k++) {
+      const size_t r = static_cast<size_t>(fm.rejected[k]);
+      const int64_t nr = r < nm ? to[r] : static_cast<int64_t>(r - (nm - n));
+      if (nr < 0) continue;
+      rej.push_back(static_cast<int32_t>(nr));
+      if (haveRef) ref.push_back(refused[f][k]);
+    }
+    fm.rejected = std::move(rej);
+    if (haveRef) refused[f] = std::move(ref);
+    mesherTriangles[f] = n;
+  }
+
+  /**
    * A face whose output, welded at its shipped positions (float32 minus the output's origin, else as computed), has
    * an edge with a corner within the face's tolerance of a pole or apex used twice the same way (flip.h's
    * foldedEdges) fails: its pole's fan folds over itself (PartOptions::failFoldedFans). The facing check exempts
@@ -3098,6 +3174,12 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.meshFrozenAgain();
   I.memos.clear();
   if (I.o.collapseTurned) I.collapseTurned();
+  // (Once, on the meshes as the rounds, areaBalance, thinTiltLimit and collapseTurned leave them: inside every
+  // meshing, collapsing changes the refused triangles and so the rounds' splits, and the meshes after can hold needles
+  // it can't mend; before collapseTurned, a needle's collapse can take away the move that mends a turned triangle.)
+  if (I.o.collapseNeedles)
+    for (int f = 0; f < nf; f++)
+      if (I.faces[f].status == Status::ok && !I.isFrozen(f)) I.collapseNeedles(f);
   I.failCapped();
   I.checkDeviation();
   I.checkOffSurface();

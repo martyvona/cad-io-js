@@ -19,10 +19,12 @@ test('meshDeflections: a profile, each value replaced if given; an unknown profi
   assert.deepEqual(meshDeflections({ profile: 'fine', linearDeflection: 0.03 }), { linearDeflection: 0.03,
     angularDeflection: MESH_PROFILES.fine.angularDeflection, edgeAngularDeflection: MESH_PROFILES.fine
       .edgeAngularDeflection });
-  // An angle given alone: edges at the profiles' ratio of it, not the profile's edge angle.
+  // An angle given alone: the profile's edge angle kept (the two are independent), whatever the profile.
   assert.equal(EDGE_ANGLE_RATIO, 0.5);
   assert.deepEqual(meshDeflections({ angularDeflection: 0.5 }), { linearDeflection: 0.1, angularDeflection: 0.5,
-    edgeAngularDeflection: 0.25 });
+    edgeAngularDeflection: MESH_PROFILES.medium.edgeAngularDeflection });
+  assert.deepEqual(meshDeflections({ profile: 'fine', angularDeflection: 0.01 }), { linearDeflection: 0.05,
+    angularDeflection: 0.01, edgeAngularDeflection: MESH_PROFILES.fine.edgeAngularDeflection });
   // An edges' angle given alone: the profile's faces' angle kept; both given: both kept.
   assert.deepEqual(meshDeflections({ profile: 'coarse', edgeAngularDeflection: 0.1 }), { linearDeflection: 0.2,
     angularDeflection: MESH_PROFILES.coarse.angularDeflection, edgeAngularDeflection: 0.1 });

@@ -1216,3 +1216,55 @@ test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' 
     assert.ok(Math.abs(after) <= 0.005, `#${id} at 1%: ${after}`);
   }
 });
+
+const GKV = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/');
+/** Each face's edges of one triangle only, by position: its border, and any hole. */
+function borders(r: TessellationResult): Map<number | null, string[]> {
+  const out = new Map<number | null, string[]>();
+  for (const f of r.faces) {
+    const at = (i: number) => [0, 1, 2].map((k) => r.positions[3 * i + k]).join(',');
+    const uses = new Map<string, number>();
+    for (let t = f.start; t < f.start + f.count; t += 3)
+      for (let k = 0; k < 3; k++) {
+        const e = [at(r.indices[t + k]!), at(r.indices[t + (k + 1) % 3]!)].sort().join(' ');
+        uses.set(e, (uses.get(e) ?? 0) + 1);
+      }
+    out.set(f.entityId, [...uses].filter(([, n]) => n === 1).map(([e]) => e).sort());
+  }
+  return out;
+}
+/** Part `id` of the corpus file meshed with collapseNeedles off and on; on, no face with more turned, the same
+ * faces failed, every face's border where it was (no point on an edge moved, no hole) and as many open edges. */
+async function needlesOffOn(file: string, id: number) {
+  const { importStep } = await import('../../step-import/src/index.ts');
+  const { scene } = await importStep(new Uint8Array(fs.readFileSync(path.join(GKV, file))));
+  const p = scene.parts.find((q) => q.sources[0]?.id === id && q.brep)!;
+  const rq = { format: 'cad-brep' as const, data: new Uint8Array(p.brep!.model.buffer), origin: p.origin,
+    linearDeflection: 0.1, angularDeflection: 15 * Math.PI / 180 };
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init({ collapseNeedles: false }), await on.init();
+  const a = await off.tessellate(rq), b = await on.tessellate(rq);
+  const turned = (r: TessellationResult) => new Map([...keptDefects(r)].map(([f, w]) =>
+    [f, Number(/(\d+) triangles turned/.exec(w)?.[1] ?? 0)]));
+  const ta = turned(a), tb = turned(b);
+  for (const [f, n] of tb) assert.ok(n <= (ta.get(f) ?? 0), `#${f}: ${n} turned against ${ta.get(f) ?? 0} off`);
+  assert.deepEqual([...failedCauses(b).keys()].sort(), [...failedCauses(a).keys()].sort());
+  const ba = borders(a);
+  for (const [f, e] of borders(b)) assert.deepEqual(e, ba.get(f), `#${f}'s border`);
+  const d = openBrep(p.brep!.model.buffer);
+  assert.equal(openEdges(d, b).open.length, openEdges(d, a).open.length);
+  return { ta, tb };
+}
+const corpus = (file: string) => skip || (!fs.existsSync(path.join(GKV, file)) ? 'corpus not pulled' : false);
+test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needles collapsed: most of its turned '
+  + 'triangles gone, no face with more turned than off, the same faces failed, every border unchanged',
+  { timeout: 600_000, skip: corpus('OCC8228.stp') }, async () => {
+  const { ta, tb } = await needlesOffOn('OCC8228.stp', 10);
+  assert.ok(ta.get(64818)! > 10_000, `#64818 off: ${ta.get(64818)}`);
+  // (Under a fifth only with the fans the first sweep's collapses mend swept again.)
+  assert.ok(tb.get(64818)! < 0.2 * ta.get(64818)!, `#64818 on: ${tb.get(64818)} against ${ta.get(64818)}`);
+});
+test('init({collapseNeedles}): bug27693_cornetta #22, needles whose free end is on an edge left: every border '
+  + 'unchanged', { timeout: 120_000, skip: corpus('bug27693_cornetta-step.stp') }, async () => {
+  await needlesOffOn('bug27693_cornetta-step.stp', 22);
+});

@@ -110,3 +110,25 @@ Built, off by default but with a target (the choice above reads it). A request w
 - **g:** the longest edge, against `partSize` (`tc_part_size`), the part's size recorded with the records.
 
 **Its cost** (2026-11-27, `workdir/2026-11-27_records/`: the user's 4,062 healed parts meshed by OCCT at medium with edges and measures, the records' steps timed in thread CPU, under load 19, so the ratios not the seconds): OCCT's meshing 405 s; the records themselves 10.3 s (2.5 % of it) and the part's size 7.7 s (1.9 %); tess-cadio's first-meshing counts for (h) 1,295 s, 3.2 x OCCT's meshing, nearly all of it tess-cadio's edge phase (sampling the edges and placing their uses, which the count's domain needs: natively, sit-stand #1663 12.3 of 13.8 s, LMP1 #172440 22.5 of 23.6 s). The records' columns are 2.3 % of the results' bytes (20.7 MB for 909 MB); a worker loading tess-cadio for them grows to at most 207 MiB. tess-cadio's own results need no counts (their caps are reported), so the cost is a foreign backend's, and only with `recordExpected`.
+
+## The survey
+
+Every face judged as `tessellateScene` judges it (`classifyAll` and `wantsFallback` on each level's records, after join, fill and orient), each backend alone with no fallback, for each target and profile (2026-11-29, `workdir/2026-11-28_fail/survey_report.md`, t2-oracle 206a672: the profiles' edges' angle, healed, `HEAL_VERSION` 11; the 654 parts, 49,820 faces, and the user's models, 2,811 parts, 141,102 faces). Counts only; (c) and (d) are unchecked for OCCT and SMLib, which favours them.
+
+At medium, faces in error (parts with any; under analysis, faces wanting the fallback), and faces past 2 % of the oracle's area:
+
+| | rendering | manufacturing | analysis | past 2 % |
+|---|---|---|---|---|
+| 654, tess-cadio | 48 (21) | 149 (30) | 30,631 (1,147) | 129 |
+| 654, OCCT | 349 (25) | 406 (35) | 37,155 (2,474) | 334 |
+| 654, SMLib | 119 (32) | 412 (77) | 39,015 (2,462) | 303 |
+| models, tess-cadio | 16 (11) | 84 (36) | 80,507 (2,177) | 225 |
+| models, OCCT | 48 (33) | 308 (67) | 109,119 (2,805) | 796 |
+| models, SMLib | 92 (54) | 380 (106) | 112,734 (2,805) | 928 |
+
+Coarse and fine, faces in error (rendering, manufacturing) and wanting the fallback (analysis), coarse / fine: the 654, tess-cadio 42 / 51, 147 / 209, 25,983 / 34,461; OCCT 377 / 351, 453 / 407, 32,981 / 40,677; SMLib 133 / 3,782, 343 / 3,874, 35,865 / 41,986. The models, tess-cadio 37 / 16, 139 / 723, 69,983 / 92,214; OCCT 114 / 54, 346 / 320, 104,513 / 114,230; SMLib 134 / 8,214, 615 / 8,399, 107,899 / 116,918 (SMLib's fine counts are six large parts out of memory: `backends.md`, SMLib). Triangles at medium (total, the median part's): the 654, tess-cadio 16.1 M (104), OCCT 23.7 M (92), SMLib 7.6 M (86); the models 24.1 M (1,974), 18.2 M (1,572), 19.6 M (1,968).
+
+- **Rendering:** tess-cadio has the fewest faces in error at every profile on both sets. Its largest class is (k), faces without triangles (the 654: 37, 38, 42 coarse to fine; the models 14, 8, 11); on the models (b) at coarse (33), none at medium and 2 at fine.
+- **Manufacturing:** (a), manifold and sewn (the open edges), is tess-cadio's largest on the 654 (83, 85, 147), at medium against OCCT's 77 and SMLib's 132; on the models 28 against 195 and 191. (m), folds, is its largest on the models (70, 42, 680).
+- **Analysis:** (f), the smallest angle, dominates every backend and grows with fineness (tess-cadio's 654: 20,347, 24,640, 29,010 faces; the models 51,620, 64,572, 76,688), then (m) and (a). OCCT and SMLib also fail (g), the longest edge, on 12,000 to 13,000 faces (the 654) and 45,000 to 51,000 (the models); tess-cadio meshes to it.
+- **Folds at fine:** tess-cadio's 680 under manufacturing on the models are concentrated, B-spline faces of a few parts (`VW.step` #2422 160, #2477 46, each `lightarm` part 26); the fine distance, not the edges' angle (`lightarm-ap203.step` #3819: 26 faces in error at 3.75 degrees along edges, 37 at 7.5). Of the 1,334 faces any run finds folded, 1,139 are B-splines and 177 tori.
