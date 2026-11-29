@@ -4004,6 +4004,7 @@ await check('phone', async () => {
       guiClosed: document.querySelector('.lil-gui.root').classList.contains('closed'),
       overscroll: getComputedStyle(document.body).overscrollBehaviorY, touch: navigator.maxTouchPoints,
       handle: getComputedStyle(document.getElementById('side-handle')).display,
+      tab: getComputedStyle(document.getElementById('side-tab')).display,
       workers: viewer.model.meshing?.workers, spot, device: cadViewer.state().device,
       edgeStyle: viewer.render.edgeStyle,
       triangles: viewer.stats().triangles };
@@ -4016,10 +4017,10 @@ await check('phone', async () => {
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
     await new Promise((resolve) => setTimeout(resolve, 200));
     const selected = await evaluate(sessionId, '[...ui.selected()]') as number[];
-    // The tree opened: 140 pixels, the narrowest (and its border), over the view; its handle, 24 pixels for a finger,
+    // The tree opened: 140 pixels, the default (and its border), over the view; its tab, 24 pixels for a finger,
     // dragged by one to 200, and remembered.
     const widths = `new Promise((r) => setTimeout(r, 200)).then(() => {
-      const h = document.getElementById('side-handle').getBoundingClientRect();
+      const h = document.getElementById('side-tab').getBoundingClientRect();
       return { side: document.getElementById('side').getBoundingClientRect().width, handle: h.width,
         x: h.left + h.width / 2, y: h.top + h.height / 2, saved: localStorage.getItem('cad-viewer.side') }; })`;
     type W = { side: number; handle: number; x: number; y: number; saved: string | null };
@@ -4068,6 +4069,7 @@ await check('phone', async () => {
     })()`) as { panel: boolean; select: boolean };
     return { selected, opened, dragged, wide, focus, shotWidth };
   } }) as { after?: { treeClosed: boolean; guiClosed: boolean; overscroll: string; touch: number; handle: string;
+    tab: string;
     workers: number; spot?: { id: number; x: number; y: number }; triangles: number; edgeStyle: string;
     device: { detected: string; used: string; profile: string } }; then?: { selected: number[];
     opened: { side: number; handle: number; saved: string | null }; dragged: { side: number; saved: string | null };
@@ -4083,14 +4085,14 @@ await check('phone', async () => {
     JSON.stringify(r.then?.focus)}`);
   expect(a.device.detected === 'phone' && a.device.used === 'phone' && a.device.profile === 'coarse' &&
     a.triangles === coarseTriangles, `a phone, meshed coarse (${coarseTriangles} triangles): ${j}`);
-  expect(a.overscroll === 'none' && a.touch > 0 && a.workers <= 3 && a.handle === 'block' && a.edgeStyle === 'thin',
-    `phone settings (thin edges too): ${j}`);
+  expect(a.overscroll === 'none' && a.touch > 0 && a.workers <= 3 && a.handle === 'none' && a.tab === 'flex' &&
+    a.edgeStyle === 'thin', `phone settings (thin edges too; the tab, not the strip): ${j}`);
   expect(!!a.spot, `no part to tap: ${j}`);
   expect(r.then?.selected.join() === String(a.spot!.id), `a tap selects: ${JSON.stringify(r.then)}, ${j}`);
   const t = r.then!;
   expect(t.opened.side === 141 && t.opened.handle === 24 && t.opened.saved === null, `the tree opened on a phone: ${
     JSON.stringify(t)}`);
-  expect(t.dragged.side === 201 && t.dragged.saved === '200', `the tree's handle dragged by a finger: ${
+  expect(t.dragged.side === 201 && t.dragged.saved === '200', `the tree's tab dragged by a finger: ${
     JSON.stringify(t)}`);
   expect(t.wide === 390 - 40 + 1, `a width too wide for the window, capped (and its border): ${JSON.stringify(t)}`);
   return undefined;
@@ -6058,6 +6060,7 @@ await check('new model', async () => {
     const control = (name) => [...document.querySelectorAll('.lil-gui .controller')]
       .find((c) => c.textContent.includes(name)).querySelector('input');
     control('Show the tree').click();
+    await cadViewer.idle();
     const byHand = closed();
     control('Cut along X').click();
     control('Flip Y').click();
@@ -6088,8 +6091,9 @@ await check('tree width', async () => {
   type Widths = { side: number; view: number; saved: string | null };
   const r = await page(`?url=${encodeURIComponent('/content/as1.glb')}&check`, `(() => {
     localStorage.removeItem('cad-viewer.side');
+    // (Above the tab, which lies over the strip's middle.)
     const h = document.getElementById('side-handle').getBoundingClientRect();
-    return { x: h.left + h.width / 2, y: h.top + h.height / 2 };
+    return { x: h.left + h.width / 2, y: h.top + 40 };
   })()`, { then: async (sessionId, after) => {
     const { x, y } = after as { x: number; y: number };
     const mouse = (type: string, at: number, extra: object = {}) => send('Input.dispatchMouseEvent', { type, x: at,
@@ -6116,6 +6120,114 @@ await check('tree width', async () => {
   expect(dragged.side === 401 && near(dragged.view, before.view - 100) && dragged.saved === '400',
     `dragged: ${j}`);
   expect(reset.side === 301 && near(reset.view, before.view) && reset.saved === null, `reset: ${j}`);
+  return undefined;
+});
+// The tree panel's tab, at the middle of its right edge (real mouse events): a click closes the panel, eased (the
+// width shrinking over several frames, never past its ends), to 0 (no border, the tree hidden, the view the window's
+// width), the tab still there at the window's edge, its chevron turned and its tooltip saying it opens; a click opens
+// it again at the width it had. Dragged narrower than 24 pixels it closes, the open width kept; dragged open from
+// closed, it opens at that width, remembered. A press on the strip doesn't toggle. The API (as links) opens and closes
+// it at once, as does a click when reduced motion is preferred.
+await check('tree tab', async () => {
+  const evaluate = async (sessionId: string, expression: string) => ((await send('Runtime.evaluate', { expression,
+    returnByValue: true, awaitPromise: true }, sessionId)) as { result: { value: unknown } }).result.value;
+  const look = `cadViewer.idle().then(() => {
+    const t = document.getElementById('side-tab').getBoundingClientRect();
+    const side = document.getElementById('side');
+    const b = side.getBoundingClientRect();
+    return { side: b.width, mid: Math.abs(t.top + t.height / 2 - (b.top + b.height / 2)),
+      border: getComputedStyle(side).borderRightWidth,
+      view: viewer.renderer.domElement.getBoundingClientRect().left,
+      closed: document.body.classList.contains('tree-closed'),
+      tree: getComputedStyle(document.getElementById('tree')).visibility,
+      opens: document.getElementById('side-tab').classList.contains('opens'),
+      title: document.getElementById('side-tab').title, open: cadViewer.state().tree?.open,
+      tab: { left: t.left, width: t.width, x: t.left + t.width / 2, y: t.top + t.height / 2 },
+      saved: localStorage.getItem('cad-viewer.side') }; })`;
+  type Look = { side: number; mid: number; border: string; view: number; closed: boolean; tree: string; opens: boolean;
+    title: string; open?: boolean; tab: { left: number; width: number; x: number; y: number }; saved: string | null };
+  const r = await page(`?url=${encodeURIComponent('/content/as1.glb')}&check`, `(async () => {
+    localStorage.removeItem('cad-viewer.side');
+    document.documentElement.style.setProperty('--side', '360px');
+    await cadViewer.idle();
+    return true;
+  })()`, { then: async (sessionId) => {
+    const mouse = (type: string, x: number, y: number, extra: object = {}) => send('Input.dispatchMouseEvent',
+      { type, x, y, button: 'left', ...extra }, sessionId);
+    const click = async (x: number, y: number) => {
+      await mouse('mouseMoved', x, y, { button: 'none' });
+      await mouse('mousePressed', x, y, { buttons: 1, clickCount: 1 });
+      await mouse('mouseReleased', x, y, { clickCount: 1 });
+    };
+    const drag = async (x: number, y: number, dx: number) => {
+      await mouse('mouseMoved', x, y, { button: 'none' });
+      await mouse('mousePressed', x, y, { buttons: 1, clickCount: 1 });
+      for (let k = 1; k <= 5; k++) await mouse('mouseMoved', x + dx * k / 5, y, { buttons: 1 });
+      await mouse('mouseReleased', x + dx, y, { clickCount: 1 });
+    };
+    const open = await evaluate(sessionId, look) as Look;
+    // Clicked, then the panel's width each frame until it's shut.
+    await click(open.tab.x, open.tab.y);
+    const frames = await evaluate(sessionId, `(async () => {
+      const w = [];
+      for (let i = 0; i < 120 && !document.body.classList.contains('tree-closed'); i++) {
+        w.push(document.getElementById('side').getBoundingClientRect().width);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      return w;
+    })()`) as number[];
+    const shut = await evaluate(sessionId, look) as Look;
+    await click(shut.tab.x, shut.tab.y);
+    const reopened = await evaluate(sessionId, look) as Look;
+    // A press on the strip, not moved: nothing.
+    const strip = await evaluate(sessionId, `(() => { const h = document.getElementById('side-handle')
+      .getBoundingClientRect(); return { x: h.left + h.width / 2, y: h.top + 40 }; })()`) as { x: number; y: number };
+    await click(strip.x, strip.y);
+    const pressed = await evaluate(sessionId, look) as Look;
+    // Dragged to 10 pixels: closed, its open width kept.
+    await drag(reopened.tab.x, reopened.tab.y, 10 - 361);
+    const narrowed = await evaluate(sessionId, look) as Look;
+    // Dragged open from closed, by 150 pixels.
+    await drag(narrowed.tab.x, narrowed.tab.y, 150);
+    const dragged = await evaluate(sessionId, look) as Look;
+    // The API (as links): at once, not eased.
+    const api = await evaluate(sessionId, `(() => {
+      ui.setTree({ open: false });
+      const w = document.getElementById('side').getBoundingClientRect().width;
+      ui.setTree({ open: true });
+      return w;
+    })()`) as number;
+    // Reduced motion preferred: a click closes it at once.
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] },
+      sessionId);
+    await click(dragged.tab.x, dragged.tab.y);
+    const reduced = await evaluate(sessionId, `document.body.classList.contains('tree-closed')`) as boolean;
+    // (The remembered width forgotten: later pages share this browser's storage.)
+    await evaluate(sessionId, `localStorage.removeItem('cad-viewer.side')`);
+    return { open, frames, shut, reopened, pressed, narrowed, dragged, api, reduced };
+  } }) as { then: { open: Look; frames: number[]; shut: Look; reopened: Look; pressed: Look; narrowed: Look;
+    dragged: Look; api: number; reduced: boolean } };
+  const t = r.then;
+  const j = JSON.stringify(t);
+  expect(t.open.side === 361 && !t.open.closed && t.open.open === true && !t.open.opens &&
+    /^Close/.test(t.open.title) && Math.abs(t.open.tab.left - 360) <= 1 && t.open.mid <= 1 && t.shut.mid <= 1,
+    `open: the tab at the middle of the panel's edge: ${j}`);
+  const f = t.frames;
+  const between = f.filter((w) => w > 1 && w < 360);
+  expect(between.length >= 3 && f.every((w, i) => i === 0 || w <= f[i - 1]!) && f.every((w) => w <= 361),
+    `closing eased over frames, shrinking: ${j}`);
+  expect(t.shut.closed && t.shut.side === 0 && t.shut.border === '0px' && t.shut.view === 0 &&
+    t.shut.tree === 'hidden' && t.shut.opens && /^Open/.test(t.shut.title) && t.shut.open === false &&
+    t.shut.tab.left === 0 && t.shut.tab.width > 10, `shut: ${j}`);
+  expect(t.reopened.side === 361 && !t.reopened.closed && t.reopened.open === true && !t.reopened.opens &&
+    t.reopened.tree === 'visible', `reopened at its width: ${j}`);
+  expect(t.pressed.side === 361 && t.pressed.open === true, `a press on the strip: nothing: ${j}`);
+  expect(t.narrowed.closed && t.narrowed.side === 0 && t.narrowed.open === false && t.narrowed.saved === null,
+    `dragged under 24 pixels: closed, the width kept: ${j}`);
+  expect(!t.dragged.closed && t.dragged.open === true && t.dragged.side === 151 && t.dragged.saved === '150',
+    `dragged open: ${j}`);
+  expect(t.api === 0, `the API's at once: ${j}`);
+  expect(t.reduced, `reduced motion: at once: ${j}`);
   return undefined;
 });
 // The tree scrolls sideways when names don't fit: rows as wide as their content (no ellipsis), all as wide as the
@@ -8331,27 +8443,27 @@ await check('axes gnomon symbols', async () => {
   return undefined;
 });
 // On a phone the tree panel lies over the view: the gnomon's box moves beside it while it's open, following its width,
-// and back to the corner when it closes.
+// and back to the corner when it closes (eased, waited for).
 await check('axes gnomon beside the phone tree', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
     const at = () => {
       const g = document.getElementById('gnomon').getBoundingClientRect();
       const s = document.getElementById('side').getBoundingClientRect();
-      const h = document.getElementById('side-handle').getBoundingClientRect();
-      return { left: g.left, side: s.right, handle: h.right, open: !document.body.classList.contains('tree-closed') };
+      return { left: g.left, side: s.right, open: !document.body.classList.contains('tree-closed') };
     };
-    const set = (open) => ui.gui.controllersRecursive().find((c) => c._name === 'Show the tree').setValue(open);
+    const set = (open) => (ui.gui.controllersRecursive().find((c) => c._name === 'Show the tree').setValue(open),
+      cadViewer.idle());
     const out = {};
-    set(false); out.closed = at();
-    set(true); out.open = at();
+    await set(false); out.closed = at();
+    await set(true); out.open = at();
     document.documentElement.style.setProperty('--side', '200px'); out.wider = at();
     document.documentElement.style.removeProperty('--side');
     return out;
-  })()`, { phone: true }) as { after: Record<string, { left: number; side: number; handle: number; open: boolean }> };
+  })()`, { phone: true }) as { after: Record<string, { left: number; side: number; open: boolean }> };
   const a = r.after, j = JSON.stringify(a);
   expect(!a.closed!.open && a.closed!.left < 10, `closed: in the corner: ${j}`);
-  expect(a.open!.open && a.open!.left >= a.open!.handle, `open: beside the panel and its handle: ${j}`);
+  expect(a.open!.open && a.open!.left >= a.open!.side + 4, `open: beside the panel and its strip: ${j}`);
   expect(a.wider!.left - a.open!.left === a.wider!.side - a.open!.side && a.wider!.side > a.open!.side,
     `following the panel's width: ${j}`);
   return undefined;
