@@ -204,6 +204,22 @@ cadgeom::Status foldNormal(const cadgeom::Surface& s, double u, double v, double
   bool* folded = nullptr);
 
 /**
+ * The crossings of the surface's breaks (its knots, its domain's ends) within the face's (u, v) box (`uv`, widened by
+ * 1% of its size each way; at most 64 breaks each way, else none) where a partial all but vanishes without the
+ * surface collapsing there (no pole or apex within `tol` of it): |S_u| or |S_v| under 1e-3 x its typical size, the
+ * median of its magnitudes over a 5 x 5 grid inside the box. There the normal turns within a sliver of (u, v) round
+ * the point and the curvature from the derivatives is 1 / that partial (bug29979_firetherm_12 #14259's B-spline,
+ * |S_u| 3.5e-4 at its corner against 0.3 to 5 inside: its expected triangles 265 where 29 do, refinement chasing the
+ * grid's sizes into the corner, its slivers there turned): the criteria's grid node nearest one takes a neighbour's
+ * metric, as on a pole's line. Their (u, v) and 3D points.
+ */
+struct VanishingCorner {
+  cadgeom::Vec2 uv;
+  cadgeom::Vec3 point;
+};
+std::vector<VanishingCorner> vanishingCorners(const cadgeom::Surface& s, cadgeom::Box2 uv, double tol);
+
+/**
  * Face f's criteria, on its surface over `uv` (the box of its boundary in (u, v), for the bounds); null with
  * Status::unsupported where they can't be made.
  */

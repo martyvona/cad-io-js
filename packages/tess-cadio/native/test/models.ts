@@ -2125,6 +2125,37 @@ export function skewPatch(): BrepBuilder {
 }
 
 /**
+ * A biquadratic B-spline patch 10 mm square, bulging 2 mm at its middle, whose two poles at its corner (0, 0) along u
+ * are 1.5e-3 mm apart: S_u there 3e-3 against about 10 elsewhere (3e-4 of it, as bug29979_firetherm_12 #14259's), the
+ * surface not collapsed (S_u is not small along u = 0 or v = 0 off the corner). Bounded by its four sides (its
+ * iso-curves, p-curves on the domain's sides), so its vertex sits on the corner exactly (#14259's, healed).
+ */
+export function vanishingCornerPatch(): BrepBuilder {
+  const b = new BrepBuilder();
+  const z = [[0, 0, 0], [0, 4, 0], [0, 0, 0]];
+  const P = [0, 1, 2].map((i) => [0, 1, 2].map((j) => [5 * i, 5 * j, z[i]![j]!]));
+  P[1]![0] = [1.5e-3, 0, 0];
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 2, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [3, 3], poles: P, uClosed: false, vClosed: false, selfIntersect: false,
+    form: 'unspecified' });
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const vs = [P[0]![0]!, P[2]![0]!, P[2]![2]!, P[0]![2]!].map((point) => b.addVertex({ point }));
+  // (Each side's iso-curve from corner k to k + 1: its poles the surface's along it.)
+  const rows = [[0, 1, 2].map((i) => P[i]![0]!), [0, 1, 2].map((j) => P[2]![j]!), [2, 1, 0].map((i) => P[i]![2]!),
+    [2, 1, 0].map((j) => P[0]![j]!)];
+  const coedges: Coedge[] = rows.map((poles, k) => {
+    const a = uv[k]!, c = uv[(k + 1) % 4]!;
+    const curve = b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3], poles, closed: false,
+      selfIntersect: false, form: 'unspecified' });
+    const edge = b.addEdge({ curve, start: vs[k]!, end: vs[(k + 1) % 4]!, sameSense: true, range: [0, 1] });
+    return { edge, orientation: 'forward' as const, pcurve: b.addCurve(line2(a, [c[0]! - a[0]!, c[1]! - a[1]!])) };
+  });
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+
+/**
  * A quarter disc of radius 4 in z = 0 (its sides on the x and y axes, its arc from (4, 0, 0) to (0, 4, 0)) on a flat
  * bilinear B-spline, no p-curves: with `skew`, the rhombus with corners (0, -4), (12, 2), (0, 8), (-12, 2), u and v
  * along (12, 6) and (-12, 6) (not orthogonal, so its metric in (u, v) has a cross term, the sides running diagonally
@@ -3419,7 +3450,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
-  quarterDiscStraight: () => quarterDiscPatch(false), ballWithFlat: () => ballWithFlat(),
+  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),

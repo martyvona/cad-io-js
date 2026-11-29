@@ -2328,6 +2328,36 @@ TEST_CASE("countExpected: a face's triangles as its own size metric expects them
   CHECK(std::fabs(skewGot - skewWant) <= 0.05 * skewWant);
 }
 
+TEST_CASE("a B-spline corner where S_u all but vanishes, its vertex on it, is a degenerate point to the size metric: "
+  "vanishingCornerPatch meshed in a few hundred triangles, none turned; a pole's rows not such a corner") {
+  // (vanishingCornerPatch: its two corner poles along u 1.5e-3 apart, |S_u| 3e-3 there, 3e-4 of its median; with the
+  // corner's curvature taken from its derivatives, 1 / |S_u|, the face expects 4,449 triangles and meshes 15,225. The
+  // same patch with that pole at the side's middle meshes 118.)
+  cadgeom::Model m = load("vanishingCornerPatch");
+  REQUIRE(m.ok());
+  cadgeom::Status st;
+  const auto s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+  REQUIRE(s);
+  const auto found = vanishingCorners(*s, cadgeom::Box2{{0, 1}, {0, 1}}, 1e-5);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0].uv.x == 0 && found[0].uv.y == 0);
+  CHECK(cadgeom::norm(found[0].point) == 0);
+  PartMesher pm(m, options(0.1, 0.26));
+  const FaceMesh& fm = pm.face(0);
+  REQUIRE(fm.status == cadgeom::Status::ok);
+  if (!(fm.triangles.size() / 3 <= 400 && fm.defectTurned == 0))
+    std::printf("  vanishingCornerPatch: %zu triangles, %d turned\n", fm.triangles.size() / 3, fm.defectTurned);
+  CHECK(fm.triangles.size() / 3 <= 400);
+  CHECK(fm.defectTurned == 0);
+  // A ball's pole rows collapse (poles): not corners where a partial vanishes.
+  cadgeom::Model ball = load("bsplineBall");
+  REQUIRE(ball.ok());
+  const auto b = cadgeom::makeSurface(ball, ball.faceSurface(0), st);
+  REQUIRE(b);
+  const cadgeom::SurfaceDomain D = b->domain();
+  CHECK(vanishingCorners(*b, cadgeom::Box2{{D.u.lo, D.u.hi}, {D.v.lo, D.v.hi}}, 1e-5).empty());
+}
+
 TEST_CASE("a collapsed row of poles a fitting's noise apart is a pole to the size metric's grid: the face expects as "
   "many triangles as with the row exact") {
   // (bsplineBallNoisy: the unit ball with its pole rows' poles up to 3e-6 off, within its tolerance, so still poles,
