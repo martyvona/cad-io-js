@@ -4104,13 +4104,16 @@ await check('phone', async () => {
 // once more with the selected node not coming back (simulated: its path not found), the status line says so (the
 // hidden one's override stays on its node, meshed again in place).
 // The device (a desktop here, headless Chrome): detected so, meshed medium; the Device control overrides it (a tablet:
-// coarse), remembered across pages, and Auto clears that; the Profile control sets the deflections, which, moved,
-// make it custom; Defaults goes back to the device's profile.
+// coarse), remembered across pages, and Auto clears that; the Profile control sets the deflections (both angles),
+// which, moved, make it custom (the Edge angle too, leaving the faces' angle); Defaults goes back to the device's
+// profile.
 await check('device', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     const c = (name) => ui.gui.controllersRecursive().find((x) => x._name === name);
     const now = () => ({ ...cadViewer.state().device, mm: viewer.settings.linearDeflection,
-      deg: Math.round(viewer.settings.angularDeflection * 1e6) / 1e6, stored: localStorage.getItem('cad-viewer.device'),
+      deg: Math.round(viewer.settings.angularDeflection * 1e6) / 1e6,
+      edge: Math.round(viewer.settings.edgeAngularDeflection * 1e6) / 1e6,
+      stored: localStorage.getItem('cad-viewer.device'),
       auto: c('Device').$select.options[0].text,
       workers: viewer.model?.meshing?.workers, triangles: viewer.stats()?.triangles });
     const start = now();
@@ -4126,9 +4129,24 @@ await check('device', async () => {
     const fine = now();
     c('Deflection (mm)').setValue(0.07);
     const custom = now();
+    c('Profile').setValue('fine');
+    c('Edge angle (degrees)').setValue(5);
+    const edge = now();
+    // Meshed so: the edges' angle in meshedWith and in the page's link.
+    const before = viewer.nextLoad();
+    c('Mesh again').getValue().call(c('Mesh again').object);
+    for (let t = 0; t < 600 && (viewer.nextLoad() === before || !viewer.model?.meshing); t++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await cadViewer.idle();
+    const meshed = { edge: viewer.model.meshedWith.edgeAngularDeflection,
+      link: new URL(cadViewer.link()).searchParams.get('edgeAngularDeflection') };
+    // The faces' angle set alone: the edges' angle in effect kept (the angles are independent).
+    ui.setMeshing({ profile: 'custom', angularDeflection: 22 });
+    const alone = now();
     c('Defaults').getValue().call(c('Defaults').object);
     const defaults = now();
-    return { start, tablet, fine, custom, defaults };
+    return { start, tablet, fine, custom, edge, meshed, alone, defaults };
   })()`, { then: async (sessionId) => {
     // Another page: the override remembered, then cleared by Auto.
     const evaluate = async (expression: string) => ((await send('Runtime.evaluate', { expression, returnByValue: true,
@@ -4143,18 +4161,22 @@ await check('device', async () => {
       return { again, auto: { ...cadViewer.state().device, stored: localStorage.getItem('cad-viewer.device') } };
     })()`);
   } }) as { after: Record<string, Record<string, unknown>>; then: Record<string, Record<string, unknown>> };
-  const { start, tablet, fine, custom, defaults } = r.after;
+  const { start, tablet, fine, custom, edge, meshed, alone, defaults } = r.after;
   const j = JSON.stringify({ ...r.after, ...r.then });
   expect(start!.detected === 'desktop' && start!.used === 'desktop' && start!.profile === 'medium' &&
-    start!.mm === 0.1 && start!.deg === 15 && start!.stored === null && start!.auto === 'Auto (desktop)' &&
+    start!.mm === 0.1 && start!.deg === 15 && start!.edge === 7.5 && start!.stored === null && start!.auto === 'Auto (desktop)' &&
     start!.triangles === triangles, `a desktop, medium: ${j}`);
   expect(tablet!.used === 'tablet' && tablet!.profile === 'coarse' && tablet!.mm === 0.2 && tablet!.deg === 30 &&
-    tablet!.stored === 'tablet', `overridden as a tablet: ${j}`);
+    tablet!.edge === 15 && tablet!.stored === 'tablet', `overridden as a tablet: ${j}`);
   expect((start!.workers as number) > 3 && (tablet!.workers as number) <= 3 && tablet!.triangles === coarseTriangles,
     `meshed again as a tablet: ${j}`);
-  expect(fine!.profile === 'fine' && fine!.mm === 0.05 && fine!.deg === 7.5, `fine: ${j}`);
+  expect(fine!.profile === 'fine' && fine!.mm === 0.05 && fine!.deg === 7.5 && fine!.edge === 3.75, `fine: ${j}`);
+  // The edges' angle moved: custom, the faces' angle as it was.
+  expect(edge!.profile === 'custom' && edge!.mm === 0.05 && edge!.deg === 7.5 && edge!.edge === 5, `edge angle: ${j}`);
+  expect(meshed!.edge === 5 && meshed!.link === '5', `meshed with the edge angle, linked: ${j}`);
+  expect(alone!.profile === 'custom' && alone!.deg === 22 && alone!.edge === 5, `the faces' angle alone: ${j}`);
   expect(custom!.profile === 'custom' && custom!.mm === 0.07 && custom!.deg === 7.5, `custom: ${j}`);
-  expect(defaults!.profile === 'coarse' && defaults!.mm === 0.2, `the tablet's defaults: ${j}`);
+  expect(defaults!.profile === 'coarse' && defaults!.mm === 0.2 && defaults!.edge === 15, `the tablet's defaults: ${j}`);
   const { again, auto } = r.then;
   expect(again!.used === 'tablet' && again!.detected === 'desktop' && again!.choice === 'tablet' &&
     auto!.used === 'desktop' && auto!.profile === 'medium' && auto!.stored === null, `remembered, then auto: ${j}`);
@@ -4828,7 +4850,8 @@ await check('go to a face', async () => {
     + '&linearDeflection=1.2e-6';
   const f = (await page(`${url}&face=77&check=dialogs`, look) as { after: Got }).after, j = JSON.stringify(f);
   expect(f.meshedWith.profile === 'custom' && f.meshedWith.linearDeflection === 1.2e-6
-    && new URL(f.link ?? 'x:').searchParams.get('linearDeflection') === '0.0000012', `the address's deflection, `
+    && new URL(f.link ?? 'x:').searchParams.get('linearDeflection') === '0.0000012'
+    && new URL(f.link ?? 'x:').searchParams.get('edgeAngularDeflection') === '7.5', `the address's deflection, `
     + `meshed with and linked: ${j}`);
   expect(f.selected.length === 1 && f.selected[0]!.endsWith('/face#77') && f.detail, `face=77 selected: ${j}`);
   expect(f.height < f.all, `zoomed to it: ${j}`);
@@ -9046,7 +9069,8 @@ await check('cap hatching', async () => {
 // The state's meshing and hidden faces (recordings' snapshots): a face hidden through one placement listed below every
 // placement of its part, its nodes made or not; the controls' meshing settings, and those the model was meshed with
 // apart; a recording begun mid-session replays in a fresh page meshing as the model was (the same triangles), the
-// controls' settings and the hidden faces as they were, with nothing diverging.
+// controls' settings and the hidden faces as they were, with nothing diverging; one from before edges had an angle of
+// their own, with the edges' angle it was meshed with.
 await check('snapshot: meshing and hidden faces', async () => {
   const first = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
@@ -9094,6 +9118,16 @@ await check('snapshot: meshing and hidden faces', async () => {
   // The recording with its end's meshing changed: replay says so.
   const tampered = structuredClone(a.rec);
   tampered.events.findLast((e) => e.type === 'state')!.state!.meshing!.linearDeflection = 0.3;
+  // As recorded before edges had an angle of their own (none in any state), the model meshed custom at 22 degrees:
+  // replayed meshing with the edges' angle it had then, half the faces'.
+  type Settings = { profile?: string; angularDeflection?: number; edgeAngularDeflection?: number };
+  const older = structuredClone(a.rec) as { events: { type: string; state?: { meshing?: Settings;
+    model?: { meshedWith?: Settings } } }[] };
+  for (const e of older.events) {
+    for (const m of [e.state?.meshing, e.state?.model?.meshedWith]) if (m) delete m.edgeAngularDeflection;
+  }
+  Object.assign(older.events.find((e) => e.type === 'state')!.state!.model!.meshedWith!, { profile: 'custom',
+    angularDeflection: 22 });
   const second = await page('?check', `(async () => {
     await cadViewer.ready;
     const report = await cadViewer.replay(${JSON.stringify(a.rec)});
@@ -9102,11 +9136,16 @@ await check('snapshot: meshing and hidden faces', async () => {
     // The controls show it.
     const shown = ui.gui.controllersRecursive().find((c) => c._name === 'Deflection (mm)').$input.value;
     const tampered = await cadViewer.replay(${JSON.stringify(tampered)});
+    await cadViewer.replay(${JSON.stringify(older)});
+    await cadViewer.idle();
+    const old = cadViewer.state().model?.meshedWith;
     return { report, triangles: st.model?.triangles, meshing: st.meshing, meshedWith: st.model?.meshedWith,
-      hidden: st.hidden, tampered: tampered.divergences, shown };
+      hidden: st.hidden, tampered: tampered.divergences, shown, old };
   })()`) as { after: { report: { divergences: string[] }; triangles: number; meshing: { linearDeflection: number };
-    meshedWith: { profile: string }; hidden: string[]; tampered: string[]; shown: string } };
+    meshedWith: { profile: string }; hidden: string[]; tampered: string[]; shown: string; old?: Settings } };
   const b = second.after;
+  expect(b.old?.profile === 'custom' && b.old.angularDeflection === 22 && b.old.edgeAngularDeflection === 11,
+    `an older recording: meshed with half its faces' angle for edges: ${JSON.stringify(b.old)}`);
   const k = JSON.stringify(b);
   expect(b.report.divergences.length === 0, `replayed with nothing diverging: ${k}`);
   expect(b.triangles === a.triangles && b.meshedWith.profile === 'coarse' && b.meshing.linearDeflection === 0.5 &&

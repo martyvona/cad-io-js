@@ -331,7 +331,7 @@ export function buildAutomation(viewer: Viewer, ui: Ui, location: Location): Cad
     const backends = backendsFromQuery(params, viewer.settings);
     if (backends.meshing) ui.setMeshing(backends.meshing);
     problems.push(...backends.problems);
-    // The deflections (profile=, linearDeflection=, angularDeflection=) likewise.
+    // The deflections (profile=, linearDeflection=, angularDeflection=, edgeAngularDeflection=) likewise.
     const deflection = deflectionFromQuery(params, viewer.settings);
     if (deflection.meshing) ui.setMeshing(deflection.meshing);
     problems.push(...deflection.problems);

@@ -964,13 +964,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       if (p !== 'custom') Object.assign(settings, profileSettings(p));
       shown();
     });
-  // Either deflection moved: custom.
+  // Any deflection moved: custom (the others as they were: the angles are independent).
   const custom = () => {
     settings.profile = 'custom';
     shown();
   };
   step.add(settings, 'linearDeflection', 0.001, 10).name('Deflection (mm)').onChange(custom);
   step.add(settings, 'angularDeflection', 1, 90).name('Angle (degrees)').onChange(custom);
+  step.add(settings, 'edgeAngularDeflection', 1, 90).name('Edge angle (degrees)').onChange(custom);
   step.add(settings, 'timeout', 0, 600, 1).name('Timeout (s, 0: none)');
   step.add(settings, 'cache').name('Cache (IndexedDB)');
   // Healing (cad-heal), before meshing; its fixes under a disclosure, closed.
