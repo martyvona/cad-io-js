@@ -3,8 +3,9 @@
 // here. Each has a distance, an angle between faces' normals (angularDeflection) and an angle along edges
 // (edgeAngularDeflection), the edges' half the faces': tess-cadio takes both, OCCT the faces' angle and SMLib the
 // edges' (each backend's one angle means a different turn per chord; those choices match OCCT's density along edges
-// at about its triangle count). A caller's own angle without an edge angle gets edges at the same ratio
-// (EDGE_ANGLE_RATIO), so a request or an override that names one angle still asks edges for half of it.
+// at about its triangle count). The two are independent: overriding one keeps the profile's other. Only deflections
+// with no edge angle at all (a backend's request made without a profile, an older recording) get edges at the
+// profiles' ratio of the faces' angle (EDGE_ANGLE_RATIO, edgeAngle).
 
 export type MeshProfile = 'coarse' | 'medium' | 'fine';
 
@@ -45,8 +46,8 @@ export const DEFAULT_MESH_PROFILE: MeshProfile = 'medium';
 
 /**
  * The deflections for a profile (default DEFAULT_MESH_PROFILE), each replaced by the value given, if any: so
- * `{ profile: 'fine', linearDeflection: 0.03 }` is fine's angles with a 0.03 mm distance. An angularDeflection given
- * without an edgeAngularDeflection gets edges EDGE_ANGLE_RATIO times it, not the profile's edge angle.
+ * `{ profile: 'fine', linearDeflection: 0.03 }` is fine's angles with a 0.03 mm distance. The angles are independent:
+ * an angularDeflection given alone keeps the profile's edge angle, and an edgeAngularDeflection alone its faces'.
  */
 export function meshDeflections(o: { profile?: MeshProfile; linearDeflection?: number; angularDeflection?: number;
   edgeAngularDeflection?: number } = {}): FullDeflections {
@@ -54,8 +55,7 @@ export function meshDeflections(o: { profile?: MeshProfile; linearDeflection?: n
   if (!p) throw new Error(`unknown meshing profile: ${o.profile}`);
   const angular = o.angularDeflection ?? p.angularDeflection;
   return { linearDeflection: o.linearDeflection ?? p.linearDeflection, angularDeflection: angular,
-    edgeAngularDeflection: o.edgeAngularDeflection ?? (o.angularDeflection !== undefined
-      ? EDGE_ANGLE_RATIO * angular : p.edgeAngularDeflection) };
+    edgeAngularDeflection: o.edgeAngularDeflection ?? p.edgeAngularDeflection };
 }
 
 /** The profile whose deflections these are exactly, if any (else they're custom). */

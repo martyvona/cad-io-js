@@ -79,9 +79,9 @@ test('stepconv: --coarse, --medium, --fine, each value replaced by -d or --angul
     [['--fine'], { profile: 'fine' }, 'fine: 0.05 mm, 7.5 deg, edges 3.75 deg'],
     [['--fine', '-d', '0.03'], { profile: 'fine', linearDeflection: 0.03 },
       'custom: 0.03 mm, 7.5 deg, edges 3.75 deg'],
-    // (An angle given alone: edges at half of it, so this is medium's.)
-    [['--coarse', '--angular-deflection', '15', '-d', '0.1'], { profile: 'medium' },
-      'medium: 0.1 mm, 15 deg, edges 7.5 deg'],
+    // (An angle given alone: the profile's edges' angle kept, so this is coarse's edges with medium's other values.)
+    [['--coarse', '--angular-deflection', '15', '-d', '0.1'], { profile: 'coarse', linearDeflection: 0.1,
+      angularDeflection: Math.PI / 12 }, 'custom: 0.1 mm, 15 deg, edges 15 deg'],
     [['--edge-angular-deflection', '10'], { profile: 'medium', edgeAngularDeflection: (10 * Math.PI) / 180 },
       'custom: 0.1 mm, 15 deg, edges 10 deg'],
     [['--angular-deflection', '20', '--edge-angular-deflection', '15'], { angularDeflection: (20 * Math.PI) / 180,
