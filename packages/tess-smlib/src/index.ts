@@ -151,7 +151,9 @@ export class SmlibTessellator implements Tessellator {
       print: () => {},
       printErr: () => {},
     }), failed])) as SmlibModule;
-    const missing = REQUIRED_EXPORTS.filter((k) => !(k in this.m!));
+    // Emscripten's glue names every export it expects, undefined where the module lacks it: so the value, not the
+    // key (another build's minified exports can still fill the names, so this doesn't catch every wrong module).
+    const missing = REQUIRED_EXPORTS.filter((k) => (this.m as unknown as Record<string, unknown>)[k] === undefined);
     if (missing.length) {
       this.m = undefined;
       throw new Error(`tess-smlib: the module lacks ${missing.join(', ')}: is native/smlib_tess.cpp linked in, with `

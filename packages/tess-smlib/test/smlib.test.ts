@@ -1300,3 +1300,8 @@ test('the wrapper gives SMLib the edges\' angle (edgeAngle), not the faces\': th
     assert.equal(await at({ angularDeflection: 0.9, edgeAngularDeflection: 0.25 }), half);
     assert.notEqual(await at({ angularDeflection: 0.5, edgeAngularDeflection: 0.5 }), half);
   });
+
+test('the wrong module for the glue (OCCT\'s): instantiation fails, and init rejects', { skip }, async () => {
+  const occt = path.join(import.meta.dirname, '../../tess-occt/dist/occt_tess.wasm');
+  if (fs.existsSync(occt)) await assert.rejects(new SmlibTessellator().init({ wasm: fs.readFileSync(occt) }));
+});

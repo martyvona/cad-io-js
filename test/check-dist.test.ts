@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { inputsHash, MODULES, stale } from '../scripts/check-dist.ts';
 
-const truck = MODULES.find(m => m.module.endsWith('/tess_truck.wasm'))!;
+const smlib = MODULES.find(m => m.module.endsWith('/smlib_tess.wasm'))!;
 
 function checkout(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-dist-'));
@@ -16,14 +16,14 @@ function checkout(): string {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.writeFileSync(path.join(dir, f), s);
   };
-  write('packages/tess-truck/native/src/lib.rs', 'fn a() {}\n');
-  write('packages/tess-truck/build.sh', 'cargo build\n');
-  write('Cargo.lock', 'lock\n');
+  write('packages/tess-smlib/native/smlib_tess.cpp', 'void a() {}\n');
+  write('packages/tess-smlib/build.sh', 'em++\n');
+  write('third_party/pull.sh', 'git\n');
   write('README.md', 'not an input\n');
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['add', '-A'], { cwd: dir });
-  write(truck.module, 'wasm');
-  write(`${truck.module}.inputs`, `${inputsHash(truck.inputs, dir)}\n`);
+  write(smlib.module, 'wasm');
+  write(`${smlib.module}.inputs`, `${inputsHash(smlib.inputs, dir)}\n`);
   return dir;
 }
 
@@ -32,7 +32,7 @@ test('check-dist: a module whose recorded inputs are the working tree\'s passes;
   try {
     assert.deepEqual(stale(dir), []);
     fs.writeFileSync(path.join(dir, 'README.md'), 'changed, not an input\n');
-    fs.writeFileSync(path.join(dir, 'packages/tess-truck/native/src/untracked.rs'), 'fn b() {}\n');
+    fs.writeFileSync(path.join(dir, 'packages/tess-smlib/native/untracked.cpp'), 'void b() {}\n');
     assert.deepEqual(stale(dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true });
@@ -41,13 +41,13 @@ test('check-dist: a module whose recorded inputs are the working tree\'s passes;
 
 test('check-dist: a tracked input changed, deleted or added, or no record, names the package to rebuild', () => {
   const cases: [string, (dir: string) => void, RegExp][] = [
-    ['changed', d => fs.appendFileSync(path.join(d, 'packages/tess-truck/native/src/lib.rs'), '// x\n'), /other/],
-    ['deleted', d => fs.rmSync(path.join(d, 'Cargo.lock')), /other/],
+    ['changed', d => fs.appendFileSync(path.join(d, 'packages/tess-smlib/native/smlib_tess.cpp'), '// x\n'), /other/],
+    ['deleted', d => fs.rmSync(path.join(d, 'third_party/pull.sh')), /other/],
     ['added', d => {
-      fs.writeFileSync(path.join(d, 'packages/tess-truck/native/src/new.rs'), '\n');
+      fs.writeFileSync(path.join(d, 'packages/tess-smlib/native/new.cpp'), '\n');
       execFileSync('git', ['add', '-A'], { cwd: d });
     }, /other/],
-    ['no record', d => fs.rmSync(path.join(d, `${truck.module}.inputs`)), /no record/],
+    ['no record', d => fs.rmSync(path.join(d, `${smlib.module}.inputs`)), /no record/],
   ];
   for (const [name, change, why] of cases) {
     const dir = checkout();
@@ -56,7 +56,7 @@ test('check-dist: a tracked input changed, deleted or added, or no record, names
       const s = stale(dir);
       assert.equal(s.length, 1, name);
       assert.match(s[0]!.why, why, name);
-      assert.match(s[0]!.rebuild, /^tess-truck /, name);
+      assert.match(s[0]!.rebuild, /^tess-smlib /, name);
     } finally {
       fs.rmSync(dir, { recursive: true });
     }

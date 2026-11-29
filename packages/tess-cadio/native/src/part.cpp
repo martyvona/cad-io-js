@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -345,7 +346,7 @@ struct PartMesher::Impl {
   /** In the rounds: the poles whose rings were shrunk for a split asked inside them, the faces meshed again for it. */
   int ringsShrunk = 0, ringFacesRemeshed = 0;
   /** Faces meshed again by balanceArea, over its passes. */
-  int areaBalanced = 0, areaUndone = 0;
+  int areaBalanced = 0, areaUndone = 0, thinRemeshed = 0, thinKept = 0;
   /** The progress of the pass under way (PartOptions::progress). */
   PartProgress at;
   void report(const PartProgress& p) const {
@@ -1031,6 +1032,71 @@ struct PartMesher::Impl {
       }
       for (int e : undo) em->restore(e, saved.at(e)), held.insert(e), areaUndone++;
       if (!undo.empty()) remesh(undo, nullptr);
+    }
+  }
+
+  /** Face f's meshing as meshOnce leaves it, to put a meshing back as it was (meshing again starts from the last). */
+  struct FaceState {
+    std::optional<FaceMesh> face;
+    std::optional<std::vector<Refused>> refused;
+    std::optional<LastMesh> last;
+    std::optional<std::vector<SplitRequest>> wanted;
+    std::optional<int> splitsDropped, crossingRuns, ringBlocked;
+    std::optional<size_t> crossingsBefore, mesherTriangles;
+    std::optional<std::set<std::pair<int, int>>> creaseSplits;
+    std::optional<std::vector<CreasePiece>> creases;
+    std::optional<std::set<int>> edgesOf;
+    std::optional<double> capKeep, patchRatio;
+    std::optional<char> retriedKept, lantern, sliver;
+    std::optional<long> meshedAt;
+    std::optional<std::pair<Range, Range>> faceBox;
+    std::optional<CollapseInfo> collapse;
+  };
+  template <class T> static std::optional<T> stateOf(const std::vector<T>& v, int f) {
+    return f < static_cast<int>(v.size()) ? std::optional<T>(v[f]) : std::nullopt;
+  }
+  template <class T> static void stateTo(std::vector<T>& v, int f, const std::optional<T>& x) {
+    if (x && f < static_cast<int>(v.size())) v[f] = *x;
+  }
+  FaceState saveFace(int f) const {
+    return {stateOf(faces, f), stateOf(refused, f), stateOf(last, f), stateOf(wanted, f), stateOf(splitsDropped, f),
+      stateOf(crossingRuns, f), stateOf(ringBlocked, f), stateOf(crossingsBefore, f), stateOf(mesherTriangles, f),
+      stateOf(creaseSplits, f), stateOf(creases, f), stateOf(edgesOf, f), stateOf(capKeep, f), stateOf(patchRatio, f), stateOf(retriedKept, f),
+      stateOf(lantern, f), stateOf(sliver, f), stateOf(meshedAt, f), stateOf(faceBox, f), stateOf(collapseInfo, f)};
+  }
+  void restoreFace(int f, const FaceState& x) {
+    stateTo(faces, f, x.face), stateTo(refused, f, x.refused), stateTo(last, f, x.last), stateTo(wanted, f, x.wanted);
+    stateTo(splitsDropped, f, x.splitsDropped), stateTo(crossingRuns, f, x.crossingRuns);
+    stateTo(ringBlocked, f, x.ringBlocked), stateTo(crossingsBefore, f, x.crossingsBefore);
+    stateTo(mesherTriangles, f, x.mesherTriangles);
+    stateTo(creaseSplits, f, x.creaseSplits), stateTo(creases, f, x.creases), stateTo(edgesOf, f, x.edgesOf);
+    stateTo(capKeep, f, x.capKeep), stateTo(patchRatio, f, x.patchRatio), stateTo(retriedKept, f, x.retriedKept);
+    stateTo(lantern, f, x.lantern), stateTo(sliver, f, x.sliver), stateTo(meshedAt, f, x.meshedAt);
+    stateTo(faceBox, f, x.faceBox), stateTo(collapseInfo, f, x.collapse);
+    if (f < static_cast<int>(memos.size())) memos[f].reset();
+  }
+
+  /** PartOptions::thinTiltLimit's pass: each face far enough over its patch meshed again holding thin triangles. */
+  void holdThin() {
+    if (!(o.thinTiltLimit > 0)) return;
+    const int nf = m.faces();
+    for (int f = 0; f < nf; f++) {
+      const FaceMesh& fm = faces[f];
+      if (fm.status != Status::ok || isFrozen(f) || !criteria[f] || !surfaces[f] || fm.triangles.empty()) continue;
+      const double before = patchRatio[f];
+      if (!(before > 1 + o.thinTiltLimit)) continue;
+      const bool cappedBefore = fm.capped;
+      const FaceState was = saveFace(f);
+      criteria[f]->setHoldThin(true);
+      if (f < static_cast<int>(memos.size())) memos[f].reset();
+      meshFace(f), thinRemeshed++;
+      const FaceMesh& n = faces[f];
+      if (n.status == Status::ok && (!n.capped || cappedBefore) && patchRatio[f] - 1 <= 0.5 * (before - 1)) {
+        capCheck(f), thinKept++;
+        continue;
+      }
+      criteria[f]->setHoldThin(false);
+      restoreFace(f, was);
     }
   }
 
@@ -2857,6 +2923,14 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   // (The faces balanceArea meshed again may want splits of their own: the rounds once more.)
   I.balanceArea();
   if (I.areaBalanced) runRounds(I.rounds + kRetryRounds);
+  I.holdThin();
+  if (I.thinKept) {
+    // (The faces kept ask splits of their neighbours, whose boundaries change: balanced once more.)
+    runRounds(I.rounds + kRetryRounds);
+    const int balanced = I.areaBalanced;
+    I.balanceArea();
+    if (I.areaBalanced > balanced) runRounds(I.rounds + kRetryRounds);
+  }
   I.meshFrozenAgain();
   I.memos.clear();
   if (I.o.collapseTurned) I.collapseTurned();
@@ -2874,6 +2948,8 @@ const EdgeMesh& PartMesher::edges() const { return *impl_->em; }
 int PartMesher::rounds() const { return impl_->rounds; }
 int PartMesher::ringsShrunk() const { return impl_->ringsShrunk; }
 int PartMesher::ringFacesRemeshed() const { return impl_->ringFacesRemeshed; }
+int PartMesher::thinRemeshed() const { return impl_->thinRemeshed; }
+int PartMesher::thinKept() const { return impl_->thinKept; }
 size_t PartMesher::verdictPeak() const { return impl_->memoPeak; }
 
 } // namespace tesscadio

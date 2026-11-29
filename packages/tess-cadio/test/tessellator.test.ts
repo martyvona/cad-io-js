@@ -11,8 +11,8 @@ import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgres
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
-import { CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter, ROUNDS_HEAD,
-  VERSION } from '../src/index.ts';
+import { type CadioFactory, CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
+  ROUNDS_HEAD, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
   poleRowFan,
@@ -91,6 +91,39 @@ test('closed models: every face meshed to its area, no open edge, every edge sha
     const got = areas(r);
     for (const o of oracleMeasures(d)) assert.ok(Math.abs(got.get(o.entityId)! - o.area) < 1e-6 * o.area, name);
   }
+});
+
+test('open edges: where its faces\' meshes miss each other, an error counting the edges (as OCCT\'s adapter says '
+  + 'it), judged by its edges whether or not they were asked for', { skip }, async () => {
+  // The module as built, but for its last triangle, collapsed to its first corner once meshed: the cube's edges that
+  // triangle had on its side are its neighbours' alone.
+  const real = (await import(new URL('../dist/tess_cadio.mjs', import.meta.url).href)).default as CadioFactory;
+  const spoilt: CadioFactory = async (o) => {
+    const m = await real(o) as Record<string, unknown> & { HEAPU32: Uint32Array };
+    const tess = m._tc_tessellate as (...a: number[]) => number;
+    const at = m._tc_indices as () => number, count = m._tc_num_indices as () => number;
+    m._tc_tessellate = (...a: number[]) => {
+      const rc = tess(...a), p = (at() >>> 0) >>> 2, n = count();
+      m.HEAPU32[p + n - 2] = m.HEAPU32[p + n - 1] = m.HEAPU32[p + n - 3]!;
+      return rc;
+    };
+    return m;
+  };
+  const t = new CadioTessellator();
+  await t.init({ glue: spoilt });
+  const d = MODELS.cube().finish();
+  const r = await t.tessellate(req('cube'));
+  const { open } = openEdges(d, r);
+  assert.ok(open.length > 0 && open.length < 12, `${open}`);
+  assert.deepEqual(r.diagnostics, [{ severity: 'error', message: `${open.length} edges along which the meshes of the `
+    + 'faces they join don\'t meet: the mesh is open there' }]);
+  const unasked = await t.tessellate(req('cube', { edges: false }));
+  assert.equal(unasked.edges, undefined);
+  assert.equal(unasked.edgePositions, undefined);
+  assert.deepEqual(unasked.diagnostics, r.diagnostics);
+  // The module as built: none.
+  const ok = await tessellator();
+  assert.deepEqual((await ok.tessellate(req('cube', { edges: false }))).diagnostics, []);
 });
 
 test('a fold of two planes, one built facing down with its sense false: both up, the dihedral 45 degrees', { skip },
@@ -1118,3 +1151,27 @@ test('edges at the request\'s edges\' angle (edgeAngle: half the faces\' when ab
     // Where the angle alone sets them, at least 2 pi / the angle chords, at most a tenth more (edges.cpp's spare).
     assert.ok(fine.circle >= 2 * Math.PI / 0.1 && fine.circle <= 2 * Math.PI / (0.9 * 0.1) + 1, `${fine.circle}`);
   });
+
+const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
+  + 'bug24383_224013.stp');
+test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' facets tilting past the angle, a few '
+  + 'percent over their areas off, within half a percent at 1%; off by default', { timeout: 600_000,
+  skip: skip || (!fs.existsSync(B24383) ? 'corpus not pulled' : false) }, async () => {
+  const { importStep } = await import('../../step-import/src/index.ts');
+  const { init: initOracle, Oracle } = await import('../../cad-oracle/src/index.ts');
+  const { scene } = await importStep(new Uint8Array(fs.readFileSync(B24383)));
+  const p = scene.parts.find((q) => q.sources[0]?.id === 11 && q.brep)!;
+  const d = openBrep(p.brep!.model.buffer), rq = { format: 'cad-brep' as const,
+    data: new Uint8Array(p.brep!.model.buffer), origin: p.origin, linearDeflection: 0.1,
+    angularDeflection: 15 * Math.PI / 180 };
+  using o = new Oracle(await initOracle(), p.brep!.model.buffer);
+  const exact = (id: number) => o.face(Array.from(d.face.id).indexOf(id)).area.value;
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init(), await on.init({ thinTiltLimit: 0.01 });
+  const a = areas(await off.tessellate(rq)), b = areas(await on.tessellate(rq));
+  for (const id of [11519, 11258]) {
+    const before = a.get(id)! / exact(id) - 1, after = b.get(id)! / exact(id) - 1;
+    assert.ok(before > 0.02, `#${id} off: ${before}`);
+    assert.ok(Math.abs(after) <= 0.005, `#${id} at 1%: ${after}`);
+  }
+});

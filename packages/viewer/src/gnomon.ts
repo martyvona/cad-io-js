@@ -31,7 +31,10 @@
 // for depth and came out dashed on high-DPI screens). A click on it (after the labels,
 // before the origin's box) hits a corner or an edge within CUBE_REACH pixels of where it's drawn, either side (outside
 // the cube too), a seen one (a face of it toward the viewer), else the face it's on (cubeFeatureAt); each as the signs
-// of that place from the cube's centre in the file's axes.
+// of that place from the cube's centre in the file's axes. A finger's tap hits faces only (corners and edges are too
+// small to tell apart under one). What a click at the mouse (`pointer`) would hit is highlighted, found again at each
+// draw (the cube turns under a still mouse): a face tinted, an edge or a corner's three stubs (cubeMark) drawn over in
+// the highlight colour.
 //
 // Labels move smoothly: each rides its placement point (which turns with the view, as its tip does), its nudge changing
 // at most NUDGE_SPEED as the view turns freely, and during a flight (Viewer's eased moves to a view) blended from what
@@ -88,6 +91,12 @@ export const CUBE_GAP = 0.24;
 export const CUBE_REACH = { corner: 7, edge: 5 };
 /** The cube's edges' width, CSS pixels. */
 const CUBE_EDGE_WIDTH = 1.25;
+/** The highlighted edge's or corner's lines' width, CSS pixels. */
+const CUBE_MARK_WIDTH = 3;
+/** A highlighted corner's stubs' length along its edges, in edge lengths. */
+export const CORNER_MARK = 1 / 3;
+/** How far a highlighted face's fill is from its own colour toward the highlight colour. */
+export const FACE_TINT = 0.5;
 /** The face views (camera.ts's VIEWS), each lettered on the cube's face that faces it. */
 export const CUBE_LETTERS: Partial<Record<ViewName, string>> = { front: 'F', back: 'K', left: 'L', right: 'R',
   top: 'T', bottom: 'M' };
@@ -125,6 +134,28 @@ export function cubeFeatureAt(p: Point2, corners: readonly Point2[], front: read
     }
   }
   return best?.signs;
+}
+
+/**
+ * The lines that highlight an edge or a corner of the view cube (its signs, as cubeFeatureAt gives them), as segments
+ * (pairs of points, x y z each) in the cube's own coordinates (0 to CUBE_SIZE): an edge whole, a corner's three edges
+ * CORNER_MARK of the way from it; a face (or nothing), none.
+ */
+export function cubeMark(signs: readonly number[]): number[] {
+  const at = signs.map((s) => (s + 1) / 2 * CUBE_SIZE);
+  const along = [0, 1, 2].filter((k) => signs[k] === 0);
+  if (along.length === 1) {
+    const a = [...at], b = [...at];
+    a[along[0]!] = 0;
+    b[along[0]!] = CUBE_SIZE;
+    return [...a, ...b];
+  }
+  if (along.length) return [];
+  return [0, 1, 2].flatMap((k) => {
+    const q = [...at];
+    q[k]! -= signs[k]! * CUBE_SIZE * CORNER_MARK;
+    return [...at, ...q];
+  });
 }
 
 /**
@@ -480,12 +511,23 @@ export class Gnomon {
   hiddenLabels = [false, false, false];
   /** Whether the view cube is drawn (and clicked). */
   showCube = true;
+  /** The mouse over the box, CSS pixels from its lower left (as `hit` takes them); undefined, none (or a finger). */
+  pointer?: Point2;
+  /** The view cube's part a click at `pointer` takes (its signs), highlighted, as last drawn; undefined, none. */
+  lit?: [number, number, number];
+  /** The highlight's colour (Rendering's Highlight colour). */
+  readonly highlight = new THREE.Color(0xffff00);
+  /** The highlighted edge's or corner's lines, and the part they're for (its signs joined). */
+  private mark?: { line: LineSegments2; key: string };
   /** The view cube (in `axes`, the file's axes), made at the first draw and for each new frame (`set`). */
   private cube?: THREE.Group;
   private cubeStale = true;
-  /** Its faces' fill, letters' and edges' materials, coloured from the view's background at each draw. */
-  private cubeMaterials?: { face: THREE.MeshBasicMaterial; letter: THREE.MeshBasicMaterial[];
-    edge: LineMaterial };
+  /**
+   * Its faces' fill (and a highlighted face's: `lit`), letters' and edges' materials (and a highlighted edge's or
+   * corner's: `mark`), coloured from the view's background and the highlight colour at each draw.
+   */
+  private cubeMaterials?: { face: THREE.MeshBasicMaterial; lit: THREE.MeshBasicMaterial;
+    letter: THREE.MeshBasicMaterial[]; edge: LineMaterial; mark: LineMaterial };
   /** Which face view each of the cube's faces gets (cubeFaces). */
   private faces = cubeFaces(new THREE.Matrix4());
   /** The box last drawn into, CSS pixels: for clicks on the cube. */
@@ -546,24 +588,29 @@ export class Gnomon {
     return this.faces.get(`${k}${signs[k]! > 0 ? '+' : '-'}`)?.view;
   }
 
-  /** The view cube's part under a point (CSS pixels from the viewport's lower left), as last drawn. */
-  private cubeAt(x: number, y: number): [number, number, number] | undefined {
+  /**
+   * The view cube's part under a point (CSS pixels from the viewport's lower left), as last drawn; `faces`, only a
+   * face.
+   */
+  private cubeAt(x: number, y: number, faces = false): [number, number, number] | undefined {
     if (!this.showCube || !this.cube || !this.drawnSize.width) return undefined;
     const ndc = new THREE.Vector2(x / this.drawnSize.width * 2 - 1, y / this.drawnSize.height * 2 - 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
     // A corner or an edge where it's drawn (cubeFeatureAt), else the face hit.
     this.cube.updateWorldMatrix(true, false);
-    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion);
-    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => {
-      const q = this.cube!.localToWorld(new THREE.Vector3(c & 1, c >> 1 & 1, c >> 2 & 1).multiplyScalar(CUBE_SIZE))
-        .project(this.camera);
-      return { x: (q.x + 1) / 2 * this.drawnSize.width, y: (q.y + 1) / 2 * this.drawnSize.height };
-    });
-    const front = [0, 1, 2].flatMap((k) => [-1, 1].map((s) => new THREE.Vector3().setComponent(k, s)
-      .transformDirection(this.cube!.matrixWorld).dot(back) > 1e-6));
-    const feature = cubeFeatureAt({ x, y }, corners, front);
-    if (feature) return feature;
+    if (!faces) {
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion);
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => {
+        const q = this.cube!.localToWorld(new THREE.Vector3(c & 1, c >> 1 & 1, c >> 2 & 1).multiplyScalar(CUBE_SIZE))
+          .project(this.camera);
+        return { x: (q.x + 1) / 2 * this.drawnSize.width, y: (q.y + 1) / 2 * this.drawnSize.height };
+      });
+      const front = [0, 1, 2].flatMap((k) => [-1, 1].map((s) => new THREE.Vector3().setComponent(k, s)
+        .transformDirection(this.cube!.matrixWorld).dot(back) > 1e-6));
+      const feature = cubeFeatureAt({ x, y }, corners, front);
+      if (feature) return feature;
+    }
     const fills = this.cube.children.filter((c) => c.userData.fill);
     const key = ray.intersectObjects(fills, false)[0]?.object.userData.fill as string | undefined;
     if (!key) return undefined;
@@ -595,10 +642,11 @@ export class Gnomon {
 
   /**
    * What's at a point (CSS pixels from the viewport's lower left) in the last drawn layout: a label's box or the
-   * origin's, reaching `reach` pixels from its centre across and up (its drawn box's half by default; TOUCH_REACH for a
-   * finger), the nearest centre where reaches overlap.
+   * origin's, reaching its drawn box's half from its centre across and up (`touch`, a finger's: TOUCH_REACH), the
+   * nearest centre where reaches overlap; else the view cube's part (a finger's, its face).
    */
-  hit(x: number, y: number, reach = LABEL_BOX / 2): GnomonTarget | undefined {
+  hit(x: number, y: number, touch = false): GnomonTarget | undefined {
+    const reach = touch ? TOUCH_REACH : LABEL_BOX / 2;
     let best: number | undefined, nearest = Infinity;
     for (const [k, b] of this.boxes.entries()) {
       if (this.hiddenLabels[k] || Math.abs(x - b.x) > reach || Math.abs(y - b.y) > reach) continue;
@@ -607,7 +655,7 @@ export class Gnomon {
     }
     // (The cube under the labels, over the origin's box: its corner there is the cube's.)
     if (best === undefined || best === 3) {
-      const cube = this.cubeAt(x, y);
+      const cube = this.cubeAt(x, y, touch);
       if (cube) return { cube };
     }
     return best === undefined ? undefined : (['x', 'y', 'z', 'iso'] as const)[best];
@@ -636,6 +684,7 @@ export class Gnomon {
     this.drawnSize = { width: box.width, height: box.height };
     this.makeCube();
     this.cube!.visible = this.showCube;
+    this.markLit();
     const pr = renderer.getPixelRatio(), canvas = renderer.getDrawingBufferSize(new THREE.Vector2());
     // (In device pixels as setViewport makes them: each rounded.)
     const px = { x: Math.round(box.x * pr), y: Math.round(box.y * pr), width: Math.round(box.width * pr),
@@ -689,6 +738,35 @@ export class Gnomon {
     set(c.face.color, backingColour(background).getHex());
     for (const l of c.letter) set(l.color, dark ? 0xe0e0e0 : 0x303030);
     set(c.edge.color, dark ? 0x909090 : 0x707070);
+    set(c.lit.color, backingColour(background).lerp(this.highlight, FACE_TINT).getHex());
+    set(c.mark.color, this.highlight.getHex());
+  }
+
+  /** Highlights what a click at `pointer` takes of the view cube (`lit`): a face's fill, an edge's or corner's lines. */
+  private markLit(): void {
+    const t = this.pointer && this.hit(this.pointer.x, this.pointer.y);
+    const lit = typeof t === 'object' ? t.cube : undefined;
+    this.lit = lit;
+    const m = this.cubeMaterials!, k = lit?.findIndex((x) => x !== 0) ?? -1;
+    const face = lit?.filter((x) => x !== 0).length === 1 ? `${k}${lit[k]! > 0 ? '+' : '-'}` : undefined;
+    for (const c of this.cube!.children) {
+      if (c.userData.fill) (c as THREE.Mesh).material = c.userData.fill === face ? m.lit : m.face;
+    }
+    const key = lit && !face ? lit.join() : '';
+    if (this.mark?.key !== key) {
+      if (this.mark) {
+        this.cube!.remove(this.mark.line);
+        this.mark.line.geometry.dispose();
+      }
+      this.mark = undefined;
+      if (key) {
+        const line = new LineSegments2(new LineSegmentsGeometry().setPositions(cubeMark(lit!)), m.mark);
+        // (Over the edges, which it lies on.)
+        line.renderOrder = 2;
+        this.cube!.add(line);
+        this.mark = { line, key };
+      }
+    }
   }
 
   /**
@@ -702,10 +780,13 @@ export class Gnomon {
       this.axes.remove(this.cube);
       this.cube.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     }
+    this.mark = undefined;
     if (!this.cubeMaterials) {
       // (The faces behind their edges by a polygon offset: the edges win the depth test where they lie on them.)
       this.cubeMaterials = { face: new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1 }), letter: [], edge: new LineMaterial({ linewidth: CUBE_EDGE_WIDTH }) };
+        polygonOffsetUnits: 1 }), lit: new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1 }), letter: [], edge: new LineMaterial({ linewidth: CUBE_EDGE_WIDTH }),
+        mark: new LineMaterial({ linewidth: CUBE_MARK_WIDTH }) };
     }
     const m = this.cubeMaterials;
     const cube = new THREE.Group();

@@ -1,4 +1,4 @@
-// Needs the built backends (packages/tess-occt/build.sh, packages/tess-truck/build.sh) and the corpus
+// Needs the built backends (packages/tess-occt/build.sh) and the corpus
 // (test_corpus/third_party/pull.sh); skipped without them.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

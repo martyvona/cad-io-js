@@ -138,7 +138,6 @@ function gltfOptions(o: FormatOptions): GltfOptions {
 
 const BACKENDS: Record<string, { module: string; export: string }> = {
   occt: { module: 'tess-occt', export: 'OcctTessellator' },
-  truck: { module: 'tess-truck', export: 'TruckTessellator' },
   smlib: { module: 'tess-smlib', export: 'SmlibTessellator' },
   cadio: { module: 'tess-cadio', export: 'CadioTessellator' },
 };
@@ -180,10 +179,10 @@ ${FORMAT_LINES}
 Options:
   -o, --output <file>      the output file
   -f, --format <format>    the output format, whatever the extension
-  -b, --backend <name>     cadio (our own tessellator, tess-cadio; the default), occt, truck or smlib
+  -b, --backend <name>     cadio (our own tessellator, tess-cadio; the default), occt or smlib
       --fallback <name>    the backend for parts the first fails (faces without triangles or wrong by their
-                           measures, open edges, errors): occt, truck, smlib, cadio or none (default smlib, cadio
-                           for smlib); the part keeps the better mesh (a face missing worst)
+                           measures, open edges, errors): occt, smlib, cadio or none (default smlib, cadio for
+                           smlib); the part keeps the better mesh (a face missing worst)
       --min-angle <deg>    cadio: the smallest angle its refinement aims for in the triangles, in degrees, 0 to
                            ${MAX_MIN_ANGLE_DEGREES} (default its own, 10; 0 none)
       --keep-failing       cadio, for debugging: keep the faces it would fail for their mesh (past the deflection,
@@ -194,8 +193,8 @@ Options:
 ${PROFILE_LINES}
   -d, --deflection <mm>    maximum distance between mesh and surface, in millimetres (default the profile's)
       --angular-deflection <deg>
-                           maximum angle between adjacent mesh normals, in degrees (default the profile's;
-                           truck ignores it); OCCT's one angle
+                           maximum angle between adjacent mesh normals, in degrees (default the profile's);
+                           OCCT's one angle
       --edge-angular-deflection <deg>
                            maximum turn of an edge's tangent across a chord, in degrees (default the profile's, or
                            half --angular-deflection where that's given); SMLib's one angle

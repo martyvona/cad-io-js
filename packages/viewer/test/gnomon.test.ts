@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { AXIS_PIXELS, axisSymbol, axisView, backingColour, bandSpan, besideSide, CUBE_GAP, CUBE_REACH, CUBE_SIZE,
-  cubeFaces, cubeFeatureAt, Gnomon, GNOMON_EXTENT, gnomonShown, hull, LABEL_BOX, LABEL_GAP, labelsLayout,
-  layoutLabels, MAX_CUBE_NUDGE, NUDGE_SPEED, nudgesOf, project, sameTurn, stepNudges, SYMBOL, TOUCH_REACH }
+import { AXIS_PIXELS, axisSymbol, axisView, backingColour, bandSpan, besideSide, CORNER_MARK, CUBE_GAP, CUBE_REACH,
+  CUBE_SIZE, cubeFaces, cubeFeatureAt, cubeMark, Gnomon, GNOMON_EXTENT, gnomonShown, hull, LABEL_BOX, LABEL_GAP,
+  labelsLayout, layoutLabels, MAX_CUBE_NUDGE, NUDGE_SPEED, nudgesOf, project, sameTurn, stepNudges, SYMBOL, TOUCH_REACH }
   from '../src/gnomon.ts';
 
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-12, `${what}: ${a} vs ${b}`);
@@ -454,6 +454,21 @@ test('the labels in a flight: from where they were to the destination\'s places 
   assert.ok(far(g.layout, now) < 1e-9, 'a new flight jumped');
 });
 
+test("the view cube's highlight lines: an edge whole, a corner's three edges a part of the way, a face none", () => {
+  const n = CUBE_SIZE, c = n * CORNER_MARK;
+  // The front (low y) face's top edge, along x.
+  assert.deepEqual(cubeMark([0, -1, 1]), [0, 0, n, n, 0, n]);
+  // A vertical edge, along z.
+  assert.deepEqual(cubeMark([1, -1, 0]), [n, 0, 0, n, 0, n]);
+  // The corner at +x -y +z: a stub along each axis, toward the cube.
+  const corner = cubeMark([1, -1, 1]);
+  assert.equal(corner.length, 18);
+  const near = (p: number[], q: number[]) => p.every((x, i) => Math.abs(x - q[i]!) < 1e-12);
+  assert.ok(near(corner, [n, 0, n, n - c, 0, n, n, 0, n, n, c, n, n, 0, n, n, 0, n - c]), JSON.stringify(corner));
+  assert.deepEqual(cubeMark([0, 0, 1]), []);
+  assert.deepEqual(cubeMark([0, 0, 0]), []);
+});
+
 test('hits: a drawn box for a mouse, TOUCH_REACH for a finger, the nearest centre where reaches overlap', () => {
   const g = new Gnomon();
   g.set(undefined, new THREE.Matrix4());
@@ -467,16 +482,16 @@ test('hits: a drawn box for a mouse, TOUCH_REACH for a finger, the nearest centr
   g.hiddenLabels = [false, false, false];
   assert.equal(g.hit(z!.x, z!.y + 8), undefined);
   // A finger reaches further, but not past TOUCH_REACH.
-  assert.equal(g.hit(z!.x, z!.y + 8, TOUCH_REACH), 'z');
-  assert.equal(g.hit(z!.x, z!.y + TOUCH_REACH + 1, TOUCH_REACH), undefined);
+  assert.equal(g.hit(z!.x, z!.y + 8, true), 'z');
+  assert.equal(g.hit(z!.x, z!.y + TOUCH_REACH + 1, true), undefined);
   // The origin's box in a view along an axis too.
   assert.equal(g.hit(o!.x, o!.y), 'iso');
   // Between the origin's box and y's beside it (both in a finger's reach): the nearer.
   assert.ok(Math.abs(Math.abs(y!.x - o!.x) - LABEL_BOX) < 1e-9 && Math.abs(y!.y - o!.y) < 1e-9,
     `y beside the origin's box: ${JSON.stringify([y, o])}`);
   const mid = (o!.x + y!.x) / 2, toward = Math.sign(o!.x - y!.x);
-  assert.equal(g.hit(mid + toward, o!.y, TOUCH_REACH), 'iso');
-  assert.equal(g.hit(mid - toward, o!.y, TOUCH_REACH), 'y');
+  assert.equal(g.hit(mid + toward, o!.y, true), 'iso');
+  assert.equal(g.hit(mid - toward, o!.y, true), 'y');
 });
 
 test('an axis along the line of sight: a ringed dot at the viewer, a cross away, faded in from 10 to 3 degrees', () => {

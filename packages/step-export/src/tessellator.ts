@@ -1,4 +1,4 @@
-// A tessellator taking B-rep models (`cad-brep` requests) for a backend that reads STEP (OCCT, truck): each model
+// A tessellator taking B-rep models (`cad-brep` requests) for a backend that reads STEP (OCCT): each model
 // written as STEP (stepPartBytes) on the calling side, then passed on. Chained after the cache (CachedTessellator ->
 // StepTessellator -> a pool or a backend), so the cache keys on the model and only a miss writes STEP; its version
 // names the writer's, so a changed writer misses. A backend that takes models itself (OCCT's native route) gets them

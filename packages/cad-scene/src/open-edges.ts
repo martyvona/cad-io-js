@@ -1,5 +1,5 @@
 // The model edges a part's mesh is open along, from a backend's result and the part's B-rep model alone: whatever the
-// backend says. Backends that mesh faces together and never join them (OCCT, truck) don't know when their faces'
+// backend says. Backends that mesh faces together and never join them (OCCT) don't know when their faces'
 // meshes miss each other along an edge; this tells, and the same error message is given by every backend (SMLib's
 // wrapper counts its own while joining).
 

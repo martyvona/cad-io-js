@@ -1,4 +1,4 @@
-// Needs the built backends (packages/tess-occt/build.sh, packages/tess-truck/build.sh, packages/tess-smlib/build.sh)
+// Needs the built backends (packages/tess-occt/build.sh, packages/tess-smlib/build.sh)
 // and the corpus (test_corpus/third_party/pull.sh); skipped without them.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -17,7 +17,7 @@ import { OcctTessellator } from 'tess-occt';
 import { CadioTessellator } from 'tess-cadio';
 import { SmlibTessellator } from 'tess-smlib';
 import { failingParts, listed } from '../src/stepconv.ts';
-import { assembly, cadioBuilt, cube, load, root, run, skip, smlibBuilt, tmp, triangles, truckBuilt, wireframe }
+import { assembly, cadioBuilt, cube, load, root, run, skip, smlibBuilt, tmp, triangles, wireframe }
   from './stepconv-helpers.ts';
 
 test('stepconv: the same file as the library pipeline, in a worker pool and on the main thread', { skip }, async () => {
@@ -241,19 +241,12 @@ test('stepconv: --fallback: a part OCCT meshes badly meshed by SMLib (the defaul
   assert.equal(sm.code, 0, sm.stderr);
   assert.doesNotMatch(sm.stderr, /error:|fallback/);
   for (const [args, msg] of [[['--fallback', 'cadio'], /the fallback backend can't be the backend \(cadio\)/],
-    [['--fallback', 'nope'], /unknown fallback backend 'nope'/],
+    [['--fallback', 'nope'], /unknown fallback backend 'nope'/], [['-b', 'truck'], /unknown backend 'truck'/],
     [['-v', '-q'], /--verbose and --quiet together/]] as const) {
     const u = await run([cube, '-o', out, ...args]);
     assert.equal(u.code, 1);
     assert.match(u.stderr, msg);
   }
-});
-
-test('stepconv: truck', { skip: skip || (!truckBuilt && 'tess-truck not built') }, async () => {
-  const out = path.join(tmp, 'cube.json');
-  const r = await run([cube, '-o', out, '-b', 'truck', '-j', '1']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(triangles(load(fs.readFileSync(out, 'utf8'))), 12);
 });
 
 // SMLib in a worker pool and on the main thread: the library's pipeline with SMLib, not OCCT's (8048 triangles).
