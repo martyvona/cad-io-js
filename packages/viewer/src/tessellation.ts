@@ -1,4 +1,4 @@
-// Tessellation for our loader: a pool of Web Workers running OCCT, truck, SMLib or our own tessellator (tess-cadio)
+// Tessellation for our loader: a pool of Web Workers running OCCT, SMLib or our own tessellator (tess-cadio)
 // (the viewer's own worker entry, tess-worker.ts, so Vite bundles the backends), behind the IndexedDB cache by default
 // (never for tess-cadio's debugging switch, whose meshes the cache can't tell apart); in the model worker (its workers
 // nested in it). With a fallback backend, a second pool and cache, for the parts the first fails (cad-scene's
@@ -18,10 +18,21 @@ import { CachedTessellator, IndexedDbStore, type CacheStats } from 'tess-cache/b
 import { DEFAULT_TIMEOUT_MS, PoolTessellator, webWorkerHandle } from 'tess-workers/browser';
 import { StepTessellator } from 'step-export';
 
-export type Backend = 'occt' | 'truck' | 'smlib' | 'cadio';
+export type Backend = 'occt' | 'smlib' | 'cadio';
 
 /** The backends, in the controls' order. */
-export const BACKEND_NAMES: readonly Backend[] = ['occt', 'truck', 'smlib', 'cadio'];
+export const BACKEND_NAMES: readonly Backend[] = ['occt', 'smlib', 'cadio'];
+
+/**
+ * Settings with a backend or fallback the viewer no longer has (an older recording's truck) given the default's
+ * instead, quietly; the rest as they are.
+ */
+export function knownBackends<T extends Partial<Pick<TessellationSettings, 'backend' | 'fallback'>>>(m: T): T {
+  const known = (b: unknown) => (BACKEND_NAMES as readonly unknown[]).includes(b);
+  const d = defaultSettings('medium');
+  return { ...m, ...(m.backend !== undefined && !known(m.backend) ? { backend: d.backend } : {}),
+    ...(m.fallback !== undefined && m.fallback !== 'none' && !known(m.fallback) ? { fallback: d.fallback } : {}) };
+}
 
 export interface TessellationSettings {
   backend: Backend;
@@ -173,7 +184,6 @@ export const KEPT_FAILING = '(debugging: tess-cadio keeps the faces it would fai
 
 const BACKENDS: Record<Backend, { module: string; export: string }> = {
   occt: { module: 'tess-occt', export: 'OcctTessellator' },
-  truck: { module: 'tess-truck', export: 'TruckTessellator' },
   smlib: { module: 'tess-smlib', export: 'SmlibTessellator' },
   cadio: { module: 'tess-cadio', export: 'CadioTessellator' },
 };

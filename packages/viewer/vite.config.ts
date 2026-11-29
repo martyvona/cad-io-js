@@ -1,5 +1,5 @@
 // The viewer's Vite config: the content root at /content/ (dev and preview servers), LAN and https by option, and in
-// builds a progressive web app: a service worker that precaches everything the app needs, the OCCT, truck, SMLib and
+// builds a progressive web app: a service worker that precaches everything the app needs, the OCCT, SMLib and
 // tess-cadio modules included, so a device that loaded it once can use it offline (docs/viewer.md). Options come from
 // the environment (server/options.ts). Draco's decoder (for glTF, in the model worker) is found by its bundled URL
 // (model-worker.ts).
@@ -64,10 +64,6 @@ const licenses = (): Plugin => ({
       '- the OCCT tessellation backend (`assets/occt_tess-*.wasm` and `occt_tess-*.mjs`), which contains ' +
         'Open CASCADE Technology: LGPL-2.1 with the Open CASCADE exception, below (its source, the build scripts ' +
         'included, in cad-io-js\'s `packages/tess-occt`; OCCT\'s at https://github.com/Open-Cascade-SAS/OCCT);',
-      '- the truck tessellation backend (`assets/tess_truck-*.wasm`): cad-io-js\'s wrapper (AGPL-3.0-only) and ' +
-        'truck (https://github.com/ricosjp/truck, Apache-2.0), with the Rust crates ' +
-        'cad-io-js\'s `Cargo.lock` lists, each under its own license (MIT or Apache-2.0 for the most ' +
-        'part);',
       '- the SMLib tessellation backend (`assets/smlib_tess-*.wasm` and `smlib_tess-*.mjs`): cad-io-js\'s wrapper ' +
         '(AGPL-3.0-only) and SMLib, from NVIDIA\'s usd-brep (https://github.com/NVIDIA-Omniverse/usd-brep), ' +
         'Apache-2.0, below;',

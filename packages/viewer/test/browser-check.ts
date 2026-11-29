@@ -493,7 +493,7 @@ await check('tree spinners', async () => {
 });
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
 // once: the workers are stopped), the GLB shown alone, and STEP meshes again after (a new pool), from the cache (the
-// assembly was meshed above); and with truck, then SMLib, when that's the backend chosen.
+// assembly was meshed above); and with OCCT, then SMLib, when that's the backend chosen.
 // Zooming while a model loads (docs/viewer.md): the bicycle, meshed without the cache, is fitted to its
 // estimated sphere before its first mesh is drawn, then only zooms out, at most once a second, ending fitted to all
 // that loaded; zoom all then fits the sphere made from the meshes. Moving the view stops it.
@@ -2436,17 +2436,17 @@ await check('replaced while meshing', async () => {
     const glb = { name: v.model.name, stats: v.stats() };
     await v.load(await src('as1.stp'));
     const step = { name: v.model.name, stats: v.stats(), parts: v.model.parts, ...v.model.meshing };
-    v.settings.backend = 'truck';
+    v.settings.backend = 'occt';
     await v.load(await src('as1.stp'));
-    const truck = { parts: v.model.parts, ...v.model.meshing };
+    const occt = { parts: v.model.parts, ...v.model.meshing };
     v.settings.backend = 'smlib';
     await v.load(await src('as1.stp'));
     const smlib = { parts: v.model.parts, ...v.model.meshing };
-    return { begun, firstEnded, glb, step, truck, smlib };
+    return { begun, firstEnded, glb, step, occt, smlib };
   })()`) as { after?: { begun: number; firstEnded: number; glb: { name: string; stats: { triangles: number } };
     step: { name: string; stats: { triangles: number }; parts: { done: number; failed: number }; backend: string;
       cache?: { hits: number; misses: number }; pools: number };
-    truck: { parts: { done: number; failed: number }; backend: string };
+    occt: { parts: { done: number; failed: number }; backend: string };
     smlib: { parts: { done: number; failed: number }; backend: string } } };
   const a = r.after!;
   expect(a.begun > 0 && a.begun < 112, `the bicycle wasn't caught meshing: ${a.begun} parts done`);
@@ -2455,7 +2455,7 @@ await check('replaced while meshing', async () => {
     `STEP again: ${JSON.stringify(a.step)}`);
   // The bicycle's pool was disposed when it was replaced: the assembly got a new one (the second).
   expect(a.step.pools === 2, `a new pool after replacing: ${JSON.stringify(a.step)}`);
-  expect(a.truck.backend.startsWith('truck+smlib ') && a.truck.parts.done === 5, `truck: ${JSON.stringify(a.truck)}`);
+  expect(a.occt.backend.startsWith('occt+smlib ') && a.occt.parts.done === 5, `OCCT: ${JSON.stringify(a.occt)}`);
   // (SMLib's fallback SMLib: none.)
   expect(a.smlib.backend.startsWith('smlib ') && a.smlib.parts.done === 5 && a.smlib.parts.failed === 0,
     `SMLib: ${JSON.stringify(a.smlib)}`);
