@@ -304,3 +304,32 @@ export class Tessellation {
 export async function clearCache(): Promise<void> {
   await new IndexedDbStore({ name: CACHE_NAME }).clear();
 }
+
+/** Where the page remembers the build that last used the mesh cache (clearCacheForBuild). */
+export const CACHE_BUILD_KEY = 'cad-viewer.cache-build';
+
+/**
+ * Empties the mesh cache the first time a build runs (`version`, the running one's: a new build has taken over),
+ * before anything is meshed (Viewer.waitBeforeMeshing), as a safety net against entries an older build stored wrongly
+ * (a timeout once kept a part on the fallback in every later load); remembered in `storage` once emptied. Whether it
+ * emptied it. No version (tests, a page without one): nothing. Storage that can't be read or written: emptied each
+ * time; a cache that can't be emptied: left, and tried again next time.
+ */
+export async function clearCacheForBuild(version: string, storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  clear: () => Promise<void> = clearCache): Promise<boolean> {
+  if (!version) return false;
+  let last: string | null = null;
+  try {
+    last = storage?.getItem(CACHE_BUILD_KEY) ?? null;
+  } catch { /* unknown: emptied */ }
+  if (last === version) return false;
+  try {
+    await clear();
+  } catch {
+    return false;
+  }
+  try {
+    storage?.setItem(CACHE_BUILD_KEY, version);
+  } catch { /* not remembered: emptied again next time */ }
+  return true;
+}

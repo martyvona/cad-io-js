@@ -299,6 +299,8 @@ export class Viewer {
   /** A click on a corner or an edge of the view cube asks for a view along it (camera.ts's cubeLook); else setView. */
   onCubeLook?: (look: { dir: readonly [number, number, number]; up: readonly [number, number, number] },
     shift: boolean) => void;
+  /** What loads and Mesh again wait for before the model worker hears of them (waitBeforeMeshing); none, at once. */
+  private meshGate?: Promise<void>;
   /** A right-click or a long press on the gnomon (one of its targets, as a click or a tap would hit), not a pick. */
   onGnomonMenu?: (at: { clientX: number; clientY: number }) => void;
   /** The view cube's tooltip (cubeTip), made when first shown. */
@@ -313,6 +315,18 @@ export class Viewer {
     this.gnomonElement = el;
     if (el) Object.assign(el.style, { width: `${Gnomon.size.width}px`, height: `${Gnomon.size.height}px` });
   }
+
+  /**
+   * Holds every load and Mesh again until `p` settles (however it settles): the mesh cache emptied for a new build
+   * (tessellation.ts's clearCacheForBuild), before the worker can read it.
+   */
+  waitBeforeMeshing(p: Promise<unknown>): void {
+    const gate: Promise<void> = p.then(() => {}, () => {}).then(() => {
+      if (this.meshGate === gate) this.meshGate = undefined;
+    });
+    this.meshGate = gate;
+  }
+
   private readonly ambient = new THREE.AmbientLight(0xffffff, DEFAULT_RENDER.ambient);
   private readonly headlight = new THREE.DirectionalLight(0xffffff, DEFAULT_RENDER.light);
   /** The rendering settings; apply changes with setRender. */
@@ -1167,7 +1181,10 @@ export class Viewer {
     const fail = (e: Error) => { error = e; wake?.(); };
     this.abortLoad = () => wake?.();
     this.loadListeners.set(gen, (m) => (m.type === 'error' ? fail(new Error(m.message)) : push(m)));
-    this.modelWorker().postMessage(msg, transfer);
+    // (After waitBeforeMeshing's promise, while there's one.)
+    const post = () => this.modelWorker().postMessage(msg, transfer);
+    if (this.meshGate) void this.meshGate.then(post);
+    else post();
     const listeners = this.loadListeners;
     const latest = () => gen === this.generation;
     return { async *[Symbol.asyncIterator]() {

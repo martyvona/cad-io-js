@@ -11230,10 +11230,40 @@ if (staticServer) {
   });
 }
 
+// Meshing waits for the mesh cache to be emptied for a new build (Viewer.waitBeforeMeshing, main.ts): a load asked
+// for while the wait holds reaches the model worker only once it ends, then meshes; a wait that fails holds nothing
+// back for good.
+await check('meshing waits for the cache', async () => {
+  const r = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const w = viewer.modelWorker(), post = w.postMessage.bind(w), posted = [];
+    w.postMessage = (m, t) => { posted.push(m.type); return post(m, t); };
+    const loads = () => posted.filter((t) => t === 'load').length;
+    let release;
+    viewer.waitBeforeMeshing(new Promise((res) => { release = res; }));
+    const loading = cadViewer.load('/content/as1.stp');
+    await new Promise((res) => setTimeout(res, 500));
+    const held = loads();
+    release();
+    await loading;
+    await cadViewer.idle();
+    const out = { held, after: loads(), parts: viewer.model?.parts.total ?? 0 };
+    viewer.waitBeforeMeshing(Promise.reject(new Error('blocked')));
+    await cadViewer.load('/content/as1.stp');
+    await cadViewer.idle();
+    out.failedWait = loads();
+    return out;
+  })()`) as { after: { held: number; after: number; parts: number; failedWait: number } };
+  const a = r.after, j = JSON.stringify(a);
+  expect(a.held === 0 && a.after === 1 && a.parts > 0, `held, then meshed: ${j}`);
+  expect(a.failedWait === 2, `a failed wait: ${j}`);
+  return undefined;
+});
 // A new deployment (a build only): with the page controlled by its service worker, the build on the server becomes
 // another, as a deployment would make it: its main bundle with another version under another name, index.html and
 // the worker's precache list naming it, version.json saying so. The page's check sees it, and is ready once the new
-// worker has taken over; one reload then shows the new version, which the check then finds the same. Before it, a
+// worker has taken over; one reload then shows the new version, which the check then finds the same, the mesh cache
+// emptied by it as it first ran (an entry the old build's put there gone, the new build remembered). Before it, a
 // deployment whose worker can't install (a file missing): the download fails, said, and nothing changes.
 if (staticServer) {
   await check('new deployment', async () => {
@@ -11267,6 +11297,26 @@ if (staticServer) {
       }
       expect(controlled === true, 'no service worker controls the page');
       const old = (JSON.parse(fs.readFileSync(path.join(dist, 'version.json'), 'utf8')) as { version: string }).version;
+      // The mesh cache (tess-cache's IndexedDbStore, named CACHE_NAME) with an entry of this build's in it, put there
+      // by hand; this build remembered as the one that last used it.
+      const sentinel = (put: boolean) => `new Promise((res, rej) => {
+        const r = indexedDB.open('cad-viewer', 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore('data'); r.result.createObjectStore('meta'); };
+        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          const db = r.result, tx = db.transaction(['data', 'meta'], ${put ? "'readwrite'" : "'readonly'"});
+          let got;
+          ${put ? "tx.objectStore('data').put(new Uint8Array([1, 2, 3]), 'sentinel'); tx.objectStore('meta').put({ "
+            + "size: 3, used: Date.now() }, 'sentinel');" : "const q = tx.objectStore('data').get('sentinel'); "
+            + 'q.onsuccess = () => { got = q.result; };'}
+          tx.oncomplete = () => { db.close(); res(got !== undefined); };
+          tx.onerror = () => rej(tx.error);
+        };
+      })`;
+      await evaluate(sentinel(true));
+      const before = { held: await evaluate(sentinel(false)),
+        build: await evaluate("localStorage.getItem('cad-viewer.cache-build')") };
+      expect(before.held === true && before.build === old, `the mesh cache before: ${JSON.stringify(before)}`);
       expect(await evaluate(title) === `cad-io-js ${old}`, `the title before: ${await evaluate(title)}`);
       await evaluate('ui.updates.check(true)');
       expect(await evaluate('ui.updates.state.latest ?? null') === null, 'an update before the deployment');
@@ -11315,6 +11365,11 @@ if (staticServer) {
       await send('Page.reload', {}, sessionId);
       expect(await ready(), 'the page did not come back');
       expect(await evaluate(title) === `cad-io-js ${next}`, `after one reload: ${await evaluate(title)}`);
+      // The new build emptied the mesh cache as it first ran, and remembers itself.
+      const after = { held: await evaluate(sentinel(false)),
+        build: await evaluate("localStorage.getItem('cad-viewer.cache-build')") };
+      expect(after.held === false && after.build === next, `the mesh cache emptied by the new build: ${
+        JSON.stringify(after)}`);
       await evaluate('ui.updates.check(true)');
       expect(await evaluate('ui.updates.state.latest ?? null') === null, 'still an update after the reload');
       return undefined;
