@@ -2154,6 +2154,42 @@ export function vanishingCornerPatch(): BrepBuilder {
   return b;
 }
 
+/**
+ * The part of a sphere's lower half (radius 5) from u = 0 to `w`, between the meridians there (u = 0 going down,
+ * u = w coming up), joined at the pole by an edge 2e-12 mm long whose p-curve runs along the pole's row from u = 0 to
+ * w, and closed by the equator: every use with its p-curve, the domain the rectangle u 0 to w by v -pi/2 to 0, its
+ * area 25 w. At w = 2 pi (seamPairPoleEdge) the meridians are two edges either side of the seam on one curve
+ * (trj3_s1-al #6704's #52 and #53); at 2 (poleEdgeLune) a lune.
+ */
+function poleEdgeSector(w: number): BrepBuilder {
+  const b = new BrepBuilder();
+  const R = 5, pole = [0, 0, -R], whole = Math.abs(w - 2 * Math.PI) < 1e-12;
+  const dir = (u: number) => [Math.cos(u), Math.sin(u), 0];
+  const e0 = b.addVertex({ point: [R, 0, 0] }), ew = whole ? e0 : b.addVertex({ point: dir(w).map((x) => R * x) });
+  const p0 = b.addVertex({ point: pole });
+  const p1 = b.addVertex({ point: [0, 1, 2].map((k) => pole[k]! + 2e-12 * dir(w)[k]!) });
+  // (The meridian at u: R (cos t dir(u) - sin t z), t 0 at the equator to pi / 2 at the pole.)
+  const meridian = (u: number) => b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0],
+    axis: [-Math.sin(u), Math.cos(u), 0], xDir: dir(u) }, radius: R });
+  const down = b.addEdge({ curve: meridian(0), start: e0, end: p0, sameSense: true, range: [0, Math.PI / 2] });
+  const up = b.addEdge({ curve: meridian(whole ? 0 : w), start: ew, end: p1, sameSense: true,
+    range: [0, Math.PI / 2] });
+  const row = b.addEdge({ curve: b.addCurve(line2(pole, dir(w))), start: p0, end: p1, sameSense: true,
+    range: [0, 2e-12] });
+  const equator = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: R }), start: e0, end: ew,
+    sameSense: true, range: [0, w] });
+  const coedges: Coedge[] = [
+    { edge: down, orientation: 'forward', pcurve: b.addCurve(line2([0, 0], [0, -1])) },
+    { edge: row, orientation: 'forward', pcurve: b.addCurve({ kind: 'line', point: [0, -Math.PI / 2],
+      direction: [1, 0], magnitude: w / 2e-12 }) },
+    { edge: up, orientation: 'reversed', pcurve: b.addCurve(line2([w, 0], [0, -1])) },
+    { edge: equator, orientation: 'reversed', pcurve: b.addCurve(line2([0, 0], [1, 0])) }];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: AXIS, radius: R }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+export const seamPairPoleEdge = (): BrepBuilder => poleEdgeSector(2 * Math.PI);
+export const poleEdgeLune = (): BrepBuilder => poleEdgeSector(2);
 
 /**
  * A quarter disc of radius 4 in z = 0 (its sides on the x and y axes, its arc from (4, 0, 0) to (0, 4, 0)) on a flat
@@ -3450,7 +3486,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
-  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, ballWithFlat: () => ballWithFlat(),
+  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, poleEdgeLune,
+  ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),

@@ -2328,6 +2328,31 @@ TEST_CASE("countExpected: a face's triangles as its own size metric expects them
   CHECK(std::fabs(skewGot - skewWant) <= 0.05 * skewWant);
 }
 
+TEST_CASE("a seam of two edges either side of a pole edge along the row, every use with its p-curve: the jump across "
+  "the pole the pole edge's own, a whole turn, not the nearest copy (the face no slit): seamPairPoleEdge meshed, its "
+  "area the hemisphere's; poleEdgeLune's, the pole edge a third of a turn, its lune") {
+  for (const auto& [name, w] : {std::pair<const char*, double>{"seamPairPoleEdge", 2 * M_PI}, {"poleEdgeLune", 2.0}}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.01, 0.26));
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok) std::printf("  %s: %s\n", name, fm.cause.c_str());
+    REQUIRE(fm.status == cadgeom::Status::ok);
+    const FaceBoundary b = pm.edges().face(0);
+    CHECK(b.droppedPoleUses);
+    REQUIRE(b.loops.size() == 1);
+    double lo = INFINITY, hi = -INFINITY;
+    for (const BoundaryPoint& q : b.loops[0]) lo = std::min(lo, q.uv.x), hi = std::max(hi, q.uv.x);
+    CHECK(std::fabs(hi - lo - w) < 1e-9);
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      area += 0.5 * cadgeom::norm(cadgeom::cross(fm.points[fm.triangles[t + 1]] - fm.points[fm.triangles[t]],
+        fm.points[fm.triangles[t + 2]] - fm.points[fm.triangles[t]]));
+    if (!(std::fabs(area / (25 * w) - 1) < 0.01)) std::printf("  %s: area %g of %g\n", name, area, 25 * w);
+    CHECK(std::fabs(area / (25 * w) - 1) < 0.01);
+  }
+}
+
 TEST_CASE("a B-spline corner where S_u all but vanishes, its vertex on it, is a degenerate point to the size metric: "
   "vanishingCornerPatch meshed in a few hundred triangles, none turned; a pole's rows not such a corner") {
   // (vanishingCornerPatch: its two corner poles along u 1.5e-3 apart, |S_u| 3e-3 there, 3e-4 of its median; with the
