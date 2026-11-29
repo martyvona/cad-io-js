@@ -422,7 +422,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     return showAbout(m && s ? { rows: [['File', m.name + author],
       ['Objects', `${s.objects.toLocaleString()} (${s.meshes.toLocaleString()} meshes)`],
       ['Triangles', s.triangles.toLocaleString()]], properties: m.properties, stretched: m.stretched,
-    problems: () => void showProblems(m.name, m.diagnostics ?? []) } : undefined,
+    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy) } : undefined,
     updates, () => void loadDemo(), () => ui.reload ? ui.reload() : location.reload(),
     () => void showClientInfo(clientInfo(viewer.renderer, viewer.device)));
   };
@@ -562,7 +562,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       // Then the modals, one after another: the problems dialog by itself for errors only (warnings are only counted
       // here, and listed from About), what Mesh again didn't find again, and why it loaded the file again.
       const modals: (() => Promise<void>)[] = [];
-      if (errors && problemsDialog) modals.push(() => showProblems(src.name, m.diagnostics ?? []));
+      if (errors && problemsDialog) {
+        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy));
+      }
       if (notRestored) modals.push(() => notice(`${src.name}: not found again`, 'Meshed again, these weren\'t found '
         + 'in the new meshes (such as the faces of a part that failed this time), so they were let go:',
       [...lost.overrides.map((p) => `appearance override: ${p}`), ...lost.selected.map((p) => `selected: ${p}`)]));

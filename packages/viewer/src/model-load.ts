@@ -24,10 +24,35 @@ import { deflectionsOf, healingOf, minAngleOf, targetOf, wantedOf, type Tessella
   from './tessellation.ts';
 
 /**
- * What meshed a model: the backend's name and version, the workers, the cache's counts (if it was on), and how many
- * pools its tessellation has made (a cancel makes the next load start a new one).
+ * What meshed a model: the backend's name and version, the workers, the cache's counts (if it was on), how many
+ * pools its tessellation has made (a cancel makes the next load start a new one), and whose meshes its parts have.
  */
-export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number }
+export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number; meshedBy?: MeshedBy }
+
+/**
+ * How many parts' meshes each backend made (meshedByOf): the primary's whole, the fallback's whole, and the primary's
+ * with some faces the fallback's; `fallback` none where there was none.
+ */
+export interface MeshedBy { primary: string; fallback?: string; parts: { primary: number; fallback: number;
+  mixed: number } }
+
+/**
+ * Whose meshes parts have, from the tessellator's name (FallbackTessellator's `primary+fallback`, else a backend's)
+ * and each mesh's `backend` (cad-scene's Lod: the backend's name and version, or the primary's naming the fallback's
+ * for faces: `tess-cadio 1, with 2 faces by smlib 3`, `tess-cadio with faces from smlib`); a mesh naming none, the
+ * primary's.
+ */
+export function meshedByOf(tessellator: string, backends: readonly (string | undefined)[]): MeshedBy {
+  const [primary = tessellator, fallback] = tessellator.split('+');
+  const parts = { primary: 0, fallback: 0, mixed: 0 };
+  for (const b of backends) {
+    if (fallback && b !== undefined && (b === fallback || b.startsWith(`${fallback} `))) parts.fallback++;
+    else if (fallback && b !== undefined && (b.includes(` ${fallback} `) || b.endsWith(` ${fallback}`))) {
+      parts.mixed++;
+    } else parts.primary++;
+  }
+  return { primary, ...(fallback ? { fallback } : {}), parts };
+}
 
 /** A model's file: its format, its bytes, and the files a .gltf names (its .bin), by the names it uses. */
 export interface ModelInput {
@@ -301,10 +326,13 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   if (cancelled()) return;
   // Faces that fail to mesh, and parts that do (errors, timeouts), outlined from the file (cad-scene's `outlines`).
   const min = minAngleOf(settings), target = targetOf(settings);
+  // Each part's mesh, to find its backend after (its Lod's, added once every part is meshed).
+  const made = new Map<number, Mesh>();
   const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
     ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
     concurrency: n, parts: brep,
     onPart: (part, mesh) => {
+      if (mesh) made.set(part, mesh);
       if (cancelled()) return;
       const measures = scene.parts[part]!.measures;
       // (A backend that gives no edges: found here, with the mesh.)
@@ -317,7 +345,10 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   await before;
   if (cancelled()) return;
   const d = tessellation.describe();
-  emit({ type: 'done', diagnostics: [...healed, ...diagnostics], ...(d ? { meshing: { ...d, workers: n } } : {}),
+  const meshedBy = meshedByOf(tess.info.name, [...made].map(([i, m]) => scene.parts[i]!.lods.find((l) => l.mesh === m)
+    ?.backend));
+  emit({ type: 'done', diagnostics: [...healed, ...diagnostics], ...(d ? { meshing: { ...d, workers: n, meshedBy } }
+    : {}),
     ...(scene.bounds ? { bounds: scene.bounds } : {}) });
 }
 
