@@ -7,7 +7,7 @@
 
 import type { EdgeKind, TessellationProgress, TessellationRequest, TessellationResult, Tessellator, TessellatorInfo }
   from 'cad-scene';
-import { oracleMeasures, sha256 } from 'cad-scene';
+import { openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scene';
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
@@ -363,8 +363,9 @@ export class CadioTessellator implements Tessellator {
     let rc: number;
     m.tcProgress = onProgress ? progressReporter(onProgress) : undefined;
     try {
+      // (Edges always, to judge the mesh by; left out of the result unless asked for.)
       rc = m._tc_tessellate(ptr, req.data.length, req.linearDeflection, req.angularDeflection, origin[0], origin[1],
-        origin[2], req.edges ? 1 : 0);
+        origin[2], 1);
     } finally {
       m._free(ptr);
       if (an) m._free(an);
@@ -398,18 +399,21 @@ export class CadioTessellator implements Tessellator {
     }
     // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own).
     if (req.measures) result.oracle = oracleMeasures(req.data, req.analysis);
-    if (req.edges) {
-      const ne = m._tc_num_edges();
-      const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
-      result.edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
-      result.edges = [];
-      for (let i = 0; i < ne; i++) {
-        const e: NonNullable<TessellationResult['edges']>[number] = { entityId: id(ed[4 * i]!), start: ed[4 * i + 1]!,
-          count: ed[4 * i + 2]!, kind: KINDS[ed[4 * i + 3]!]! };
-        if (angles[i]! >= 0) e.dihedral = angles[i]!;
-        result.edges.push(e);
-      }
+    const ne = m._tc_num_edges();
+    const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
+    const edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
+    const edges: NonNullable<TessellationResult['edges']> = [];
+    for (let i = 0; i < ne; i++) {
+      const e: NonNullable<TessellationResult['edges']>[number] = { entityId: id(ed[4 * i]!), start: ed[4 * i + 1]!,
+        count: ed[4 * i + 2]!, kind: KINDS[ed[4 * i + 3]!]! };
+      if (angles[i]! >= 0) e.dihedral = angles[i]!;
+      edges.push(e);
     }
+    if (req.edges) Object.assign(result, { edgePositions, edges });
+    // Faces' meshes that miss each other along an edge they share (a face's corner off the edge's end, ...): an error
+    // where they do, as OCCT's adapter says it, so the scene's join is tried and the records count them.
+    const open = openEdgesDiagnostic(req.data, { positions, indices, faces, edges, edgePositions });
+    if (open) diagnostics.push(open);
     // The model's loose items: curve items and wire bodies' edges as polylines, point items as points.
     const nc = m._tc_num_curves();
     if (nc) {
