@@ -179,9 +179,9 @@ test("tess-cadio's ceiling on a face's triangles: 2M on phones and tablets, its 
   assert.equal(defaultSettings('medium').capCeiling, undefined);
 });
 
-test('the fallback: SMLib for OCCT by default; none, the backend itself or none given mean none', () => {
+test('the fallback: SMLib for tess-cadio by default; none, the backend itself or none given mean none', () => {
   const d = defaultSettings('medium');
-  assert.deepEqual([d.backend, d.fallback], ['occt', 'smlib']);
+  assert.deepEqual([d.backend, d.fallback], ['cadio', 'smlib']);
   assert.equal(fallbackOf(d), 'smlib');
   assert.equal(fallbackOf({ backend: 'truck', fallback: 'occt' }), 'occt');
   assert.equal(fallbackOf({ backend: 'smlib', fallback: 'smlib' }), undefined);
@@ -268,12 +268,13 @@ test('faces that failed to mesh: outlines per placement (drawn by the alerts), m
     assert.equal(model2.failure(part2.id), 'failed');
   });
 
-test('faces judged by their part\'s measures: partly, excess and unverified, all but partly red; Details', async () => {
+test('faces not judged by their part\'s measures (the target judges meshes): only a face with no triangles red; '
+  + 'Details\' areas and causes', async () => {
   const { NodeModel } = await import('../src/model.ts');
   const { details } = await import('../src/details.ts');
   // The plate an inch square: face 8 a triangle of 0.5 in^2 (322.6 mm^2), 7 one of 0.505 in^2 (325.8); each outlined.
-  // Meshed at 0.001 mm, so the boundary allowance is nothing to speak of. Measures given in square inches, held and
-  // shown in mm^2.
+  // Measures given in square inches, held and shown in mm^2: 8 short of its measured area, 7 well over its; neither
+  // red.
   const mesh = (): Mesh => ({ ...plate(), faceOutlinePositions: Float32Array.of(0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0)
     .map((x) => x * 25.4), faceOutlines: [{ source: 7, start: 0, count: 2 }, { source: 8, start: 2, count: 2 }] });
   const measured = (faces: [number, number, boolean][]) => {
@@ -282,64 +283,50 @@ test('faces judged by their part\'s measures: partly, excess and unverified, all
       perimeter: 3 * 25.4, valid }])) };
     return sc;
   };
-  // 8 short of its measured area (partly), 7 well over its (excess).
-  const graph = new SceneGraph(measured([[8, 1, true], [7, 0.3, true]]), 'model');
-  const [obj] = graph.addMesh(0, mesh(), 0.001);
-  assert.deepEqual([obj!.userData.failedFaces, obj!.userData.partlyFailedFaces], [[7], [8]]);
-  assert.equal(obj!.children.filter((c) => c.name === 'outline').length, 2);
+  const graph = new SceneGraph(measured([[8, 1, true], [7, 0.3, false]]), 'model');
+  const [obj] = graph.addMesh(0, mesh());
+  assert.deepEqual(obj!.userData.failedFaces, []);
+  assert.equal(obj!.children.filter((c) => c.name === 'outline').length, 0);
   const model = new NodeModel(graph.root, graph);
   model.setDetail(true);
   const part = model.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
   const face = (s: number) => detailOf(model, part).find((c) => model.nodes[c]!.face?.source === s)!;
-  assert.deepEqual([model.failure(face(7)), model.failure(face(8)), model.failure(part)],
-    ['failed', 'partly', 'partly']);
-  // (Its faces group as the part.)
-  assert.equal(model.failure(model.nodes[face(7)]!.parent), 'partly');
-  assert.ok(details(model, [face(8)]).includes('Part of it failed to mesh (322.6 of 645.2 mm^2 meshed): ' +
-    'outlined in red'),
-    details(model, [face(8)]).join('\n'));
-  assert.ok(details(model, [face(7)]).includes('Its mesh is larger than the face (its mesh 325.8 mm^2, the face ' +
-    '193.5 mm^2): outlined in red'), details(model, [face(7)]).join('\n'));
+  assert.deepEqual([model.failure(face(7)), model.failure(face(8)), model.failure(part)], [undefined, undefined,
+    undefined]);
   assert.ok(details(model, [face(7)]).includes('Area on the exact geometry: 193.5 mm^2'));
+  assert.ok(!details(model, [face(8)]).some((l) => /failed|outlined in red/.test(l)), details(model, [face(8)])
+    .join('\n'));
   // With the area oracle's measure of the face: its area and error estimate instead.
   const withOracle = measured([[8, 1, true], [7, 0.3, true]]);
   withOracle.parts[0]!.measures!.faces.get(7)!.oracle = { area: 193.6, error: 0.0042 };
   const gOracle = new SceneGraph(withOracle, 'model');
-  gOracle.addMesh(0, mesh(), 0.001);
+  gOracle.addMesh(0, mesh());
   const mOracle = new NodeModel(gOracle.root, gOracle);
   mOracle.setDetail(true);
   const pOracle = mOracle.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
   const fOracle7 = detailOf(mOracle, pOracle).find((c) => mOracle.nodes[c]!.face?.source === 7)!;
   assert.ok(details(mOracle, [fOracle7]).includes('Area on the exact geometry: 193.6 mm^2 +/- 0.0042 mm^2'),
     details(mOracle, [fOracle7]).join('\n'));
-  // A failed face's cause where its backend said one (problems.ts's faceCausesOf), and only its own.
-  const causes = new Map([[8, 'noConvergence: meshed past its deflection']]);
-  assert.ok(details(model, [face(8)], causes).includes('Cause: noConvergence: meshed past its deflection'));
-  assert.ok(!details(model, [face(7)], causes).some((l) => l.startsWith('Cause:')));
-  assert.ok(!details(model, [face(8)]).some((l) => l.startsWith('Cause:')));
-  assert.ok(!details(model, [part], causes).some((l) => l.startsWith('Cause:')), 'a part: its faces\' only');
-  assert.ok(details(model, [part]).includes('Of 2 faces, 1 meshed larger than the face, 1 partly (outlined in red)'),
-    details(model, [part]).join('\n'));
-  // 8 unsound (unverified, red), 7 as measured; without the deflection, not judged by measures at all.
-  const g2 = new SceneGraph(measured([[8, 0.5, false], [7, 0.505, true]]), 'model');
-  const [o2] = g2.addMesh(0, mesh(), 0.001);
-  assert.deepEqual([o2!.userData.failedFaces, o2!.userData.partlyFailedFaces], [[8], []]);
-  const m2 = new NodeModel(g2.root, g2);
-  m2.setDetail(true);
-  const p2 = m2.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
-  const f8 = detailOf(m2, p2).find((c) => m2.nodes[c]!.face?.source === 8)!;
-  assert.equal(m2.failure(f8), 'failed');
-  assert.ok(details(m2, [f8]).includes("Its area couldn't be verified (its geometry is unsound): outlined in red"));
-  const [o3] = new SceneGraph(measured([[8, 0.5, false], [7, 9, true]]), 'model').addMesh(0, mesh());
-  assert.deepEqual([o3!.userData.failedFaces, o3!.userData.partlyFailedFaces], [[], []]);
-  // At 2 mm the strip for face 8 (perimeter 76.2 mm) is 152.4 mm^2, under its 322.6 mm^2 shortfall: partly (were the
-  // deflection taken in inches, 2 in, the strip would hide it).
-  const [o5] = new SceneGraph(measured([[8, 1, true]]), 'model').addMesh(0, mesh(), 2);
-  assert.deepEqual(o5!.userData.partlyFailedFaces, [8]);
-  // A face with no triangles: failed, as before (its outline drawn).
+  // A face with no triangles (withheld in error under the target, or not meshed): failed, red, its outline drawn; its
+  // cause where one was said (problems.ts's faceCausesOf), and only its own.
   const empty: Mesh = { ...mesh(), faces: [{ source: 8, start: 0, count: 3 }, { source: 7, start: 3, count: 0 }] };
-  const [o4] = new SceneGraph(scene(), 'model').addMesh(0, empty);
-  assert.deepEqual([o4!.userData.failedFaces, o4!.userData.partlyFailedFaces], [[7], []]);
+  const g4 = new SceneGraph(measured([[8, 1, true], [7, 0.505, true]]), 'model');
+  const [o4] = g4.addMesh(0, empty);
+  assert.deepEqual(o4!.userData.failedFaces, [7]);
+  assert.equal(o4!.children.filter((c) => c.name === 'outline').length, 1);
+  const m4 = new NodeModel(g4.root, g4);
+  m4.setDetail(true);
+  const p4 = m4.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
+  const f4 = (s: number) => detailOf(m4, p4).find((c) => m4.nodes[c]!.face?.source === s)!;
+  assert.deepEqual([m4.failure(f4(7)), m4.failure(f4(8)), m4.failure(p4)], ['failed', undefined, 'partly']);
+  assert.ok(details(m4, [f4(7)]).includes('Failed to mesh: its outline is drawn in red'));
+  const causes = new Map([[7, 'folded (cadio\'s mesh, withheld, under the rendering target)']]);
+  assert.ok(details(m4, [f4(7)], causes).includes('Cause: folded (cadio\'s mesh, withheld, under the rendering '
+    + 'target)'));
+  assert.ok(!details(m4, [f4(8)], causes).some((l) => l.startsWith('Cause:')));
+  assert.ok(!details(m4, [p4], causes).some((l) => l.startsWith('Cause:')), 'a part: its faces\' only');
+  assert.ok(details(m4, [p4]).includes('Of 2 faces, 1 failed to mesh (outlined in red)'), details(m4, [p4])
+    .join('\n'));
 });
 
 test('faces at a defect of the mesh (Mesh.defectFaces, not a closed, oriented manifold): partly, drawn as meshed; '
@@ -349,8 +336,7 @@ test('faces at a defect of the mesh (Mesh.defectFaces, not a closed, oriented ma
   // (A face the mesh doesn't have, 99, left out.)
   const graph = new SceneGraph(scene(), 'model');
   const [obj] = graph.addMesh(0, { ...plate(), defectFaces: [8, 99] });
-  assert.deepEqual([obj!.userData.failedFaces, obj!.userData.partlyFailedFaces, obj!.userData.defectFaces],
-    [[], [], [8]]);
+  assert.deepEqual([obj!.userData.failedFaces, obj!.userData.defectFaces], [[], [8]]);
   assert.equal(obj!.children.filter((c) => c.name === 'outline').length, 0);
   const model = new NodeModel(graph.root, graph);
   model.setDetail(true);
@@ -365,20 +351,6 @@ test('faces at a defect of the mesh (Mesh.defectFaces, not a closed, oriented ma
   assert.ok(!details(model, [face(7)]).some((l) => l.startsWith('At a defect')));
   assert.ok(details(model, [part]).includes('Of 2 faces, 1 at a defect of the mesh (not a closed, oriented manifold '
     + 'there)'), details(model, [part]).join('\n'));
-  // Also short of its measured area: both said.
-  const sc = scene();
-  sc.parts[0]!.measures = { by: 'test', faces: new Map([[8, { area: 645.16, perimeter: 76.2, valid: true }]]) };
-  const g2 = new SceneGraph(sc, 'model');
-  g2.addMesh(0, { ...plate(), defectFaces: [8] }, 0.001);
-  const m2 = new NodeModel(g2.root, g2);
-  m2.setDetail(true);
-  const p2 = m2.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
-  const f2 = detailOf(m2, p2).find((c) => m2.nodes[c]!.face?.source === 8)!;
-  const both = details(m2, [f2]);
-  assert.ok(both.some((l) => l.startsWith('Part of it failed')) && both.some((l) => l.startsWith('At a defect')),
-    both.join('\n'));
-  assert.ok(details(m2, [p2]).includes('Of 2 faces, 1 partly (outlined in red); 1 at a defect of the mesh (not a '
-    + 'closed, oriented manifold there)'), details(m2, [p2]).join('\n'));
   // None: as before.
   const [clean] = new SceneGraph(scene(), 'model').addMesh(0, plate());
   assert.deepEqual(clean!.userData.defectFaces, []);

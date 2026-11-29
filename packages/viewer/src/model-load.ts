@@ -20,7 +20,7 @@ import type { Format } from './formats.ts';
 import { partModelBuffers, type PartModel } from './part-model.ts';
 import { DEFAULT_DETECTION, findEdges, type EdgeDetection } from './edges.ts';
 import type { CacheStats } from 'tess-cache/browser';
-import { deflectionsOf, healingOf, minAngleOf, wantedOf, type Tessellation, type TessellationSettings }
+import { deflectionsOf, healingOf, minAngleOf, targetOf, wantedOf, type Tessellation, type TessellationSettings }
   from './tessellation.ts';
 
 /**
@@ -300,9 +300,10 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   const healed = await healIn(scene, settings, pool, n, emit, cancelled);
   if (cancelled()) return;
   // Faces that fail to mesh, and parts that do (errors, timeouts), outlined from the file (cad-scene's `outlines`).
-  const min = minAngleOf(settings);
+  const min = minAngleOf(settings), target = targetOf(settings);
   const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
-    ...(min !== undefined ? { minAngle: min } : {}), edges: true, outlines: true, concurrency: n, parts: brep,
+    ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
+    concurrency: n, parts: brep,
     onPart: (part, mesh) => {
       if (cancelled()) return;
       const measures = scene.parts[part]!.measures;
