@@ -33,6 +33,10 @@
 #include "cad_geom/tolerance.h"
 #include "cad_geom/vec.h"
 
+namespace cadgeom {
+struct Pcurve;
+}
+
 namespace tesscadio {
 
 using cadgeom::Status;
@@ -329,6 +333,14 @@ public:
    * crossing itself (LMP1 #172440's #1041642). False where nothing changes.
    */
   bool dropPoleUses(int f);
+  /**
+   * Coedge c's p-curve as this mesh projected it (EdgeOptions::projectMissingPcurves; the samples' current state,
+   * after split()'s re-projections), to hand on (tess_cadio_api.cpp gives them to the area oracle): the projection,
+   * whether the use takes its seam twin, and the 3D distance it was made within. False where the use wasn't
+   * projected here: the model gives it a p-curve (healing's included), it was placed by inversion, or by inversion
+   * against a p-curve parameterized otherwise.
+   */
+  bool projection(int c, const cadgeom::Pcurve*& out, bool& twin, double& madeWithin) const;
 
   /**
    * The valid requests applied, the bad ones (no such edge or span, a fraction not finite) ignored: Status::ok if
