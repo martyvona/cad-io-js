@@ -35,6 +35,7 @@ import { type SplitResult, splitVertices } from './fix/split.ts';
 import { looseSides, type SideResult } from './fix/side.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
 import { type CloseResult, closeAtPoles } from './fix/close.ts';
+import { collapseShortEdges, type CollapseResult } from './fix/collapse.ts';
 import { faceSenses, flipSenses, loopTurns, loopWinding, type ShellVerdict, shellVerdicts, turnFaces, turnShells } from
   './fix/shells.ts';
 import { fixesMask, fixesOn, HEAL_VERSION, type HealOptions, PCURVE_FIT_TOLERANCE } from './options.ts';
@@ -114,6 +115,14 @@ export async function healPart(model: BrepData, opts: HealOptions = {}, module?:
     progress('poleClose');
     close = closeAtPoles(geom, fixed);
     if (close) closeSaid(close, diagnostics), fixed = close.model;
+  }
+  // Edges shorter than their tolerance collapsed, their vertices merged, before the curves' fixes so they measure the
+  // edges at the merged vertices (rows change).
+  let collapse: CollapseResult | undefined;
+  if (fixes.has('shortEdgeCollapse')) {
+    progress('shortEdgeCollapse');
+    collapse = collapseShortEdges(geom, fixed);
+    if (collapse) collapseSaid(collapse, diagnostics), fixed = collapse.model;
   }
   const edit = new ModelEdit(fixed);
   const g = new Geometry(geom, new Uint8Array(fixed.buffer));
@@ -298,13 +307,13 @@ export async function healPart(model: BrepData, opts: HealOptions = {}, module?:
   progress('judging measures');
   const judged = await judgingMeasures(healed, progress);
   progress('the healed model and its analysis');
-  const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!merge
-    || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length || !!shells?.turnedFaces.length
+  const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!collapse
+    || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length || !!shells?.turnedFaces.length
     || !!loose;
-  const rows = rowsFrom(split, rowsFrom(close, rowsFrom(merge, touch)));
+  const rows = rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(merge, touch))));
   const out = await analysisOf(healed, givenRows(given, rows), curves,
     { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells,
-    split || close || merge || trim || touch ? given : undefined, loose);
+    split || close || collapse || merge || trim || touch ? given : undefined, loose);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
 }
@@ -610,6 +619,18 @@ function closeSaid(r: CloseResult, diagnostics: Diagnostic[]): void {
     .join('; ');
   diagnostics.push({ severity: 'warning', message: `poleClose: ${n} ${n === 1 ? 'face' : 'faces'} whose one loop was `
     + `left open at a pole closed through it by two lines: ${list}${n > 5 ? `; ${n - 5} more` : ''}` });
+}
+
+/** shortEdgeCollapse's diagnostic: a warning with the edges collapsed, their lengths, the faces removed. */
+function collapseSaid(r: CollapseResult, diagnostics: Diagnostic[]): void {
+  const n = r.collapsed.length, longest = Math.max(...r.collapsed.map((c) => c.length));
+  const id = (x: number) => x ? `#${x}` : 'one without an id';
+  const list = r.collapsed.slice(0, 10).map((c) => `${id(c.edge)} (${c.length.toPrecision(2)} mm)`).join(', ');
+  const faces = r.removed.length ? `; ${r.removed.length} ${r.removed.length === 1 ? 'face' : 'faces'} left with no `
+    + `area removed: ${r.removed.slice(0, 10).map(id).join(', ')}${r.removed.length > 10 ? ', ...' : ''}` : '';
+  diagnostics.push({ severity: 'warning', message: `shortEdgeCollapse: ${n} ${n === 1 ? 'edge' : 'edges'} shorter `
+    + `than the tolerance collapsed, ${r.vertices} ${r.vertices === 1 ? 'vertex' : 'vertices'} merged, the longest `
+    + `${longest.toPrecision(2)} mm: ${list}${n > 10 ? `; ${n - 10} more` : ''}${faces}` });
 }
 
 /** coincidentEdges' diagnostic: a warning with the merges' count, the longest stretch and largest growth, the faces
