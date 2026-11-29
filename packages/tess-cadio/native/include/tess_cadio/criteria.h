@@ -98,6 +98,11 @@ public:
   /** The face's creases, for the normals: a triangle's corner on one takes its normal from the triangle's side. */
   virtual void setCreases(std::vector<Crease> lines) = 0;
   /**
+   * Hold a triangle thinner than the refinement floor to the angle too (PartOptions::thinTiltLimit's second
+   * meshing), not to its corners' side alone.
+   */
+  virtual void setHoldThin(bool hold) { (void)hold; }
+  /**
    * The boundary's own 3D points by their (u, v) (an edge's curve points, which its faces share and the mesh outputs):
    * a triangle is also refused as turned over when its facet with these at its corners where it has them, as the
    * output has it, faces against the mean of its corners' normals (the part's own check of its output). The other
