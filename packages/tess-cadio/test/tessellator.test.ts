@@ -1201,7 +1201,7 @@ async function needlesOffOn(file: string, id: number) {
   const rq = { format: 'cad-brep' as const, data: new Uint8Array(p.brep!.model.buffer), origin: p.origin,
     linearDeflection: 0.1, angularDeflection: 15 * Math.PI / 180 };
   const off = new CadioTessellator(), on = new CadioTessellator();
-  await off.init(), await on.init({ collapseNeedles: true });
+  await off.init({ collapseNeedles: false }), await on.init();
   const a = await off.tessellate(rq), b = await on.tessellate(rq);
   const turned = (r: TessellationResult) => new Map([...keptDefects(r)].map(([f, w]) =>
     [f, Number(/(\d+) triangles turned/.exec(w)?.[1] ?? 0)]));
