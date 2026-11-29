@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { type BrepData, decode, openBrep } from 'cad-brep';
+import { cube } from '../../cad-brep/test/models.ts';
+import { quads } from './meshes.ts';
+import { FallbackTessellator, joinEdges, oracleMeasures, openEdges, openEdgesMessage, TARGETS,
+  type TessellationRequest,
+  type TessellationResult, type Tessellator, ZIP_WIDTH, zipFaces, zippedMessage, zipResult } from '../src/index.ts';
+
+const D = 0.1;
+const DATA = path.join(import.meta.dirname, 'data');
+
+/** The edge ids of a face (by id), as its loop uses them. */
+function edgesOf(m: BrepData, face: number): number[] {
+  const loop = decode.face(m, [...m.face.id].indexOf(face)).loops[0]!;
+  return loop.kind === 'edge' ? loop.coedges.map((c) => decode.edge(m, c.edge).id!) : [];
+}
+
+type V3 = [number, number, number];
+const P = (r: TessellationResult, i: number): V3 => [r.positions[3 * i]!, r.positions[3 * i + 1]!,
+  r.positions[3 * i + 2]!];
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+/**
+ * A face's triangles in a result: their area, how many face against `facing` (a normal, else each corner's vertex
+ * normal), and whether they make an oriented manifold (each mesh edge in at most two, run opposite ways).
+ */
+function faceMesh(r: TessellationResult, face: number, facing?: V3) {
+  let area = 0, turned = 0, manifold = true;
+  const runs = new Map<string, number>();
+  const k = (i: number) => P(r, i).join(',');
+  for (const f of r.faces.filter((x) => x.entityId === face)) {
+    for (let t = f.start; t < f.start + f.count; t += 3) {
+      const c = [0, 1, 2].map((j) => r.indices[t + j]!);
+      const n = cross(sub(P(r, c[1]!), P(r, c[0]!)), sub(P(r, c[2]!), P(r, c[0]!)));
+      area += Math.hypot(...n) / 2;
+      const ref = facing ?? c.reduce((s, i) => [s[0] + r.normals![3 * i]!, s[1] + r.normals![3 * i + 1]!,
+        s[2] + r.normals![3 * i + 2]!] as V3, [0, 0, 0] as V3);
+      if (n[0] * ref[0] + n[1] * ref[1] + n[2] * ref[2] <= 0) turned++;
+      for (let j = 0; j < 3; j++) {
+        const a = k(c[j]!), b = k(c[(j + 1) % 3]!), s = a < b ? `${a}|${b}` : `${b}|${a}`, w = a < b ? 1 : 2;
+        const was = runs.get(s) ?? 0;
+        if (was & w) manifold = false;
+        runs.set(s, was | w);
+      }
+    }
+  }
+  return { area, turned, manifold };
+}
+
+/** The length of a face's boundary (its mesh edges one of its triangles has). */
+function perimeter(r: TessellationResult, face: number) {
+  const n = new Map<string, number>(), len = new Map<string, number>();
+  for (const f of r.faces.filter((x) => x.entityId === face)) for (let t = f.start; t < f.start + f.count; t += 3) {
+    for (let j = 0; j < 3; j++) {
+      const a = P(r, r.indices[t + j]!), b = P(r, r.indices[t + (j + 1) % 3]!), ka = a.join(','), kb = b.join(',');
+      const s = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      n.set(s, (n.get(s) ?? 0) + 1); len.set(s, Math.hypot(...sub(a, b)));
+    }
+  }
+  return [...n].reduce((s, [k, c]) => s + (c === 1 ? len.get(k)! : 0), 0);
+}
+
+/** A fixture: a composite cut to its faces from the fallback and their neighbours (workdir's mkfix.ts made them). */
+function fixture(name: string) {
+  const b = fs.readFileSync(path.join(DATA, `${name}.cbr`));
+  const d = openBrep(new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
+  const j = JSON.parse(fs.readFileSync(path.join(DATA, `${name}.json`), 'utf8'));
+  const arr = <T>(s: string, A: new (b: ArrayBuffer) => T) => {
+    const x = Buffer.from(s, 'base64');
+    return new A(x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength));
+  };
+  const r: TessellationResult = { origin: j.origin, faces: j.faces, edges: j.edges,
+    positions: arr(j.positions, Float32Array), normals: arr(j.normals, Float32Array),
+    indices: arr(j.indices, Uint32Array), edgePositions: arr(j.edgePositions, Float32Array), diagnostics: [] };
+  const n = openEdges(d, r).open.length;
+  return { d, r: { ...r, diagnostics: [{ severity: 'error' as const, message: openEdgesMessage(n) }] },
+    taken: new Set<number>(j.taken), measured: j.measured as Record<string, number> };
+}
+
+// (#1039840 a sliver as narrow as the deflection: its neighbours' polylines alone set its area, to within the
+// deflection x half its perimeter; #1039664 a strip wider than that, within 1 % of the measure.)
+for (const [name, open, narrow] of [['zip-lmp1-172433', [509666, 509667, 509668, 509669], true],
+  ['zip-lmp1-172427', [509262, 509271], false]] as const) {
+  test(`zip: LMP1's ${name.slice(9)}, its face from SMLib open where the join can't close it, zipped: its edges `
+    + 'closed, the face an oriented manifold facing its normals, its area SMLib\'s measure, the others\' triangles '
+    + 'as they were', () => {
+    const { d, r, taken, measured } = fixture(name);
+    const [face] = [...taken];
+    // (The cut's other open edges, its neighbours' meshes trimmed, stay as they are.)
+    const others = openEdges(d, r).open.filter((e) => !open.includes(e as never)).sort();
+    assert.deepEqual(openEdges(d, r).open.sort(), [...open, ...others].sort());
+    assert.ok(open.every((e) => !joinEdges(d, r, D).joined.includes(e)));
+    const z = zipFaces(d, r, D, taken);
+    assert.deepEqual([z.zipped.sort(), z.open.sort(), z.faces, [...z.skipped]], [[...open], others, [face], []]);
+    const after = faceMesh(z.result, face!), want = measured[String(face)]!;
+    assert.equal(after.turned, 0);
+    assert.ok(after.manifold);
+    const bound = narrow ? D * perimeter(z.result, face!) / 2 : 0.01 * want;
+    assert.ok(Math.abs(after.area - want) < bound, `${after.area} against ${want}`);
+    // The neighbours' triangles and points as they were.
+    for (const f of r.faces.filter((x) => x.entityId !== face)) {
+      const g = z.result.faces.find((x) => x.entityId === f.entityId)!;
+      const tri = (x: TessellationResult, s: number, c: number) => Array.from({ length: c }, (_, k) =>
+        P(x, x.indices[s + k]!).join(','));
+      assert.deepEqual(tri(z.result, g.start, g.count), tri(r, f.start, f.count), `face #${f.entityId}`);
+    }
+    // Deterministic.
+    assert.deepEqual(zipFaces(d, r, D, taken).result, z.result);
+    // zipResult: the note, the open-edge error gone.
+    const zr = zipResult(d, r, D, taken);
+    assert.deepEqual(zr.diagnostics, [{ severity: 'info', message: zippedMessage(open.length, [face!]) },
+      ...(others.length ? [{ severity: 'error', message: openEdgesMessage(others.length) }] : [])]);
+    // A neighbour's copy of a point of an open edge's polyline moved: its mesh not on the polyline, not zipped.
+    const e = r.edges!.find((x) => x.entityId === open[0] && x.count > 2)!;
+    const q = Array.from(r.edgePositions!.subarray(3 * (e.start + 1), 3 * (e.start + 1) + 3));
+    const positions = Float32Array.from(r.positions);
+    for (let i = 0; i < positions.length / 3; i++) {
+      if ([0, 1, 2].every((k) => positions[3 * i + k] === q[k])) positions[3 * i + 2]! += 1e-3;
+    }
+    assert.equal(zipFaces(d, { ...r, positions }, D, taken).skipped.get(face!), 'its neighbour\'s mesh not on the '
+      + 'polyline');
+    // Not asked for this face, or with no open-edge error said, as it was.
+    assert.equal(zipFaces(d, r, D, new Set()).result, r);
+    assert.equal(zipResult(d, { ...r, diagnostics: [] }, D, taken).diagnostics.length, 0);
+  });
+}
+
+const cubeModel = () => cube().finish();
+
+/** Face 21's first corner (its copy alone) moved along its first side's line, outward, by `by` x the deflection. */
+function cornerOff(d: BrepData, by: number) {
+  const base = quads(d), f = base.faces.find((x) => x.entityId === 21)!;
+  const c0 = P(base, base.indices[f.start]!), c1 = P(base, base.indices[f.start + 1]!);
+  const u = sub(c0, c1), l = Math.hypot(...u);
+  return quads(d, { face: 21, corner: 0, by: u.map((x) => (by * D * x) / l) as V3 });
+}
+
+/** The face's normal, out of the cube (for faceMesh's facing). */
+function outward(r: TessellationResult, face: number): V3 {
+  const f = r.faces.find((x) => x.entityId === face)!;
+  const c = [0, 1, 2].map((j) => P(r, r.indices[f.start + j]!));
+  return cross(sub(c[1]!, c[0]!), sub(c[2]!, c[0]!));
+}
+
+test('zip: a face\'s corner off its edges\' end by more than JOIN_CORNER, within the width: not joined, zipped (its '
+  + 'loop again from the polylines); the face its area, none turned, the other faces as they were', () => {
+  const d = cubeModel();
+  const r = cornerOff(d, 0.8);
+  const [e0, , , e3] = edgesOf(d, 21);
+  const open = [e0!, e3!].sort((a, b) => a - b);
+  assert.deepEqual(openEdges(d, r).open.sort((a, b) => a - b), open);
+  assert.deepEqual(joinEdges(d, r, D).joined, []);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped.sort((a, b) => a - b), z.open, z.faces], [open, [], [21]]);
+  const m = faceMesh(z.result, 21, outward(r, 21));
+  assert.deepEqual([m.turned, m.manifold], [0, true]);
+  assert.ok(Math.abs(m.area - 1) < 1e-6, `${m.area}`);
+  for (const f of z.result.faces) if (f.entityId !== 21) assert.equal(f.count, 6);
+});
+
+test('zip: a corner off by more than the width not zipped; within its vertex\'s tolerance of it, zipped', () => {
+  const d = cubeModel();
+  const r = cornerOff(d, 1.5 * ZIP_WIDTH);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped, z.skipped.get(21)], [[], 'its boundary off the polylines by more than the width']);
+  assert.equal(z.result, r);
+  // The corner's vertex given a tolerance of twice the deflection: within it.
+  const f = decode.face(d, [...d.face.id].indexOf(21)).loops[0]!;
+  const c = f.kind === 'edge' ? f.coedges[0]! : undefined;
+  const e = decode.edge(d, c!.edge), v = c!.orientation === 'forward' ? e.start! : e.end!;
+  const t = Float64Array.from(d.vertex.tolerance);
+  t[v] = 2 * D;
+  const dt = { ...d, vertex: { ...d.vertex, tolerance: t } } as BrepData;
+  const zt = zipFaces(dt, r, D, new Set([21]));
+  assert.equal(zt.zipped.length, 2);
+  assert.deepEqual(zt.open, []);
+});
+
+/**
+ * A result with face 21's copy moved out of the cube by 0.8 x the deflection (every edge of it open, its corners off
+ * their ends by more than JOIN_CORNER) and made a fan from its middle, that raised by `up` x the deflection.
+ */
+function raised(d: BrepData, up: number) {
+  const r = quads(d), f = r.faces.find((x) => x.entityId === 21)!;
+  const cs = [0, 1, 2, 5].map((k) => r.indices[f.start + k]!);
+  const n = outward(r, 21), l = Math.hypot(...n), u = n.map((x) => x / l);
+  const positions = Float32Array.from(r.positions);
+  for (const i of cs) for (let j = 0; j < 3; j++) positions[3 * i + j]! += 0.8 * D * u[j]!;
+  const mid = [0, 1, 2].map((j) => cs.reduce((s, i) => s + positions[3 * i + j]!, 0) / 4 + (up - 0.8) * D * u[j]!);
+  const m = positions.length / 3;
+  const fan = cs.flatMap((i, k) => [i, cs[(k + 1) % 4]!, m]);
+  const indices: number[] = [];
+  const faces = r.faces.map((x) => {
+    const start = indices.length;
+    indices.push(...(x.entityId === 21 ? fan : r.indices.subarray(x.start, x.start + x.count)));
+    return { ...x, start, count: indices.length - start };
+  });
+  return { ...r, positions: Float32Array.from([...positions, ...mid]), indices: Uint32Array.from(indices), faces };
+}
+
+test('zip: a face all of whose edges are open made again from its polylines alone; not where its old points would '
+  + 'lie off the new triangles by more than the width', () => {
+  const d = cubeModel();
+  const flat = raised(d, 0.8);
+  assert.equal(openEdges(d, flat).open.length, 4);
+  assert.deepEqual(joinEdges(d, flat, D).joined, []);
+  const near = zipFaces(d, flat, D, new Set([21]));
+  assert.deepEqual([near.zipped.length, near.open], [4, []]);
+  const m = faceMesh(near.result, 21, outward(flat, 21));
+  assert.deepEqual([m.turned, m.manifold], [0, true]);
+  assert.ok(Math.abs(m.area - 1) < 1e-6, `${m.area}`);
+  const far = zipFaces(d, raised(d, 2), D, new Set([21]));
+  assert.deepEqual([far.zipped, far.skipped.get(21)], [[], 'its old points off the new triangles by more than the '
+    + 'width']);
+});
+
+test('zip: an open edge whose other face is to be zipped too not zipped', () => {
+  const d = cubeModel();
+  const r = cornerOff(d, 0.8);
+  const [e0] = edgesOf(d, 21);
+  const nbr = [...d.face.id].find((f) => f !== 21 && edgesOf(d, f).includes(e0!))!;
+  const both = zipFaces(d, r, D, new Set([21, nbr]));
+  assert.equal(both.skipped.get(21), 'an open edge not shared with the other backend\'s face alone');
+});
+
+/**
+ * `r` with face `face` meshed as `tris` (corners indices into `pts`, new vertices), and where `polylines` names an
+ * edge (by id) its polyline those points.
+ */
+function withMesh(r: TessellationResult, face: number, pts: number[][], tris: number[],
+  polylines: Map<number, number[][]> = new Map()): TessellationResult {
+  const base = r.positions.length / 3;
+  const indices: number[] = [];
+  const faces = r.faces.map((x) => {
+    const start = indices.length;
+    if (x.entityId === face) indices.push(...tris.map((i) => base + i));
+    else indices.push(...r.indices.subarray(x.start, x.start + x.count));
+    return { ...x, start, count: indices.length - start };
+  });
+  const ep: number[] = [];
+  const edges = r.edges!.map((e) => {
+    const q = polylines.get(e.entityId!), start = ep.length / 3;
+    ep.push(...(q ? q.flat() : r.edgePositions!.subarray(3 * e.start, 3 * (e.start + e.count))));
+    return { ...e, start, count: ep.length / 3 - start };
+  });
+  return { ...r, positions: Float32Array.from([...r.positions, ...pts.flat()]), indices: Uint32Array.from(indices),
+    faces, edges, edgePositions: Float32Array.from(ep) };
+}
+
+// (Face 21 is the cube's z = 0 face, (0, 0) to (1, 1); its edges 9 (x = 0), 10 (y = 1), 11 (x = 1), 12 (y = 0).)
+
+test('zip: a face stopping short of its corner (a polyline farther than the width from its old boundary) not '
+  + 'zipped', () => {
+  const d = cubeModel();
+  const r = withMesh(quads(d), 21, [[0, 0.3, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0], [0.3, 0, 0]],
+    [0, 1, 2, 0, 2, 3, 0, 3, 4]);
+  assert.deepEqual(openEdges(d, r).open.sort((x, y) => x - y), [9, 12]);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped, z.skipped.get(21)], [[], 'a polyline off its old boundary by more than the width']);
+});
+
+test('zip: a face whose band along the edge would lie over its kept triangles (its old boundary outside the '
+  + 'polyline, its triangles\' inner corners too) not zipped', () => {
+  const d = cubeModel();
+  // Face 21's side along edge 9 bulging 0.06 out of it, the needles' inner corners 0.03 out; its neighbour along
+  // edge 9 (the x = 0 face) with a point of its own at its middle, the polyline's.
+  const S = [[0, 0, 0], [-0.06, 0.25, 0], [-0.06, 0.5, 0], [-0.06, 0.75, 0], [0, 1, 0]];
+  const R = [[-0.03, 0.375, 0], [-0.03, 0.625, 0]], C = [[1, 1, 0], [1, 0, 0]];
+  const [v0, s1, s2, s3, v2, r1, r2, c2, c3] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+  let r = withMesh(quads(d), 21, [...S, ...R, ...C], [v0!, s1!, r1!, s1!, s2!, r1!, s2!, r2!, r1!, s2!, s3!, r2!, s3!,
+    v2!, r2!, v0!, r1!, c3!, r1!, r2!, c3!, r2!, c2!, c3!, r2!, v2!, c2!], new Map([[9, [[0, 0, 0], [0, 0.5, 0],
+    [0, 1, 0]]]]));
+  const nbr = [...d.face.id].find((f) => f !== 21 && edgesOf(d, f).includes(9))!;
+  r = withMesh(r, nbr, [[0, 0.5, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [0, 0, 0]], [0, 2, 1, 0, 3, 2, 0, 4, 3]);
+  assert.deepEqual(openEdges(d, r).open, [9]);
+  assert.equal(joinEdges(d, r, D).skipped.get(9), 'a split would turn a triangle over');
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped, z.skipped.get(21)], [[], 'its triangles then overlapping']);
+});
+
+test('zip: a band along two edges at a corner off their end, the face\'s triangles away from them kept', () => {
+  const d = cubeModel();
+  // Face 21 a fan from its middle, its corner at (0, 0) 0.08 off along edge 12's line, a point on each of edges 9 and
+  // 12 0.02 inside them.
+  const pts = [[0, -0.08, 0], [0.02, 0.5, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0], [0.5, 0.02, 0], [0.5, 0.5, 0]];
+  const tris = [0, 1, 6, 0, 6, 5, 1, 2, 6, 2, 3, 6, 3, 4, 6, 4, 5, 6];
+  const r = withMesh(quads(d), 21, pts, tris);
+  assert.deepEqual(openEdges(d, r).open.sort((x, y) => x - y), [9, 12]);
+  assert.deepEqual(joinEdges(d, r, D).joined, []);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped.sort((x, y) => x - y), z.open], [[9, 12], []]);
+  const m = faceMesh(z.result, 21, [0, 0, -1]);
+  assert.deepEqual([m.turned, m.manifold], [0, true]);
+  assert.ok(Math.abs(m.area - 1) < 1e-6, `${m.area}`);
+  // The two triangles away from those edges kept.
+  const f = z.result.faces.find((x) => x.entityId === 21)!;
+  const tri = (k: number) => [0, 1, 2].map((j) => P(z.result, z.result.indices[f.start + k + j]!).join(',')).join(' ');
+  const all = Array.from({ length: f.count / 3 }, (_, k) => tri(3 * k));
+  assert.deepEqual(all.slice(0, 2), ['0,1,0 1,1,0 0.5,0.5,0', '1,1,0 1,0,0 0.5,0.5,0']);
+});
+
+/** A backend answering with `r` and the open-edge error its open edges make. */
+function backend(d: BrepData, r: TessellationResult): Tessellator {
+  return {
+    info: { name: 'fake', version: '1', license: 'x', formats: ['cad-brep'], supportsFaceIds: true,
+      supportsEdges: true, supportsCurves: false },
+    init: async () => {},
+    tessellate: async () => {
+      const n = openEdges(d, r).open.length;
+      return { ...r, diagnostics: n ? [{ severity: 'error', message: openEdgesMessage(n) }] : [] };
+    },
+    dispose: () => {},
+  };
+}
+
+test('the fallback zips its composite: a face the primary failed taken from the fallback, its corner off, closed; '
+  + 'with zip false left open', async () => {
+  const d = cubeModel();
+  const good = quads(d);
+  const primary = { ...good, faces: good.faces.map((f) => (f.entityId === 21 ? { ...f, count: 0 } : f)) };
+  const req: TessellationRequest = { format: 'cad-brep', data: new Uint8Array(d.buffer), linearDeflection: D,
+    angularDeflection: 0.5, edges: true };
+  const on = await new FallbackTessellator(backend(d, primary), backend(d, cornerOff(d, 0.8))).tessellate(req);
+  assert.deepEqual(openEdges(d, on).open, []);
+  assert.ok(on.diagnostics.some((x) => x.message === zippedMessage(2, [21])), JSON.stringify(on.diagnostics));
+  assert.ok(!on.diagnostics.some((x) => x.severity === 'error'));
+  const off = await new FallbackTessellator(backend(d, primary), backend(d, cornerOff(d, 0.8)), { zip: false })
+    .tessellate(req);
+  assert.equal(openEdges(d, off).open.length, 2);
+});
+
+/** The cube's quads with its vertex at (0, 0, 0) moved by (0, -0.08, 0) everywhere (a mesh whose faces all meet). */
+function cornerMoved(d: BrepData): TessellationResult {
+  const r = quads(d);
+  const at0 = (p: Float32Array) => p.map((x, i, a) => (i % 3 === 1 && a[i - 1] === 0 && x === 0 && a[i + 1] === 0
+    ? -0.08 : x));
+  return { ...r, positions: at0(r.positions), edgePositions: at0(r.edgePositions!) };
+}
+
+test('the fallback zips its composite under a target: the face the primary failed taken from the fallback, closed '
+  + 'against the primary\'s; with zip false left open', async () => {
+  const d = cubeModel();
+  const good = quads(d);
+  const measured = (r: TessellationResult) => ({ ...r, measures: [21, 22, 23, 24, 25, 26].map((entityId) => ({
+    entityId, area: 1, perimeter: 4, valid: true })), oracle: oracleMeasures(d) });
+  const primary = measured({ ...good, faces: good.faces.map((f) => (f.entityId === 21 ? { ...f, count: 0 } : f)) });
+  const req: TessellationRequest = { format: 'cad-brep', data: new Uint8Array(d.buffer), linearDeflection: D,
+    angularDeflection: 0.5, edges: true, target: TARGETS.rendering };
+  const fb = measured(cornerMoved(d));
+  assert.deepEqual(openEdges(d, fb).open, []);
+  const on = await new FallbackTessellator(backend(d, primary), backend(d, fb)).tessellate(req);
+  assert.equal(on.backend, 'fake 1, with 1 face by fake 1');
+  assert.deepEqual(openEdges(d, on).open, []);
+  assert.ok(on.diagnostics.some((x) => x.message === zippedMessage(2, [21])), JSON.stringify(on.diagnostics));
+  const off = await new FallbackTessellator(backend(d, primary), backend(d, fb), { zip: false }).tessellate(req);
+  assert.equal(openEdges(d, off).open.length, 2);
+});

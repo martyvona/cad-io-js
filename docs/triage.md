@@ -65,7 +65,7 @@ Each criterion's warn and error levels, as multiples (at least 1) of its true li
 
 ## Choosing a mesh
 
-Per face, between the primary's mesh and the fallback's (the fallback asked only where the primary's isn't acceptable: below), composed into the part's mesh by the exact join:
+Per face, between the primary's mesh and the fallback's (the fallback asked only where the primary's isn't acceptable: below), composed into the part's mesh by the exact join, and where it leaves a face taken from the fallback open against the primary's, by the seam zip (`backends.md`):
 
 1. A mesh that meets every true limit: used (the primary's if both do).
 2. Else a mesh with warnings but no errors under the target: used, with its warnings.
