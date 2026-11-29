@@ -121,10 +121,14 @@ const documentPdfs = (): Plugin => ({
   },
 });
 
+/** The files the service worker precaches, with their sizes, as its manifest lists them (manifestTransforms). */
+let precached: { url: string; size: number }[] | undefined;
+
 /**
  * version.json beside index.html: the version the build was made as (update-check.ts compares it with its own to tell
- * a page that the server has another), and on the dev server the dev version. Left out of the service worker's
- * precache (globIgnores), which would answer with its own build's.
+ * a page that the server has another), and in a build the files its service worker precaches with their sizes (written
+ * again once the worker is made: update-check.ts measures a download's progress by them); on the dev server the dev
+ * version alone. Left out of the service worker's precache (globIgnores), which would answer with its own build's.
  */
 const versionFile = (v: string): Plugin => ({
   name: 'cad-viewer-version',
@@ -139,7 +143,22 @@ const versionFile = (v: string): Plugin => ({
   generateBundle() {
     this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: v }) + '\n' });
   },
+  configResolved(config) {
+    if (config.command === 'build') outDir = path.resolve(config.root, config.build.outDir);
+  },
+  // (After vite-plugin-pwa's, which makes the worker in its closeBundle.)
+  closeBundle: {
+    order: 'post',
+    sequential: true,
+    handler() {
+      // (The dev server calls it too, as it stops.)
+      if (!outDir) return;
+      if (!precached) throw new Error('cad-viewer-version: the service worker\'s precache manifest was not seen');
+      fs.writeFileSync(path.join(outDir!, 'version.json'), JSON.stringify({ version: v, files: precached }) + '\n');
+    },
+  },
 });
+let outDir: string | undefined;
 
 function mkcert(): { cert: Buffer; key: Buffer } {
   const cert = path.join(opts.certDir, 'cert.pem');
@@ -162,6 +181,11 @@ const pwa = VitePWA({
   workbox: {
     globPatterns: ['**/*.{js,mjs,css,html,wasm,json,svg}'],
     globIgnores: ['version.json'],
+    // (Seen, for version.json: the precache's files and sizes.)
+    manifestTransforms: [async (entries) => {
+      precached = entries.map((e) => ({ url: e.url, size: e.size }));
+      return { manifest: entries, warnings: [] };
+    }],
     // OCCT's module is about 7 MB.
     maximumFileSizeToCacheInBytes: 32 * 2 ** 20,
     // Navigations the app shell mustn't answer: models from the dev or preview server's content root (fetched, not
