@@ -1256,6 +1256,18 @@ async function needlesOffOn(file: string, id: number) {
   return { ta, tb };
 }
 const corpus = (file: string) => skip || (!fs.existsSync(path.join(GKV, file)) ? 'corpus not pulled' : false);
+test('init({fanUnderTolerance}): faces no wider than the part\'s tolerance fanned and said in a warning; off, '
+  + 'meshed as any face, none said', { skip }, async () => {
+  const rq = { format: 'cad-brep' as const, data: new Uint8Array(TESS_MODELS.underToleranceTriangles().finish().buffer),
+    linearDeflection: 0.1, angularDeflection: 0.26 };
+  const on = new CadioTessellator(), off = new CadioTessellator();
+  await on.init(), await off.init({ fanUnderTolerance: false });
+  const a = await on.tessellate(rq), b = await off.tessellate(rq);
+  assert.deepEqual(a.diagnostics.filter((x) => x.message.includes('fanned')), [{ severity: 'warning',
+    message: '3 faces smaller than the part\'s tolerance fanned from their boundary\'s samples, not meshed, their '
+      + 'triangles not judged (fanUnderTolerance): #2, #4, #6' }]);
+  assert.deepEqual(b.diagnostics.filter((x) => x.message.includes('fanned')), []);
+});
 test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needles collapsed: most of its turned '
   + 'triangles gone, no face with more turned than off, the same faces failed, every border unchanged',
   { timeout: 600_000, skip: corpus('OCC8228.stp') }, async () => {

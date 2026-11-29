@@ -165,6 +165,18 @@ struct PartOptions {
    */
   bool expectedOnly = false;
   /**
+   * A face of one loop, every point of its domain on it, smaller than the part's tolerance every way (no two of its
+   * boundary's points farther apart): fanned from its loop's first point over its own samples, no point of its own,
+   * so every span of its edges stays its boundary and the part watertight; at once where it's smaller than the
+   * linear deflection too, else where its meshing fails (bug24383 #11's B-spline faces, 0.05 mm across under an
+   * uncertainty of 0.0508, their boundaries crossing themselves in (u, v)). Not at once where only the tolerance
+   * holds: a part whose tolerance is far past the deflection (trj7_b1-ec #10's, 1) has faces under it that mesh
+   * within the deflection, which a fan of their corners would leave. FaceMesh::fannedUnderTolerance, a warning; its
+   * triangles aren't judged (below the tolerance the model doesn't say where the surface is). False: meshed as any
+   * face.
+   */
+  bool fanUnderTolerance = true;
+  /**
    * A face at its point cap at two meshings in a row, the second refusing no fewer triangles than the first, is
    * frozen (FaceMesh::frozen): not meshed again in the split rounds, its split requests dropped, as failCapped or
    * keepDefects then has it. Meshed once more after the rounds where its neighbours' splits changed its edges since,
@@ -419,6 +431,8 @@ struct FaceMesh {
   std::string note;
   /** Whether a seam's side in (u, v) wasn't settled by its neighbours (FaceBoundary's Status::singular), meshed. */
   bool seamUnsettled = false;
+  /** Fanned from its boundary, smaller than the part's tolerance (PartOptions::fanUnderTolerance). */
+  bool fannedUnderTolerance = false;
   /** Its point cap in triangles (PartOptions::capFloor and the rest) and the expected count it came from. */
   double cap = 0, capExpected = 0;
   /** Whether refinement stopped at the point cap (maxPointsPerFace): the face failed, or kept (failCapped false). */

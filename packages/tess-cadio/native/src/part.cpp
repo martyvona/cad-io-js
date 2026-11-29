@@ -650,6 +650,21 @@ struct PartMesher::Impl {
     return fans;
   }
 
+  /** Whether no two of the points are farther apart than tol in 3D (their box first). */
+  static bool underTolerance(const std::vector<BoundaryPoint>& bp, double tol) {
+    if (bp.empty() || !(tol > 0)) return false;
+    Vec3 lo = bp[0].point, hi = lo;
+    for (const BoundaryPoint& q : bp)
+      lo = {std::fmin(lo.x, q.point.x), std::fmin(lo.y, q.point.y), std::fmin(lo.z, q.point.z)},
+      hi = {std::fmax(hi.x, q.point.x), std::fmax(hi.y, q.point.y), std::fmax(hi.z, q.point.z)};
+    if (norm(hi - lo) <= tol) return true;
+    if (norm(hi - lo) > std::sqrt(3.0) * tol) return false;
+    for (size_t i = 0; i < bp.size(); i++)
+      for (size_t j = i + 1; j < bp.size(); j++)
+        if (norm(bp[i].point - bp[j].point) > tol) return false;
+    return true;
+  }
+
   /** Triangle t turned counterclockwise in (u, v). */
   static void orient(Vec2 t[3]) {
     if (cross(t[1] - t[0], t[2] - t[0]) < 0) std::swap(t[1], t[2]);
@@ -2006,7 +2021,8 @@ struct PartMesher::Impl {
     const cadgeom::Tolerances tols(m);
     for (size_t f = 0; f < faces.size(); f++) {
       FaceMesh& fm = faces[f];
-      if (fm.status != Status::ok || !surfaces[f]) continue;
+      // (A face fanned under the tolerance isn't judged: PartOptions::fanUnderTolerance.)
+      if (fm.status != Status::ok || !surfaces[f] || fm.fannedUnderTolerance) continue;
       std::vector<Singularity> sing;
       surfaces[f]->singularities(sing);
       const double near = tols.face(static_cast<int>(f));
@@ -2649,7 +2665,24 @@ struct PartMesher::Impl {
       }
       return r;
     };
-    Mesh2 mesh = mesh2In(d);
+    // (PartOptions::fanUnderTolerance: a face of one loop, every point of its domain on it (no hole, vertex or
+    // crease inside), no wider than the part's tolerance, fanned over its own samples in the loop's order, which the
+    // output's sense keeps the loop's: at once where it's no wider than the deflection either, else where meshing
+    // fails.)
+    const double tol = cadgeom::Tolerances(m).part();
+    const bool fannable = o.fanUnderTolerance && d.loops.size() == 1 && d.loops[0].size() >= 3 &&
+      std::set<int32_t>(d.loops[0].begin(), d.loops[0].end()).size() == d.points.size() && underTolerance(bp, tol);
+    auto fan = [&](Mesh2& mesh) {
+      mesh = Mesh2{};
+      mesh.status = Status::ok;
+      mesh.points = d.points;
+      const std::vector<int32_t>& L = d.loops[0];
+      for (size_t k = 1; k + 1 < L.size(); k++) mesh.triangles.insert(mesh.triangles.end(), {L[0], L[k], L[k + 1]});
+      out.fannedUnderTolerance = true;
+    };
+    Mesh2 mesh;
+    if (fannable && underTolerance(bp, std::fmin(tol, o.d.linear))) fan(mesh);
+    else mesh = mesh2In(d);
     // (Meshing from the seeds failed, or left a triangle its criteria refuse, which a kept point can stand in the way
     // of without the triangle asking a split: from the boundary alone, as the first time. Not where each refused one
     // was kept from mending only by a neighbour's vertex shipping where its point would, Mesh2::rejectedWeld: meshed
@@ -2661,6 +2694,8 @@ struct PartMesher::Impl {
       d.seeds.clear();
       mesh = mesh2In(d);
     }
+    if (fannable && !out.fannedUnderTolerance && mesh.status != Status::ok && mesh.status != Status::noConvergence)
+      fan(mesh);
     {
       const int meshings = last[f].meshings + 1;
       last[f] = {};
@@ -2819,11 +2854,12 @@ struct PartMesher::Impl {
     auto samePoint = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
     // (Not where refinement stopped at its point cap and the face fails for that: a capped face's many refused
     // triangles cost as many tries.)
-    if (o.flipTurned && o.failTurnedOver && !(mesh.status == Status::noConvergence && o.failCapped))
+    if (o.flipTurned && o.failTurnedOver && !out.fannedUnderTolerance &&
+      !(mesh.status == Status::noConvergence && o.failCapped))
       out.turnedFlips = flipTurnedFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0);
     // (PartOptions::flipShape; the thin triangles' list, by triangle index, then measured again where it flipped:
     // in the criteria's metric, their flags but the angle's lost.)
-    if (o.flipShape && !(mesh.status == Status::noConvergence && o.failCapped)) {
+    if (o.flipShape && !out.fannedUnderTolerance && !(mesh.status == Status::noConvergence && o.failCapped)) {
       std::vector<int32_t> flipped;
       out.shapeFlips =
         flipShapeFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0, developed, flipped);

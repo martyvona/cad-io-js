@@ -2383,6 +2383,86 @@ TEST_CASE("a B-spline corner where S_u all but vanishes, its vertex on it, is a 
   CHECK(vanishingCorners(*b, cadgeom::Box2{{D.u.lo, D.u.hi}, {D.v.lo, D.v.hi}}, 1e-5).empty());
 }
 
+TEST_CASE("a face no wider than the part's tolerance is fanned from its boundary's own samples, its edges' spans its "
+  "sides: underToleranceTriangles' 0.03 triangle, dart and kite, as fanned (the dart's turned triangle kept, not "
+  "judged; the kite's needles not flipped), not the 10 mm one, the one 0.064 across or the squares with a hole or a "
+  "vertex inside; bug24383's #11252 and #11253 meshed so, "
+  "watertight; none with fanUnderTolerance off; at a deflection under their widths, only those whose meshing fails") {
+  for (bool on : {true, false}) {
+    cadgeom::Model m = load("underToleranceTriangles");
+    REQUIRE(m.ok());
+    PartOptions o = options(0.1, 0.26);
+    o.fanUnderTolerance = on;
+    o.flipShape = true;
+    PartMesher pm(m, o);
+    for (int f = 0; f < 7; f++) {
+      REQUIRE(pm.face(f).status == cadgeom::Status::ok);
+      CHECK(pm.face(f).fannedUnderTolerance == (on && (f == 1 || f == 3 || f == 5)));
+    }
+    CHECK(sharedEdges(m, pm, "underToleranceTriangles") == 0);
+    if (!on) continue;
+    // (A fan from the loop's first point, its sides the loop's; the dart's from beside its dent, (30.03, 0), one of
+    // its two triangles turned.)
+    for (int f : {1, 3, 5}) {
+      const FaceMesh& fm = pm.face(f);
+      CHECK(fm.triangles.size() / 3 + 2 == fm.points.size());
+      CHECK(fm.defectTurned == 0);
+      int turned = 0;
+      for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+        const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]];
+        const Vec3 c = fm.points[fm.triangles[t + 2]];
+        CHECK(cadgeom::norm(a - fm.points[fm.triangles[0]]) == 0);
+        turned += cadgeom::cross(b - a, c - a).z < 0;
+      }
+      CHECK(turned == (f == 3 ? 1 : 0));
+    }
+  }
+  for (bool on : {true, false}) {
+    cadgeom::Model m = load("underToleranceCut");
+    REQUIRE(m.ok());
+    PartOptions o = options(0.1, 0.26);
+    o.fanUnderTolerance = on;
+    PartMesher pm(m, o);
+    const uint32_t* id = m.u32(CBR_FACE_ID);
+    int fanned = 0;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      const bool small = id[f] == 11252 || id[f] == 11253;
+      if (fm.fannedUnderTolerance != (on && small) || (fm.status == cadgeom::Status::ok) != (on || !small))
+        std::printf("  underToleranceCut %s: #%u status %d, %zu triangles, fanned %d\n", on ? "on" : "off", id[f],
+          static_cast<int>(fm.status), fm.triangles.size() / 3, fm.fannedUnderTolerance ? 1 : 0);
+      CHECK(fm.fannedUnderTolerance == (on && small));
+      // (Meshed, the two fail: their boundaries cross themselves in (u, v).)
+      CHECK((fm.status == cadgeom::Status::ok) == (on || !small));
+      fanned += fm.fannedUnderTolerance;
+    }
+    CHECK(fanned == (on ? 2 : 0));
+    if (on) CHECK(sharedEdges(m, pm, "underToleranceCut") == 0);
+  }
+  // At a deflection under their widths: underToleranceTriangles' faces mesh, so aren't fanned; #11252 and #11253 fail
+  // to, so are.
+  {
+    cadgeom::Model m = load("underToleranceTriangles");
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.02, 0.26));
+    for (int f = 0; f < 7; f++) {
+      CHECK(pm.face(f).status == cadgeom::Status::ok);
+      CHECK(!pm.face(f).fannedUnderTolerance);
+    }
+  }
+  {
+    cadgeom::Model m = load("underToleranceCut");
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.02, 0.26));
+    const uint32_t* id = m.u32(CBR_FACE_ID);
+    for (int f = 0; f < m.faces(); f++) {
+      CHECK(pm.face(f).status == cadgeom::Status::ok);
+      CHECK(pm.face(f).fannedUnderTolerance == (id[f] == 11252 || id[f] == 11253));
+    }
+    CHECK(sharedEdges(m, pm, "underToleranceCut at 0.02") == 0);
+  }
+}
+
 TEST_CASE("a collapsed row of poles a fitting's noise apart is a pole to the size metric's grid: the face expects as "
   "many triangles as with the row exact") {
   // (bsplineBallNoisy: the unit ball with its pole rows' poles up to 3e-6 off, within its tolerance, so still poles,

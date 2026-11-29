@@ -3436,6 +3436,51 @@ function cut(file: string): BrepBuilder {
  * mends into one turned triangle collapseTurned can't, where after it none is left.
  */
 export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
+/**
+ * bug24383 #11's B-spline faces #11252 and #11253, smaller than its uncertainty of 0.0508 (their boundaries crossing
+ * themselves in (u, v)), with every face sharing an edge with them, unhealed.
+ */
+export const underToleranceCut = (): BrepBuilder => cut('bug24383-under-tolerance.cbr');
+/**
+ * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
+ * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
+ * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
+ * starts at a corner beside its dent (fanned from there, a triangle turned), a square 0.03 across with a square
+ * hole 0.01 across, a kite 0.04 long and 0.004 wide whose loop starts at a tip (fanned along its length, two
+ * needles), and a square 0.03 across with a vertex at its middle; their ids 1 to 7.
+ */
+export function underToleranceTriangles(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.05 });
+  const pts = [[0, 0, 0], [0.03, 0, 0], [10, 0, 0], [0, 10, 0], [0, -0.03, 0], [20, 0, 0], [20.045, 0, 0],
+    [20, 0.045, 0], [30.03, 0, 0], [30.012, 0.012, 0], [30, 0.03, 0], [30, 0, 0], [40, 0, 0], [40.03, 0, 0],
+    [40.03, 0.03, 0], [40, 0.03, 0], [40.01, 0.01, 0], [40.01, 0.02, 0], [40.02, 0.02, 0], [40.02, 0.01, 0],
+    [50, 0, 0], [50.02, -0.002, 0], [50.04, 0, 0], [50.02, 0.002, 0], [60, 0, 0], [60.03, 0, 0], [60.03, 0.03, 0],
+    [60, 0.03, 0], [60.015, 0.015, 0]];
+  const v = pts.map((point) => b.addVertex({ point }));
+  const plane = b.addSurface({ kind: 'plane', position: AXIS });
+  const edge = (i: number, j: number) => {
+    const p = pts[i]!, q = pts[j]!, l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+    const line = b.addCurve({ kind: 'line', point: p, direction: [(q[0]! - p[0]!) / l, (q[1]! - p[1]!) / l, 0],
+      magnitude: 1 });
+    return b.addEdge({ curve: line, start: v[i]!, end: v[j]!, sameSense: true, range: [0, l] });
+  };
+  const shared = edge(0, 1);
+  type Use = { edge: number; orientation: 'forward' | 'reversed' };
+  let id = 0;
+  const face = (coedges: Use[], hole: Use[] = []) => b.addFace({ id: ++id, surface: plane, sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges },
+      ...(hole.length ? [{ kind: 'edge' as const, bound: 'inner' as const, sense: true, coedges: hole }] : [])] });
+  const f = (edge: number) => ({ edge, orientation: 'forward' as const });
+  const ring = (...k: number[]) => k.map((i, j) => f(edge(i, k[(j + 1) % k.length]!)));
+  const faces = [face([f(shared), f(edge(1, 2)), f(edge(2, 3)), f(edge(3, 0))]),
+    face([f(edge(0, 4)), f(edge(4, 1)), { edge: shared, orientation: 'reversed' }]), face(ring(5, 6, 7)),
+    face(ring(8, 9, 10, 11)), face(ring(12, 13, 14, 15), ring(16, 17, 18, 19)), face(ring(20, 21, 22, 23)),
+    b.addFace({ id: ++id, surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+      coedges: ring(24, 25, 26, 27) }, { kind: 'vertex', bound: 'inner', sense: true, vertex: v[28]! }] })];
+  const shell = b.addShell({ kind: 'open', faces: faces.map((face) => ({ face, sense: true })) });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
@@ -3486,8 +3531,9 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
-  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, poleEdgeLune,
-  ballWithFlat: () => ballWithFlat(),
+  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
+  underToleranceTriangles,
+  poleEdgeLune, ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),
