@@ -1478,6 +1478,32 @@ export function torusOuterBand(): BrepBuilder {
   return b;
 }
 
+/**
+ * A patch of a small torus (R 2.269, r 0.254, axis z, as bug24383_224013's #11519): u from 0 to 1.77, v from pi / 2
+ * (its top) to 3.05 (near its inner equator), bounded by its two parallels' and two meridians' arcs: area
+ * r (R (v1 - v0) + r (sin v1 - sin v0)) (u1 - u0) = 1.4052 mm^2, its mesh at d 0.1 a little over its patch.
+ */
+export function smallTorusPatch(): BrepBuilder {
+  const b = new BrepBuilder(), R = 2.269, r = 0.254, u1 = 1.77, v0 = Math.PI / 2, v1 = 3.05;
+  const at = (u: number, v: number) => b.addVertex({ point: [(R + r * Math.cos(v)) * Math.cos(u),
+    (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)] });
+  const V = [at(0, v0), at(u1, v0), at(u1, v1), at(0, v1)];
+  // (A parallel at v runs along u; a meridian at u along v: axis (sin u, -cos u, 0), so its y' is +z.)
+  const parallel = (v: number) => b.addCurve({ kind: 'circle', position: { ...AXIS, origin: [0, 0, r * Math.sin(v)] },
+    radius: R + r * Math.cos(v) });
+  const meridian = (u: number) => b.addCurve({ kind: 'circle', position: { origin: [R * Math.cos(u),
+    R * Math.sin(u), 0], axis: [Math.sin(u), -Math.cos(u), 0], xDir: [Math.cos(u), Math.sin(u), 0] }, radius: r });
+  const e = [b.addEdge({ curve: parallel(v0), start: V[0]!, end: V[1]!, sameSense: true, range: [0, u1] }),
+    b.addEdge({ curve: meridian(u1), start: V[1]!, end: V[2]!, sameSense: true, range: [v0, v1] }),
+    b.addEdge({ curve: parallel(v1), start: V[3]!, end: V[2]!, sameSense: true, range: [0, u1] }),
+    b.addEdge({ curve: meridian(0), start: V[0]!, end: V[3]!, sameSense: true, range: [v0, v1] })];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'torus', position: AXIS, majorRadius: R, minorRadius: r }),
+    sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
+      { edge: e[0]!, orientation: 'forward' }, { edge: e[1]!, orientation: 'forward' },
+      { edge: e[2]!, orientation: 'reversed' }, { edge: e[3]!, orientation: 'reversed' }] }] }));
+  return b;
+}
+
 /** A whole torus (R 3, r 1, axis z) bounded by a vertex loop at (4, 0, 0): its natural extent, area 12 pi^2. */
 export function wholeTorus(): BrepBuilder {
   const b = new BrepBuilder();
@@ -3243,7 +3269,7 @@ function distortedStrip(w: number): BrepBuilder {
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
-export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow,
+export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
   capBelow: () => cap(false, false, true),

@@ -71,6 +71,8 @@ double minAngle = PartOptions{}.minAngle;
 double maxEdgeFraction = 0;
 // PartOptions::elementaryStretchCap for the next calls (0: none).
 double elementaryStretchCap = 0;
+// PartOptions::edgeAngle for the next calls (radians; negative: the faces' angle).
+double edgeAngle = -1;
 // x in JSON, round-tripping.
 std::string num(double x) {
   char b[32];
@@ -94,6 +96,8 @@ bool keepDefects = PartOptions{}.keepDefects;
 bool develop = PartOptions{}.develop;
 // PartOptions::areaBalance for the next calls (0: none).
 double areaBalance = PartOptions{}.areaBalance;
+// PartOptions::thinTiltLimit for the next calls (0: never).
+double thinTiltLimit = PartOptions{}.thinTiltLimit;
 // PartOptions::failFoldedFans for the next calls.
 bool failFoldedFans = PartOptions{}.failFoldedFans;
 // PartOptions::consistentFans and apexCorners for the next calls.
@@ -164,6 +168,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.capFloor = capFloor, opts.capMultiple = capMultiple, opts.capCeiling = capCeiling;
   opts.minAngle = minAngle;
   opts.elementaryStretchCap = elementaryStretchCap;
+  opts.edgeAngle = edgeAngle;
   opts.countInsertions = countInsertions;
   opts.countAngles = countAngles;
   opts.countExpected = countExpected;
@@ -172,6 +177,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.keepDefects = keepDefects;
   opts.develop = develop;
   opts.areaBalance = areaBalance;
+  opts.thinTiltLimit = thinTiltLimit;
   opts.failFoldedFans = failFoldedFans;
   opts.consistentFans = consistentFans, opts.apexCorners = apexCorners;
   opts.analysis = analysis, opts.analysisSize = analysisSize;
@@ -233,6 +239,9 @@ void tc_set_max_edge(double fraction) { maxEdgeFraction = std::isfinite(fraction
  */
 void tc_set_elementary_stretch_cap(double cap) { elementaryStretchCap = std::isfinite(cap) && cap >= 1 ? cap : 0; }
 
+/** The next calls' PartOptions::edgeAngle, radians (0: none; negative or not finite: the faces' angle). */
+void tc_set_edge_angle(double radians) { edgeAngle = std::isfinite(radians) && radians >= 0 ? radians : -1; }
+
 /**
  * Whether the next calls count the mesher's insertions by what queued them (PartOptions::countInsertions; default
  * 0).
@@ -272,6 +281,11 @@ void tc_set_develop(int on) { develop = on != 0; }
  * (PartOptions::areaBalance; default 0.02); 0 for no limit, a negative value the default.
  */
 void tc_set_area_balance(double limit) { areaBalance = limit >= 0 ? limit : PartOptions{}.areaBalance; }
+/**
+ * How far over its patch a face's mesh may be before it's meshed again holding its thin triangles to the angle, for
+ * the next calls (PartOptions::thinTiltLimit; default 0, never); a negative value the default.
+ */
+void tc_set_thin_tilt_limit(double limit) { thinTiltLimit = limit >= 0 ? limit : PartOptions{}.thinTiltLimit; }
 /**
  * Whether the next calls keep a face whose defect is small rather than failing it (PartOptions::keepDefects: a few
  * turned triangles, a little past its deflection, at its point cap; its defect in the diagnostics' "kept"); default 1.

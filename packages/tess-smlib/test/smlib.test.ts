@@ -26,9 +26,10 @@ const backend = () => shared ??= (async () => {
   await t.init();
   return t;
 })();
+// (SMLib meshes at the request's edges' angle, its wrapper's choice: these fixtures were made at 0.26 for both.)
 const request = (d: BrepData, lin = 0.01, edges = true): TessellationRequest => ({ format: 'cad-brep',
-  data: new Uint8Array(d.buffer), origin: [0, 0, 0], linearDeflection: lin, angularDeflection: 0.26, measures: true,
-  edges });
+  data: new Uint8Array(d.buffer), origin: [0, 0, 0], linearDeflection: lin, angularDeflection: 0.26,
+  edgeAngularDeflection: 0.26, measures: true, edges });
 const mesh = async (d: BrepData, lin = 0.01) => (await backend()).tessellate(request(d, lin));
 
 type V = [number, number, number];
@@ -1283,4 +1284,24 @@ test('an edge SMLib\'s join can\'t join (2.stp #322\'s #21160): its polyline one
   assert.deepEqual(backtracking(r), []);
   const ids = r.edges!.map((e) => e.entityId);
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test('the wrapper gives SMLib the edges\' angle (edgeAngle), not the faces\': the mesh follows it alone', { skip },
+  async () => {
+    const t = await backend();
+    const d = MODELS.seamCylinder().finish();
+    const at = async (o: { angularDeflection: number; edgeAngularDeflection?: number }) => {
+      const r = await t.tessellate({ ...request(d, 1), ...o });
+      return [...r.positions].join(',') + '|' + [...r.indices].join(',');
+    };
+    const half = await at({ angularDeflection: 0.5 });
+    // Without an edges' angle, half the faces' (edgeAngle); the faces' angle alone changes nothing.
+    assert.equal(await at({ angularDeflection: 0.5, edgeAngularDeflection: 0.25 }), half);
+    assert.equal(await at({ angularDeflection: 0.9, edgeAngularDeflection: 0.25 }), half);
+    assert.notEqual(await at({ angularDeflection: 0.5, edgeAngularDeflection: 0.5 }), half);
+  });
+
+test('the wrong module for the glue (OCCT\'s): instantiation fails, and init rejects', { skip }, async () => {
+  const occt = path.join(import.meta.dirname, '../../tess-occt/dist/occt_tess.wasm');
+  if (fs.existsSync(occt)) await assert.rejects(new SmlibTessellator().init({ wasm: fs.readFileSync(occt) }));
 });

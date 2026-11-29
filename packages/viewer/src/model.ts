@@ -84,9 +84,8 @@ export interface ViewNode {
   /** Edges, curves, vertices and points: their placement's line or point object, the item's place in its list. */
   item?: { object: THREE.Object3D; k: number; source: number | null };
   /**
-   * A face that failed to mesh (cad-scene's faceFailures, by its part's measures where it has them): `failed` for
-   * one drawn as failed (no triangles, a mesh much larger than the face, or no area to judge it by: the kind is in
-   * its mesh's `faceReport`), `partly` for one short of its area; outlined in red (scene-graph.ts).
+   * A face that failed to mesh: `failed` for one with no triangles (scene-graph.ts: withheld in error under the
+   * target, or not meshed), outlined in red; `partly` for one at a defect of its part's mesh (Mesh.defectFaces).
    */
   failure?: 'failed' | 'partly';
   /** Its own override (assemblies and parts; detail nodes' are their part's `detailOverrides`). */
@@ -296,7 +295,6 @@ export class NodeModel {
     const failures = new Map<number, 'failed' | 'partly'>();
     for (const m of o.children) {
       for (const f of (m.userData.defectFaces as number[] | undefined) ?? []) failures.set(f, 'partly');
-      for (const f of (m.userData.partlyFailedFaces as number[] | undefined) ?? []) failures.set(f, 'partly');
       for (const f of (m.userData.failedFaces as number[] | undefined) ?? []) failures.set(f, 'failed');
     }
     // (A face, edge or curve named for its geometry, where its B-rep says: `cylinder #12`.)
@@ -507,9 +505,9 @@ export class NodeModel {
   }
 
   /**
-   * Meshing failures: a face drawn as failed, or a part all of whose faces are, `failed`; a face short of its area
-   * (cad-scene's faceFailures) or at a defect of its part's mesh (not a closed, oriented manifold: Mesh.defectFaces),
-   * or a part some of whose faces failed in any way, `partly`.
+   * Meshing failures: a face drawn as failed, or a part all of whose faces are, `failed`; a face at a defect of its
+   * part's mesh (not a closed, oriented manifold: Mesh.defectFaces), or a part some of whose faces failed or are at
+   * one, `partly`.
    */
   failure(id: number): 'failed' | 'partly' | undefined {
     const n = this.nodes[id];
@@ -520,10 +518,9 @@ export class NodeModel {
     if (n.kind !== 'part' || n.object?.userData.cad !== 'part') return undefined;
     for (const m of n.object.children) {
       const failed = (m.userData.failedFaces as number[] | undefined)?.length ?? 0;
-      const partly = (m.userData.partlyFailedFaces as number[] | undefined)?.length ?? 0;
       const defects = (m.userData.defectFaces as number[] | undefined)?.length ?? 0;
       if (failed && failed === (m.userData.faces as number[]).length) return 'failed';
-      if (failed || partly || defects) return 'partly';
+      if (failed || defects) return 'partly';
     }
     return undefined;
   }

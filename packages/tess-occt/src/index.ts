@@ -196,7 +196,9 @@ export class OcctTessellator implements Tessellator {
       print: (text) => this.messages?.add(text),
       printErr: (text) => this.messages?.add(text),
     }), failed])) as OcctModule;
-    const missing = REQUIRED_EXPORTS.filter((k) => !(k in this.m!));
+    // Emscripten's glue names every export it expects, undefined where the module lacks it: so the value, not the
+    // key (another build's minified exports can still fill the names, so this doesn't catch every wrong module).
+    const missing = REQUIRED_EXPORTS.filter((k) => (this.m as unknown as Record<string, unknown>)[k] === undefined);
     if (missing.length) {
       this.m = undefined;
       throw new Error(`tess-occt: the module lacks ${missing.join(', ')}: is native/occt_tess.cpp linked in, with the `
@@ -228,6 +230,8 @@ export class OcctTessellator implements Tessellator {
     const messages = this.messages = new Messages();
     m._occt_set_measures?.(req.measures ? 1 : 0);
     try {
+      // (OCCT's one angle is the faces' angle, angularDeflection: it turns half of it per chord along edges, as the
+      // profiles' edge angle asks: docs/backends.md, "The profiles' angles".)
       rc = native ? m._occt_tessellate_model!(ptr, req.data.length, req.linearDeflection, req.angularDeflection,
         origin[0], origin[1], origin[2])
         : m._occt_tessellate(ptr, req.data.length, req.rootId ?? 0, req.linearDeflection, req.angularDeflection, 0,

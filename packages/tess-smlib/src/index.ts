@@ -3,7 +3,7 @@
 // each part's B-rep model, heals it and meshes it; our wrapper is AGPL-3.0-only, as the module is as a whole.
 
 import type { EdgeKind, TessellationRequest, TessellationResult, Tessellator, TessellatorInfo } from 'cad-scene';
-import { oracleMeasures, sha256 } from 'cad-scene';
+import { edgeAngle, oracleMeasures, sha256 } from 'cad-scene';
 
 interface SmlibModule {
   HEAPU8: Uint8Array;
@@ -151,7 +151,9 @@ export class SmlibTessellator implements Tessellator {
       print: () => {},
       printErr: () => {},
     }), failed])) as SmlibModule;
-    const missing = REQUIRED_EXPORTS.filter((k) => !(k in this.m!));
+    // Emscripten's glue names every export it expects, undefined where the module lacks it: so the value, not the
+    // key (another build's minified exports can still fill the names, so this doesn't catch every wrong module).
+    const missing = REQUIRED_EXPORTS.filter((k) => (this.m as unknown as Record<string, unknown>)[k] === undefined);
     if (missing.length) {
       this.m = undefined;
       throw new Error(`tess-smlib: the module lacks ${missing.join(', ')}: is native/smlib_tess.cpp linked in, with `
@@ -175,7 +177,10 @@ export class SmlibTessellator implements Tessellator {
     m._smlib_set_edges(req.edges ? 1 : 0);
     let rc: number;
     try {
-      rc = m._smlib_tessellate_model(ptr, req.data.length, req.linearDeflection, req.angularDeflection, origin[0],
+      // SMLib's one angle bounds its edges' chords and its faces' normals alike: it's given the edges' angle
+      // (edgeAngle, half the faces' in the profiles), the choice that matched OCCT's density along edges at about
+      // OCCT's triangle count over the corpus (docs/backends.md, "The profiles' angles").
+      rc = m._smlib_tessellate_model(ptr, req.data.length, req.linearDeflection, edgeAngle(req), origin[0],
         origin[1], origin[2]);
     } finally {
       m._free(ptr);

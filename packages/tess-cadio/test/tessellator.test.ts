@@ -419,8 +419,9 @@ test('a request\'s analysis read (info.readsAnalysis): an edge past repair met a
   await t.init();
   assert.equal(t.info.readsAnalysis, true);
   const data = new Uint8Array(TESS_MODELS.poleLunes().finish().buffer);
+  // (Edges at the faces' angle, as the fixture's counts were made: at half, the plain mesh's edges are finer too.)
   const run = (analysis?: Uint8Array) => t.tessellate({ ...req('cube'), data, linearDeflection: 0.01,
-    ...(analysis ? { analysis } : {}) });
+    edgeAngularDeflection: 0.26, ...(analysis ? { analysis } : {}) });
   const healed = await run(ANALYSES.lunesEdgePast!.data()), plain = await run();
   assert.equal(failedCauses(healed).size, 0);
   assert.equal(keptDefects(healed).size, 0);
@@ -451,8 +452,9 @@ test('init({areaBalance}): 2% by default, a narrow face\'s area within it; 0 lea
   const area = async (opts: { areaBalance?: number }) => {
     const t = new CadioTessellator();
     await t.init(opts);
+    // (The arc's edge at the faces' angle: at half, its chords alone come within a quarter.)
     const r = await t.tessellate({ ...req('cube'), data, linearDeflection: 0.1, angularDeflection: Math.PI / 12,
-      edges: false });
+      edgeAngularDeflection: Math.PI / 12, edges: false });
     assert.equal(failedCauses(r).size, 0);
     const p = r.positions, ix = r.indices;
     let s = 0;
@@ -671,8 +673,9 @@ test('refinement blocked by a pole ring\'s fixed segment, said with the face and
   await t.init({ checkDeviation: false, minAngle: 0.35 });
   const re = /^1 faces with refinement blocked by a fixed ring segment: #\d+ \((\d+) rounds\)$/;
   const blocked = async (d: number) => {
+    // (Edges at the faces' angle: the ring's segments as the fixture was made for.)
     const r = await t.tessellate({ ...req('cube'), data: new Uint8Array(bentApex().finish().buffer),
-      linearDeflection: d });
+      linearDeflection: d, edgeAngularDeflection: 0.26 });
     return r.diagnostics.map((x) => re.exec(x.message)).find((m) => m)?.[1];
   };
   assert.ok(Number(await blocked(0.01)) >= 2);
@@ -1158,3 +1161,47 @@ test('reported: each meshed face\'s deviation and normal checks and point cap co
   }
 });
 
+
+test('edges at the request\'s edges\' angle (edgeAngle: half the faces\' when absent), faces at the faces\'',
+  { skip }, async () => {
+    const t = await tessellator();
+    // (seamCylinder, radius 2, at 1 mm: its circles' chords set by the angle alone.)
+    const seg = async (o: object) => {
+      const r = await t.tessellate(req('seamCylinder', { linearDeflection: 1, ...o }));
+      // (Its edges have no ids: the longest polyline is a circle's.)
+      return { circle: Math.max(...(r.edges ?? []).map((e) => e.count - 1)), tris: r.indices.length / 3 };
+    };
+    const half = await seg({ angularDeflection: 0.5 });
+    assert.deepEqual(await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.25 }), half);
+    // A finer edges' angle alone: more chords on the circles; a coarser one, fewer.
+    const fine = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.1 });
+    const coarse = await seg({ angularDeflection: 0.5, edgeAngularDeflection: 0.5 });
+    assert.ok(fine.circle > half.circle && half.circle > coarse.circle,
+      `${coarse.circle} ${half.circle} ${fine.circle}`);
+    // Where the angle alone sets them, at least 2 pi / the angle chords, at most a tenth more (edges.cpp's spare).
+    assert.ok(fine.circle >= 2 * Math.PI / 0.1 && fine.circle <= 2 * Math.PI / (0.9 * 0.1) + 1, `${fine.circle}`);
+  });
+
+const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
+  + 'bug24383_224013.stp');
+test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' facets tilting past the angle, a few '
+  + 'percent over their areas off, within half a percent at 1%; off by default', { timeout: 600_000,
+  skip: skip || (!fs.existsSync(B24383) ? 'corpus not pulled' : false) }, async () => {
+  const { importStep } = await import('../../step-import/src/index.ts');
+  const { init: initOracle, Oracle } = await import('../../cad-oracle/src/index.ts');
+  const { scene } = await importStep(new Uint8Array(fs.readFileSync(B24383)));
+  const p = scene.parts.find((q) => q.sources[0]?.id === 11 && q.brep)!;
+  const d = openBrep(p.brep!.model.buffer), rq = { format: 'cad-brep' as const,
+    data: new Uint8Array(p.brep!.model.buffer), origin: p.origin, linearDeflection: 0.1,
+    angularDeflection: 15 * Math.PI / 180 };
+  using o = new Oracle(await initOracle(), p.brep!.model.buffer);
+  const exact = (id: number) => o.face(Array.from(d.face.id).indexOf(id)).area.value;
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init(), await on.init({ thinTiltLimit: 0.01 });
+  const a = areas(await off.tessellate(rq)), b = areas(await on.tessellate(rq));
+  for (const id of [11519, 11258]) {
+    const before = a.get(id)! / exact(id) - 1, after = b.get(id)! / exact(id) - 1;
+    assert.ok(before > 0.02, `#${id} off: ${before}`);
+    assert.ok(Math.abs(after) <= 0.005, `#${id} at 1%: ${after}`);
+  }
+});

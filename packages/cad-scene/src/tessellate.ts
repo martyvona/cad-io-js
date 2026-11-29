@@ -30,6 +30,11 @@ export interface TessellateOptions {
   linearDeflection?: number;
   /** Maximum angle between adjacent mesh normals, in radians (default the profile's). */
   angularDeflection?: number;
+  /**
+   * Maximum angle an edge's tangent may turn across a chord, in radians (default the profile's, or half
+   * angularDeflection where that's given: meshDeflections).
+   */
+  edgeAngularDeflection?: number;
   /** The smallest angle asked of the triangles, radians (TessellationRequest's minAngle); default the backend's. */
   minAngle?: number;
   edges?: boolean;
@@ -157,10 +162,11 @@ export function toMesh(r: TessellationResult): Mesh {
  * diagnostics.
  */
 function outlined(part: Part & { brep: NonNullable<Part['brep']> }, mesh: Mesh | undefined, linearDeflection: number,
-  angularDeflection: number, diagnostics: Diagnostic[], source: Diagnostic['source'], measures: Measures | undefined):
-  Mesh | undefined {
+  edgeAngularDeflection: number, diagnostics: Diagnostic[], source: Diagnostic['source'],
+  measures: Measures | undefined): Mesh | undefined {
   try {
-    const d = { linearDeflection, angularDeflection };
+    // (Outlines are edges' curves: at the edges' angle.)
+    const d = { linearDeflection, angularDeflection: edgeAngularDeflection };
     // (The face list alone first: outlines of none.)
     const all = part.brep.outline?.({ ...d, faces: new Set() }).faces;
     if (!mesh && !all?.length) return mesh;
@@ -344,7 +350,7 @@ export function faceUses(d: BrepData): Map<number, number> {
  */
 export async function tessellateScene(scene: Scene, tess: Tessellator,
   opts: TessellateOptions = {}): Promise<TessellateResult> {
-  const { linearDeflection, angularDeflection } = meshDeflections(opts);
+  const { linearDeflection, angularDeflection, edgeAngularDeflection } = meshDeflections(opts);
   const target = opts.target === undefined ? undefined : resolveTarget(opts.target);
   const minAngle = opts.minAngle ?? target?.meshing.minAngle;
   const records = opts.records || !!target;
@@ -378,7 +384,8 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       const join = opts.join ?? true, fill = opts.fill ?? true;
       let r = await tess.tessellate({
         format: 'cad-brep', data: new Uint8Array(brep.model.buffer), origin: part.origin,
-        linearDeflection, angularDeflection, ...(minAngle !== undefined ? { minAngle } : {}), ...limits,
+        linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
+        ...limits,
         ...(brep.analysis ? { analysis: new Uint8Array(brep.analysis.buffer) } : {}),
         edges: join || fill || opts.edges, ...(measure || records ? { measures: true } : {}),
         ...(records ? { records: true } : {}),
@@ -424,7 +431,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
           const keep = m && m.valid && Number.isFinite(m.area)
             && (!sure || Math.abs(m.area - o.area) <= ORACLE_DISAGREE * o.area);
           if (!keep) {
-            // (A face the backend didn't measure, as truck can't, isn't a disagreement.)
+            // (A face the backend didn't measure isn't a disagreement.)
             if (m) replaced++;
             add(o.entityId, { area: o.area, perimeter: o.perimeter, valid: true });
           }
@@ -473,7 +480,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
         .filter(([, k]) => k === 'partly' || k === 'excess').map(([id]) => id).sort((a, b) => a - b);
       if (off.length) diagnostics.push({ severity: 'error', message: areaMessage(off), ...(source ? { source } : {}) });
     }
-    if (opts.outlines) mesh = outlined({ ...part, brep }, mesh, linearDeflection, angularDeflection,
+    if (opts.outlines) mesh = outlined({ ...part, brep }, mesh, linearDeflection, edgeAngularDeflection,
       diagnostics, source, part.measures);
     const box = mesh && meshBox(mesh);
     if (box) mesh!.box = box;
@@ -488,7 +495,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const meshes = new Map<number, Mesh>();
   todo.forEach((i, k) => {
     const part = scene.parts[i]!;
-    const lod = { from: 'tessellated' as const, linearDeflection, angularDeflection,
+    const lod = { from: 'tessellated' as const, linearDeflection, angularDeflection, edgeAngularDeflection,
       ...(minAngle !== undefined ? { minAngle } : {}), backend: madeBy[k]!,
       ...(target ? { target: target.name } : {}), ...(recordsOf[k] ? { records: recordsOf[k] } : {}),
       ...(withheldOf[k]?.length ? { withheld: withheldOf[k] } : {}) };
@@ -497,7 +504,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       addLod(part, { mesh: found[k], ...lod });
     } else part.lods = part.lods.filter((l) => !(l.from === 'tessellated' && l.backend === madeBy[k] &&
       l.linearDeflection === linearDeflection && l.angularDeflection === angularDeflection &&
-      l.minAngle === minAngle && l.target === target?.name));
+      l.edgeAngularDeflection === edgeAngularDeflection && l.minAngle === minAngle && l.target === target?.name));
   });
   // The model's sphere again from the meshes alone, which can shrink an estimate (decision 3); a file's kept.
   if (scene.bounds?.from !== 'source') scene.bounds = sceneBounds(scene, { meshesOnly: true }) ?? scene.bounds;

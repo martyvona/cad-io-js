@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Removed: the truck backend** (`tess-truck`) and with it `stepconv -b truck` and `--fallback truck`, `cad-brep`'s Rust bindings (`include/cad_brep.rs`, `include/cad_analysis.rs`, `gen/rust.ts`), the repository's Rust toolchain (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `env.sh`'s Rust checks, `third_party/truck`) and the truck corpus checks (`truck_occt.ts`, `truck_bench.ts`); `backend_speed.ts` now times tess-cadio and SMLib against OCCT, `cache_check.ts` runs OCCT and SMLib. Our own tessellator (tess-cadio, the default), SMLib (the default fallback) and OCCT (optional, the oracle) replace it: truck was chosen as the best second option to OCCT before SMLib was known to be open source, and was the only Rust dependency (`docs/backends.md`).
 - **Fix:** `cad-brep`'s `edgeParams` takes a non-periodic curve as closed where its ends are within the part's uncertainty or its vertices' tolerances (else 1e-9 of its size, as before), so an edge from a vertex to itself on such a curve is the whole curve, not a point (`bug25166_piston.stp`: a B-spline's ends 6.6e-4 mm apart, uncertainty 1e-3 mm, two edges of length 0 that OCCT measures 8.33 mm). Reaches the area oracle, `outlines`, `step-export`'s geometry and the corpus checks using it.
 
 ## 0.3.0 (2026-11-14)

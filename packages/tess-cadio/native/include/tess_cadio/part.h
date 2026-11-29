@@ -36,8 +36,13 @@ struct PartProgress {
 constexpr double kLensMaxMinAngle = 20 * M_PI / 180;
 
 struct PartOptions {
-  /** The linear deflection, and the angle for faces' normals and edges' chords alike (EdgeOptions::angle). */
+  /** The linear deflection, and the angle between faces' normals (d.angular; edges' is edgeAngle). */
   Deflections d;
+  /**
+   * The most an edge's tangent may turn across a span, in radians (EdgeOptions::angle); 0 for none; negative: the
+   * faces' angle, d.angular. The profiles ask edges for half the faces' angle (cad-scene's profiles.ts).
+   */
+  double edgeAngle = -1;
   /** Rounds of splitting edges and meshing their faces again at most (they end once no face asks for a split). */
   int maxSplitRounds = 48;
   /**
@@ -282,6 +287,15 @@ struct PartOptions {
    * is left. The refinement floor still holds.
    */
   double areaBalance = 0.02;
+  /**
+   * A face whose mesh is over its patch (patchRatio's: its triangles' 3D area over their (u, v) area times |S_u x S_v|
+   * at each centroid) past 1 + this, after the rounds and areaBalance, meshed again with its triangles thinner than
+   * the refinement floor held to the angle too (SurfaceCriteria::setHoldThin): their facets, waived, tilt by up to
+   * the angle, each adding area by up to 1 / cos of its tilt. Kept where it's ok, not capped where it wasn't, and at
+   * most half as far over its patch (the triangles it still refuses judged as any face's); else put back as it was.
+   * Where any is kept, the rounds once more and areaBalance again (the neighbours whose edges they split). 0: never.
+   */
+  double thinTiltLimit = 0;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */
@@ -423,6 +437,9 @@ public:
    */
   int ringsShrunk() const;
   int ringFacesRemeshed() const;
+  /** PartOptions::thinTiltLimit's faces meshed again, and those kept so. */
+  int thinRemeshed() const;
+  int thinKept() const;
   /** The most bytes the kept verdicts took at once, as estimated (PartOptions::verdictBudget): for tests. */
   size_t verdictPeak() const;
 

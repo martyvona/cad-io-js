@@ -13,8 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
-import { DEFAULT_MESH_PROFILE, describeTarget, exportView, FallbackTessellator,
-  MESH_PROFILE_NAMES, MESH_PROFILES, meshProfileOf, partInstances, LENGTH_UNITS, TARGET_NAMES, TARGETS,
+import { DEFAULT_MESH_PROFILE, describeTarget, edgeAngle, exportView, FallbackTessellator,
+  MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, TARGET_NAMES, TARGETS,
   tessellateScene, type Deflections, type Diagnostic, type ExportView, type LengthUnitName,
   type Scene, type TargetName, type Tessellator } from 'cad-scene';
 import { threemf } from 'export-3mf';
@@ -138,7 +138,6 @@ function gltfOptions(o: FormatOptions): GltfOptions {
 
 const BACKENDS: Record<string, { module: string; export: string }> = {
   occt: { module: 'tess-occt', export: 'OcctTessellator' },
-  truck: { module: 'tess-truck', export: 'TruckTessellator' },
   smlib: { module: 'tess-smlib', export: 'SmlibTessellator' },
   cadio: { module: 'tess-cadio', export: 'CadioTessellator' },
 };
@@ -161,7 +160,8 @@ class WithOptions implements Tessellator {
 const defaultWorkers = () => Math.max(1, os.availableParallelism() - 1);
 const degrees = (rad: number) => (rad * 180) / Math.PI;
 /** Deflections as the summary and the usage show them: millimetres, and degrees to at most 2 decimals. */
-const describe = (d: Deflections) => `${d.linearDeflection} mm, ${+degrees(d.angularDeflection).toFixed(2)} deg`;
+const describe = (d: Deflections) => `${d.linearDeflection} mm, ${+degrees(d.angularDeflection).toFixed(2)} deg, `
+  + `edges ${+degrees(edgeAngle(d)).toFixed(2)} deg`;
 
 const FORMAT_LINES = Object.entries(FORMATS)
   .map(([k, f]) => `  ${k.padEnd(10)} ${f.extensions.join(', ').padEnd(12)} ${f.description}`).join('\n');
@@ -179,10 +179,10 @@ ${FORMAT_LINES}
 Options:
   -o, --output <file>      the output file
   -f, --format <format>    the output format, whatever the extension
-  -b, --backend <name>     cadio (our own tessellator, tess-cadio; the default), occt, truck or smlib
+  -b, --backend <name>     cadio (our own tessellator, tess-cadio; the default), occt or smlib
       --fallback <name>    the backend for parts the first fails (faces without triangles or wrong by their
-                           measures, open edges, errors): occt, truck, smlib, cadio or none (default smlib, cadio
-                           for smlib); the part keeps the better mesh (a face missing worst)
+                           measures, open edges, errors): occt, smlib, cadio or none (default smlib, cadio for
+                           smlib); the part keeps the better mesh (a face missing worst)
       --min-angle <deg>    cadio: the smallest angle its refinement aims for in the triangles, in degrees, 0 to
                            ${MAX_MIN_ANGLE_DEGREES} (default its own, 10; 0 none)
       --keep-failing       cadio, for debugging: keep the faces it would fail for their mesh (past the deflection,
@@ -193,8 +193,11 @@ Options:
 ${PROFILE_LINES}
   -d, --deflection <mm>    maximum distance between mesh and surface, in millimetres (default the profile's)
       --angular-deflection <deg>
-                           maximum angle between adjacent mesh normals, in degrees (default the profile's;
-                           truck ignores it)
+                           maximum angle between adjacent mesh normals, in degrees (default the profile's);
+                           OCCT's one angle
+      --edge-angular-deflection <deg>
+                           maximum turn of an edge's tangent across a chord, in degrees (default the profile's, or
+                           half --angular-deflection where that's given); SMLib's one angle
       --unit <mm|cm|m|in|ft>
                            the length unit written (default: STEP and 3MF the source's, else mm; glTF and three.js
                            m, their convention, which other readers assume whatever is written)
@@ -309,6 +312,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
         fine: { type: 'boolean', default: false },
         deflection: { type: 'string', short: 'd' },
         'angular-deflection': { type: 'string' },
+        'edge-angular-deflection': { type: 'string' },
         'with-edges': { type: 'boolean', default: false },
         'with-curves': { type: 'boolean', default: false },
         'unlit-lines': { type: 'boolean', default: false },
@@ -426,7 +430,8 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
       positive ? v > 0 : v >= 0))) bad ??= `--${name} must be a ${positive ? 'positive' : 'non-negative'} number`;
     return v;
   };
-  // A profile's values, each replaced by --deflection or --angular-deflection if given.
+  // A profile's values, each replaced by --deflection, --angular-deflection or --edge-angular-deflection if given
+  // (meshDeflections: an angle without an edges' angle gets edges half of it).
   const named = MESH_PROFILE_NAMES.filter((n) => o[n]);
   if (named.length > 1) bad ??= `${named.map((n) => `--${n}`).join(', ')}: one meshing profile at most`;
   const profile = MESH_PROFILES[named[0] ?? DEFAULT_MESH_PROFILE];
@@ -434,8 +439,12 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   const angularText = o['angular-deflection'];
   const angularDegrees = number('angular-deflection', angularText, degrees(profile.angularDeflection), true);
   if (angularDegrees > 180) bad ??= '--angular-deflection must be at most 180 degrees';
-  const angular = angularText === undefined ? profile.angularDeflection : (angularDegrees * Math.PI) / 180;
-  const deflections = { linearDeflection: deflection, angularDeflection: angular };
+  const edgeText = o['edge-angular-deflection'];
+  const edgeDegrees = number('edge-angular-deflection', edgeText, degrees(profile.edgeAngularDeflection), true);
+  if (edgeDegrees > 180) bad ??= '--edge-angular-deflection must be at most 180 degrees';
+  const deflections = meshDeflections({ profile: named[0] ?? DEFAULT_MESH_PROFILE, linearDeflection: deflection,
+    ...(angularText !== undefined ? { angularDeflection: (angularDegrees * Math.PI) / 180 } : {}),
+    ...(edgeText !== undefined ? { edgeAngularDeflection: (edgeDegrees * Math.PI) / 180 } : {}) });
   const workers = number('workers', o.workers, defaultWorkers(), false);
   const minAngleText = o['min-angle'];
   const minAngleDegrees = number('min-angle', minAngleText, 0, false);
@@ -656,7 +665,7 @@ export function failingParts(scene: Scene, meshes: ReadonlyMap<number, unknown>,
     if (!meshes.has(i)) { out.push(i); return; }
     const lod = part.lods.find((l) => l.from === 'tessellated' && l.target === target
       && l.linearDeflection === d.linearDeflection && l.angularDeflection === d.angularDeflection
-      && l.minAngle === minAngle);
+      && l.edgeAngularDeflection === edgeAngle(d) && l.minAngle === minAngle);
     if (lod?.withheld?.length) out.push(i);
   });
   return out;

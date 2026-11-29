@@ -81,13 +81,18 @@ test('backendsFromQuery: backend= and fallback= by name, minAngle= and keepFaili
     backendsFromQuery(new URLSearchParams(s), cur);
   assert.deepEqual(q(''), { problems: [] });
   assert.deepEqual(q('backend=cadio'), { meshing: { backend: 'cadio' }, problems: [] });
-  assert.deepEqual(q('backend=truck&fallback=none'), { meshing: { backend: 'truck', fallback: 'none' }, problems: [] });
+  assert.deepEqual(q('backend=occt&fallback=none'), { meshing: { backend: 'occt', fallback: 'none' }, problems: [] });
+  // (truck no longer one.)
+  assert.deepEqual(q('backend=truck'), { problems: ['backend: not one of occt, smlib, cadio: truck'] });
   assert.deepEqual(q('backend=cadio&minAngle=0&keepFailing=1'), { meshing: { backend: 'cadio', minAngle: 0,
     keepFailing: true }, problems: [] });
   // The fallback's tess-cadio counts; so do the settings' backends where the address names none.
   assert.deepEqual(q('fallback=cadio&minAngle=20.5'), { meshing: { fallback: 'cadio', minAngle: 20.5 }, problems: [] });
   assert.deepEqual(q('keepFailing=1', cadio), { meshing: { keepFailing: true }, problems: [] });
   assert.deepEqual(q('keepFailing=0'), { meshing: { keepFailing: false }, problems: [] });
+  // The target: one of the three, else said and left out.
+  assert.deepEqual(q('target=analysis'), { meshing: { target: 'analysis' }, problems: [] });
+  assert.deepEqual(q('target=print'), { problems: ['target: not one of rendering, manufacturing, analysis: print'] });
   assert.deepEqual(q('minAngle=5&keepFailing=1'), { problems: [
     'minAngle: only tess-cadio (backend=cadio or fallback=cadio) reads it: ignored',
     'keepFailing: only tess-cadio (backend=cadio or fallback=cadio) has it: ignored'] });
@@ -97,8 +102,8 @@ test('backendsFromQuery: backend= and fallback= by name, minAngle= and keepFaili
   for (const v of ['31', '-1', 'x', '']) {
     assert.deepEqual(q(`minAngle=${v}`, cadio), { problems: [`minAngle: not a number of degrees from 0 to 30: ${v}`] });
   }
-  assert.deepEqual(q('backend=ours&fallback=cad'), { problems: ['backend: not one of occt, truck, smlib, cadio: ours',
-    'fallback: not one of occt, truck, smlib, cadio, none: cad'] });
+  assert.deepEqual(q('backend=ours&fallback=cad'), { problems: ['backend: not one of occt, smlib, cadio: ours',
+    'fallback: not one of occt, smlib, cadio, none: cad'] });
 });
 
 test('deflectionFromQuery: profile= by name, linearDeflection= and angularDeflection= making it custom (the other '
@@ -147,28 +152,53 @@ test('deflectionFromQuery: profile= by name, linearDeflection= and angularDeflec
 });
 
 test('the settings\' tess-cadio: its minAngle asked (radians) only where it meshes and not its own default; the '
-  + 'level wanted with it; its debugging switch only where it meshes', async () => {
+  + 'level wanted with it, else the rendering target\'s, and the target; its debugging switch only where it meshes',
+async () => {
   const { defaultSettings, keepsFailing, minAngleOf, usesCadio, wantedOf } = await import('../src/tessellation.ts');
   const { DEFAULT_MIN_ANGLE_DEGREES } = await import('tess-cadio/options');
+  const { TARGETS } = await import('cad-scene');
   const d = defaultSettings('medium');
-  assert.equal(d.backend, 'occt');
+  assert.equal(d.backend, 'cadio');
   assert.equal(d.fallback, 'smlib');
   assert.equal(d.minAngle, DEFAULT_MIN_ANGLE_DEGREES);
   assert.equal(d.keepFailing, false);
   const s = (o: object) => ({ ...d, ...o });
-  assert.ok(!usesCadio(d) && usesCadio(s({ backend: 'cadio' })) && usesCadio(s({ fallback: 'cadio' })));
+  const occt = s({ backend: 'occt' });
+  assert.ok(usesCadio(d) && !usesCadio(occt) && usesCadio(s({ backend: 'occt', fallback: 'cadio' })));
   // (A fallback that is the backend is none.)
   assert.ok(!usesCadio(s({ backend: 'occt', fallback: 'none' })));
-  assert.equal(minAngleOf(s({ minAngle: 5 })), undefined);
-  assert.equal(minAngleOf(s({ backend: 'cadio' })), undefined);
+  assert.equal(minAngleOf(s({ backend: 'occt', minAngle: 5 })), undefined);
+  assert.equal(minAngleOf(d), undefined);
   assert.equal(minAngleOf(s({ backend: 'cadio', minAngle: 0 })), 0);
-  assert.equal(minAngleOf(s({ fallback: 'cadio', minAngle: 18 })), Math.PI / 10);
+  assert.equal(minAngleOf(s({ backend: 'occt', fallback: 'cadio', minAngle: 18 })), Math.PI / 10);
   assert.equal(minAngleOf({ backend: 'cadio', fallback: 'none' }), undefined, 'an older recording\'s settings');
-  assert.deepEqual(wantedOf(d), { linearDeflection: 0.1, angularDeflection: Math.PI / 12 });
-  assert.deepEqual(wantedOf(s({ backend: 'cadio', minAngle: 0 })), { linearDeflection: 0.1,
-    angularDeflection: Math.PI / 12, minAngle: 0 });
-  assert.ok(!keepsFailing(s({ keepFailing: true })) && keepsFailing(s({ backend: 'cadio', keepFailing: true }))
-    && !keepsFailing(s({ backend: 'cadio' })));
+  // (The rendering target's smallest angle where none is asked: tessellateScene asks that then.)
+  const own = TARGETS.rendering.meshing.minAngle;
+  // (Edges at half the faces' angle: meshDeflections fills it in.)
+  const angles = { angularDeflection: Math.PI / 12, edgeAngularDeflection: Math.PI / 24 };
+  assert.deepEqual(wantedOf(d), { linearDeflection: 0.1, ...angles, minAngle: own, target: 'rendering' });
+  assert.deepEqual(wantedOf(occt), wantedOf(d));
+  assert.deepEqual(wantedOf(s({ minAngle: 0 })), { linearDeflection: 0.1, ...angles, minAngle: 0,
+    target: 'rendering' });
+  // Another target: asked for, its smallest angle where none is asked; an older recording's settings, rendering.
+  assert.equal(d.target, 'rendering');
+  assert.deepEqual(wantedOf(s({ target: 'analysis' })), { linearDeflection: 0.1, ...angles,
+    minAngle: TARGETS.analysis.meshing.minAngle, target: 'analysis' });
+  const { target: _, ...older } = d;
+  assert.equal(wantedOf(older as typeof d).target, 'rendering');
+  // The debugging switch on: no target (its kept faces shown, not withheld), so no smallest angle but one asked.
+  assert.deepEqual(wantedOf(s({ keepFailing: true })), { linearDeflection: 0.1, ...angles });
+  assert.deepEqual(wantedOf(s({ keepFailing: true, minAngle: 0 })), { linearDeflection: 0.1, ...angles,
+    minAngle: 0 });
+  assert.equal(wantedOf(s({ backend: 'occt', keepFailing: true })).target, 'rendering');
+  // A backend the viewer no longer has (an older recording's truck): the default's, quietly; the rest kept.
+  const { knownBackends } = await import('../src/tessellation.ts');
+  assert.deepEqual(knownBackends({ backend: 'truck', fallback: 'truck', profile: 'fine' } as unknown as Partial<typeof d>),
+    { backend: 'cadio', fallback: 'smlib', profile: 'fine' });
+  assert.deepEqual(knownBackends({ backend: 'occt', fallback: 'none' }), { backend: 'occt', fallback: 'none' });
+  assert.deepEqual(knownBackends({ profile: 'coarse' } as Partial<typeof d>), { profile: 'coarse' });
+  assert.ok(!keepsFailing(s({ backend: 'occt', keepFailing: true })) && keepsFailing(s({ keepFailing: true }))
+    && !keepsFailing(d));
 });
 
 test('healingFromQuery: heal=1 or 0, healOn and healOff from the defaults turning healing on, what\'s malformed '

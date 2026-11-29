@@ -27,8 +27,8 @@ import type { PickLevel } from './selection.ts';
 import { fixesNamed, HEAL_FIXES, type HealFix } from 'cad-heal/options';
 import { MAX_MIN_ANGLE_DEGREES } from 'tess-cadio/options';
 import type { MeshProfile } from 'cad-scene';
-import { BACKEND_NAMES, defaultFixes, profileSettings, usesCadio, type Backend, type TessellationSettings }
-  from './tessellation.ts';
+import { BACKEND_NAMES, defaultFixes, profileSettings, TARGET_NAMES, usesCadio, type Backend,
+  type TessellationSettings } from './tessellation.ts';
 import { DEFAULT_RENDER, type RenderSettings } from './style.ts';
 
 export type Vec3 = [number, number, number];
@@ -247,15 +247,16 @@ export function renderChanges(r: RenderSettings): Partial<RenderSettings> {
 
 /**
  * The backends from the address, for the model it opens (address only, as healing): `backend=` and `fallback=` (a
- * backend, or `none`), `minAngle=` tess-cadio's smallest angle in degrees, `keepFailing=1` its debugging switch; what's
+ * backend, or `none`), `target=` what the meshes are for (rendering, manufacturing or analysis), `minAngle=`
+ * tess-cadio's smallest angle in degrees, `keepFailing=1` its debugging switch; what's
  * malformed is left out, with a message for each, as is minAngle or keepFailing where tess-cadio wouldn't mesh (the
  * backends then the address's, else the settings' `current`).
  */
 export function backendsFromQuery(params: URLSearchParams, current: Pick<TessellationSettings, 'backend' |
-  'fallback'>): { meshing?: Partial<Pick<TessellationSettings, 'backend' | 'fallback' | 'minAngle' | 'keepFailing'>>;
-  problems: string[] } {
+  'fallback'>): { meshing?: Partial<Pick<TessellationSettings, 'backend' | 'fallback' | 'target' | 'minAngle' |
+  'keepFailing'>>; problems: string[] } {
   const problems: string[] = [];
-  const out: Partial<Pick<TessellationSettings, 'backend' | 'fallback' | 'minAngle' | 'keepFailing'>> = {};
+  const out: Partial<Pick<TessellationSettings, 'backend' | 'fallback' | 'target' | 'minAngle' | 'keepFailing'>> = {};
   const backend = params.get('backend'), fallback = params.get('fallback');
   if (backend !== null) {
     if ((BACKEND_NAMES as readonly string[]).includes(backend)) out.backend = backend as Backend;
@@ -265,6 +266,11 @@ export function backendsFromQuery(params: URLSearchParams, current: Pick<Tessell
     if (fallback === 'none' || (BACKEND_NAMES as readonly string[]).includes(fallback)) {
       out.fallback = fallback as Backend | 'none';
     } else problems.push(`fallback: not one of ${BACKEND_NAMES.join(', ')}, none: ${fallback}`);
+  }
+  const target = params.get('target');
+  if (target !== null) {
+    if ((TARGET_NAMES as readonly string[]).includes(target)) out.target = target as TessellationSettings['target'];
+    else problems.push(`target: not one of ${TARGET_NAMES.join(', ')}: ${target}`);
   }
   const cadio = usesCadio({ backend: out.backend ?? current.backend, fallback: out.fallback ?? current.fallback });
   const min = params.get('minAngle');
