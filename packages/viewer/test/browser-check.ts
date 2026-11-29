@@ -1661,9 +1661,9 @@ await check('tree menu hide and show', async () => {
 });
 // The view's context menu and the tree's focus: a right-click on a part (the mouse unmoved) opens the tree's menu for
 // it, the selection unchanged, the tree's focus (outlined) on its row, revealed in a folded tree; its Hide hides that
-// part alone; on nothing, no menu and no focus; a right-drag (a pan) no menu; a long press with a finger the menu,
-// its lift no pick; a left click moves the focus to what it picks, or clears it on nothing; at the detail level, a
-// face's, edge's or vertex's.
+// part alone; on nothing, no menu and the focus back on the first root; a right-drag (a pan) no menu; a long press
+// with a finger the menu, its lift no pick; a left click moves the focus to what it picks, or back to the first root
+// on nothing; at the detail level, a face's, edge's or vertex's.
 await check('view context menu', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -1694,7 +1694,7 @@ await check('view context menu', async () => {
     if (!spot) return { spot: null };
     const empty = { x: rect.left + 2, y: rect.top + 2 };
     const part = spot.id, other = m.nodes.find((n) => n.kind === 'part' && n.id !== part).id;
-    const out = { part, other };
+    const out = { part, other, root: m.roots[0] };
     ui.select([other]);
     ui.panel().collapseAll();
     await frame();
@@ -1749,14 +1749,14 @@ await check('view context menu', async () => {
   expect(a.right?.menu[0] === 'Hide' && a.right.menu.includes('Select children') && a.right.focused === a.part &&
     JSON.stringify(a.right.selected) === other, `a right-click on a part: ${j}`);
   expect(JSON.stringify(a.hid) === '{"part":true,"other":false}', `its Hide: ${j}`);
-  expect(a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === null, `a right-click on nothing: ${j}`);
+  expect(a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === a.root, `a right-click on nothing: ${j}`);
   expect(a.drag.menu.length === 0, `a right-drag: ${j}`);
   expect(a.press.menu[0] === 'Hide' && a.press.focused === a.part && JSON.stringify(a.lifted.selected) === other &&
     (a.liftedAfter as number) < 600,
     `a long press: ${j}`);
   expect(a.turned.menu.length === 0, `a finger that moves: ${j}`);
   expect(a.left.focused === a.part && JSON.stringify(a.left.selected) === JSON.stringify([a.part]) &&
-    a.leftEmpty.focused === null && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
+    a.leftEmpty.focused === a.root && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
   expect(a.detail.menu[0] === 'Hide' && ['face', 'edge', 'curve', 'vertex', 'point'].includes(a.detailKind as string) &&
     a.detail.selected.length === 0, `at the detail level: ${j}`);
   return undefined;
@@ -2047,7 +2047,8 @@ await check('pick list', async () => {
 });
 // The tree's arrow keys move its focus through the structure: up and down to the previous and next sibling, past
 // the first to the parent, past the last to the next sibling of the parent; right to the first child, unfolding it;
-// left to the parent; with the focus cleared, nowhere. Enter and shift-enter click and shift-click the focused row.
+// left to the parent; the focus put back (setFocus(undefined)), from the first root. Enter and shift-enter click and
+// shift-click the focused row.
 // As1's tree, by name.
 // The tree's detail turned on (Faces, edges, curves, vertices): the parts' groups under them, the parts left folded
 // (also those unfolded while it was on before), the assemblies as they were.
@@ -2117,13 +2118,15 @@ await check('tree arrow keys', async () => {
     seq.push(['ArrowDown', await key('ArrowDown')]);
     // A part, folded and without detail: no child to go to.
     seq.push(['ArrowRight', await key('ArrowRight')]);
-    // The focus cleared: the keys do nothing (not even from the first row, which a fresh tree outlines).
+    // The focus put back: on the first root, the keys from there.
     p.setFocus(undefined);
+    await frame();
+    seq.push(['back', at()]);
     await frame();
     seq.push(['ArrowRight', await key('ArrowRight')]);
     const selected = ui.selected().length;
-    // Enter and shift-enter click and shift-click the focused row (selecting and deselecting as clicks do); with the
-    // focus cleared, nothing.
+    // Enter and shift-enter click and shift-click the focused row (selecting and deselecting as clicks do): first
+    // the first root's, the focus put back.
     const press = async (shift) => {
       const t = focused() ?? document.querySelector('#tree .tree-row');
       const ev = (type, k, code) => t.dispatchEvent(new KeyboardEvent(type, { key: k, code, shiftKey: shift,
@@ -2135,7 +2138,10 @@ await check('tree arrow keys', async () => {
       await frame();
       return ui.selected().map((i) => m.pathOf(i).replace('as1/', '')).join() + (allowed ? ' (default)' : '');
     };
+    p.setFocus(undefined);
+    await frame();
     const space = [await press(false)];
+    ui.select([]);
     p.setFocus(m.find('as1/rod-assembly_1'));
     await frame();
     space.push(await press(false));
@@ -2153,13 +2159,285 @@ await check('tree arrow keys', async () => {
     `ArrowRight: ${lb2}/nut-bolt-assembly_1`, `ArrowRight: ${lb2}/nut-bolt-assembly_1/bolt_1`,
     `ArrowDown: ${lb2}/nut-bolt-assembly_1/nut_3`, `ArrowDown: ${lb2}/nut-bolt-assembly_2`,
     `ArrowUp: ${lb2}/nut-bolt-assembly_1`, `ArrowUp: ${lb2}`, 'ArrowLeft: as1', 'ArrowLeft: as1',
-    'ArrowUp: as1', 'ArrowDown: as1/plate_1', 'ArrowRight: as1/plate_1', 'ArrowRight: null'];
+    'ArrowUp: as1', 'ArrowDown: as1/plate_1', 'ArrowRight: as1/plate_1', 'back: as1',
+    'ArrowRight: as1/rod-assembly_1'];
   const diff = want.map((w, i) => (w === got[i] ? '' : `step ${i}: ${got[i]}, not ${w}`)).filter(Boolean);
   expect(!diff.length && got.length === want.length, `the moves: ${diff.join('; ')} (${got.join(' | ')})`);
   expect(r.after.selected === 0, `the selection unchanged: ${r.after.selected}`);
-  const space = ['', 'rod-assembly_1', 'rod-assembly_1,l-bracket-assembly_1,l-bracket-assembly_2',
+  const space = ['as1', 'rod-assembly_1', 'rod-assembly_1,l-bracket-assembly_1,l-bracket-assembly_2',
     'rod-assembly_1,l-bracket-assembly_1', 'rod-assembly_1'];
   expect(r.after.space.join(' | ') === space.join(' | '), `enter and shift-enter: ${r.after.space.join(' | ')}`);
+  return undefined;
+});
+// The tree's cursor (its focus outline): on the first root from the start, nothing highlighted for it; a mouse drag
+// of its row takes it along the rows, highlighting each node it reaches (Details naming it), the selection unchanged
+// (the click after the drag swallowed); a press on another row and a move, no drag; a click on the cursor's row
+// without a move selects it as before; dragged past the tree's bottom, the rows scroll, the cursor on the last row in
+// view; the arrows move it, highlighting; the mouse over another row highlights that instead (the latest wins); a
+// click on nothing in the view puts it back on the first root, nothing highlighted; its node folded away, on the
+// ancestor drawn. A finger dragging it (the phone): the same, the page not scrolled for it (its row
+// `touch-action: none`, others not). Pick...'s list: a drag of its cursor moves its alert, the selection unchanged.
+await check('tree cursor drag', async () => {
+  const evaluate = async (sessionId: string, expression: string) => {
+    const e = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId) as
+      { result: { value: unknown }; exceptionDetails?: { exception?: { description?: string } } };
+    if (e.exceptionDetails) throw new Error(`in the page: ${e.exceptionDetails.exception?.description}`);
+    return e.result.value;
+  };
+  // The tree's state: the cursor's node and row index, every drawn row's centre by index, what's highlighted.
+  const look = `(async () => {
+    for (let i = 0; i < 2; i++) await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+    const sc = document.querySelector('#tree .tree-scroller'), b = sc.getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#tree .tree-row')].filter((x) => x.style.display !== 'none');
+    const at = (x) => Math.round(parseFloat(x.style.top) / 18);
+    const f = rows.find((x) => x.classList.contains('focused'));
+    const h = viewer.highlights.highlight;
+    return { cursor: ui.panel().cursor() ?? null, drawn: f ? +f.dataset.id : null, index: f ? at(f) : null,
+      root: viewer.nodes.roots[0],
+      ids: Object.fromEntries(rows.map((x) => [at(x), +x.dataset.id])),
+      ys: Object.fromEntries(rows.map((x) => { const r = x.getBoundingClientRect(); return [at(x), r.top + 9]; })),
+      x: b.left + 60, top: b.top, bottom: b.top + sc.clientHeight, scrollTop: sc.scrollTop,
+      lit: h.outline.length + h.marks.length, hovered: rows.filter((x) => x.classList.contains('hovered'))
+        .map((x) => +x.dataset.id),
+      details: document.getElementById('details')?.textContent ?? '', selected: [...ui.selected()],
+      touchAction: f && getComputedStyle(f).touchAction,
+      otherTouchAction: rows[1] && rows[1] !== f ? getComputedStyle(rows[1]).touchAction : null,
+      names: Object.fromEntries(rows.map((x) => [+x.dataset.id, viewer.nodes.nodes[+x.dataset.id].name])) };
+  })()`;
+  type Look = { cursor: number | null; drawn: number | null; index: number | null; root: number;
+    ids: Record<number, number>;
+    ys: Record<number, number>; x: number; top: number; bottom: number; scrollTop: number; lit: number;
+    hovered: number[]; details: string; selected: number[]; touchAction: string; otherTouchAction: string | null;
+    names: Record<number, string> };
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    ui.selection.multi = false;
+    return true;
+  })()`, { then: async (sessionId) => {
+    const out: Record<string, unknown> = {};
+    const mouse = (type: string, x: number, y: number, extra: object = {}) => send('Input.dispatchMouseEvent',
+      { type, x, y, button: 'left', ...extra }, sessionId);
+    const drag = async (x: number, y0: number, y1: number, release = true) => {
+      await mouse('mouseMoved', x, y0, { button: 'none' });
+      await mouse('mousePressed', x, y0, { buttons: 1, clickCount: 1 });
+      for (let k = 1; k <= 5; k++) await mouse('mouseMoved', x, y0 + (y1 - y0) * k / 5, { buttons: 1 });
+      if (release) await mouse('mouseReleased', x, y1, { clickCount: 1 });
+    };
+    const start = await evaluate(sessionId, look) as Look;
+    out.start = start;
+    // Many rows: the detail on, everything unfolded.
+    await evaluate(sessionId, `(ui.panel().setDetail(true), ui.panel().expandAll(), true)`);
+    const all = await evaluate(sessionId, look) as Look;
+    await drag(all.x, all.ys[0]!, all.ys[3]!);
+    out.dragged = await evaluate(sessionId, look);
+    out.want3 = all.ids[3];
+    // A press on another row (5) and a move to 7: no drag; the release on another row, no click.
+    await drag(all.x, all.ys[5]!, all.ys[7]!);
+    out.other = await evaluate(sessionId, look);
+    // A click on the cursor's row without a move: selected.
+    await drag(all.x, all.ys[3]!, all.ys[3]!);
+    out.clicked = await evaluate(sessionId, look);
+    await evaluate(sessionId, 'ui.select([])');
+    // Past the tree's bottom (made shorter, room below it), held there: the rows scroll, the cursor following.
+    const short = await evaluate(sessionId, `(document.getElementById('tree').style.bottom = '300px', ${look})`) as
+      Look;
+    await drag(short.x, short.ys[3]!, short.bottom + 40, false);
+    await evaluate(sessionId, 'new Promise((res) => setTimeout(res, 400))');
+    out.held = await evaluate(sessionId, look);
+    await mouse('mouseReleased', short.x, short.bottom + 40, { clickCount: 1 });
+    out.released = await evaluate(sessionId, look);
+    await evaluate(sessionId, 'new Promise((res) => setTimeout(res, 300))');
+    out.later = await evaluate(sessionId, look);
+    out.short = short;
+    // The mouse over another row in view: that one highlighted instead (the latest wins).
+    const rel = out.released as Look;
+    const otherIndex = +Object.keys(rel.ids).find((i) => +i !== rel.index && rel.ys[+i]! > rel.top + 9 &&
+      rel.ys[+i]! < rel.bottom - 9)!;
+    await mouse('mouseMoved', rel.x, rel.ys[otherIndex]!, { button: 'none' });
+    out.otherHovered = { ...await evaluate(sessionId, look) as Look, row: otherIndex, id: rel.ids[otherIndex] };
+    // The arrow key down, the mouse still there: the cursor's next node highlighted, not the row under the mouse.
+    // (To the tree's element, where its keys are heard: the cursor's row may be out of view, not drawn.)
+    const arrow = (k: string) => `(() => {
+      const f = document.querySelector('#tree .tree-scroller');
+      f.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', code: '${k}', bubbles: true, cancelable: true }));
+      f.dispatchEvent(new KeyboardEvent('keyup', { key: '${k}', code: '${k}', bubbles: true }));
+      return ${look};
+    })()`;
+    out.arrow = await evaluate(sessionId, arrow('ArrowDown'));
+    // A click on nothing in the view: back on the first root, nothing highlighted (the mouse there).
+    const spots = await evaluate(sessionId, `(() => {
+      const b = viewer.renderer.domElement.getBoundingClientRect(), m = viewer.nodes;
+      let part;
+      for (let i = 2; i < 10 && !part; i++) for (let k = 2; k < 10 && !part; k++) {
+        const path = cadViewer.pickAt(i / 10, k / 10)?.path;
+        if (path) part = { x: b.left + i / 10 * b.width, y: b.top + k / 10 * b.height, id: m.find(path) };
+      }
+      return { empty: [b.right - 3, b.bottom - 3], part };
+    })()`) as { empty: [number, number]; part?: { x: number; y: number; id: number } };
+    const empty = spots.empty;
+    await mouse('mouseMoved', empty[0], empty[1], { button: 'none' });
+    await mouse('mousePressed', empty[0], empty[1], { buttons: 1, clickCount: 1 });
+    await mouse('mouseReleased', empty[0], empty[1], { clickCount: 1 });
+    out.nothing = await evaluate(sessionId, look);
+    // The arrows with the mouse over nothing in the view (right, from the root: its first child): the cursor's node;
+    // then the mouse over a part there: the part instead.
+    out.keysAgain = await evaluate(sessionId, arrow('ArrowRight'));
+    if (spots.part) {
+      await mouse('mouseMoved', spots.part.x, spots.part.y, { button: 'none' });
+      out.viewHover = { ...await evaluate(sessionId, look) as Look, part: spots.part.id,
+        partName: await evaluate(sessionId, `viewer.nodes.nodes[${spots.part.id}].name`) };
+    }
+    // Its node folded away: on the ancestor drawn (a face's part).
+    out.folded = await evaluate(sessionId, `(async () => {
+      const p = ui.panel(), m = p.model, face = m.nodes.find((n) => n.kind === 'face').id;
+      p.setFocus(face);
+      await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+      p.setExpanded(p.expanded().filter((id) => id !== m.partOf(face)));
+      const s = await ${look};
+      return { face, part: m.partOf(face), faceName: m.nodes[face].name, ...s };
+    })()`);
+    // Pick...'s list: its cursor dragged from the first row to the last, the alert with it.
+    out.pick = await evaluate(sessionId, `(async () => {
+      const frame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+      document.getElementById('tree').style.bottom = '';
+      ui.panel().collapseAll();
+      const canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
+      let spot;
+      for (let i = 1; i < 20 && !spot; i++) for (let j = 1; j < 20 && !spot; j++) {
+        const x = rect.left + i / 20 * rect.width, y = rect.top + j / 20 * rect.height;
+        const objects = new Set(viewer.picksAt(x, y).map((h) => h.object));
+        if (objects.size >= 3) spot = { x, y };
+      }
+      if (!spot) return null;
+      const send = (type, o) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+        isPrimary: true, pointerType: 'mouse', clientX: spot.x, clientY: spot.y, ...o }));
+      send('pointerdown', { button: 2, buttons: 2 });
+      send('pointerup', { button: 2, buttons: 0 });
+      await frame();
+      [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === 'Pick...').click();
+      await frame();
+      await frame();
+      const d = document.querySelector('dialog.cv-dialog[open]');
+      const rows = [...d.querySelectorAll('.tree-row')].filter((x) => x.style.display !== 'none')
+        .sort((a, b) => +a.dataset.index - +b.dataset.index);
+      return { n: rows.length, ids: rows.map((x) => +x.dataset.id), x: rows[0].getBoundingClientRect().left + 40,
+        ys: rows.map((x) => x.getBoundingClientRect().top + 9), alerted: [...viewer.alerted] };
+    })()`);
+    const pick = out.pick as { n: number; ids: number[]; x: number; ys: number[] } | null;
+    if (pick && pick.n >= 2) {
+      await drag(pick.x, pick.ys[0]!, pick.ys[pick.n - 1]!);
+      out.pickDragged = await evaluate(sessionId, `(async () => {
+        await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+        const d = document.querySelector('dialog.cv-dialog[open]');
+        const cls = (c) => [...d.querySelectorAll('.tree-row.' + c)].filter((x) => x.style.display !== 'none')
+          .map((x) => +x.dataset.index);
+        return { alert: cls('alert'), focused: cls('focused'), alerted: [...viewer.alerted],
+          selected: [...ui.selected()] };
+      })()`);
+    }
+    return out;
+  } }) as { then: Record<string, any> };
+  const a = r.then, j = JSON.stringify(a);
+  const s = a.start as Look;
+  expect(s.cursor === s.root && s.index === 0 && s.lit === 0 && s.details === 'Nothing selected.',
+    `at the start: on the first root, nothing highlighted: ${JSON.stringify(s)}`);
+  const d = a.dragged as Look;
+  expect(d.cursor === a.want3 && d.index === 3 && d.lit > 0 && d.details.includes(`Name: ${d.names[a.want3]} `) &&
+    d.selected.length === 0, `dragged three rows down: ${JSON.stringify(d)}`);
+  expect(a.other.cursor === a.want3 && a.other.selected.length === 0, `a press on another row: ${
+    JSON.stringify(a.other)}`);
+  expect(JSON.stringify(a.clicked.selected) === JSON.stringify([a.want3]), `a click on the cursor's row: ${
+    JSON.stringify(a.clicked)}`);
+  const held = a.held as Look;
+  // (Still scrolling: the cursor's row by its node, the outline drawn a frame behind.)
+  const heldAt = +(Object.entries(held.ids).find(([, id]) => id === held.cursor)?.[0] ?? -1);
+  expect(held.scrollTop - (a.short as Look).scrollTop > 3 * 18 && heldAt >= 0 &&
+    held.ys[heldAt]! + 9 <= held.bottom + 1 &&
+    held.ys[heldAt]! + 9 > held.bottom - 2 * 18 && held.selected.length === 0, `held past the bottom: ${
+    JSON.stringify(held)}`);
+  const released = a.released as Look;
+  expect(released.scrollTop === a.later.scrollTop, `released: the rows stop: ${released.scrollTop} then ${
+    a.later.scrollTop}`);
+  const oh = a.otherHovered as Look & { id: number };
+  expect(oh.cursor === released.cursor && oh.details.includes(`Name: ${oh.names[oh.id]} `) && oh.lit > 0,
+    `the mouse over another row: ${JSON.stringify(oh)}`);
+  const arrow = a.arrow as Look;
+  expect(arrow.cursor !== released.cursor && arrow.lit > 0 && arrow.details.includes(
+    `Name: ${arrow.names[arrow.cursor!]} `), `the arrow down, the mouse over another row: ${JSON.stringify(arrow)}`);
+  expect(a.nothing.cursor === a.nothing.root && a.nothing.lit === 0, `a click on nothing: ${
+    JSON.stringify(a.nothing)}`);
+  const again = a.keysAgain as Look;
+  expect(again.cursor !== again.root && again.lit > 0 && again.details.includes(`Name: ${again.names[again.cursor!]} `),
+    `the arrows again: ${JSON.stringify(again)}`);
+  const vh = a.viewHover as Look & { partName: string };
+  expect(!!vh && vh.lit > 0 && vh.cursor === again.cursor && vh.details.includes(`Name: ${vh.partName} `),
+    `the mouse over a part in the view: ${JSON.stringify(vh)}`);
+  // (Moved up by the fold, not by the user: the face still highlighted.)
+  expect(a.folded.cursor === a.folded.part && a.folded.details.includes(`Name: ${a.folded.faceName} `),
+    `folded away: ${JSON.stringify(a.folded)}`);
+  const pd = a.pickDragged, n = a.pick?.n;
+  expect(!!pd && JSON.stringify(pd.alert) === `[${n - 1}]` && JSON.stringify(pd.focused) === `[${n - 1}]` &&
+    JSON.stringify(pd.alerted) === `[${a.pick.ids[n - 1]}]` && pd.selected.length === 0,
+    `Pick...'s list: ${JSON.stringify({ pick: a.pick, pd })}`);
+  // The phone: a finger.
+  const phone = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await cadViewer.idle();
+    ui.setTree({ open: true });
+    await cadViewer.idle();
+    ui.panel().setDetail(true);
+    ui.panel().expandAll();
+    return true;
+  })()`, { phone: true, then: async (sessionId) => {
+    const t = await evaluate(sessionId, look) as Look;
+    const touch = (type: string, y?: number) => send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined
+      ? [] : [{ x: t.x, y, id: 1 }] }, sessionId);
+    await touch('touchStart', t.ys[0]!);
+    for (let k = 1; k <= 6; k++) await touch('touchMove', t.ys[0]! + (t.ys[3]! - t.ys[0]!) * k / 6);
+    await touch('touchEnd');
+    const after = await evaluate(sessionId, look) as Look;
+    const tap = async (x: number, y: number) => {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 2 }] }, sessionId);
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
+      await evaluate(sessionId, 'new Promise((res) => setTimeout(res, 300))');
+      return await evaluate(sessionId, look) as Look;
+    };
+    // A tap on a part in the view (no hover with a finger): the cursor on it, highlighted.
+    const part = await evaluate(sessionId, `(() => {
+      const c = viewer.renderer.domElement, b = c.getBoundingClientRect(), m = viewer.nodes;
+      for (let i = 9; i > 0; i--) for (let k = 1; k < 10; k++) {
+        const x = b.left + i / 10 * b.width, y = b.top + k / 10 * b.height;
+        const path = cadViewer.pickAt(i / 10, k / 10)?.path;
+        if (document.elementFromPoint(x, y) === c && path) return { x, y, id: m.find(path) };
+      }
+      return null;
+    })()`) as { x: number; y: number; id: number } | null;
+    const onPart = part ? { ...await tap(part.x, part.y), part } : undefined;
+    // A tap on nothing in the view: the cursor back on the first root, nothing highlighted.
+    const empty = await evaluate(sessionId, `(() => {
+      const c = viewer.renderer.domElement, b = c.getBoundingClientRect();
+      for (let i = 9; i > 0; i--) for (let k = 9; k > 0; k--) {
+        const x = b.left + i / 10 * b.width, y = b.top + k / 10 * b.height;
+        if (document.elementFromPoint(x, y) === c && !cadViewer.pickAt(i / 10, k / 10)) return [x, y];
+      }
+      return null;
+    })()`) as [number, number] | null;
+    const tapped = empty ? await tap(empty[0], empty[1]) : undefined;
+    return { before: t, after, onPart, tapped };
+  } }) as { then: { before: Look; after: Look; onPart?: Look & { part: { id: number } };
+    tapped?: Look } };
+  const p = phone.then;
+  expect(p.before.cursor === p.before.root && p.before.touchAction === 'none' && p.before.otherTouchAction === 'auto',
+    `the phone, before: ${JSON.stringify(p.before)}`);
+  expect(p.after.index === 3 && p.after.cursor === p.before.ids[3] && p.after.lit > 0 &&
+    p.after.selected.length === 0 && p.after.scrollTop === 0 && JSON.stringify(p.after.hovered) ===
+    `[${p.after.cursor}]`, `a finger's drag: ${JSON.stringify(p.after)}`);
+  const op = p.onPart;
+  expect(!!op && op.cursor === op.part.id && op.lit > 0, `a finger's tap on a part: ${JSON.stringify(op)}`);
+  expect(!!p.tapped && p.tapped.cursor === p.tapped.root && p.tapped.lit === 0,
+    `a finger's tap on nothing: ${JSON.stringify(p.tapped)}`);
+  void j;
   return undefined;
 });
 // Dialogs dragged by their title: Override Appearance... moved by a mouse drag of its title, as far as the drag, a
@@ -3636,6 +3914,8 @@ await check('failed faces', async () => {
     const picked = ui.selected().map((id) => m.nodes[id]);
     out.picked = picked.map((n) => n.kind + ':' + n.failure);
     for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res));
+    // (The pick moved the tree's cursor there, its row marked as highlighted: unmarked, for the row's own colour.)
+    ui.panel().markHovered(undefined);
     const row = document.querySelector('.tree-row.selected');
     out.row = row ? { failed: row.classList.contains('failed'), broken: !!row.querySelector('.tree-icon.broken'),
       colour: getComputedStyle(row).color } : null;

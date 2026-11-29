@@ -6,8 +6,10 @@
 // any number. Clicks, shift-clicks, ctrl/cmd-clicks and multi-select select as the tree's rows do (listClick); the row
 // under the mouse is marked `hovered`. A cursor, the tree's focus outline, starts on the first row and stays on one
 // row until the panel closes (or shows another list): the arrows move it, Enter and Shift+Enter click and shift-click
-// its row, a click moves it there; its row is marked `alert` too (drawn in the alert colour: index.html).
+// its row, a click moves it there, a drag of its row takes it along the rows (cursor-drag.ts); its row is marked
+// `alert` too (drawn in the alert colour: index.html).
 
+import { cursorDrag } from './cursor-drag.ts';
 import { draggable } from './dialog.ts';
 import type { NodeModel } from './model.ts';
 import { drawRow, ROW_HEIGHT } from './tree-panel.ts';
@@ -251,6 +253,8 @@ export function showPickList(o: PickListOptions): { redraw(): void } {
   });
   const resize = new ResizeObserver(schedule);
   resize.observe(scroller);
+  const undrag = cursorDrag({ scroller, rowHeight: ROW_HEIGHT, isCursor: (r) => Number(r.dataset.index) === cursor,
+    count: () => ids.length, moveTo: moveCursor });
 
   const noun = ids.length === 1 ? 'item' : 'items';
   const p = panel();
@@ -258,6 +262,7 @@ export function showPickList(o: PickListOptions): { redraw(): void } {
   p.end = () => {
     open = false;
     resize.disconnect();
+    undrag();
     pointer = undefined;
     if (hovered !== undefined) {
       hovered = undefined;

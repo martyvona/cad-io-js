@@ -1,7 +1,7 @@
 // The assembly tree panel: the node model (model.ts) through the tree view (tree-view.ts), with an icon per kind,
 // hidden nodes greyed, and the selection (docs/viewer.md); an eye after the name of a node with an appearance
 // override of its own, and a context menu on a row (right-click, or a long press on a touch screen, where browsers may
-// not send one: iOS).
+// not send one: iOS). Its cursor (the focus outline) starts on the first root, and a drag of its row moves it.
 
 import { LONG_PRESS_MS } from './context-menu.ts';
 import { HeadlessTreeView } from './headless-tree-view.ts';
@@ -132,8 +132,17 @@ export class TreePanel {
   multi?: () => boolean;
   /** A row's context menu asked for, at a point of the page (client pixels). */
   onContextMenu?: (id: number, x: number, y: number) => void;
-  /** The row under the mouse: its node, or undefined once the mouse leaves the tree (tree-view.ts's onHover). */
-  onHover?: (id: number | undefined) => void;
+  /**
+   * The row under the mouse: its node, or undefined once the mouse leaves the tree; `moved`: by the mouse, not rows
+   * scrolled under it (tree-view.ts's onHover).
+   */
+  onHover?: (id: number | undefined, moved: boolean) => void;
+  /**
+   * The cursor (the focus outline) moved to another node: by the user in the tree (keys, a click, a drag), or
+   * setFocus; undefined: put back on the first root by setFocus(undefined). Not told of its first place, on the first
+   * root, nor of a move up out of a branch folded away.
+   */
+  onCursor?: (id: number | undefined) => void;
   private readonly container: HTMLElement;
   private readonly listeners: [string, EventListener][] = [];
 
@@ -149,7 +158,8 @@ export class TreePanel {
         hasChildren: (id) => model.hasChildren(num(id)),
         label: (id) => model.nodes[num(id)]!.name,
         parent: (id) => {
-          const p = model.nodes[num(id)]!.parent;
+          // (A node gone from the model, none: the view's focus may have been on it.)
+          const p = model.nodes[num(id)]?.parent ?? -1;
           return p < 0 ? undefined : String(p);
         },
       },
@@ -158,7 +168,8 @@ export class TreePanel {
         this.selection = ids.map(num);
         this.onSelect?.(this.selection);
       },
-      onHover: (id) => this.onHover?.(id === undefined ? undefined : num(id)),
+      onHover: (id, moved) => this.onHover?.(id === undefined ? undefined : num(id), moved),
+      onFocus: (id) => this.onCursor?.(num(id)),
       multi: () => this.multi?.() ?? false,
     });
     this.container = container;
@@ -175,7 +186,7 @@ export class TreePanel {
       const id = rowAt(e.target), m = e as MouseEvent;
       if (id === undefined) return;
       e.preventDefault();
-      this.view.focus(String(id));
+      this.setFocus(id);
       this.onContextMenu?.(id, m.clientX, m.clientY);
     });
     let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | undefined;
@@ -189,7 +200,7 @@ export class TreePanel {
       if (p.pointerType !== 'touch' || id === undefined) return;
       press = { x: p.clientX, y: p.clientY, timer: setTimeout(() => {
         press = undefined;
-        this.view.focus(String(id));
+        this.setFocus(id);
         this.onContextMenu?.(id, p.clientX, p.clientY);
       }, LONG_PRESS_MS) };
     });
@@ -217,12 +228,22 @@ export class TreePanel {
   }
 
   /**
-   * Moves the tree's focus (the outlined row) to a node, its branches unfolded and its row scrolled into view, the
-   * selection left as it is; undefined: no row outlined (a click in the view on nothing).
+   * Moves the tree's cursor (the focus outline) to a node, its branches unfolded and its row scrolled into view, the
+   * selection left as it is (onCursor told if it moved); undefined: back on the first root (a click in the view on
+   * nothing), not scrolled to.
    */
   setFocus(id: number | undefined): void {
+    const before = this.view.focused();
     if (id !== undefined) this.view.reveal(String(id));
     this.view.focus(id === undefined ? undefined : String(id));
+    if (id === undefined) this.onCursor?.(undefined);
+    else if (String(id) !== before) this.onCursor?.(id);
+  }
+
+  /** The node the cursor's on (none with no rows). */
+  cursor(): number | undefined {
+    const f = this.view.focused();
+    return f === undefined ? undefined : Number(f);
   }
 
   /** Marks a node's row as hovered (what the 3D view highlights), or its nearest ancestor's drawn; none: undefined. */

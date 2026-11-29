@@ -1013,8 +1013,15 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
    * The node of the tree's row under the mouse, or Pick...'s list's, if any (highlighted as the 3D view's hover is).
    */
   let treeHovered: number | undefined;
-  // The node highlighted under the mouse (the tree's row, else the view's pick at the pick level), which Details
-  // describes while nothing is selected.
+  /**
+   * The node the tree's cursor moved to (tree-panel.ts's onCursor: a drag of it with a finger, keys, clicks, picks),
+   * highlighted until the mouse moves onto something else (the latest wins; not rows scrolled under a still mouse, as
+   * a key's move scrolls them): where touch screens have no hover, a drag of the cursor shows which geometry each
+   * row is.
+   */
+  let cursorNode: number | undefined;
+  // The node highlighted (the tree's cursor's, else under the mouse: the tree's row, else the view's pick at the pick
+  // level), which Details describes while nothing is selected.
   let hoveredNode: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
@@ -1184,11 +1191,17 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     panel.multi = () => selection.multi;
     panel.onSelect = (ids) => select(ids, 'tree');
     panel.onContextMenu = nodeMenu;
-    panel.onHover = (id) => {
+    panel.onHover = (id, moved) => {
       treeHovered = id;
+      if (moved) cursorNode = undefined;
+      hover();
+    };
+    panel.onCursor = (id) => {
+      cursorNode = id;
       hover();
     };
     treeHovered = undefined;
+    cursorNode = undefined;
     hoveredNode = undefined;
     if (tree.detail) panel.setDetail(true);
     if (restore) {
@@ -1216,24 +1229,26 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     detailControl?.updateDisplay();
   };
   // What the pointer's over, highlighted at the pick level (the last kept, for a change of level); or the tree's row
-  // under the mouse, its node.
+  // under the mouse, its node; or before both the tree's cursor's node.
   let hovering: Pick | undefined;
   const hover = () => {
     const nodes = viewer.nodes;
-    viewer.setHighlight(!nodes ? undefined : treeHovered !== undefined ? highlightForNode(nodes, treeHovered)
+    const node = cursorNode ?? treeHovered;
+    viewer.setHighlight(!nodes ? undefined : node !== undefined ? highlightForNode(nodes, node)
       : hovering ? highlightForPick(nodes, hovering, selection.level) : undefined);
     // The tree marks what the view highlights (its node at the pick level; the tree's detail left as it is, so a face
     // without its node is its part's), on its row or its nearest ancestor's drawn.
-    const picked = nodes && hovering && treeHovered === undefined ? nodeForPick(nodes, hovering.object,
+    const picked = nodes && hovering && node === undefined ? nodeForPick(nodes, hovering.object,
       hovering.faceIndex, selection.level, hovering.item) : undefined;
-    panel?.markHovered(picked);
-    const now = nodes ? treeHovered ?? picked : undefined;
+    panel?.markHovered(cursorNode ?? picked);
+    const now = nodes ? node ?? picked : undefined;
     if (now === hoveredNode) return;
     hoveredNode = now;
     if (!selected.length) describe();
   };
   viewer.onHover = (hit) => {
     hovering = hit;
+    cursorNode = undefined;
     hover();
   };
   // A right-click or long press on the view: the node there gets the tree's menu and the tree's focus (outlined), the
@@ -1267,6 +1282,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       },
       onHover: (h) => {
         treeHovered = h;
+        cursorNode = undefined;
         hover();
       },
       onCursor: (c) => viewer.alertNodes([c]),
