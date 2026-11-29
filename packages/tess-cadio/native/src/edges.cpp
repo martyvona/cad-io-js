@@ -1636,11 +1636,45 @@ struct EdgeMesh::Impl {
    * An edge loop's chain in (u, v): its coedges shifted by periods to join (across a pole by the side the face lies
    * on), seam uses found by inversion placed by a regular junction, pole jumps filled.
    */
-  Chain chain(int f, const std::vector<int>& cs) const {
+  /**
+   * `all`, where given, the loop's uses with those left out of cs (wholly at a pole): a run of them with given p-curves
+   * between two of cs says how far along the pole the jump between those runs (their p-curves' extent), where the
+   * nearest copy would be none (a seam of two edges either side of a pole edge along the row: trj3_s1-al #6704's #52).
+   */
+  Chain chain(int f, const std::vector<int>& cs, const std::vector<int>* all = nullptr) const {
     const Face& F = faces[f];
     Chain ch;
     int K = static_cast<int>(cs.size());
     if (!K) return ch;
+    // Per coedge of cs, the (u, v) extent of the uses left out just before it, each by its given p-curve (NaN: none, or
+    // one without a given p-curve among them).
+    std::vector<Vec2> leftOut(K, Vec2{NAN, NAN});
+    if (all && all->size() > cs.size()) {
+      std::vector<int> at(all->size(), -1);
+      for (size_t i = 0; i < all->size(); i++)
+        for (int k = 0; k < K; k++)
+          if ((*all)[i] == cs[k]) at[i] = k;
+      const int n = static_cast<int>(all->size());
+      for (int i = 0; i < n; i++) {
+        if (at[i] < 0) continue;
+        Vec2 sum{0, 0};
+        bool any = false, given = true;
+        for (int j = (i + n - 1) % n; at[j] < 0 && j != i; j = (j + n - 1) % n) {
+          // (From the p-curve at the use's ends, not its samples: unwrapped to follow one another, two samples of a
+          // whole turn along the pole are one point.)
+          const int c = (*all)[j];
+          const CoedgeSamples& s = coedges[c].s;
+          const EdgeSamples& es = edges[m.coedgeEdge(c)].s;
+          CurvePoint a, b;
+          any = true;
+          if (!coedges[c].pcurve || !s.fromPcurve || s.projected || s.index.size() < 2 ||
+            pcurveAt(c, es.t[s.index.front()], a) != Status::ok || pcurveAt(c, es.t[s.index.back()], b) != Status::ok)
+            given = false;
+          else sum = sum + Vec2{b.p.x - a.p.x, b.p.y - a.p.y};
+        }
+        if (any && given) leftOut[at[i]] = sum;
+      }
+    }
     bool sense = m.faceSameSense(f);
     std::vector<Vec2> shift(K, Vec2{0, 0});
     std::vector<char> placed(K, 0), amb(K, 0);
@@ -1674,7 +1708,11 @@ struct EdgeMesh::Impl {
       Vec2 st = coedges[cs[k]].s.uv.front(), sh{0, 0};
       for (int d = 0; d < 2; d++) {
         double P = F.period[d], e = d ? end.y : end.x, s0 = d ? st.y : st.x, x = nearest(s0, e, P);
-        if (p >= 0 && P > 0 && d == (F.sing[p].isoU ? 1 : 0)) {
+        const double given = d ? leftOut[k].y : leftOut[k].x;
+        if (p >= 0 && P > 0 && d == (F.sing[p].isoU ? 1 : 0) && std::isfinite(given)) {
+          // Along the pole by the left-out uses' own p-curves: the copy nearest where they end.
+          x = nearest(s0, e + given, P);
+        } else if (p >= 0 && P > 0 && d == (F.sing[p].isoU ? 1 : 0)) {
           // Along the pole: the jump runs its way, at most a period (0 where it doesn't jump).
           double sg = jumpSign(p), delta = std::fmod((x - e) * sg, P);
           if (delta < 0) delta += P;
@@ -2286,13 +2324,13 @@ struct EdgeMesh::Impl {
         if (p >= 0) poleLoops++, poleSing = p;
         continue;
       }
-      std::vector<int> cs = offPoles(f, bounding(l));
+      const std::vector<int> all = bounding(l), cs = offPoles(f, all);
       if (cs.empty()) continue;
       if (int p = curvelessPole(f, cs); p >= 0) {
         poleLoops++, poleSing = p;
         continue;
       }
-      Chain ch = chain(f, cs);
+      Chain ch = chain(f, cs, &all);
       F.againstSense = F.againstSense || ch.againstSense;
       if (ch.pts.size() < 2) continue;  // (face() reports it)
       // A loop wholly at a pole (an unflagged degenerate edge there): the pole, as a vertex loop at it is.
@@ -2730,7 +2768,7 @@ struct EdgeMesh::Impl {
         atPole++;
         continue;
       }
-      Chain ch = chain(f, cs);
+      Chain ch = chain(f, cs, &all);
       if (ch.pts.size() >= 2 && chainPole(f, ch) >= 0) {  // (its pole line comes with the cut)
         atPole++;
         continue;
