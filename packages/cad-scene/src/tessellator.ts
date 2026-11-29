@@ -1,5 +1,5 @@
 // The tessellator interface: one request per part, its payload parsed by the backend. See README.md. Backends implement
-// it in their own packages (tess-occt, tess-truck, tess-smlib); a part's B-rep model goes as `cad-brep`, which a
+// it in their own packages (tess-cadio, tess-occt, tess-smlib); a part's B-rep model goes as `cad-brep`, which a
 // backend reading STEP takes through step-export's StepTessellator (the model written as STEP).
 
 import type { Diagnostic, EdgeKind, Vec3 } from './scene.ts';

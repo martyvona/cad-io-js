@@ -392,7 +392,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
           const keep = m && m.valid && Number.isFinite(m.area)
             && (!sure || Math.abs(m.area - o.area) <= ORACLE_DISAGREE * o.area);
           if (!keep) {
-            // (A face the backend didn't measure, as truck can't, isn't a disagreement.)
+            // (A face the backend didn't measure isn't a disagreement.)
             if (m) replaced++;
             add(o.entityId, { area: o.area, perimeter: o.perimeter, valid: true });
           }
