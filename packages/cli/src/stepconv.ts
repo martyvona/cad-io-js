@@ -431,7 +431,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
     return v;
   };
   // A profile's values, each replaced by --deflection, --angular-deflection or --edge-angular-deflection if given
-  // (meshDeflections: an angle without an edges' angle gets edges half of it).
+  // (meshDeflections: each independently, so --angular-deflection alone keeps the profile's edges' angle).
   const named = MESH_PROFILE_NAMES.filter((n) => o[n]);
   if (named.length > 1) bad ??= `${named.map((n) => `--${n}`).join(', ')}: one meshing profile at most`;
   const profile = MESH_PROFILES[named[0] ?? DEFAULT_MESH_PROFILE];

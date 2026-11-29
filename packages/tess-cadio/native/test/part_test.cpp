@@ -2114,6 +2114,27 @@ TEST_CASE("a loose model's short edges into a B-spline's pole kept in its loop, 
   CHECK(hasO(em.face(1)));
 }
 
+TEST_CASE("a face whose kept pole uses leave its domain crossing itself meshed again without them: poleUseCrossing's "
+  "B-spline ok with its use at the pole dropped, the torus beside it ok") {
+  cadgeom::Model m = load("poleUseCrossing");
+  REQUIRE(m.ok());
+  EdgeOptions eo;
+  eo.deflection = 0.1;
+  EdgeMesh em(m, eo);
+  REQUIRE(em.face(0).status == cadgeom::Status::ok);
+  CHECK(em.face(0).keptPoleUses);
+  PartMesher pm(m, options(0.1, 0.26));
+  for (int f = 0; f < m.faces(); f++) {
+    if (pm.face(f).status != cadgeom::Status::ok) std::printf("  face %d: %s\n", f, pm.face(f).cause.c_str());
+    CHECK(pm.face(f).status == cadgeom::Status::ok);
+    CHECK(!pm.face(f).triangles.empty());
+  }
+  const FaceBoundary fb = pm.edges().face(0);
+  CHECK(fb.droppedPoleUses);
+  CHECK(!fb.keptPoleUses);
+  CHECK(!pm.edges().face(1).droppedPoleUses);
+}
+
 TEST_CASE("flipShape (off by default): lanternBand5's facets across its thin band, tilted off the surface, flipped "
   "along it, either sense: its area nearer the exact and its worst facet nearer the torus's normal, the points and the "
   "boundary's sides kept, none refused, turned, reversed in (u, v) or thinner; a roof's ridge and a slit kept") {

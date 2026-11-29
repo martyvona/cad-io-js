@@ -98,6 +98,8 @@ bool develop = PartOptions{}.develop;
 double areaBalance = PartOptions{}.areaBalance;
 // PartOptions::thinTiltLimit for the next calls (0: never).
 double thinTiltLimit = PartOptions{}.thinTiltLimit;
+// PartOptions::collapseNeedles for the next calls.
+bool collapseNeedles = PartOptions{}.collapseNeedles;
 // PartOptions::failFoldedFans for the next calls.
 bool failFoldedFans = PartOptions{}.failFoldedFans;
 // PartOptions::consistentFans and apexCorners for the next calls.
@@ -178,6 +180,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.develop = develop;
   opts.areaBalance = areaBalance;
   opts.thinTiltLimit = thinTiltLimit;
+  opts.collapseNeedles = collapseNeedles;
   opts.failFoldedFans = failFoldedFans;
   opts.consistentFans = consistentFans, opts.apexCorners = apexCorners;
   opts.analysis = analysis, opts.analysisSize = analysisSize;
@@ -195,7 +198,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 18; }
+int tc_api_version() { return 21; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -286,6 +289,8 @@ void tc_set_area_balance(double limit) { areaBalance = limit >= 0 ? limit : Part
  * the next calls (PartOptions::thinTiltLimit; default 0, never); a negative value the default.
  */
 void tc_set_thin_tilt_limit(double limit) { thinTiltLimit = limit >= 0 ? limit : PartOptions{}.thinTiltLimit; }
+/** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 1. */
+void tc_set_collapse_needles(int on) { collapseNeedles = on != 0; }
 /**
  * Whether the next calls keep a face whose defect is small rather than failing it (PartOptions::keepDefects: a few
  * turned triangles, a little past its deflection, at its point cap; its defect in the diagnostics' "kept"); default 1.
