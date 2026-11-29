@@ -415,7 +415,10 @@ struct PartMesher::Impl {
    * The triangles the criteria's size metric expects over the domain: the integral of its graded grid's sqrt(det M)
    * (SurfaceCriteria::gridDensity) over the region its loops bound in (u, v) (even-odd), over sqrt(3) / 4. By rows: at
    * each of kRows heights across the loops' box, the loops' crossings sorted and each inside interval sampled at
-   * kRows points.
+   * kRows points. Plus the loops' samples past what the metric would place on them: their number less the loops'
+   * length in the grid's metric (each span's at its middle), where positive. An edge sampled finer than the face's
+   * metric (by the edges' angle, or a neighbour's) gives the face a triangle a sample there, which the integral
+   * doesn't see.
    */
   static double domainExpected(const Domain2& d, const SurfaceCriteria& c) {
     constexpr int kRows = 64;
@@ -444,7 +447,14 @@ struct PartMesher::Impl {
         for (int j = 0; j < kRows; j++) metricArea += w * dy * c.gridDensity({xs[k] + (j + 0.5) * w, y});
       }
     }
-    return metricArea / (std::sqrt(3.0) / 4);
+    double samples = 0, metricLength = 0;
+    for (const auto& l : d.loops)
+      for (size_t k = 0; k < l.size(); k++) {
+        const Vec2 a = d.points[l[k]], b = d.points[l[(k + 1) % l.size()]], e = b - a;
+        const Metric2 g = c.gridMetric(0.5 * (a + b));
+        samples++, metricLength += std::sqrt(std::max(0.0, g.a * e.x * e.x + 2 * g.b * e.x * e.y + g.c * e.y * e.y));
+      }
+    return metricArea / (std::sqrt(3.0) / 4) + std::max(0.0, samples - metricLength);
   }
 
   /**
@@ -2432,7 +2442,7 @@ struct PartMesher::Impl {
     // half as many; maxPointsPerFace, given, instead.
     out.capExpected = domainExpected(d, *criteria[f]);
     out.cap = std::min(o.capCeiling, std::max(o.capFloor, o.capMultiple * out.capExpected));
-    if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps its first cap)
+    if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps the cap it had)
     if (o.expectedOnly) {
       out.cause = "expected count only (PartOptions::expectedOnly)";
       return;

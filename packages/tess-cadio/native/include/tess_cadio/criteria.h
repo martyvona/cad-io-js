@@ -88,6 +88,13 @@ public:
     return 0;
   }
   /**
+   * The graded grid's metric at p (bilinear between its nodes, as gridDensity's); 0 where the criteria keep no grid.
+   */
+  virtual Metric2 gridMetric(cadgeom::Vec2 p) const {
+    (void)p;
+    return {0, 0, 0};
+  }
+  /**
    * A crease inside the face: the iso-line u = at (isoU) or v = at where its normal jumps; a point within `near` of it
    * in that coordinate (the face's (u, v) tolerance: a boundary point there is the loop's) is on it.
    */

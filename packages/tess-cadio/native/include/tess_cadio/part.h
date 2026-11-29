@@ -158,9 +158,10 @@ struct PartOptions {
   double elementaryLensAngle = 0;
   /**
    * Each face's first meshing stops at its point cap's expected count (FaceMesh::capExpected: the criteria's integral
-   * over its domain, as the cap takes it), with no triangles, cause "expected count only", and nothing after it runs
-   * (no cap checks, retries, split rounds or checks of the meshes): the count any backend's mesh of the face is judged
-   * by (triage's h). A face that fails before it keeps its status and cause, its capExpected 0 (no count).
+   * over its domain and its boundary's samples past the metric, as the cap takes it), with no triangles, cause
+   * "expected count only", and nothing after it runs (no cap checks, retries, split rounds or checks of the meshes):
+   * the count any backend's mesh of the face is judged by (triage's h). A face that fails before it keeps its status
+   * and cause, its capExpected 0 (no count).
    */
   bool expectedOnly = false;
   /**

@@ -2119,6 +2119,31 @@ export function skewPatch(): BrepBuilder {
 }
 
 /**
+ * A quarter disc of radius 4 in z = 0 (its sides on the x and y axes, its arc from (4, 0, 0) to (0, 4, 0)) on a flat
+ * bilinear B-spline, no p-curves: with `skew`, the rhombus with corners (0, -4), (12, 2), (0, 8), (-12, 2), u and v
+ * along (12, 6) and (-12, 6) (not orthogonal, so its metric in (u, v) has a cross term, the sides running diagonally
+ * in (u, v)); else the rectangle x -12 to 12, y -4 to 8, u and v along x and y. The same face either way.
+ */
+export function quarterDiscPatch(skew: boolean): BrepBuilder {
+  const b = new BrepBuilder();
+  const [O, U, V] = skew ? [[0, -4, 0], [12, 6, 0], [-12, 6, 0]] : [[-12, -4, 0], [24, 0, 0], [0, 12, 0]];
+  const P = (u: number, v: number) => [0, 1, 2].map((k) => O[k]! + u * U[k]! + v * V[k]!);
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 1, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [2, 2], vMultiplicities: [2, 2], poles: [0, 1].map((u) => [0, 1].map((v) => P(u, v))),
+    uClosed: false, vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const o = b.addVertex({ point: [0, 0, 0] }), a = b.addVertex({ point: [4, 0, 0] });
+  const c = b.addVertex({ point: [0, 4, 0] });
+  const side = (start: number, end: number, d: number[]) => b.addEdge({ curve: b.addCurve(line2([0, 0, 0], d)), start,
+    end, sameSense: true, range: [0, 4] });
+  const arc = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: 4 }), start: a, end: c,
+    sameSense: true, range: [0, Math.PI / 2] });
+  const coedges: Coedge[] = [{ edge: side(o, a, [1, 0, 0]), orientation: 'forward' },
+    { edge: arc, orientation: 'forward' }, { edge: side(o, c, [0, 1, 0]), orientation: 'reversed' }];
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
  * A patch of the cylinder of radius 5 about z (u from 0 to 1, z from 0 to 10) whose bottom edge is a cubic B-spline
  * along the arc at radius 5 + `off` (the Bezier arc's poles), z wiggling by +/-0.5 at its inner poles, its tolerance
  * 0.01; the top the circle's arc at z = 10, the sides lines down to the bottom's ends. No p-curves. coarseProjection:
@@ -3374,7 +3399,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
-  planeHoleOnly, cornerFoldTightAgainst, skewPatch, ballWithFlat: () => ballWithFlat(),
+  planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
+  quarterDiscStraight: () => quarterDiscPatch(false), ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),

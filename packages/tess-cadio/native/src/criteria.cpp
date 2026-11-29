@@ -217,6 +217,7 @@ public:
     const Metric2 g = interpolated(p);
     return std::sqrt(std::max(0.0, g.a * g.c - g.b * g.b));
   }
+  Metric2 gridMetric(Vec2 p) const override { return interpolated(p); }
   void setCreases(std::vector<Crease> lines) override { creases_ = std::move(lines); }
   void setHoldThin(bool hold) override { holdThin_ = hold; }
   bool holdThin_ = false;

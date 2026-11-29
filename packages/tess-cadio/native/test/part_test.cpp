@@ -2343,10 +2343,12 @@ TEST_CASE("a collapsed row of poles a fitting's noise apart is a pole to the siz
     o.maxPointsPerFace = 2000, o.maxSplitRounds = 0;
     PartMesher a(exact, o), b(noisy, o);
     const double want = a.face(0).capExpected, got = b.face(0).capExpected;
-    if (!(std::fabs(got - want) <= 0.1 * want))
+    // (Within 15%: the count holds the boundary's samples past the metric too, and the noisy rows' are sampled a
+    // little finer, bsplineBallNoisy's 26 spans a row against 22.)
+    if (!(std::fabs(got - want) <= 0.15 * want))
       std::printf("  %s: expected %.1f, exact %.1f\n", noisyName.c_str(), got, want);
     CHECK(want > 0);
-    REQUIRE(std::fabs(got - want) <= 0.1 * want);
+    REQUIRE(std::fabs(got - want) <= 0.15 * want);
     // And by default it meshes as the exact ball does.
     PartMesher c(exact, options(0.1, 0.26)), e(noisy, options(0.1, 0.26));
     CHECK(e.face(0).status == cadgeom::Status::ok);
