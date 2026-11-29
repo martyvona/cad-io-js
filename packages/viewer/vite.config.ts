@@ -1,5 +1,5 @@
 // The viewer's Vite config: the content root at /content/ (dev and preview servers), LAN and https by option, and in
-// builds a progressive web app: a service worker that precaches everything the app needs, the OCCT, truck, SMLib and
+// builds a progressive web app: a service worker that precaches everything the app needs, the OCCT, SMLib and
 // tess-cadio modules included, so a device that loaded it once can use it offline (docs/viewer.md). Options come from
 // the environment (server/options.ts). Draco's decoder (for glTF, in the model worker) is found by its bundled URL
 // (model-worker.ts).
@@ -64,10 +64,6 @@ const licenses = (): Plugin => ({
       '- the OCCT tessellation backend (`assets/occt_tess-*.wasm` and `occt_tess-*.mjs`), which contains ' +
         'Open CASCADE Technology: LGPL-2.1 with the Open CASCADE exception, below (its source, the build scripts ' +
         'included, in cad-io-js\'s `packages/tess-occt`; OCCT\'s at https://github.com/Open-Cascade-SAS/OCCT);',
-      '- the truck tessellation backend (`assets/tess_truck-*.wasm`): cad-io-js\'s wrapper (AGPL-3.0-only) and ' +
-        'truck (https://github.com/ricosjp/truck, Apache-2.0), with the Rust crates ' +
-        'cad-io-js\'s `Cargo.lock` lists, each under its own license (MIT or Apache-2.0 for the most ' +
-        'part);',
       '- the SMLib tessellation backend (`assets/smlib_tess-*.wasm` and `smlib_tess-*.mjs`): cad-io-js\'s wrapper ' +
         '(AGPL-3.0-only) and SMLib, from NVIDIA\'s usd-brep (https://github.com/NVIDIA-Omniverse/usd-brep), ' +
         'Apache-2.0, below;',
@@ -121,10 +117,14 @@ const documentPdfs = (): Plugin => ({
   },
 });
 
+/** The files the service worker precaches, with their sizes, as its manifest lists them (manifestTransforms). */
+let precached: { url: string; size: number }[] | undefined;
+
 /**
  * version.json beside index.html: the version the build was made as (update-check.ts compares it with its own to tell
- * a page that the server has another), and on the dev server the dev version. Left out of the service worker's
- * precache (globIgnores), which would answer with its own build's.
+ * a page that the server has another), and in a build the files its service worker precaches with their sizes (written
+ * again once the worker is made: update-check.ts measures a download's progress by them); on the dev server the dev
+ * version alone. Left out of the service worker's precache (globIgnores), which would answer with its own build's.
  */
 const versionFile = (v: string): Plugin => ({
   name: 'cad-viewer-version',
@@ -139,7 +139,22 @@ const versionFile = (v: string): Plugin => ({
   generateBundle() {
     this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: v }) + '\n' });
   },
+  configResolved(config) {
+    if (config.command === 'build') outDir = path.resolve(config.root, config.build.outDir);
+  },
+  // (After vite-plugin-pwa's, which makes the worker in its closeBundle.)
+  closeBundle: {
+    order: 'post',
+    sequential: true,
+    handler() {
+      // (The dev server calls it too, as it stops.)
+      if (!outDir) return;
+      if (!precached) throw new Error('cad-viewer-version: the service worker\'s precache manifest was not seen');
+      fs.writeFileSync(path.join(outDir!, 'version.json'), JSON.stringify({ version: v, files: precached }) + '\n');
+    },
+  },
 });
+let outDir: string | undefined;
 
 function mkcert(): { cert: Buffer; key: Buffer } {
   const cert = path.join(opts.certDir, 'cert.pem');
@@ -162,6 +177,11 @@ const pwa = VitePWA({
   workbox: {
     globPatterns: ['**/*.{js,mjs,css,html,wasm,json,svg}'],
     globIgnores: ['version.json'],
+    // (Seen, for version.json: the precache's files and sizes.)
+    manifestTransforms: [async (entries) => {
+      precached = entries.map((e) => ({ url: e.url, size: e.size }));
+      return { manifest: entries, warnings: [] };
+    }],
     // OCCT's module is about 7 MB.
     maximumFileSizeToCacheInBytes: 32 * 2 ** 20,
     // Navigations the app shell mustn't answer: models from the dev or preview server's content root (fetched, not

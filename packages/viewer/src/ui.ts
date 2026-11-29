@@ -22,7 +22,7 @@ import { addSideHandle } from './side-handle.ts';
 import { DEFAULT_RENDER, type RenderSettings } from './style.ts';
 import { DEVICE_PROFILES, setDeviceOverride, type DeviceClass } from './device.ts';
 import { HEAL_FIXES } from 'cad-heal/options';
-import { BACKEND_NAMES, defaultSettings, profileSettings, TARGET_NAMES, type TessellationSettings }
+import { BACKEND_NAMES, defaultSettings, knownBackends, profileSettings, TARGET_NAMES, type TessellationSettings }
   from './tessellation.ts';
 import { MAX_MIN_ANGLE_DEGREES } from 'tess-cadio/options';
 import { nodeLabel, TreePanel } from './tree-panel.ts';
@@ -1492,7 +1492,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       for (const c of sectionFolder.controllersRecursive()) c.updateDisplay();
       recut();
     },
-    setMeshing: (m) => assign(m),
+    setMeshing: (m) => assign(knownBackends(m)),
     setRender: (r) => {
       Object.assign(look, r);
       for (const c of rendering.controllersRecursive()) c.updateDisplay();

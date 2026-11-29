@@ -183,7 +183,7 @@ test('the fallback: SMLib for tess-cadio by default; none, the backend itself or
   const d = defaultSettings('medium');
   assert.deepEqual([d.backend, d.fallback], ['cadio', 'smlib']);
   assert.equal(fallbackOf(d), 'smlib');
-  assert.equal(fallbackOf({ backend: 'truck', fallback: 'occt' }), 'occt');
+  assert.equal(fallbackOf({ backend: 'smlib', fallback: 'occt' }), 'occt');
   assert.equal(fallbackOf({ backend: 'smlib', fallback: 'smlib' }), undefined);
   assert.equal(fallbackOf({ backend: 'occt', fallback: 'none' }), undefined);
   // (A recording's settings from before there was a fallback.)
