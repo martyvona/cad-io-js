@@ -383,8 +383,12 @@ export type FaceArea = { area: number; perimeter: number; error?: number };
  */
 export interface AreaOracle {
   readonly name: string;
-  /** `analysis` the model's analysis bytes where it was healed (an oracle may use its p-curves' deviations). */
-  areas(model: BrepData, analysis?: Uint8Array): Map<number, FaceArea>;
+  /**
+   * `analysis` the model's analysis bytes where it was healed (an oracle may use its p-curves' deviations);
+   * `projections` a backend's projections of the model's coedges without p-curves (tess-cadio's, as cad-geom's
+   * writePcurve writes them), which an oracle may measure faces through (cad-oracle's; this file's ignores them).
+   */
+  areas(model: BrepData, analysis?: Uint8Array, projections?: Float64Array): Map<number, FaceArea>;
 }
 
 /** This file's oracle as an AreaOracle: trusted within ORACLE_RELATIVE at ORACLE_DENSITY. */
@@ -405,8 +409,9 @@ export function areaOracle(): AreaOracle {
  * The model's faces' areas by this thread's area oracle (setAreaOracle; by default this file's, on planes, cylinders,
  * cones, spheres and tori), by face id, where it trusts them, independent of any backend.
  */
-export function oracleAreas(model: BrepData, analysis?: Uint8Array): Map<number, FaceArea> {
-  return current.areas(model, analysis);
+export function oracleAreas(model: BrepData, analysis?: Uint8Array, projections?: Float64Array):
+  Map<number, FaceArea> {
+  return current.areas(model, analysis, projections);
 }
 
 /**
@@ -429,10 +434,10 @@ function tsOracleAreas(model: BrepData): Map<number, FaceArea> {
 
 /**
  * oracleAreas as a result's `oracle` (a backend's adapter adds it to a result with measures): from the model or its
- * buffer's bytes, and the request's analysis where it has one.
+ * buffer's bytes, the request's analysis where it has one, and the backend's projections where it made them.
  */
-export function oracleMeasures(model: BrepData | Uint8Array, analysis?: Uint8Array):
+export function oracleMeasures(model: BrepData | Uint8Array, analysis?: Uint8Array, projections?: Float64Array):
   NonNullable<TessellationResult['oracle']> {
-  return [...oracleAreas(model instanceof Uint8Array ? openBrep(model) : model, analysis)].map(([entityId, a]) =>
-    ({ entityId, ...a }));
+  return [...oracleAreas(model instanceof Uint8Array ? openBrep(model) : model, analysis, projections)]
+    .map(([entityId, a]) => ({ entityId, ...a }));
 }

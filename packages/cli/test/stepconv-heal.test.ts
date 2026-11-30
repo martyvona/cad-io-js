@@ -90,7 +90,8 @@ test('stepconv healing usage errors', async () => {
     [['--heal-off', 'strayPole,nope'], "--heal-off takes fixes from strayPole, pcurveMissingOnPlane, "
       + "pcurveMissingOnElementary, pcurveMissingOnFreeForm, "
       + "pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, "
-      + "coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, not 'nope'"],
+      + "coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse, "
+      + "not 'nope'"],
     [['--heal-on', ','], "--heal-on takes fixes from"],
     [['--heal-on', 'strayPole', '--heal-off', 'strayPole'], 'strayPole both in --heal-on and --heal-off'],
     [['--no-heal', '--heal-fit', '0.01'], '--no-heal and --heal-fit together'],
@@ -120,6 +121,6 @@ test('stepconv --help names every fix, and the default as HEAL_BY_DEFAULT has it
   const help = (await run(['-h'])).stdout.replace(/\s+/g, ' ');
   for (const f of HEAL_FIXES) assert.ok(help.includes(f), f);
   assert.deepEqual(FIXES_OFF_BY_DEFAULT, ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-    'pcurveMissingOnFreeForm']);
+    'pcurveMissingOnFreeForm', 'shortEdgeCollapse']);
   assert.ok(help.includes(`(default: ${HEAL_BY_DEFAULT ? 'healed' : 'as imported'})`));
 });

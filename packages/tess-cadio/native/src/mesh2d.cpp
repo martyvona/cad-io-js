@@ -170,8 +170,18 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     if (other[0] >= 0 && other[1] >= 0) out.rejected.insert(out.rejected.end(), {other[0], other[1]});
     else if (other[0] >= 0) out.rejected.insert(out.rejected.end(), {other[0], other[0]});
   };
+  // (A segment the loops run an even number of times, a slit's run out and back, is crossed as often: inside on both
+  // sides, an interior constraint. As a boundary, the labelling from outside flips across it, and the triangles beside
+  // the slit come out inside or outside by the order they're reached: one outside, its boundary segment no triangle's
+  // side, the face open there.)
+  std::map<uint64_t, int> runs;
   for (const auto& loop : domain.loops)
-    for (size_t k = 0; k < loop.size(); k++) constrain(loop[k], loop[(k + 1) % loop.size()], kBoundary);
+    for (size_t k = 0; k < loop.size(); k++) runs[pairKey(loop[k], loop[(k + 1) % loop.size()])]++;
+  for (const auto& loop : domain.loops)
+    for (size_t k = 0; k < loop.size(); k++) {
+      const int32_t a = loop[k], b = loop[(k + 1) % loop.size()];
+      constrain(a, b, runs[pairKey(a, b)] % 2 ? kBoundary : kInterior);
+    }
   for (size_t k = 0; k + 1 < domain.segments.size(); k += 2)
     constrain(domain.segments[k], domain.segments[k + 1], kInterior);
   if (!ok) return out;

@@ -26,6 +26,8 @@ Oracle::Impl::Impl(const uint8_t* buf, size_t size, Options o) : model(buf, size
   h = cg_model_new(copy, static_cast<uint32_t>(size));
   // (Option bit 1: no projections of coedges without p-curves.)
   if (h >= 0 && !o.projectMissing) cg_model_options(h, 1);
+  if (h >= 0 && o.projections && o.projectionsSize)
+    cg_model_give_projections(h, o.projections, static_cast<int32_t>(o.projectionsSize));
   curves_.resize(model.curves());
   made_.assign(model.curves(), 0);
   lengths_.assign(model.edges(), Estimate{NAN, INFINITY, Status::unsupported});

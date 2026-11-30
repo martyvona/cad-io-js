@@ -17,7 +17,7 @@ export const FLAGS = { orientation: 1, sphereSide: 2, loose: 4, winds: 8, noLoop
 export type OracleFlag = keyof typeof FLAGS;
 
 /** The module's C API version this layer speaks (co_api_version). */
-const API_VERSION = 6;
+const API_VERSION = 7;
 
 /** A computed real with an a posteriori estimate of its error (result.h's Estimate). */
 export interface Estimate {
@@ -155,6 +155,11 @@ export interface OracleOptions {
    * spared.
    */
   projectMissing?: boolean;
+  /**
+   * Projections of coedges without p-curves made elsewhere (oracle.h's Options::projections: tess-cadio's, its
+   * result's), which the face API takes in place of its own, whatever projectMissing says.
+   */
+  projections?: Float64Array;
 }
 
 /** co_face's out[0..9] and its why as a FaceMeasure. */
@@ -229,10 +234,14 @@ export class Oracle {
       : new Uint8Array(opts.analysis instanceof ArrayBuffer ? opts.analysis : opts.analysis.buffer);
     const q = a ? this.x._malloc(Math.max(8, a.length)) : 0;
     if (a) this.x.HEAPU8.set(a, q);
-    // co_model_new owns p from here on, freed even where it isn't a model; the analysis is read, then ours to free.
+    const pr = opts.projections, r = pr?.length ? this.x._malloc(8 * pr.length) : 0;
+    if (r) this.x.HEAPF64.set(pr!, (r >>> 0) / 8);
+    // co_model_new owns p from here on, freed even where it isn't a model; the analysis and the projections are read,
+    // then ours to free.
     this.h = this.x._co_model_new!(p, bytes.length, opts.relTol ?? 0, q, a?.length ?? 0,
-      (opts.projectMissing === false ? 1 : 0) | (opts.checkSecondRay ? 2 : 0));
+      (opts.projectMissing === false ? 1 : 0) | (opts.checkSecondRay ? 2 : 0), r, r ? pr!.length : 0);
     if (q) this.x._free(q);
+    if (r) this.x._free(r);
     if (this.h < 0) throw new Error('cad-oracle: not a B-rep model buffer');
   }
 
@@ -385,6 +394,6 @@ export class Oracle {
     }
   }
 }
-export { AREA_ORACLE_ID, areaOracle, JUDGE_PROJECT, JUDGE_REL_TOL, JUDGE_RELATIVE, type JudgedArea, type ModelLike }
-  from './judge.ts';
+export { AREA_ORACLE_ID, areaOracle, JUDGE_PROJECT, JUDGE_PROJECT_BARE, JUDGE_REL_TOL, JUDGE_RELATIVE, type JudgedArea,
+  type ModelLike } from './judge.ts';
 export { shellBox, type ShellModel, shellVolumes, type ShellVolume, solidShells } from './shells.ts';

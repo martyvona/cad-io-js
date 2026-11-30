@@ -119,6 +119,8 @@ The ones every part depends on; the rest are in the topic notes, and the alterna
 - Unit tests in Node don't transfer buffers between threads: what depends on transfer needs the browser check.
 - An expectation that encodes a difference without finding its cause can hide the other side's bug.
 - Cross-checks against OCCT need classification, not counts: its healing, version, colour fallbacks and errors all show up as differences.
+- Planted bugs in native code: rebuild the test binaries and modules from the restored sources after the last mutant, or later test runs use the mutant's stale builds.
+- Iteration over containers keyed by pointers (unordered_map, or map and set ordered by address) follows the heap's layout, which depends on what ran before in the same module: never let that order reach a sum, a choice or the output (tess-smlib's faces were summed so, and differed in their last bits run alone and after other parts).
 
 ### JavaScript and Node
 

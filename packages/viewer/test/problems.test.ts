@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Diagnostic } from 'cad-scene';
 import { CAUSES_HEAD } from 'tess-cadio/causes';
-import { faceCausesOf, problemCounts, problemIds, problemRows, targetWarning } from '../src/problems.ts';
+import { meshedByOf } from '../src/model-load.ts';
+import { faceCausesOf, meshedByText, problemCounts, problemIds, problemRows, targetWarning } from
+  '../src/problems.ts';
 
 test('problem rows: one kind, in order; the source\'s id', () => {
   const src = (id: number) => ({ format: 'step', id });
@@ -93,4 +95,28 @@ test('a failed face\'s cause: its backend\'s, else the target\'s error naming it
   ];
   assert.deepEqual([...faceCausesOf(d)], [[65, 'invalidModel: an edge not sampled'],
     [70, 'folded (4 folds, 9 % of its mesh\'s area) (smlib\'s mesh, withheld, under the rendering target)']]);
+});
+
+test('whose meshes: by each mesh\'s backend, the primary\'s, the fallback\'s, or the primary\'s with its faces', () => {
+  assert.deepEqual(meshedByOf('tess-cadio+smlib', ['tess-cadio 0.3.0', 'smlib abc', 'smlib',
+    'tess-cadio 0.3.0, with 1 face by smlib abc', 'tess-cadio with faces from smlib', undefined]), {
+    primary: 'tess-cadio', fallback: 'smlib', parts: { primary: 2, fallback: 2, mixed: 2 } });
+  // (Another backend's name starting as the fallback's is not it.)
+  assert.deepEqual(meshedByOf('occt+smlib', ['smlibx 1', 'occt 8, with 1 face by smlibx']).parts,
+    { primary: 2, fallback: 0, mixed: 0 });
+  assert.deepEqual(meshedByOf('tess-cadio', ['tess-cadio 1', 'tess-cadio 1']), { primary: 'tess-cadio',
+    parts: { primary: 2, fallback: 0, mixed: 0 } });
+});
+
+test('whose meshes in words: the counts, each backend named; one part, its; none meshed, nothing', () => {
+  assert.equal(meshedByText({ primary: 'tess-cadio', fallback: 'smlib', parts: { primary: 9, fallback: 2, mixed: 1 } }),
+    '12 parts meshed: 9 by tess-cadio (the primary backend), 2 by smlib (the fallback backend), 1 by tess-cadio with '
+    + 'some of its faces by smlib.');
+  assert.equal(meshedByText({ primary: 'tess-cadio', fallback: 'smlib', parts: { primary: 1, fallback: 0, mixed: 3 } }),
+    '4 parts meshed: 1 by tess-cadio (the primary backend), 0 by smlib (the fallback backend), 3 by tess-cadio with '
+    + 'some of their faces by smlib.');
+  assert.equal(meshedByText({ primary: 'tess-cadio', parts: { primary: 1, fallback: 0, mixed: 0 } }),
+    '1 part meshed, by tess-cadio (no fallback backend).');
+  assert.equal(meshedByText({ primary: 'tess-cadio', fallback: 'smlib', parts: { primary: 0, fallback: 0, mixed: 0 } }),
+    '');
 });

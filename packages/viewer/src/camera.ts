@@ -101,6 +101,24 @@ export function cubeLook(signs: Vec, axes?: THREE.Matrix4): { dir: Vec; up: Vec 
   return { dir: dir.toArray(), up: up.toArray() };
 }
 
+/**
+ * The Look Along an Axis view a corner of the view cube looks as (its signs, cubeLook's, in the file's axes `axes`):
+ * the one whose direction and up are the corner's look's within a degree (a top corner's iso, in a Z-up file or a
+ * Y-up one), if any; not an edge's or a face's.
+ */
+export function cornerView(signs: Vec, axes?: THREE.Matrix4): ViewName | undefined {
+  if (signs.some((x) => x === 0)) return undefined;
+  const look = cubeLook(signs, axes);
+  const dir = new THREE.Vector3(...look.dir).normalize(), up = new THREE.Vector3(...look.up);
+  const near = Math.cos(Math.PI / 180);
+  return AXIS_VIEWS.map((v) => v.view).find((v) => {
+    const a = viewAxes(v, axes);
+    // (A view's up as the camera has it: square to its direction, as the look's is.)
+    const square = a.up.addScaledVector(a.dir, -a.up.dot(a.dir)).normalize();
+    return a.dir.dot(dir) >= near && square.dot(up) >= near;
+  });
+}
+
 /** The fraction of the box's extent left free around it when fitting. */
 export const MARGIN = 0.05;
 

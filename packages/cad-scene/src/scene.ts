@@ -223,6 +223,12 @@ export interface Brep {
    * healed model. Tied to `model` by its hash: whatever replaces `model` must replace or drop it.
    */
   analysis?: BrepAnalysis;
+  /**
+   * How long healing this part took (milliseconds of wall time in the thread or worker it healed in: cad-heal's
+   * HealedPart.ms), where healScene healed it; absent where it wasn't healed or its healing failed. Not part of the
+   * model or its analysis: it changes with the host's load.
+   */
+  healMs?: number;
   /** The format it came from. */
   format: BrepFormat;
   /**
@@ -301,6 +307,11 @@ export interface Mesh {
    * it is one, or wasn't checked.
    */
   defectFaces?: number[];
+  /**
+   * The mesh edges that error or warning counts used twice the same way or more than twice, as segments: each 6
+   * numbers, its two ends (as `positions` holds them). None where there are none, or it wasn't checked.
+   */
+  defectEdgePositions?: Float32Array;
 }
 
 export type EdgeKind = 'shared' | 'seam' | 'free' | 'degenerate';

@@ -4,15 +4,16 @@ import { BrepBuilder } from '../../cad-brep/src/index.ts';
 import { box } from '../../cad-brep/test/models.ts';
 import { fixesOn, HEAL_FIXES, healPart, healScene } from '../src/index.ts';
 
-test('fixesOn: every fix but the pcurveMissing ones by default, none with heal false, each one off by name, unknown '
-  + 'names refused', () => {
-  const byDefault = HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing'));
+test('fixesOn: every fix but the pcurveMissing ones and shortEdgeCollapse by default, none with heal false, each '
+  + 'one off by name, unknown names refused', () => {
+  const byDefault = HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing') && f !== 'shortEdgeCollapse');
   assert.deepEqual(fixesOn(), byDefault);
   assert.deepEqual(fixesOn({ heal: true }), byDefault);
   assert.deepEqual(fixesOn({ heal: false }), []);
   assert.deepEqual(fixesOn({ heal: false, fixes: { pcurveMissingOnFreeForm: true } }), []);
   for (const f of HEAL_FIXES) {
-    const all = { pcurveMissingOnPlane: true, pcurveMissingOnElementary: true, pcurveMissingOnFreeForm: true };
+    const all = { pcurveMissingOnPlane: true, pcurveMissingOnElementary: true, pcurveMissingOnFreeForm: true,
+      shortEdgeCollapse: true };
     assert.deepEqual(fixesOn({ fixes: { ...all, [f]: false } }),
       HEAL_FIXES.filter((g) => g !== f), f);
   }
@@ -38,7 +39,7 @@ test('progress: each part, each step, and every PROGRESS_EVERY coedges through t
     diagnostics: [] } as unknown as import('cad-scene').Scene;
   await healScene(scene, { progress: (w) => said.push(w) }, await (await import('cad-geom')).init());
   assert.deepEqual(said, ['part 0 of 1', 'part 0 of 1: strayPole', 'part 0 of 1: vertexSplit',
-    'part 0 of 1: pcurveTight',
+    'part 0 of 1: poleClose', 'part 0 of 1: pcurveTight',
     'part 0 of 1: ranges and vertexTolerance', 'part 0 of 1: coincidentEdges', 'part 0 of 1: trimOvershoot',
     'part 0 of 1: vertexOnEdge',
     'part 0 of 1: orientShells', 'part 0 of 1: orientShells: faces', 'part 0 of 1: orientShells: shells',
@@ -149,4 +150,27 @@ test('poolHealer: healJob in the pool by the module given, its progress passed, 
   assert.deepEqual([opts.timeoutMs, opts.cpuTimeoutMs], [HEAL_TIMEOUT_MS, HEAL_CPU_TIMEOUT_MS]);
   assert.ok(HEAL_TIMEOUT_MS > HEAL_CPU_TIMEOUT_MS);
   assert.deepEqual(said, ['half way']);
+});
+
+test('healing time: healPart\'s wall ms, set on each part healScene heals (healMs), cleared where its healing fails',
+  async () => {
+  const geom = await (await import('cad-geom')).init();
+  const { cylinderSide } = await import('./models.ts');
+  const t0 = performance.now(), r = await healPart(cylinderSide().finish(), {}, geom), t1 = performance.now();
+  assert.ok(r.ms > 0 && r.ms <= t1 - t0, `${r.ms} within ${t1 - t0}`);
+  // (Its early returns timed too: healing off.)
+  assert.ok((await healPart(cylinderSide().finish(), { heal: false })).ms >= 0);
+  const part = () => ({ brep: { model: cylinderSide().finish(), format: 'step', healMs: 7 }, sources: [] });
+  const scene = { parts: [part(), part(), { sources: [] }], diagnostics: [] } as unknown as
+    import('cad-scene').Scene;
+  let n = 0;
+  await healScene(scene, { healer: async (req) => {
+    if (n++ === 1) throw new Error('worker died');
+    return { model: req.model, changed: false, diagnostics: [], ms: 42 };
+  } });
+  assert.deepEqual(scene.parts.map((p) => p.brep?.healMs), [42, undefined, undefined]);
+  // Healed here, healScene's own healPart: its time.
+  const here = { parts: [part()], diagnostics: [] } as unknown as import('cad-scene').Scene;
+  await healScene(here, {}, geom);
+  assert.ok(here.parts[0]!.brep!.healMs! > 0 && here.parts[0]!.brep!.healMs !== 7);
 });

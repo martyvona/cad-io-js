@@ -676,3 +676,30 @@ test('setRevealed: the nodes covering these revealed; one revealed through an an
   assert.equal(model.ownOverride(leftPlate), undefined);
   assert.ok(model.revealing && !model.ghost(leftPlate));
 });
+
+test("a failure within: a failing part's assemblies but the root, worked out again when a part's mesh changes", () => {
+  const { graph, model } = stepModel();
+  const [asm] = model.roots;
+  // (Each assembly holds a placement of the plate, part 0, and of the wire.)
+  const [left, sub, hidden] = model.children(asm!);
+  const [part, wire] = model.children(left!) as [number, number];
+  const mesh = (faces: { source: number; start: number; count: number }[]) => {
+    const m = plate();
+    m.faces = faces;
+    graph.addMesh(0, m);
+    for (const p of graph.placements.get(0)!) model.invalidate(p.group);
+  };
+  mesh([{ source: 8, start: 0, count: 3 }, { source: 7, start: 3, count: 3 }]);
+  assert.ok([asm!, left!, sub!, part].every((id) => !model.failedWithin(id)));
+  // Face #7 without triangles (failed): the plate partly failed (its own), the assemblies holding it within, not the
+  // root, nor the plate itself or the wire.
+  mesh([{ source: 8, start: 0, count: 6 }, { source: 7, start: 6, count: 0 }]);
+  assert.equal(model.failure(part), 'partly');
+  assert.ok([left!, sub!, hidden!].every((id) => model.failedWithin(id)));
+  assert.equal(model.failedWithin(asm!), false);
+  assert.equal(model.failedWithin(part), false);
+  assert.equal(model.failedWithin(wire), false);
+  // Meshed again without the failure: none.
+  mesh([{ source: 8, start: 0, count: 3 }, { source: 7, start: 3, count: 3 }]);
+  assert.equal(model.failedWithin(left!), false);
+});

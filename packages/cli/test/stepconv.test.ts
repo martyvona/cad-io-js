@@ -544,12 +544,13 @@ test('stepconv: the target by format (glTF and three.js rendering, 3MF manufactu
     if (workers === '0') { assert.equal(a.code, 0, a.stderr); continue; }
     assert.equal(a.code, 4, a.stderr);
     assert.ok(!fs.existsSync(out));
-    assert.match(a.stderr, /error: 1 part fails the analysis target \(a face in error, or no mesh\), so nothing is /);
-    assert.match(a.stderr, /warning: #\d+: 6 faces withheld, in error \([^)]*\bg 6\b[^)]*\)[^\n]* under the analysis /);
-    assert.equal([...a.stderr.matchAll(/^ {2}error: face #\d+: .*longest edge.*, withheld, under the analysis /gm)]
+    assert.match(a.stderr, /error: 1 part fails the analysis target \(a face in error, a mesh not a closed manifold /);
+    assert.match(a.stderr, new RegExp('warning: #\\d+: 6 faces withheld as errors under the analysis target\'s '
+      + 'limits \\([^)]*\\ban edge longer than 5 % of the part\'s size 6\\b'));
+    assert.equal([...a.stderr.matchAll(/^ {2}error: face #\d+: .*longest edge.* an error under the analysis /gm)]
       .length, 6, a.stderr);
     // (A foreign backend's distance and angle unchecked: never in error.)
-    assert.doesNotMatch(a.stderr, /in error \([^)]*\b[cd] \d/);
+    assert.doesNotMatch(a.stderr, /withheld as errors[^(]*\([^)]*(off its surface|normals off)/);
     const x = await run([cube, '-o', out, '-b', 'occt', '--target', 'analysis', '--exclude-failing', '-j', workers]);
     assert.equal(x.code, 0, x.stderr);
     assert.match(x.stderr, /^1 parts \(1 of 1 brep parts tessellated\), 0 placed; 0 triangles/);
@@ -584,8 +585,8 @@ test('stepconv: the target by format (glTF and three.js rendering, 3MF manufactu
   const x = await run([assembly, '-o', out, '-b', 'occt', '--target', 'analysis', '--exclude-failing', '-j', '0',
     '-v']);
   assert.equal(x.code, 0, x.stderr);
-  assert.equal((x.stderr.match(/warning: #\d+: \d+ faces? withheld, in error \([^)]*\bf \d[^)]*\)[^\n]* under the /g)
-    ?? []).length, 5);
+  assert.equal((x.stderr.match(new RegExp('warning: #\\d+: \\d+ faces? withheld as (an error|errors) under the analysis [^\\n]*a '
+    + 'triangle angle under 10 deg \\d', 'g')) ?? []).length, 5);
   assert.equal(placed(x.stderr), 0);
 });
 
@@ -600,4 +601,18 @@ test('failingParts: a part withholding faces at these deflections, not at anothe
   assert.deepEqual(failingParts(scene, meshes, 'analysis', { linearDeflection: 0.1, angularDeflection: 0.4 }), [0]);
   assert.deepEqual(failingParts(scene, meshes, 'analysis', { linearDeflection: 0.1, angularDeflection: 0.4,
     edgeAngularDeflection: 0.3 }), [1]);
+});
+
+test('failingParts: a mesh not a closed manifold (Mesh.defectFaces) fails manufacturing and analysis, not rendering',
+  () => {
+  const d = { linearDeflection: 0.1, angularDeflection: 0.4, edgeAngularDeflection: 0.2 };
+  const part = (target: string, defectFaces?: number[]) => ({ name: 'p', sources: [], properties: {},
+    origin: [0, 0, 0], brep: { format: 'step', model: new DataView(new ArrayBuffer(8)) }, lods: [{ from: 'tessellated',
+      ...d, target, mesh: { origin: [0, 0, 0], positions: new Float32Array(), indices: new Uint32Array(), faces: [],
+        ...(defectFaces ? { defectFaces } : {}) } }] });
+  const meshes = new Map([[0, 1], [1, 1]]);
+  for (const [target, failing] of [['rendering', []], ['manufacturing', [0]], ['analysis', [0]]] as const) {
+    const scene = { parts: [part(target, [21]), part(target)] } as unknown as Parameters<typeof failingParts>[0];
+    assert.deepEqual(failingParts(scene, meshes, target, d), failing, target);
+  }
 });

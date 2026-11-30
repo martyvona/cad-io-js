@@ -517,6 +517,107 @@ TEST_CASE("intersect2: a B-spline (no derivative bound) against lines: crossings
   CHECK_NEAR(x.crossings[0].ta, 0.5, 0, 1e-6);
 }
 
+TEST_CASE("intersect2: a polyline along a line up to its knot, then away: an overlap, either way along") {
+  // From cad-heal's coincidentEdges fixture: (0, 0), (3, 0), (10, 3 or a 3 degree turn) against the x axis from
+  // (10, 0) to (0, 0), the ranges meeting exactly at (0, 0). The gap is 0 all along the first span, so the least gap
+  // can be found at its knot, where the next span's direction separates them: still an overlap of the 3 along the
+  // axis, with both curves either way along and either first, at tol 1e-9 and 0.25.
+  for (double rise : {3.0, 7 * std::tan(3 * M_PI / 180)})
+    for (bool back : {false, true})
+      for (bool swap : {false, true})
+        for (double tol : {1e-9, 0.25}) {
+          BSpline q;
+          q.degree = 1;
+          q.dim = 2;
+          q.knots = back ? std::vector<double>{0, 0, 1.7, 2, 2} : std::vector<double>{0, 0, 0.3, 2, 2};
+          q.poles = back ? std::vector<double>{10, rise, 3, 0, 0, 0} : std::vector<double>{0, 0, 3, 0, 10, rise};
+          Spline2 s(q);
+          Line2 axis(back ? Vec2{0, 0} : Vec2{10, 0}, back ? Vec2{10, 0} : Vec2{-10, 0});
+          Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, tol) : meet(s, {0, 2}, axis, {0, 1}, tol);
+          REQUIRE(x.overlaps.size() == 1);
+          CHECK(x.crossings.empty());
+          const Range onAxis = swap ? x.overlaps[0].a : x.overlaps[0].b;
+          // (The axis's 3 nearest (0, 0), its t 0.7 to 1 or 0 to 0.3 run back, and on past the knot until the
+          // second span is tol away: at most tol / sin(its angle) further, a tenth of that in the axis's t.)
+          double w = onAxis.hi - onAxis.lo, past = tol / std::sin(std::atan2(rise, 7.0)) / 10;
+          CHECK(w >= 0.3 - 1e-9 && w <= 0.3 + past + 1e-9);
+          CHECK(onAxis.lo == 0 || onAxis.hi == 1);
+        }
+}
+
+TEST_CASE("intersect2: a polyline ending at its knot: along the line an overlap, across it a point contact") {
+  // (0, 0), (3, 0), (10, 3) over [0, 0.3], its first span (a range ending at a knot, its other side's shape at the
+  // end), or [0.3, 2], its second (one starting there).
+  BSpline q;
+  q.degree = 1;
+  q.dim = 2;
+  q.knots = {0, 0, 0.3, 2, 2};
+  q.poles = {0, 0, 3, 0, 10, 3};
+  Spline2 s(q);
+  for (double tol : {1e-9, 0.25})
+    for (bool swap : {false, true}) {
+      // Along the x axis to the knot: an overlap, the first span's 3.
+      Line2 axis({10, 0}, {-10, 0});
+      Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 0.3}, tol) : meet(s, {0, 0.3}, axis, {0, 1}, tol);
+      CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+      // Across, at 45 degrees through the knot, either way: one point contact at the end of either span's range.
+      for (Line2 across : {Line2({2, -1}, {2, 2}), Line2({4, 1}, {-2, -2})})
+        for (Range r : {Range{0, 0.3}, Range{0.3, 2}}) {
+          x = swap ? meet(across, {0, 1}, s, r, tol) : meet(s, r, across, {0, 1}, tol);
+          CHECK(x.overlaps.empty());
+          REQUIRE(x.crossings.size() == 1);
+          CHECK_NEAR(swap ? x.crossings[0].tb : x.crossings[0].ta, 0.3, 0, 1e-6);
+        }
+    }
+}
+
+TEST_CASE("intersect2: along a line for less than tol up to a knot, then away: an overlap however short") {
+  // (0, 0), (0.1, 0), (10, 3) against the x axis at tol 0.25: the 0.1 along it is no blur of a point contact, as
+  // from any point of it the curves' shape separates nothing toward (0, 0); within tol of each other on to 0.7.
+  for (bool back : {false, true})
+    for (bool swap : {false, true}) {
+      BSpline q;
+      q.degree = 1;
+      q.dim = 2;
+      q.knots = back ? std::vector<double>{0, 0, 1.9, 2, 2} : std::vector<double>{0, 0, 0.1, 2, 2};
+      q.poles = back ? std::vector<double>{10, 3, 0.1, 0, 0, 0} : std::vector<double>{0, 0, 0.1, 0, 10, 3};
+      Spline2 s(q);
+      Line2 axis({10, 0}, {-10, 0});
+      Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, 0.25) : meet(s, {0, 2}, axis, {0, 1}, 0.25);
+      CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+    }
+}
+
+TEST_CASE("intersect2: along a line up to a knot where the curve turns away tangent (curvature only): an overlap") {
+  // The quadratic (0, 0), (1, 0), (2, 0), (3, 1), knots 0, 1, 2: on the x axis to (1.5, 0) at t = 1, then curving
+  // away (curvature 0.5 there, its direction unchanged).
+  BSpline q;
+  q.degree = 2;
+  q.dim = 2;
+  q.knots = {0, 0, 0, 1, 2, 2, 2};
+  q.poles = {0, 0, 1, 0, 2, 0, 3, 1};
+  Spline2 s(q);
+  Line2 axis({0, 0}, {10, 0});
+  for (bool swap : {false, true}) {
+    Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, 0.25) : meet(s, {0, 2}, axis, {0, 1}, 0.25);
+    CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+  }
+}
+
+TEST_CASE("intersect2: a shallow crossing near a range's end: a crossing, its short side cut by the range") {
+  // a the unit x axis; b through (0.97, 0) at 0.01 rad. Within tol 1e-3 for 0.1 either side, but a ends 0.03 past
+  // the crossing, where its shape separates them by 3e-4 < tol / 2: the other side's does.
+  const double th = 0.01;
+  Line2 a({0, 0}, {1, 0}), b(Vec2{0.97, 0} - 0.5 * Vec2{std::cos(th), std::sin(th)}, {std::cos(th), std::sin(th)});
+  for (bool swap : {false, true}) {
+    Intersections2 x = swap ? meet(b, {0, 1}, a, {0, 1}, 1e-3) : meet(a, {0, 1}, b, {0, 1}, 1e-3);
+    CHECK(x.overlaps.empty());
+    REQUIRE(x.crossings.size() == 1);
+    CHECK_NEAR(swap ? x.crossings[0].tb : x.crossings[0].ta, 0.97, 0, 1e-6);
+    CHECK(!x.crossings[0].tangent);
+  }
+}
+
 TEST_CASE("intersect2: refused arguments") {
   Line2 a({0, 0}, {1, 0});
   CHECK(intersect2(a, {0, 1}, a, {0, 1}, 0).status == Status::invalidModel);
@@ -1241,4 +1342,83 @@ TEST_CASE("nest2: on a periodic surface a loop inside another's copy a period ov
   REQUIRE(parent.size() == 2u);
   CHECK_EQ(parent[0], -1);
   CHECK_EQ(parent[1], 0);
+}
+
+namespace {
+
+/** PolylineSides' answer by every segment, written apart: in 0, out 1, on 2. */
+int sideByAll(const std::vector<std::vector<Vec2>>& loops, Vec2 x, double near) {
+  bool in = false, on = false;
+  for (const auto& L : loops)
+    for (size_t k = 0; k < L.size(); k++) {
+      const Vec2 a = L[k], b = L[(k + 1) % L.size()];
+      const double ex = b.x - a.x, ey = b.y - a.y, l2 = ex * ex + ey * ey;
+      const double w = l2 > 0 ? std::clamp(((x.x - a.x) * ex + (x.y - a.y) * ey) / l2, 0.0, 1.0) : 0;
+      on = on || std::hypot(x.x - a.x - w * ex, x.y - a.y - w * ey) <= near;
+      if ((a.y > x.y) != (b.y > x.y) && x.x < a.x + (x.y - a.y) * (b.x - a.x) / (b.y - a.y)) in = !in;
+    }
+  return on ? 2 : in ? 0 : 1;
+}
+
+} // namespace
+
+TEST_CASE("PolylineSides: in, out and on as testing every segment, over stars of 3 to 2000 vertices with holes, "
+  "points anywhere, on the segments, at their ends and just off them") {
+  uint64_t seed = 12345;
+  auto rnd = [&]() { return ((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 11) * 0x1p-53; };
+  int counts[3] = {0, 0, 0}, cases = 0;
+  for (int n : {3, 4, 7, 40, 300, 2000})
+    for (int holes : {0, 1, 3}) {
+      // A star around the origin (radius 0.5 to 1.5), holes as smaller stars around points inside it, run the other
+      // way; every 5th vertex repeated (a zero-length segment) and one side horizontal.
+      std::vector<std::vector<Vec2>> loops(1);
+      for (int i = 0; i < n; i++) {
+        const double t = 2 * M_PI * i / n, r = 0.5 + rnd();
+        loops[0].push_back({r * std::cos(t), r * std::sin(t)});
+        if (i % 5 == 4) loops[0].push_back(loops[0].back());
+      }
+      if (n > 3) loops[0][1].y = loops[0][0].y;
+      for (int h = 0; h < holes; h++) {
+        const Vec2 c{0.4 * (rnd() - 0.5), 0.4 * (rnd() - 0.5)};
+        std::vector<Vec2> L;
+        for (int i = std::max(3, n / 4); i-- > 0;) {
+          const double t = 2 * M_PI * i / std::max(3, n / 4), r = 0.05 + 0.05 * rnd();
+          L.push_back({c.x + r * std::cos(t), c.y + r * std::sin(t)});
+        }
+        loops.push_back(L);
+      }
+      for (double near : {0.0, 1e-7, 1e-3}) {
+        PolylineSides ps(loops, near);
+        std::vector<Vec2> pts;
+        for (int i = 0; i < 400; i++) pts.push_back({4 * rnd() - 2, 4 * rnd() - 2});
+        for (const auto& L : loops)
+          for (size_t k = 0; k < L.size(); k += 1 + L.size() / 50) {
+            const Vec2 a = L[k], b = L[(k + 1) % L.size()];
+            const double w = rnd();
+            const Vec2 m{a.x + w * (b.x - a.x), a.y + w * (b.y - a.y)};
+            pts.push_back(a), pts.push_back(m);
+            for (double f : {0.5, 2.0})
+              pts.push_back({m.x + f * near, m.y}), pts.push_back({m.x, m.y - f * near}),
+                pts.push_back({a.x, a.y + f * near});
+          }
+        for (Vec2 p : pts) {
+          const int want = sideByAll(loops, p, near), got = ps.side(p);
+          if (got != want) std::printf("  n %d holes %d near %g at (%.17g, %.17g): %d, by every segment %d\n", n,
+            holes, near, p.x, p.y, got, want);
+          CHECK_EQ(got, want);
+          counts[want]++, cases++;
+        }
+      }
+    }
+  CHECK(counts[0] > 1000);
+  CHECK(counts[1] > 1000);
+  CHECK(counts[2] > 1000);
+  // Loops flat in y (every point on one line): one band; and none at all.
+  std::vector<std::vector<Vec2>> flat{{{0, 1}, {2, 1}, {3, 1}}};
+  PolylineSides f(flat, 1e-9);
+  CHECK_EQ(f.side({1, 1}), 2);
+  CHECK_EQ(f.side({1, 1.5}), 1);
+  PolylineSides none({}, 1e-9);
+  CHECK_EQ(none.side({0, 0}), 1);
+  CHECK(cases > 10000);
 }

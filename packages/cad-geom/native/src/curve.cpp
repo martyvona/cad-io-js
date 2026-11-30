@@ -8,8 +8,9 @@
 // guarded by bisection; else it is split. Feet within tol of the best are the same foot (a seam's two parameters) or
 // alternatives (other places, one per cluster); a foot within tol of a closed curve's junction is flagged onSeam,
 // its parameter kept. A range whose box is as narrow as its coordinates' rounding is one foot (a zero-length
-// piece, a cusp); circles take their feet in closed form (footCandidates). The search is budgeted: where it runs out
-// with a better foot still possible (a rational circle from its centre), it says noConvergence.
+// piece, a cusp); circles take their feet in closed form (footCandidates). Once a sample is p itself, ranges within
+// tol of p aren't searched (no foot there is better or another). The search is budgeted: where it runs out with a
+// better foot still possible (a rational circle from its centre), it says noConvergence.
 // Arc length: closed forms where they exist (curve_impl.h's exactLength), else quadrature span by span, the spans
 // split at the speed's zeros; the parameter at a length by Newton on the length (its derivative the speed), bracketed
 // and guarded by bisection.
@@ -36,7 +37,18 @@ Status CurveImpl::eval(double t, int order, CurvePoint& out) const {
 
 Status CurveImpl::derivBound(Range r, int order, double& out) const {
   if (order != 1 && order != 2) return Status::unsupported;
-  return derivBoundN(r, order, out);
+  Status s = derivBoundN(r, order, out);
+  if (s != Status::ok) return s;
+  // And the centred form's magnitude, |C^(k)(m)| + h max |C^(k+1)|, where smaller and r holds no break (across one
+  // C^(k) may jump, which the mean value doesn't see): a rational B-spline's quotient-rule bound keeps its weights'
+  // derivatives however small r is (sit-stand's helical edges: 3.6 x the true |C''| at every sub-span, so their
+  // samples 4 x too many), while this tends to the derivative itself.
+  if (!finite(r) || !(r.hi > r.lo)) return s;
+  std::vector<double> br;
+  breaks(r, br);
+  Box3 cb;
+  if (br.size() == 2 && centredBox(*this, r, order, cb) == Status::ok) out = minNum(out, boxNorm(cb));
+  return s;
 }
 
 Status centredBox(const CurveImpl& c, Range r, int order, Box3& out) {
@@ -289,6 +301,10 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
   std::priority_queue<Node> queue;
   double ub = kInf;
   std::vector<Candidate> cands;
+  // Once a sample is p itself (a vertex at its edge's end), a range whose every point is within tol of p holds no
+  // better foot and no other (alternatives are more than tol from the best): dropped. Without this a range at a
+  // zero-speed end (repeated poles), never convex there, splits until the budget's spent.
+  bool atP = false;
   auto bound = [&](Range g) {
     Box3 box;
     B.box(g, 0, box);
@@ -297,6 +313,7 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
   auto sample = [&](double t) {
     double d = norm(at(t) - p);
     ub = minNum(ub, d);
+    if (d == 0) atP = true, cands.push_back({t, 0, at(t)});
     return d;
   };
   std::vector<double> known;
@@ -318,6 +335,7 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     queue.pop();
     if (n.lb > ub + tol) continue;
     Range g = n.r;
+    out.nodes++;
     if (--budget < 0) {
       // A continuum of feet (a point at an arc's centre) or a search too fine: what's left sampled at its middles,
       // the least bound left saying whether a better foot could remain.
@@ -329,10 +347,24 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     }
     // Convex on g? g''/2 >= |C'|^2_min + min (C - p) . C''.
     Box3 b0 = entireBox(), b1, b2;
-    bool convex = B.box(g, 0, b0) == Status::ok && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    bool convex = B.box(g, 0, b0) == Status::ok;
+    if (atP && boxNorm(minus(b0, p)) <= tol) continue;
+    const bool boxed = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    convex = boxed;
     if (convex) {
       double s = boxMinNorm(b1);
       convex = s * s + dotBox(minus(b0, p), b2).lo > 0;
+    }
+    // Concave on g (g''/2 <= |C'|^2_max + max (C - p) . C'' < 0): no minimum inside, so its ends are its candidates.
+    // (A point farther from a curve than the curve's radius of curvature, the curve bending away: never convex, and
+    // without this its ranges near the nearer end split down to rounding, the budget spent on every point.)
+    if (boxed && !convex) {
+      double s = boxNorm(b1);
+      if (s * s + dotBox(minus(b0, p), b2).hi < 0) {
+        // (At the range's end its own point; at a break inside, the piece g is on.)
+        for (double t : {g.lo, g.hi == r.hi ? g.hi : inside(g, g.hi)}) cands.push_back({t, sample(t), at(t)});
+        continue;
+      }
     }
     // A range whose box is as narrow as its coordinates' rounding is one foot wherever its minimum is (a zero-length
     // segment, a cusp's neighbourhood): the best of its ends and middle. Not a range narrower than tol: tol can be

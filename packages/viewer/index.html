@@ -173,7 +173,8 @@
     .tree-scroller:focus { outline: none; }
     .tree-row { cursor: default; user-select: none; -webkit-user-select: none; }
     .tree-row.selected { background: var(--row-selected); }
-    .tree-row.focused { box-shadow: inset 0 0 0 1px var(--row-focus); }
+    /* The cursor's row is dragged (cursor-drag.ts): a finger on it moves the cursor, not the list. */
+    .tree-row.focused { box-shadow: inset 0 0 0 1px var(--row-focus); touch-action: none; }
     .tree-row.hidden { color: var(--muted); }
     .tree-expander { flex: none; width: 16px; height: 18px; position: relative; }
     .tree-expander.closed::before, .tree-expander.open::before {

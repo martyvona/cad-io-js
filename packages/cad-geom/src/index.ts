@@ -618,6 +618,17 @@ export class Geometry {
   }
 
   /**
+   * The face API's own projection of the coedge (projectCoedge's at the edge's tolerance) as a record another copy of
+   * the model takes in place of its own (cad_geom_api.cpp's cg_model_give_projections, cad-oracle's
+   * OracleOptions.projections): its row, the count that follows, the p-curve's numbers (project.h's writePcurve);
+   * records concatenated are several. Only a status where there's none.
+   */
+  projectionRecord(coedge: number): Float64Array | { status: FaceStatus } {
+    const [n] = this.call('coedge_projection_record', coedge);
+    return n! < 0 ? { status: faceStatus(-n!) } : this.scratch().slice(0, n);
+  }
+
+  /**
    * The feet of a vertex's point on a face's surface (as it closes in fact) within tol of the nearest, from the end
    * search (project.h's EndSearchCache, per model, by vertex and face: the search runs once per pair, at the largest
    * tol asked).

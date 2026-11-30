@@ -11,7 +11,7 @@ import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scen
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 19;
+const API_VERSION = 22;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -102,12 +102,15 @@ interface CadioExports {
   _tc_set_count_insertions: Fn;
   _tc_set_count_angles: Fn;
   _tc_set_list_poles: Fn;
+  _tc_set_give_projections: Fn;
   _tc_set_count_expected: Fn;
   _tc_set_fail_capped: Fn;
   _tc_set_develop: Fn;
   _tc_set_area_balance: Fn;
   _tc_set_thin_tilt_limit: Fn;
   _tc_set_collapse_needles: Fn;
+  _tc_set_fan_under_tolerance: Fn;
+  _tc_set_mesh_curls: Fn;
   _tc_set_fail_turned_over: Fn;
   _tc_set_keep_defects: Fn;
   _tc_set_fail_folded_fans: Fn;
@@ -123,6 +126,8 @@ interface CadioExports {
   _tc_expected_counts: Fn;
   _tc_expected_out: Fn;
   _tc_num_reported: Fn;
+  _tc_num_projections: Fn;
+  _tc_projections: Fn;
   _tc_reported: Fn;
   /** Set for a call: tess_cadio_api.cpp's progress (js_progress, progressReporter's). */
   tcProgress?: ProgressHook;
@@ -222,6 +227,18 @@ export interface CadioInitOptions {
    */
   collapseNeedles?: boolean;
   /**
+   * Fan a face smaller than the part's tolerance (one loop, its samples within it of each other) from its boundary's
+   * own samples rather than mesh it, so the part stays watertight (part.h's PartOptions::fanUnderTolerance), said in a
+   * warning; default true. False meshes it as any face.
+   */
+  fanUnderTolerance?: boolean;
+  /**
+   * Mesh a face whose loop crosses itself in 3D, two of its edges' curves meeting within the part's tolerance and the
+   * loop curling round inside itself, as its two loops, the curl covered twice as the model gives it, watertight
+   * (part.h's PartOptions::meshCurls), said in a warning; default true. False leaves such a face failed.
+   */
+  meshCurls?: boolean;
+  /**
    * Keep a face whose defect is small rather than fail it (part.h's PartOptions::keepDefects: a few triangles turned,
    * a little past its deflection, at its point cap), the defect said in a warning (KEPT_HEAD); default true.
    */
@@ -297,6 +314,8 @@ export class CadioTessellator implements Tessellator {
   private areaBalance = -1;
   private thinTiltLimit = -1;
   private collapseNeedles = true;
+  private fanUnderTolerance = true;
+  private meshCurls = true;
   private failTurnedOver = true;
   private keepDefects = true;
   private failFoldedFans = true;
@@ -326,6 +345,8 @@ export class CadioTessellator implements Tessellator {
     this.areaBalance = opts.areaBalance ?? -1;
     this.thinTiltLimit = opts.thinTiltLimit ?? -1;
     this.collapseNeedles = opts.collapseNeedles ?? true;
+    this.fanUnderTolerance = opts.fanUnderTolerance ?? true;
+    this.meshCurls = opts.meshCurls ?? true;
     this.failTurnedOver = opts.failTurnedOver ?? true;
     this.keepDefects = opts.keepDefects ?? true;
     this.failFoldedFans = opts.failFoldedFans ?? true;
@@ -415,8 +436,13 @@ export class CadioTessellator implements Tessellator {
       for (let i = 0; i < nr; i++) result.reported.push({ entityId: x[6 * i]!, deviationCheck: x[6 * i + 1]!,
         deviation: x[6 * i + 2]!, normalCheck: x[6 * i + 3]!, normalAngle: x[6 * i + 4]!, expected: x[6 * i + 5]! });
     }
-    // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own).
-    if (req.measures) result.oracle = oracleMeasures(req.data, req.analysis);
+    // With measures, the area oracle's areas (cad-scene's oracleMeasures; this backend measures none of its own),
+    // through the projections this mesh made of the uses without p-curves where it made them (tc_projections),
+    // so the oracle needn't make them again; they aren't kept in the result.
+    if (req.measures) {
+      const n = m._tc_num_projections(), at = (m._tc_projections() >>> 0) >>> 3;
+      result.oracle = oracleMeasures(req.data, req.analysis, n ? m.HEAPF64.slice(at, at + n) : undefined);
+    }
     const ne = m._tc_num_edges();
     const ed = u32(m._tc_edges(), ne * 4), angles = f32(m._tc_edge_angles(), ne);
     const edgePositions = f32(m._tc_edge_positions(), m._tc_num_edge_points() * 3);
@@ -546,6 +572,18 @@ export class CadioTessellator implements Tessellator {
         + 'surface sampled, not bounded (their surfaces\' derivative bounds not yet tight)' });
     }
     note('unsettled', 'with a seam whose side in (u, v) their neighbours didn\'t settle');
+    const fanned = list('fanned');
+    if (fanned.length) {
+      diagnostics.push({ severity: 'warning', message: `${fanned.length} faces smaller than the part's tolerance `
+        + `fanned from their boundary's samples, not meshed, their triangles not judged (fanUnderTolerance): `
+        + fanned.map((i) => `#${i}`).join(', ') });
+    }
+    const curled = list('curled');
+    if (curled.length) {
+      diagnostics.push({ severity: 'warning', message: `${curled.length} faces overlapping themselves, a loop crossing `
+        + `itself in 3D past the part's tolerance, meshed as its two loops, the curl covered twice (meshCurls): `
+        + curled.map((i) => `#${i}`).join(', ') });
+    }
     note('capped', 'failed with refinement stopped at their point cap');
     // The uses without p-curves, by how they were sampled: [within 0.05 x the deflection, at the edge's tolerance,
     // by inversion]; said where any fell back from the first.
@@ -593,7 +631,7 @@ export class CadioTessellator implements Tessellator {
    * module's memory (0: none), to free.
    */
   private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>):
+    | 'maxEdge' | 'elementaryStretchCap' | 'analysis' | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -607,12 +645,15 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_count_insertions(this.countInsertions ? 1 : 0);
     m._tc_set_count_angles(this.countAngles ? 1 : 0);
     m._tc_set_list_poles(this.listPoles ? 1 : 0);
+    m._tc_set_give_projections(req.measures ? 1 : 0);
     m._tc_set_count_expected(this.countExpected ? 1 : 0);
     m._tc_set_fail_capped(this.failCapped ? 1 : 0);
     m._tc_set_develop(this.develop ? 1 : 0);
     m._tc_set_area_balance(this.areaBalance);
     m._tc_set_thin_tilt_limit(this.thinTiltLimit);
     m._tc_set_collapse_needles(this.collapseNeedles ? 1 : 0);
+    m._tc_set_fan_under_tolerance(this.fanUnderTolerance ? 1 : 0);
+    m._tc_set_mesh_curls(this.meshCurls ? 1 : 0);
     m._tc_set_fail_turned_over(this.failTurnedOver ? 1 : 0);
     m._tc_set_keep_defects(this.keepDefects ? 1 : 0);
     m._tc_set_fail_folded_fans(this.failFoldedFans ? 1 : 0);

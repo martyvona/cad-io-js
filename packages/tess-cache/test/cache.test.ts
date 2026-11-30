@@ -395,39 +395,25 @@ test('retryFailures sends cached failures to the backend again, and caches what 
   assert.equal(fake.calls, 7);
 });
 
-test("a cached timeout answers only when the backend's time limit is no longer than the one that ran out", async () => {
+test('a timeout is never cached: each request tries again, and an entry of one stored before is ignored', async () => {
   const fake = new Fake();
   const store = new MemoryStore();
   fake.timeoutMs = 50;
   const t = new CachedTessellator(fake, store);
   assert.equal(t.timeoutMs, 50);
-  await assert.rejects(t.tessellate(data(5, 5)),
-    (e) => e instanceof TessellationError && e.timeoutMs === 50 && e.message === 'timed out');
-  for (const [limit, sent] of [[50, false], [20, false], [1, false], [51, true], [0, true],
-    [undefined, true]] as const) {
-    fake.timeoutMs = limit;
-    const calls = fake.calls;
+  for (let i = 1; i <= 3; i++) {
     await assert.rejects(t.tessellate(data(5, 5)),
-      (e) => e instanceof TessellationError && e.timeoutMs === 50 && /cached/.test(e.message) !== sent);
-    assert.equal(fake.calls - calls, sent ? 1 : 0, `limit ${limit}`);
+      (e) => e instanceof TessellationError && e.timeoutMs === 50 && e.message === 'timed out');
+    assert.equal(fake.calls, i);
   }
-});
-
-test('a request retried under a longer time limit that succeeds replaces the cached timeout', async () => {
-  let limit = 10;
-  const fake = new Fake();
-  const backend: Tessellator = {
-    info, init: async () => {}, dispose: () => {}, get timeoutMs() { return limit; },
-    tessellate: (r) => (fake.calls++,
-      limit < 100 ? Promise.reject(new TessellationError('timed out', limit)) : Promise.resolve(result(false))),
-  };
-  const t = new CachedTessellator(backend, new MemoryStore());
-  await assert.rejects(t.tessellate(req));
-  limit = 100;
-  assert.deepEqual(await t.tessellate(req), result(false));
-  limit = 10;
-  assert.deepEqual(await t.tessellate(req), result(false));
-  assert.equal(fake.calls, 2);
+  assert.equal(await store.get(await cacheKey(fake.info, data(5, 5))), undefined);
+  // An entry of a timeout (as stored before) answers nothing: the backend's answer replaces it.
+  await store.set(await cacheKey(fake.info, data(0)), encodeEntry({ at: 1, thrown: { message: 'timed out',
+    timeoutMs: 50 } }));
+  await t.tessellate(data(0));
+  assert.equal(fake.calls, 4);
+  assert.ok('result' in decodeEntry((await store.get(await cacheKey(fake.info, data(0))))!));
+  assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 4, errors: 0 });
 });
 
 test('a store with maxBytes 0 disables caching: no key computed, nothing stored', async () => {
