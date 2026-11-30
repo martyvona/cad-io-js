@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { type BrepData, decode, openBrep } from 'cad-brep';
+import { BrepBuilder, type BrepData, decode, openBrep } from 'cad-brep';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { FallbackTessellator, joinEdges, joinResult, oracleMeasures, openEdges, openEdgesMessage, TARGETS,
@@ -222,6 +222,112 @@ test('zip: a face all of whose edges are open made again from its polylines alon
   const far = zipFaces(d, raised(d, 2), D, new Set([21]));
   assert.deepEqual([far.zipped, far.skipped.get(21)], [[], 'its old points off the new triangles by more than the '
     + 'width']);
+});
+
+/**
+ * A strip on the plane z = 0 (face 21) between circles of radius 10 and 9.7 about z: its loop the outer arc from 0 to
+ * `sweep` degrees, its end there (a line to the inner circle `taper` degrees back, in pieces cut at the fractions
+ * `cuts` along it), the inner arc back to `taper`, the line to the start; its coedges from the `start`th. Each edge
+ * shared with a face of its own (from 22, the edge and a line back, a fan from a point below it), and a result: the
+ * strip's mesh quads between the arcs every 4 degrees of the outer (facing +z), the arcs' polylines every 2 and the
+ * lines' with their midpoint, so every edge is open.
+ */
+function curledStrip(sweep: number, taper = 0, cuts: number[] = [], start = 0) {
+  const b = new BrepBuilder(), a = (sweep * Math.PI) / 180, tp = (taper * Math.PI) / 180, R = 10, r = 9.7;
+  const pt = (rad: number, t: number): V3 => [rad * Math.cos(t), rad * Math.sin(t), 0];
+  const lerp = (p: V3, q: V3, f: number): V3 => [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1]), 0];
+  const axis = { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
+  const arcPts = (rad: number, step: number, from: number, to: number) => {
+    const n = Math.max(1, Math.round((to - from) / ((step * Math.PI) / 180)));
+    return Array.from({ length: n + 1 }, (_, i) => pt(rad, from + (i * (to - from)) / n));
+  };
+  const line = (p: V3, q: V3) => {
+    const d = sub(q, p), l = Math.hypot(...d);
+    return b.addCurve({ kind: 'line', point: p, direction: d.map((x) => x / l), magnitude: l });
+  };
+  const fr = [0, ...cuts, 1], end = (f: number) => lerp(pt(R, a), pt(r, a - tp), f);
+  const vs = [pt(R, 0), ...fr.map(end), pt(r, tp)].map((p, k) => b.addVertex({ point: p, id: 1 + k }));
+  const vIn = vs[vs.length - 1]!, vEnd = vs[vs.length - 2]!;
+  // The loop's edges, each with its use's orientation and its polyline in the loop's order.
+  const loop: [number, 'forward' | 'reversed', V3[]][] = [];
+  const arcEdge = (rad: number, v0: number, v1: number, from: number, to: number) => b.addEdge({ curve: b.addCurve({
+    kind: 'circle', position: axis, radius: rad }), start: v0, end: v1, sameSense: true, range: [from, to],
+  id: 11 + loop.length });
+  const lineEdge = (p: V3, q: V3, v0: number, v1: number) => b.addEdge({ curve: line(p, q), start: v0, end: v1,
+    sameSense: true, range: [0, 1], id: 11 + loop.length });
+  loop.push([arcEdge(R, vs[0]!, vs[1]!, 0, a), 'forward', arcPts(R, 2, 0, a)]);
+  for (let k = 0; k + 1 < fr.length; k++) {
+    const p = end(fr[k]!), q = end(fr[k + 1]!);
+    loop.push([lineEdge(p, q, vs[1 + k]!, vs[2 + k]!), 'forward', [p, lerp(p, q, 0.5), q]]);
+  }
+  loop.push([arcEdge(r, vIn, vEnd, tp, a - tp), 'reversed', arcPts(r, 2, tp, a - tp).reverse()]);
+  const p0 = pt(r, tp), q0 = pt(R, 0);
+  loop.push([lineEdge(p0, q0, vIn, vs[0]!), 'forward', [p0, lerp(p0, q0, 0.5), q0]]);
+  const plane = b.addSurface({ kind: 'plane', position: axis });
+  const face = (id: number, coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) => b.addFace({
+    surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }], id });
+  const uses = loop.map(([edge, orientation]) => ({ edge, orientation }));
+  const faces = [face(21, [...uses.slice(start), ...uses.slice(0, start)])];
+  const positions: number[] = [], indices: number[] = [], rFaces: TessellationResult['faces'] = [];
+  const edgePositions: number[] = [], edges: NonNullable<TessellationResult['edges']> = [];
+  const add = (p: V3) => { positions.push(...p); return positions.length / 3 - 1; };
+  const o = arcPts(R, 4, 0, a).map(add), n = arcPts(r, (4 * (a - 2 * tp)) / a, tp, a - tp).map(add);
+  for (let i = 0; i + 1 < o.length; i++) indices.push(n[i]!, o[i]!, o[i + 1]!, n[i]!, o[i + 1]!, n[i + 1]!);
+  rFaces.push({ entityId: 21, start: 0, count: indices.length });
+  loop.forEach(([edge, orientation, P], k) => {
+    const back = b.addEdge({ curve: line(P[P.length - 1]!, P[0]!), start: vs[0]!, end: vs[0]!, sameSense: true,
+      range: [0, 1], id: 51 + k });
+    faces.push(face(22 + k, [{ edge, orientation: orientation === 'forward' ? 'reversed' : 'forward' },
+      { edge: back, orientation: 'forward' }]));
+    const own = orientation === 'forward' ? P : [...P].reverse();
+    edges.push({ entityId: 11 + k, start: edgePositions.length / 3, count: own.length, kind: 'shared' });
+    for (const p of own) edgePositions.push(...p);
+    const c = P[Math.floor(P.length / 2)]!, apex = add([c[0] * 1.02, c[1] * 1.02, -1]), ps = P.map(add);
+    const s0 = indices.length;
+    for (let i = 0; i + 1 < ps.length; i++) indices.push(ps[i + 1]!, ps[i]!, apex);
+    rFaces.push({ entityId: 22 + k, start: s0, count: indices.length - s0 });
+  });
+  const shell = b.addShell({ kind: 'open', faces: faces.map((f) => ({ face: f, sense: true })) });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  const r0: TessellationResult = { origin: [0, 0, 0], positions: Float32Array.from(positions),
+    indices: Uint32Array.from(indices), faces: rFaces, edgePositions: Float32Array.from(edgePositions), edges,
+    diagnostics: [] };
+  // (Its exact area: the annulus' sector less the end's taper, the triangle between the outer end, the inner end and
+  // the inner circle's point at the sweep, to first order.)
+  return { d: b.finish(), r: r0, ids: loop.map((_, k) => 11 + k), area: ((R * R - r * r) * a) / 2 };
+}
+
+/** The longest edge of a face's triangles. */
+function longestEdge(r: TessellationResult, face: number) {
+  let m = 0;
+  for (const f of r.faces.filter((x) => x.entityId === face)) for (let t = f.start; t < f.start + f.count; t += 3) {
+    for (let j = 0; j < 3; j++) {
+      m = Math.max(m, Math.hypot(...sub(P(r, r.indices[t + j]!), P(r, r.indices[t + (j + 1) % 3]!))));
+    }
+  }
+  return m;
+}
+
+test('zip: a face of one loop all open, curled past where its farthest point from its start is its other end, split '
+  + 'at two of its corners instead: of the splits that zip, the one with the shortest longest new edge (its sides '
+  + 'paired); short of that curl, at the farthest point', () => {
+  const check = (s: ReturnType<typeof curledStrip>, what: string, area: boolean) => {
+    const { d, r, ids } = s;
+    assert.deepEqual(openEdges(d, r).open, ids, what);
+    const z = zipFaces(d, r, D, new Set([21]));
+    assert.deepEqual([[...z.zipped].sort((x, y) => x - y), z.open, [...z.skipped]], [ids, [], []], what);
+    const m = faceMesh(z.result, 21, [0, 0, 1]);
+    assert.deepEqual([m.turned, m.manifold], [0, true], what);
+    // (The polylines' chords: within 0.1 % of the exact area.)
+    if (area) assert.ok(Math.abs(m.area - s.area) < 1e-3 * s.area, `${what}: ${m.area} against ${s.area}`);
+    // (Across the strip, 0.3 wide, between points 2 degrees apart on its sides: under 0.5; a split pairing a side
+    // with a tapered end's piece reaches along the end, 0.87 to 2.25 here.)
+    assert.ok(longestEdge(z.result, 21) < 0.5, `${what}: ${longestEdge(z.result, 21)}`);
+  };
+  for (const sweep of [120, 200, 300]) check(curledStrip(sweep), `${sweep}`, true);
+  // (Its end tapered over 5 degrees, cut in two: six splits zip, the best neither the first nor the last tried from
+  // some starts.)
+  for (let start = 0; start < 5; start++) check(curledStrip(300, 5, [0.9], start), `tapered, from ${start}`, false);
 });
 
 test('zip: an open edge whose other face is to be zipped too not zipped', () => {

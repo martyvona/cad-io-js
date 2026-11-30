@@ -21,6 +21,11 @@ import type { TessellationResult } from './tessellator.ts';
 
 /** The width a zip holds to, times the deflection: the old boundary to the polylines, the old points to the new. */
 export const ZIP_WIDTH = 1;
+/**
+ * A loop of a face zipped whole is split at two of its corners only where it has at most this many (a pair each tried,
+ * so the work grows as their square).
+ */
+export const ZIP_SPLIT_CORNERS = 8;
 
 export interface Zipped {
   /** The result, zipped (`r` itself where nothing was). */
@@ -312,11 +317,32 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       }
       return undefined;
     };
-    // A closed loop's points split where farthest from its start, both halves run from the start: zipped.
-    const zipLoop = (L: readonly V3[]) => {
+    // A closed loop's points (`corners` the indices where one coedge's polyline meets the next) split where farthest
+    // from its start, both halves run from the start, and zipped; where those halves don't zip, split at two of its
+    // corners instead (a loop of at most ZIP_SPLIT_CORNERS), of the splits whose halves zip the one whose longest new
+    // edge is shortest. (A strip's right split pairs its two long sides; a wrong one pairs a side with an end, its
+    // triangles reaching across the end along the strip. The farthest point fails where the strip curls: on a helix
+    // it isn't the other end. The area and the triangle count don't tell the splits apart, nor the edges' total
+    // length by much: LMP1 #172490's thread, 263.343 mm^2 and 11,735 triangles either way, 9,156 against 9,178 mm,
+    // the longest edge 0.338 against 1.008 mm.)
+    const zipLoop = (L: readonly V3[], corners: readonly number[]) => {
       let far = 0;
       L.forEach((p, i) => { if (dist(p, L[0]!) > dist(L[far]!, L[0]!)) far = i; });
-      return far ? zip(L.slice(0, far + 1), [L[0]!, ...L.slice(far).reverse()]) : undefined;
+      const z = far ? zip(L.slice(0, far + 1), [L[0]!, ...L.slice(far).reverse()]) : undefined;
+      if (z || corners.length < 2 || corners.length > ZIP_SPLIT_CORNERS) return z;
+      let best: Corner[][] | undefined, bestEdge = Infinity;
+      for (let x = 0; x < corners.length; x++) for (let y = x + 1; y < corners.length; y++) {
+        const i = corners[x]!, j = corners[y]!;
+        const zz = zip(L.slice(i, j + 1), [...L.slice(j), ...L.slice(0, i + 1)].reverse());
+        if (!zz) continue;
+        let longest = 0;
+        for (const c of zz) {
+          const p = c.map(pos);
+          longest = Math.max(longest, dist(p[0]!, p[1]!), dist(p[1]!, p[2]!), dist(p[2]!, p[0]!));
+        }
+        if (longest < bestEdge) { best = zz; bestEdge = longest; }
+      }
+      return best;
     };
     // The bands, run by run: the dropped triangles' boundary not along the run as one path, from near its start.
     const drop = new Set<number>();
@@ -362,13 +388,16 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       if (loops.length !== 1 || loops[0]!.some((c) => !c.P)) {
         fail(`its band not zipped (${band})`); continue;
       }
-      const L: V3[] = [];
+      const L: V3[] = [], corners: number[] = [];
       for (const c of loops[0]!) {
         if (L.length && kp(L[L.length - 1]!) !== kp(c.P![0]!)) { bad = 'polylines that don\'t chain'; break; }
+        if (!corners.length || corners[corners.length - 1] !== Math.max(L.length - 1, 0)) {
+          corners.push(Math.max(L.length - 1, 0));
+        }
         L.push(...(L.length ? c.P!.slice(1) : c.P!));
       }
       if (bad || kp(L[0]!) !== kp(L[L.length - 1]!)) { fail('polylines that don\'t chain'); continue; }
-      made = zipLoop(L.slice(0, -1));
+      made = zipLoop(L.slice(0, -1), corners.filter((i) => i < L.length - 1));
       if (!made) {
         fail(`neither its band (${band}) nor its loop (no triangle facing the face's way) zipped`);
         continue;
