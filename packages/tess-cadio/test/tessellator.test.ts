@@ -641,6 +641,26 @@ test('elementaryStretchCap: elementary faces\' stretch capped from their first m
   assert.equal(sum(off.expectedCounts({ ...swept, elementaryStretchCap: 16 })), sum(off.expectedCounts(swept)));
 });
 
+test('flipShape: off by default, on by init({flipShape}) (lanternBand5\'s facets across its thin band flipped along '
+  + 'it: other triangles, as many, none of its boundary\'s points moved); a request\'s in place of init\'s', { skip },
+  async () => {
+  const d = TESS_MODELS.lanternBand5().finish();
+  d.face.id.forEach((_, k) => { d.face.id[k] = 100 + k; });
+  const band = { format: 'cad-brep' as const, data: new Uint8Array(d.buffer), linearDeflection: 0.03,
+    angularDeflection: 0.26 };
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init();
+  await on.init({ flipShape: true });
+  const [a, b] = [await off.tessellate(band), await on.tessellate(band)];
+  assert.equal(a.indices.length, b.indices.length);
+  assert.notDeepEqual(a.indices, b.indices);
+  assert.deepEqual(a.positions, b.positions);
+  // The request's: on over init's off, off over init's on; absent, init's.
+  assert.deepEqual((await off.tessellate({ ...band, flipShape: true })).indices, b.indices);
+  assert.deepEqual((await on.tessellate({ ...band, flipShape: false })).indices, a.indices);
+  assert.deepEqual((await on.tessellate(band)).indices, b.indices);
+});
+
 test('elementaryStretchCap with the developed plane: the cap holds there as in (u, v), and the developed frame is '
   + 'used (longBand at 0.01)', { skip }, async () => {
   const data = new Uint8Array(TESS_MODELS.longBand().finish().buffer);
@@ -925,7 +945,8 @@ test('uses traced sample by sample: a local step that fell back on the global se
   assert.match(d.message, /edge \d+ at [\d.e-]+ \([\d.e-]+ off\): the local foot farther from the surface/);
 });
 
-test('uses without p-curves counted by how they were sampled, said where one fell back to the edge\'s tolerance',
+test('uses without p-curves counted by how they were sampled, said where one fell back to the edge\'s tolerance: none '
+  + 'where the fit near the feet is ok within it',
   { skip }, async () => {
   const t = await tessellator();
   const counts = async (l: number) => {
@@ -935,14 +956,10 @@ test('uses without p-curves counted by how they were sampled, said where one fel
     const m = r.diagnostics.map((x) => re.exec(x.message)).find((x) => x);
     return m?.slice(1).map(Number);
   };
-  // At 0.05 every use within 2.5e-3 of its feet (the side 1.5e-3 to 2.1e-3 off): nothing said; at 1e-3, the side
-  // only at its tolerance (5e-5 under its gap), said.
+  // At 0.05 every use within 2.5e-3 of its feet (the side 1.5e-3 to 2.1e-3 off): nothing said; at 1e-3 too, the side
+  // (5e-5 under its gap) fitted at the mesh's tolerance and ok within its own, no use falling back to a fit at it.
   assert.equal(await counts(0.05), undefined);
-  const c = await counts(1e-3);
-  assert.ok(c);
-  const [n, within, atTol, inverted] = c as [number, number, number, number];
-  assert.deepEqual([n, inverted], [4, 0]);
-  assert.ok(atTol >= 1 && within + atTol === 4, `${within}, ${atTol}`);
+  assert.equal(await counts(1e-3), undefined);
 });
 
 test('init({countInsertions}): the points inserted by what queued them, said; the mesh the same; off by default',

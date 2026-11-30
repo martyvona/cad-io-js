@@ -373,9 +373,11 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
         }
         if (pc < 0) {
           // Fitted as a trace is, as the mesher projects a use it isn't given (within fitTolerance where that's
-          // tighter than the edge's tolerance), else at the edge's (the face API's own projection).
+          // tighter than the edge's tolerance), valid while within the edge's tolerance (a curve farther than `fine`
+          // from its surface still fitted at `fine`, so the p-curve doesn't slide along the surface by up to the
+          // edge's tolerance, as a fit at that tolerance can); else at the edge's (the face API's own projection).
           const tolE = tol.edge(e), fine = Math.min(tolE, fitTolerance, tightFit ?? Infinity);
-          let p = fine < tolE ? projected(g, c, g.projectCoedge(c, fine)) : undefined;
+          let p = fine < tolE ? projected(g, c, g.projectCoedge(c, fine, [], tolE)) : undefined;
           if (!p || 'why' in p) p = projected(g, c);
           const curve = 'why' in p ? undefined : onRange(p.curve, p.range);
           if (!curve) {

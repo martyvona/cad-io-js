@@ -20,6 +20,11 @@
 using namespace cadoracle;
 using cadgeom::Model;
 
+/** Converged, for the reference faces: an error within 10 x the floor of the value; the values themselves to 1e-9. */
+constexpr double kConverged = 1e-6;
+/** The floor of a face's integral (quad.h's kFaceRelFloor), written here on its own so a wrong constant fails. */
+constexpr double kFloor = 1e-7;
+
 namespace {
 
 /** A value within the fact's tolerance, or within 10 times the oracle's own error estimate. */
@@ -99,7 +104,10 @@ TEST_CASE("every reference face's area, by kind, at every variant") {
         unsupported[r.name]++;
         continue;
       }
-      if (!trusted(m, 1e-9)) {
+      // Every engine's stated error at least the floor of its value.
+      // Every engine's stated area error at least the floor of its value.
+      CHECK(!(m.area.error < (1 - 1e-9) * kFloor * std::fabs(m.area.value)));
+      if (!trusted(m, kConverged)) {
         ::check::fail(__FILE__, __LINE__, what + ": not trusted: status " + std::to_string(int(m.area.status))
           + ", flags " + std::to_string(m.flags) + ", error " + ::check::show(m.area.error) + ", " + m.why);
         continue;
@@ -331,7 +339,7 @@ TEST_CASE("case-periodic's torus band (between its minor circles at u = 1 and 2)
       const FaceMeasure m = oracle.face(f);
       const double expected = 2 * M_PI * 3 * 1 * r.scale * r.scale, off = std::fabs(m.area.value - expected);
       CHECK((m.flags & flagWinds) != 0);
-      CHECK(trusted(m, 1e-9));
+      CHECK(trusted(m, kConverged));
       if (!(off <= 1e-9 * expected && off <= m.area.error + 4e-16 * expected)) {
         ::check::fail(__FILE__, __LINE__, std::string(r.variant) + ": " + ::check::show(m.area.value) + " vs "
           + ::check::show(expected) + " (error " + ::check::show(m.area.error) + ")");
@@ -353,9 +361,16 @@ TEST_CASE("faceIntegral: |n| is face()'s area; n over a closed body sums to 0") 
     for (int f = 0; f < model.faces(); f++) {
       const FaceMeasure m = oracle.face(f);
       // (A face whose loops wind a period: its area takes the seam's term, other integrals don't, refused.)
-      if (!trusted(m, 1e-9) || (m.flags & flagWinds)) continue;
-      const Estimate a = oracle.faceIntegral(f, g)[0];
+      if (!trusted(m, kConverged) || (m.flags & flagWinds)) continue;
+      const std::vector<Estimate> all = oracle.faceIntegral(f, g);
+      const Estimate a = all[0];
       CHECK(a.status == Status::ok);
+      // Each component's stated error at least the floor of its value.
+      for (const Estimate& e : all) CHECK(!(e.error < (1 - 1e-9) * kFloor * std::fabs(e.value)));
+      // And face()'s with an integrand (the free-form pass's components beside its area).
+      std::vector<Estimate> with;
+      oracle.face(f, g, with);
+      for (const Estimate& e : with) CHECK(!(e.error < (1 - 1e-9) * kFloor * std::fabs(e.value)));
       if (!(std::fabs(a.value - m.area.value) <= 1e-9 * m.area.value + 10 * (a.error + m.area.error))) {
         ::check::fail(__FILE__, __LINE__, std::string(r.name) + "-" + r.variant + " face " + std::to_string(f)
           + ": " + ::check::show(a.value) + " vs face()'s " + ::check::show(m.area.value));

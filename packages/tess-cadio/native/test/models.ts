@@ -3666,8 +3666,9 @@ export const curlCut = (): BrepBuilder => cut('bug24383-curl.cbr');
 export const crossingMendedLmp1 = (): BrepBuilder => cut('lmp1-crossing-mended.cbr');
 export const crossingMendedVw = (): BrepBuilder => cut('vw-crossing-mended.cbr');
 /**
- * LMP1 #172427's slivers #1039657, #1039658 and #1039664 (36 mm and 185 mm long, at most 0.034, 0.039 and 0.18 mm
- * across under a tolerance of 0.2), their sides crossing in (u, v) where they come within it of each other: no curl.
+ * LMP1 #172427's slivers #1039657 and #1039658 (at most 0.034 and 0.039 mm across; SMLib's meshes 7.3 and 7.6 mm^2)
+ * and the larger #1039664 beside them (SMLib's mesh 91.9 mm^2), under a tolerance of 0.2, their sides crossing in
+ * (u, v) where they come within it of each other: no curl.
  */
 export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
 /**
@@ -3699,6 +3700,12 @@ export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
  * nearest, 0.55 mm along #550137) under a tolerance of 0.137, their chords crossing in (u, v).
  */
 export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
+/**
+ * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
+ * two circles (tolerance 0.02): its circles small, at the coarse profile (0.2 mm) a sample beside a circle's vertex
+ * lies within a tenth of the deflection of it, and the cut crosses the circle there.
+ */
+export const coarseConeCut = (): BrepBuilder => cut('ohmm-coarse-cone.cbr');
 /**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
@@ -3794,7 +3801,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
-  threadBand, threadCut, cuspCut, cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane({ cross: false }),
+  threadBand, threadCut, cuspCut, coarseConeCut,
+  cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane({ cross: false }),
   cuspPlaneCrossing: () => cuspPlane({ inThreeD: true }), cuspPlaneFar: () => cuspPlane({ far: true }),
   cuspPlaneGap: () => cuspPlane({ aOff: 0.006, bLift: 0.006, zig: true }),
   cuspPlaneApart: () => cuspPlane({ aOff: 0.006, aFrom: 0.45, bLift: 0.006, zig: true }),

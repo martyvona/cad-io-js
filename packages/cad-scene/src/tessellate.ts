@@ -409,7 +409,8 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const records = opts.records || !!target;
   const m = target?.meshing;
   const limits = m ? { ...(m.maxEdge !== undefined ? { maxEdge: m.maxEdge } : {}),
-    ...(m.elementaryStretchCap !== undefined ? { elementaryStretchCap: m.elementaryStretchCap } : {}), target } : {};
+    ...(m.elementaryStretchCap !== undefined ? { elementaryStretchCap: m.elementaryStretchCap } : {}),
+    ...(m.flipShape !== undefined ? { flipShape: m.flipShape } : {}), target } : {};
   const breps = (opts.parts ?? scene.parts.map((_, i) => i)).filter((i) => !!scene.parts[i]?.brep);
   const takes = tess.info.formats.includes('cad-brep');
   const todo = takes ? breps : [];

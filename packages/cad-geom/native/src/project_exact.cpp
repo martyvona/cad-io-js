@@ -35,7 +35,11 @@ Vec3 unit(Vec3 v) {
 }
 
 
-/** One exact piece as the result: measured, its status by the error (the feet's, so the curve's own distance). */
+/**
+ * One exact piece as the result: measured, its status by the error (the feet's, so the curve's own distance: ok
+ * within the job's validTol, the feet themselves being as near as any p-curve gets; a table that isn't kept on
+ * failure, past tol, refused as before).
+ */
 bool finish(const Job& job, Pcurve& out, PcurvePiece piece, PcurveMethod method, bool keepOnFailure) {
   if (!piece.curve) return false;
   piece.certainty = Certainty::unique;
@@ -45,7 +49,7 @@ bool finish(const Job& job, Pcurve& out, PcurvePiece piece, PcurveMethod method,
   out.certainty = Certainty::unique;
   out.offSurface = piece.error;
   out.error = piece.error;
-  out.status = piece.error <= job.tol ? Status::ok : Status::invalidModel;
+  out.status = piece.error <= job.validTol() ? Status::ok : Status::invalidModel;
   out.pieces.clear();
   out.pieces.push_back(std::move(piece));
   return true;

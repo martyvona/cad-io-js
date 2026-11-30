@@ -153,7 +153,8 @@ test('the targets as docs/triage.md has them; describeTarget names each criterio
   + 'the fallback\'s trigger', () => {
   assert.deepEqual(TARGETS.rendering.meshing, { minAngle: deg(10) });
   assert.deepEqual(TARGETS.manufacturing.meshing, { minAngle: deg(10), elementaryStretchCap: 16 });
-  assert.deepEqual(TARGETS.analysis.meshing, { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16 });
+  assert.deepEqual(TARGETS.analysis.meshing, { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16,
+    flipShape: true });
   assert.equal(TARGETS.rendering.ceiling, 10_000_000);
   const text = describeTarget(TARGETS.analysis);
   for (const c of CRITERIA) assert.match(text, new RegExp(`^  ${c}  `, 'm'));
@@ -165,6 +166,8 @@ test('the targets as docs/triage.md has them; describeTarget names each criterio
   assert.match(text, /^ {2}k .*: error$/m);
   assert.match(text, /^ {2}i .*: allowed$/m);
   assert.match(text, /meshing limits: smallest angle 10 deg, longest edge 5 % of the part's size, elementary/);
+  assert.match(text, /meshing limits: .*, shape flips$/m);
+  assert.doesNotMatch(describeTarget(TARGETS.manufacturing), /shape flips/);
   assert.deepEqual(TARGET_NAMES.map((t) => TARGETS[t].fallbackOn), ['error', 'error', 'warn']);
   assert.match(text, /^ {2}fallback: asked where a face misses a true limit \(warned of or in error\), or the part /m);
   assert.match(describeTarget(TARGETS.rendering), /^ {2}fallback: asked where a face is in error, or the part /m);

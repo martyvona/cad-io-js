@@ -60,6 +60,11 @@ export interface TessellationRequest {
    */
   elementaryStretchCap?: number;
   /**
+   * Each face's interior sides flipped for its facets' shape after meshing (their tilt off the surface, then their
+   * least angle), for a backend that can (tess-cadio's flipShape); others ignore it. Absent: the backend's default.
+   */
+  flipShape?: boolean;
+  /**
    * The target (targets.ts) a tessellator choosing among backends chooses each face's mesh by (FallbackTessellator,
    * which then asks for records); backends ignore it, and it isn't in a cache's key (its meshing limits, the fields
    * above, are).

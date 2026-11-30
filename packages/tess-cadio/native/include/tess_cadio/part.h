@@ -453,6 +453,11 @@ struct FaceMesh {
   bool capped = false;
   /** Its boundary's FaceBoundary::againstSense: a loop against the face's sense, meshed as the sense has it. */
   bool againstSense = false;
+  /**
+   * Its boundary crossed itself in (u, v) after the rounds, its uses fitted near their feet past the tight tolerance
+   * then fitted again at their edges' tolerance (EdgeMesh::loosen) and the face meshed again.
+   */
+  bool loosened = false;
   /** Its boundary's FaceBoundary::holesOnly: its edge loops all holes, its surface's natural extent their outer. */
   bool holesOnly = false;
   /** Its boundary's FaceBoundary::foldsRepaired. */

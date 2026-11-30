@@ -114,15 +114,22 @@ for (const [name, open, narrow] of [['zip-lmp1-172433', [509666, 509667, 509668,
     const zr = zipResult(d, r, D, taken);
     assert.deepEqual(zr.diagnostics, [{ severity: 'info', message: zippedMessage(open.length, [face!]) },
       ...(others.length ? [{ severity: 'error', message: openEdgesMessage(others.length) }] : [])]);
-    // A neighbour's copy of a point of an open edge's polyline moved: its mesh not on the polyline, not zipped.
+    // A neighbour's copy of a point of an open edge's polyline moved: past the width, its mesh not on the polyline,
+    // not zipped; within it, zipped to the polyline, and the join closes what's left.
     const e = r.edges!.find((x) => x.entityId === open[0] && x.count > 2)!;
     const q = Array.from(r.edgePositions!.subarray(3 * (e.start + 1), 3 * (e.start + 1) + 3));
-    const positions = Float32Array.from(r.positions);
-    for (let i = 0; i < positions.length / 3; i++) {
-      if ([0, 1, 2].every((k) => positions[3 * i + k] === q[k])) positions[3 * i + 2]! += 1e-3;
-    }
-    assert.equal(zipFaces(d, { ...r, positions }, D, taken).skipped.get(face!), 'its neighbour\'s mesh not on the '
-      + 'polyline');
+    const moved = (by: number) => {
+      const positions = Float32Array.from(r.positions);
+      for (let i = 0; i < positions.length / 3; i++) {
+        if ([0, 1, 2].every((k) => positions[3 * i + k] === q[k])) positions[3 * i + 2]! += by;
+      }
+      return { ...r, positions };
+    };
+    assert.equal(zipFaces(d, moved(1), D, taken).skipped.get(face!), 'its neighbour\'s mesh not on the polyline');
+    const near = zipFaces(d, moved(1e-3), D, taken);
+    assert.deepEqual([near.faces, near.skipped.get(face!)], [[face], undefined]);
+    assert.deepEqual(openEdges(d, joinResult(d, near.result, D)).open.filter((x) => (open as readonly number[])
+      .includes(x)), []);
     // Not asked for this face, or with no open-edge error said, as it was.
     assert.equal(zipFaces(d, r, D, new Set()).result, r);
     assert.equal(zipResult(d, { ...r, diagnostics: [] }, D, taken).diagnostics.length, 0);
@@ -415,6 +422,96 @@ test('manyFacesMessage: one polyline, none, several edges (ten named at most); m
   assert.ok(Math.abs(manyFacesGap([[[0, 0, 0], [1, 0, 0]], [[0, 0, 0.3], [1, 0, 0]]]) - 0.3) < 1e-12);
   // (The farthest of either's points from the other: the short one's from the long one 0, the long one's end 1.)
   assert.equal(manyFacesGap([[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [2, 0, 0]]]), 1);
+});
+
+/**
+ * A ring on the plane z = 0 (face 21) between circles of radius 10 and 7 about z, each a closed edge (11 outer from
+ * 0 degrees, 12 inner from 100: their polylines start apart) shared with a face of its own (22 the disk within, 23 a
+ * ring without; meshed as fans with the circle's polyline every 5 degrees), and the ring's own mesh quads between the
+ * circles every 10 degrees: both edges open.
+ */
+function ringModel(innerTol?: number) {
+  const b = new BrepBuilder(), R = 10, r = 7, axis = { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
+  const pt = (rad: number, t: number): V3 => [rad * Math.cos(t), rad * Math.sin(t), 0];
+  const a0 = (100 * Math.PI) / 180;
+  const vo = b.addVertex({ point: pt(R, 0), id: 1 }), vi = b.addVertex({ point: pt(r, a0), id: 2,
+    ...(innerTol ? { tolerance: innerTol } : {}) });
+  const circle = (rad: number, v: number, from: number, id: number) => b.addEdge({ curve: b.addCurve({
+    kind: 'circle', position: axis, radius: rad }), start: v, end: v, sameSense: true,
+  range: [from, from + 2 * Math.PI], id });
+  const outer = circle(R, vo, 0, 11), inner = circle(r, vi, a0, 12);
+  const plane = b.addSurface({ kind: 'plane', position: axis });
+  const loop = (edge: number, orientation: 'forward' | 'reversed', bound: 'outer' | 'inner') => ({
+    kind: 'edge' as const, bound, sense: true, coedges: [{ edge, orientation }] });
+  const faces = [b.addFace({ surface: plane, sameSense: true, loops: [loop(outer, 'forward', 'outer'),
+    loop(inner, 'reversed', 'inner')], id: 21 }),
+  b.addFace({ surface: plane, sameSense: true, loops: [loop(inner, 'forward', 'outer')], id: 22 }),
+  b.addFace({ surface: plane, sameSense: true, loops: [loop(outer, 'reversed', 'outer')], id: 23 })];
+  const shell = b.addShell({ kind: 'open', faces: faces.map((f) => ({ face: f, sense: true })) });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  // (Closed, from `from` degrees: the last point the first, exactly.)
+  const circlePts = (rad: number, step: number, from = 0) => Array.from({ length: 360 / step + 1 },
+    (_, i) => pt(rad, (((from + i * step) % 360) * Math.PI) / 180));
+  const positions: number[] = [], indices: number[] = [], faces2: TessellationResult['faces'] = [];
+  const add = (p: V3) => { positions.push(...p); return positions.length / 3 - 1; };
+  const o = circlePts(R, 10).map(add), n = circlePts(r, 10).map(add);
+  for (let i = 0; i + 1 < o.length; i++) indices.push(n[i]!, o[i]!, o[i + 1]!, n[i]!, o[i + 1]!, n[i + 1]!);
+  faces2.push({ entityId: 21, start: 0, count: indices.length });
+  // (The disk a fan from its centre; the ring without a fan from points below the circle.)
+  const di = circlePts(r, 5, 100).map(add), c = add([0, 0, 0]), s0 = indices.length;
+  for (let i = 0; i + 1 < di.length; i++) indices.push(c, di[i]!, di[i + 1]!);
+  faces2.push({ entityId: 22, start: s0, count: indices.length - s0 });
+  const ou = circlePts(R, 5).map(add), s1 = indices.length;
+  for (let i = 0; i + 1 < ou.length; i++) {
+    const a = ou[i]!, z = add([positions[3 * a]! * 1.2, positions[3 * a + 1]! * 1.2, -1]);
+    indices.push(ou[i + 1]!, a, z);
+  }
+  faces2.push({ entityId: 23, start: s1, count: indices.length - s1 });
+  const edgePositions: number[] = [], edges: NonNullable<TessellationResult['edges']> = [];
+  for (const [id, P] of [[11, circlePts(R, 5)], [12, circlePts(r, 5, 100)]] as [number, V3[]][]) {
+    edges.push({ entityId: id, start: edgePositions.length / 3, count: P.length, kind: 'shared' });
+    for (const p of P) edgePositions.push(...p);
+  }
+  return { d: b.finish(), r: { origin: [0, 0, 0] as V3, positions: Float32Array.from(positions),
+    indices: Uint32Array.from(indices), faces: faces2, edgePositions: Float32Array.from(edgePositions), edges,
+    diagnostics: [] } as TessellationResult, area: Math.PI * (R * R - r * r) };
+}
+
+test('zip: a ring (two loops, each one closed run): the band between its loops\' polylines from their nearest points',
+  () => {
+  const { d, r, area } = ringModel();
+  assert.deepEqual(openEdges(d, r).open, [11, 12]);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([[...z.zipped].sort((a, b) => a - b), z.open, [...z.skipped]], [[11, 12], [], []]);
+  const m = faceMesh(z.result, 21, [0, 0, 1]);
+  assert.deepEqual([m.turned, m.manifold], [0, true]);
+  // (The polylines' chords every 5 degrees: within 0.2 % of the exact area.)
+  assert.ok(Math.abs(m.area - area) < 2e-3 * area, `${m.area} against ${area}`);
+  // Its inner loop's polyline turned the other way round its points (its use's way): the same ring.
+  const flipped = { ...r, edgePositions: Float32Array.from(r.edgePositions!) };
+  const e12 = r.edges!.find((e) => e.entityId === 12)!;
+  const pts = Array.from({ length: e12.count }, (_, i) => Array.from(r.edgePositions!.subarray(3 * (e12.start + i),
+    3 * (e12.start + i) + 3))).reverse();
+  pts.forEach((p, i) => flipped.edgePositions.set(p, 3 * (e12.start + i)));
+  const zf = zipFaces(d, flipped, D, new Set([21]));
+  assert.deepEqual([[...zf.zipped].sort((a, b) => a - b), zf.open], [[11, 12], []]);
+  assert.deepEqual(faceMesh(zf.result, 21, [0, 0, 1]).turned, 0);
+  // Its old mesh lifted 0.3 at the inner loop's vertex (past the width): zipped only where that vertex's tolerance
+  // covers it (the old points checked within both loops' vertices').
+  const lifted = (x: ReturnType<typeof ringModel>) => {
+    const positions = Float32Array.from(x.r.positions), v = [7 * Math.cos((100 * Math.PI) / 180), 7 * Math.sin((100
+      * Math.PI) / 180)];
+    const f = x.r.faces.find((g) => g.entityId === 21)!;
+    for (const i of new Set(x.r.indices.subarray(f.start, f.start + f.count))) {
+      if (Math.hypot(positions[3 * i]! - v[0]!, positions[3 * i + 1]! - v[1]!) < 1e-4) positions[3 * i + 2]! += 0.3;
+    }
+    return { ...x.r, positions };
+  };
+  assert.equal(zipFaces(d, lifted(ringModel()), D, new Set([21])).skipped.get(21), 'its boundary off the polylines '
+    + 'by more than the width');
+  // (A tolerance covering the lifted point's two segments, each 1.2 long.)
+  const tol = ringModel(1.5);
+  assert.deepEqual(zipFaces(tol.d, lifted(tol), D, new Set([21])).faces, [21]);
 });
 
 test('zip: an open edge whose other face is to be zipped too not zipped', () => {
