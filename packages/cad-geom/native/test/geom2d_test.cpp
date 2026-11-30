@@ -517,6 +517,107 @@ TEST_CASE("intersect2: a B-spline (no derivative bound) against lines: crossings
   CHECK_NEAR(x.crossings[0].ta, 0.5, 0, 1e-6);
 }
 
+TEST_CASE("intersect2: a polyline along a line up to its knot, then away: an overlap, either way along") {
+  // From cad-heal's coincidentEdges fixture: (0, 0), (3, 0), (10, 3 or a 3 degree turn) against the x axis from
+  // (10, 0) to (0, 0), the ranges meeting exactly at (0, 0). The gap is 0 all along the first span, so the least gap
+  // can be found at its knot, where the next span's direction separates them: still an overlap of the 3 along the
+  // axis, with both curves either way along and either first, at tol 1e-9 and 0.25.
+  for (double rise : {3.0, 7 * std::tan(3 * M_PI / 180)})
+    for (bool back : {false, true})
+      for (bool swap : {false, true})
+        for (double tol : {1e-9, 0.25}) {
+          BSpline q;
+          q.degree = 1;
+          q.dim = 2;
+          q.knots = back ? std::vector<double>{0, 0, 1.7, 2, 2} : std::vector<double>{0, 0, 0.3, 2, 2};
+          q.poles = back ? std::vector<double>{10, rise, 3, 0, 0, 0} : std::vector<double>{0, 0, 3, 0, 10, rise};
+          Spline2 s(q);
+          Line2 axis(back ? Vec2{0, 0} : Vec2{10, 0}, back ? Vec2{10, 0} : Vec2{-10, 0});
+          Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, tol) : meet(s, {0, 2}, axis, {0, 1}, tol);
+          REQUIRE(x.overlaps.size() == 1);
+          CHECK(x.crossings.empty());
+          const Range onAxis = swap ? x.overlaps[0].a : x.overlaps[0].b;
+          // (The axis's 3 nearest (0, 0), its t 0.7 to 1 or 0 to 0.3 run back, and on past the knot until the
+          // second span is tol away: at most tol / sin(its angle) further, a tenth of that in the axis's t.)
+          double w = onAxis.hi - onAxis.lo, past = tol / std::sin(std::atan2(rise, 7.0)) / 10;
+          CHECK(w >= 0.3 - 1e-9 && w <= 0.3 + past + 1e-9);
+          CHECK(onAxis.lo == 0 || onAxis.hi == 1);
+        }
+}
+
+TEST_CASE("intersect2: a polyline ending at its knot: along the line an overlap, across it a point contact") {
+  // (0, 0), (3, 0), (10, 3) over [0, 0.3], its first span (a range ending at a knot, its other side's shape at the
+  // end), or [0.3, 2], its second (one starting there).
+  BSpline q;
+  q.degree = 1;
+  q.dim = 2;
+  q.knots = {0, 0, 0.3, 2, 2};
+  q.poles = {0, 0, 3, 0, 10, 3};
+  Spline2 s(q);
+  for (double tol : {1e-9, 0.25})
+    for (bool swap : {false, true}) {
+      // Along the x axis to the knot: an overlap, the first span's 3.
+      Line2 axis({10, 0}, {-10, 0});
+      Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 0.3}, tol) : meet(s, {0, 0.3}, axis, {0, 1}, tol);
+      CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+      // Across, at 45 degrees through the knot, either way: one point contact at the end of either span's range.
+      for (Line2 across : {Line2({2, -1}, {2, 2}), Line2({4, 1}, {-2, -2})})
+        for (Range r : {Range{0, 0.3}, Range{0.3, 2}}) {
+          x = swap ? meet(across, {0, 1}, s, r, tol) : meet(s, r, across, {0, 1}, tol);
+          CHECK(x.overlaps.empty());
+          REQUIRE(x.crossings.size() == 1);
+          CHECK_NEAR(swap ? x.crossings[0].tb : x.crossings[0].ta, 0.3, 0, 1e-6);
+        }
+    }
+}
+
+TEST_CASE("intersect2: along a line for less than tol up to a knot, then away: an overlap however short") {
+  // (0, 0), (0.1, 0), (10, 3) against the x axis at tol 0.25: the 0.1 along it is no blur of a point contact, as
+  // from any point of it the curves' shape separates nothing toward (0, 0); within tol of each other on to 0.7.
+  for (bool back : {false, true})
+    for (bool swap : {false, true}) {
+      BSpline q;
+      q.degree = 1;
+      q.dim = 2;
+      q.knots = back ? std::vector<double>{0, 0, 1.9, 2, 2} : std::vector<double>{0, 0, 0.1, 2, 2};
+      q.poles = back ? std::vector<double>{10, 3, 0.1, 0, 0, 0} : std::vector<double>{0, 0, 0.1, 0, 10, 3};
+      Spline2 s(q);
+      Line2 axis({10, 0}, {-10, 0});
+      Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, 0.25) : meet(s, {0, 2}, axis, {0, 1}, 0.25);
+      CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+    }
+}
+
+TEST_CASE("intersect2: along a line up to a knot where the curve turns away tangent (curvature only): an overlap") {
+  // The quadratic (0, 0), (1, 0), (2, 0), (3, 1), knots 0, 1, 2: on the x axis to (1.5, 0) at t = 1, then curving
+  // away (curvature 0.5 there, its direction unchanged).
+  BSpline q;
+  q.degree = 2;
+  q.dim = 2;
+  q.knots = {0, 0, 0, 1, 2, 2, 2};
+  q.poles = {0, 0, 1, 0, 2, 0, 3, 1};
+  Spline2 s(q);
+  Line2 axis({0, 0}, {10, 0});
+  for (bool swap : {false, true}) {
+    Intersections2 x = swap ? meet(axis, {0, 1}, s, {0, 2}, 0.25) : meet(s, {0, 2}, axis, {0, 1}, 0.25);
+    CHECK(x.overlaps.size() == 1 && x.crossings.empty());
+  }
+}
+
+TEST_CASE("intersect2: a shallow crossing near a range's end: a crossing, its short side cut by the range") {
+  // a the unit x axis; b through (0.97, 0) at 0.01 rad. Within tol 1e-3 for 0.1 either side, but a ends 0.03 past
+  // the crossing, where its shape separates them by 3e-4 < tol / 2: the other side's does.
+  const double th = 0.01;
+  Line2 a({0, 0}, {1, 0}), b(Vec2{0.97, 0} - 0.5 * Vec2{std::cos(th), std::sin(th)}, {std::cos(th), std::sin(th)});
+  for (bool swap : {false, true}) {
+    Intersections2 x = swap ? meet(b, {0, 1}, a, {0, 1}, 1e-3) : meet(a, {0, 1}, b, {0, 1}, 1e-3);
+    CHECK(x.overlaps.empty());
+    REQUIRE(x.crossings.size() == 1);
+    CHECK_NEAR(swap ? x.crossings[0].tb : x.crossings[0].ta, 0.97, 0, 1e-6);
+    CHECK(!x.crossings[0].tangent);
+  }
+}
+
 TEST_CASE("intersect2: refused arguments") {
   Line2 a({0, 0}, {1, 0});
   CHECK(intersect2(a, {0, 1}, a, {0, 1}, 0).status == Status::invalidModel);

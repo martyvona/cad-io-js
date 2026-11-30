@@ -3,7 +3,8 @@
 # other packages compile into their own modules: build/cad-geom-<target>/libcadgeom.a, with its headers in
 # native/include/ (include as <cad_geom/...>) and Eigen's from third_party/eigen (third_party/pull.sh).
 #   ./build.sh            the library; T=wasm (default: the project's Emscripten, -Os, WebAssembly exceptions, as
-#                         tess-smlib links) or T=native (the host's compiler, -O2)
+#                         tess-smlib links), T=wasm-lto (the same at -O3 -flto, LLVM bitcode for a module linked
+#                         with -flto: tess-cadio's) or T=native (the host's compiler, -O2)
 #   ./build.sh test       builds and runs native/test/*_test.cpp (one binary each, harness native/test/check.h)
 #                         twice: natively with AddressSanitizer and UBSan (build/test/native/<name>, the sources
 #                         compiled again with them), and as WebAssembly against the wasm library, run by node
@@ -113,6 +114,7 @@ library() {
 }
 
 wasm_lib() { (emsdk; library wasm em++ emcc emar -Os -fwasm-exceptions -DNDEBUG); }
+wasm_lto_lib() { (emsdk; library wasm-lto em++ emcc emar -O3 -flto -fwasm-exceptions -DNDEBUG); }
 native_lib() { library native c++ cc ar -O2 -DNDEBUG; }
 
 # The module: the wasm library and the C API's exports (each `cg_<name>(` defined at a line's start in it).
@@ -145,8 +147,9 @@ fi
 if [ "$MODE" = lib ]; then
   case ${T:-wasm} in
     wasm) wasm_lib ;;
+    wasm-lto) wasm_lto_lib ;;
     native) native_lib ;;
-    *) echo "T must be wasm or native" >&2; exit 1 ;;
+    *) echo "T must be wasm, wasm-lto or native" >&2; exit 1 ;;
   esac
   exit
 fi

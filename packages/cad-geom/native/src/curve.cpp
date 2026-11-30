@@ -8,8 +8,9 @@
 // guarded by bisection; else it is split. Feet within tol of the best are the same foot (a seam's two parameters) or
 // alternatives (other places, one per cluster); a foot within tol of a closed curve's junction is flagged onSeam,
 // its parameter kept. A range whose box is as narrow as its coordinates' rounding is one foot (a zero-length
-// piece, a cusp); circles take their feet in closed form (footCandidates). The search is budgeted: where it runs out
-// with a better foot still possible (a rational circle from its centre), it says noConvergence.
+// piece, a cusp); circles take their feet in closed form (footCandidates). Once a sample is p itself, ranges within
+// tol of p aren't searched (no foot there is better or another). The search is budgeted: where it runs out with a
+// better foot still possible (a rational circle from its centre), it says noConvergence.
 // Arc length: closed forms where they exist (curve_impl.h's exactLength), else quadrature span by span, the spans
 // split at the speed's zeros; the parameter at a length by Newton on the length (its derivative the speed), bracketed
 // and guarded by bisection.
@@ -289,6 +290,10 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
   std::priority_queue<Node> queue;
   double ub = kInf;
   std::vector<Candidate> cands;
+  // Once a sample is p itself (a vertex at its edge's end), a range whose every point is within tol of p holds no
+  // better foot and no other (alternatives are more than tol from the best): dropped. Without this a range at a
+  // zero-speed end (repeated poles), never convex there, splits until the budget's spent.
+  bool atP = false;
   auto bound = [&](Range g) {
     Box3 box;
     B.box(g, 0, box);
@@ -297,6 +302,7 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
   auto sample = [&](double t) {
     double d = norm(at(t) - p);
     ub = minNum(ub, d);
+    if (d == 0) atP = true, cands.push_back({t, 0, at(t)});
     return d;
   };
   std::vector<double> known;
@@ -318,6 +324,7 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     queue.pop();
     if (n.lb > ub + tol) continue;
     Range g = n.r;
+    out.nodes++;
     if (--budget < 0) {
       // A continuum of feet (a point at an arc's centre) or a search too fine: what's left sampled at its middles,
       // the least bound left saying whether a better foot could remain.
@@ -329,7 +336,9 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     }
     // Convex on g? g''/2 >= |C'|^2_min + min (C - p) . C''.
     Box3 b0 = entireBox(), b1, b2;
-    bool convex = B.box(g, 0, b0) == Status::ok && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    bool convex = B.box(g, 0, b0) == Status::ok;
+    if (atP && boxNorm(minus(b0, p)) <= tol) continue;
+    convex = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
     if (convex) {
       double s = boxMinNorm(b1);
       convex = s * s + dotBox(minus(b0, p), b2).lo > 0;

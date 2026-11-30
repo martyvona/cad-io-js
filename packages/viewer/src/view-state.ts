@@ -27,7 +27,7 @@ import type { PickLevel } from './selection.ts';
 import { fixesNamed, HEAL_FIXES, type HealFix } from 'cad-heal/options';
 import { MAX_MIN_ANGLE_DEGREES } from 'tess-cadio/options';
 import type { MeshProfile } from 'cad-scene';
-import { BACKEND_NAMES, defaultFixes, profileSettings, TARGET_NAMES, usesCadio, type Backend,
+import { BACKEND_NAMES, defaultFixes, profileSettings, TARGET_NAMES, usesCadio, withEdgeAngle, type Backend,
   type TessellationSettings } from './tessellation.ts';
 import { DEFAULT_RENDER, type RenderSettings } from './style.ts';
 
@@ -291,18 +291,21 @@ export function backendsFromQuery(params: URLSearchParams, current: Pick<Tessell
 
 /** The profiles the address's `profile=` names, as B-Rep Meshing's Profile does. */
 const PROFILES = ['coarse', 'medium', 'fine', 'custom'] as const;
-/** The largest angle (degrees) `angularDeflection=` takes: the control's. */
+/** The settings' deflections, in millimetres and degrees. */
+type Deflections = Pick<TessellationSettings, 'linearDeflection' | 'angularDeflection' | 'edgeAngularDeflection'>;
+/** The largest angle (degrees) `angularDeflection=` and `edgeAngularDeflection=` take: the controls'. */
 const MAX_ANGLE_DEGREES = 90;
 
 /**
  * The meshing's deflections from the address, for the model it opens (address only, as healing): `profile=` one of
- * coarse, medium, fine or custom (its deflections then the settings' `current`), `linearDeflection=` millimetres and
- * `angularDeflection=` degrees, either making it custom (the other then `current`'s); what's malformed is left out,
- * with a message for each, and a profile other than custom with a deflection is custom, said.
+ * coarse, medium, fine or custom (its deflections then the settings' `current`), `linearDeflection=` millimetres,
+ * `angularDeflection=` and `edgeAngularDeflection=` degrees, any of them making it custom (the others then
+ * `current`'s: the angles are independent); what's malformed is left out, with a message for each, and a profile other
+ * than custom with a deflection is custom, said.
  */
-export function deflectionFromQuery(params: URLSearchParams, current: Pick<TessellationSettings,
-  'linearDeflection' | 'angularDeflection'>): { meshing?: Pick<TessellationSettings, 'profile' | 'linearDeflection'
-  | 'angularDeflection'>; problems: string[] } {
+export function deflectionFromQuery(params: URLSearchParams, current: Deflections): { meshing?: Pick<
+  TessellationSettings, 'profile' | 'linearDeflection' | 'angularDeflection' | 'edgeAngularDeflection'>;
+  problems: string[] } {
   const problems: string[] = [];
   const profile = params.get('profile');
   let named: (typeof PROFILES)[number] | undefined;
@@ -321,15 +324,16 @@ export function deflectionFromQuery(params: URLSearchParams, current: Pick<Tesse
     return v;
   };
   const linear = value('linearDeflection', (v) => v > 0, 'a positive number of millimetres');
-  const angular = value('angularDeflection', (v) => v > 0 && v <= MAX_ANGLE_DEGREES,
+  const degrees = (k: string) => value(k, (v) => v > 0 && v <= MAX_ANGLE_DEGREES,
     `a number of degrees above 0, at most ${MAX_ANGLE_DEGREES}`);
-  if (linear !== undefined || angular !== undefined) {
+  const angular = degrees('angularDeflection'), edge = degrees('edgeAngularDeflection');
+  if (linear !== undefined || angular !== undefined || edge !== undefined) {
     if (named && named !== 'custom') problems.push(`profile=${named} with a deflection: custom`);
     return { meshing: { profile: 'custom', linearDeflection: linear ?? current.linearDeflection,
-      angularDeflection: angular ?? current.angularDeflection }, problems };
+      angularDeflection: angular ?? current.angularDeflection,
+      edgeAngularDeflection: edge ?? current.edgeAngularDeflection }, problems };
   }
-  if (named === 'custom') return { meshing: { profile: 'custom', linearDeflection: current.linearDeflection,
-    angularDeflection: current.angularDeflection }, problems };
+  if (named === 'custom') return { meshing: { profile: 'custom', ...current }, problems };
   if (named) return { meshing: profileSettings(named), problems };
   return { problems };
 }
@@ -339,11 +343,13 @@ export function deflectionFromQuery(params: URLSearchParams, current: Pick<Tesse
  * or its deflections where custom; none where it's `usual`, the device's profile (undefined: always, Link to this
  * view...'s Include device defaults).
  */
-export function deflectionQuery(m: Pick<TessellationSettings, 'profile' | 'linearDeflection' | 'angularDeflection'>,
-  usual?: MeshProfile): [string, string][] {
+export function deflectionQuery(m: Pick<TessellationSettings, 'profile' | 'linearDeflection' | 'angularDeflection'> &
+  { edgeAngularDeflection?: number }, usual?: MeshProfile): [string, string][] {
   if (m.profile === usual) return [];
   if (m.profile !== 'custom') return [['profile', m.profile]];
-  return [['linearDeflection', String(m.linearDeflection)], ['angularDeflection', String(m.angularDeflection)]];
+  // (An older model's without the edges' angle: as it was meshed.)
+  return [['linearDeflection', String(m.linearDeflection)], ['angularDeflection', String(m.angularDeflection)],
+    ['edgeAngularDeflection', String(withEdgeAngle(m).edgeAngularDeflection)]];
 }
 
 /**

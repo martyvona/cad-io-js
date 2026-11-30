@@ -6,10 +6,12 @@
 // hence an inner scroller; a plain click on a folder would toggle it. Rows are as wide as their content, with no
 // ellipsis, and all of them as wide as the widest drawn since this view was made (a horizontal scroll bar when names
 // don't fit): only the rows in view are drawn, so that's the widest known, kept so the scroll range doesn't jump as
-// rows scroll in and out of view.
+// rows scroll in and out of view. The focus is always on a row drawn (the first, at the start), dragged by its row
+// (cursor-drag.ts).
 
 import { createTree, hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature, type FeatureImplementation,
   type HotkeyConfig, type ItemInstance, type TreeInstance } from '@headless-tree/core';
+import { cursorDrag } from './cursor-drag.ts';
 import type { TreeView, TreeViewOptions } from './tree-view.ts';
 
 const ROOT = '\u0000root';
@@ -98,8 +100,14 @@ export class HeadlessTreeView implements TreeView {
   private readonly spacer = document.createElement('div');
   private readonly rows: HTMLElement[] = [];
   private selected: readonly string[] = [];
-  /** The focus cleared (focus(undefined)): the library, focused on nothing, would outline the first row. */
-  private unfocused = false;
+  /** The focused node last reported (onFocus), and whether a move isn't the user's (focus(), kept drawn). */
+  private reported: string | null = null;
+  private quiet = false;
+  /** The rows the focus was last kept on (the library's list, new on each rebuild). */
+  private kept: readonly ItemInstance<string>[] | undefined;
+  private readonly undrag: () => void;
+  /** The focused row to be given the page's focus when it's next drawn (focusRow). */
+  private domFocus = false;
   private scheduled = false;
   /** Where the mouse is over the tree (client pixels), and the node of the row there. */
   private pointer: { x: number; y: number } | undefined;
@@ -128,6 +136,11 @@ export class HeadlessTreeView implements TreeView {
         if (sel !== this.selected && !(this.tree.getDataRef().current as ClickData).holdSelection) {
           this.selected = sel;
           opts.onSelectionChange([...sel]);
+        }
+        const focused = (state as { focusedItem?: string | null }).focusedItem ?? null;
+        if (focused !== this.reported) {
+          this.reported = focused;
+          if (!this.quiet && focused !== null) opts.onFocus?.(focused);
         }
         this.schedule();
       },
@@ -165,13 +178,19 @@ export class HeadlessTreeView implements TreeView {
     this.scroller.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
       this.pointer = { x: e.clientX, y: e.clientY };
-      this.hoverAt();
+      this.hoverAt(true);
     });
     this.scroller.addEventListener('pointerleave', () => {
       this.pointer = undefined;
-      this.hoverAt();
+      this.hoverAt(true);
     });
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
+    this.undrag = cursorDrag({ scroller: this.scroller, rowHeight: opts.rowHeight,
+      isCursor: (row) => row.classList.contains('focused'), count: () => this.tree.getItems().length,
+      moveTo: (i) => {
+        this.tree.getItems()[i]?.setFocused();
+        this.scrollTo(i);
+      } });
     this.draw();
   }
 
@@ -188,25 +207,31 @@ export class HeadlessTreeView implements TreeView {
     return i < 0 ? undefined : list[i + by];
   }
 
-  /**
-   * An arrow key: the focus moved to `to(focused)`, if anything. None with the focus cleared (focus(undefined));
-   * focused on nothing yet, the library's focus is its first row, as drawn.
-   */
+  /** An arrow key: the focus moved to `to(focused)`, if anything. */
   private step(tree: TreeInstance<string>, to: (id: string) => string | undefined): void {
-    const focused = tree.getState().focusedItem;
-    if (focused === null && this.unfocused) return;
-    const target = to(focused ?? tree.getFocusedItem().getId());
+    if (!tree.getItems().length) return;
+    const target = to(tree.getFocusedItem().getId());
     if (target === undefined) return;
     tree.getItemInstance(target).setFocused();
-    tree.updateDomFocus();
+    this.focusRow();
+  }
+
+  /**
+   * The focused row scrolled into view, and given the page's focus once drawn (the keys' target). Not the library's
+   * updateDomFocus: a row not drawn within half a second (a slow frame) makes it focus the first row instead.
+   */
+  private focusRow(): void {
+    this.domFocus = true;
+    this.scrollTo(this.tree.getItems().indexOf(this.tree.getFocusedItem()));
+    this.schedule();
   }
 
   /** The focused row clicked (its props' handler, as a click on it would be), shift held or not; none, nothing. */
   private clickFocused(tree: TreeInstance<string>, shiftKey: boolean): void {
-    if (tree.getState().focusedItem === null && this.unfocused) return;
+    if (!tree.getItems().length) return;
     const onClick = tree.getFocusedItem().getProps().onClick as (e: Partial<MouseEvent>) => void;
     onClick({ shiftKey, ctrlKey: false, metaKey: false });
-    tree.updateDomFocus();
+    this.focusRow();
   }
 
   /** The scroller's height for the rows now (drawing sets it too, but only at the next frame). */
@@ -258,6 +283,7 @@ export class HeadlessTreeView implements TreeView {
   private draw(): void {
     const h = this.opts.rowHeight;
     const items = this.tree.getItems();
+    if (items !== this.kept) this.keepFocus(items);
     const hovered = this.hoveredRow();
     this.fitSpacer();
     const first = Math.max(0, Math.floor(this.scroller.scrollTop / h) - OVERSCAN);
@@ -274,8 +300,7 @@ export class HeadlessTreeView implements TreeView {
       applyProps(el, item.getProps());
       el.classList.toggle('selected', item.isSelected());
       el.classList.toggle('hovered', item.getId() === hovered);
-      el.classList.toggle('focused', item.isFocused() && !(this.unfocused &&
-        this.tree.getState().focusedItem === null));
+      el.classList.toggle('focused', item.isFocused());
       el.dataset.id = item.getId();
       const exp = el.firstElementChild as HTMLElement;
       exp.className = `tree-expander${item.isFolder() ? (item.isExpanded() ? ' open' : ' closed') : ''}`;
@@ -291,19 +316,47 @@ export class HeadlessTreeView implements TreeView {
     this.width = widest;
     // (The rows, absolutely placed, make the scroller as wide; at least as wide as it, for the selection's colour.)
     for (let s = 0; s < slot; s++) this.rows[s]!.style.width = `${this.width}px`;
+    if (this.domFocus) {
+      this.domFocus = false;
+      const id = this.tree.getState().focusedItem;
+      for (let s = 0; s < slot; s++) if (this.rows[s]!.dataset.id === id) this.rows[s]!.focus({ preventScroll: true });
+    }
     // (Rows drawn again may have moved under a still mouse: scrolled, or the tree's shape changed.)
     this.hoverAt();
   }
 
-  /** The node of the row under the mouse, marked and reported if it changed. */
-  private hoverAt(): void {
+  /** Focus moved by the code, not the user: not reported. */
+  private setFocusQuietly(id: string | null): void {
+    this.quiet = true;
+    try {
+      this.tree.applySubStateUpdate('focusedItem', id);
+    } finally {
+      this.quiet = false;
+    }
+  }
+
+  /**
+   * The focus kept on a row of these (the tree's rows after a rebuild): where its node is folded away, its nearest
+   * ancestor's; gone from the tree, or none yet, the first row's.
+   */
+  private keepFocus(items: readonly ItemInstance<string>[]): void {
+    this.kept = items;
+    const ids = new Set(items.map((i) => i.getId()));
+    let f: string | undefined = this.tree.getState().focusedItem ?? undefined;
+    while (f !== undefined && !ids.has(f)) f = this.opts.data.parent(f);
+    const to = f ?? items[0]?.getId() ?? null;
+    if (to !== this.tree.getState().focusedItem) this.setFocusQuietly(to);
+  }
+
+  /** The node of the row under the mouse, marked and reported if it changed (`moved`: by the mouse, not the rows). */
+  private hoverAt(moved = false): void {
     const p = this.pointer;
     const el = p && document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>('.tree-row');
     const id = el && this.scroller.contains(el) && el.style.display !== 'none' ? el.dataset.id : undefined;
     if (id === this.hovered) return;
     this.hovered = id;
     this.markRows();
-    this.opts.onHover?.(id);
+    this.opts.onHover?.(id, moved);
   }
 
   /** The row drawn hovered: the one under the mouse, else the marked node's or its nearest ancestor's drawn. */
@@ -339,9 +392,13 @@ export class HeadlessTreeView implements TreeView {
   }
 
   focus(id: string | undefined): void {
-    // (Through setState, which draws again. Clicks and keys focus a row again, so the flag needs no reset.)
-    this.unfocused = id === undefined;
-    this.tree.applySubStateUpdate('focusedItem', id ?? null);
+    // (Through setState, which draws again, keeping it on a row drawn.)
+    this.setFocusQuietly(id ?? this.tree.getItems()[0]?.getId() ?? null);
+    this.kept = undefined;
+  }
+
+  focused(): string | undefined {
+    return this.tree.getState().focusedItem ?? undefined;
   }
 
   setSelection(ids: readonly string[]): void {
@@ -423,6 +480,7 @@ export class HeadlessTreeView implements TreeView {
   }
 
   dispose(): void {
+    this.undrag();
     this.pointer = undefined;
     this.hoverAt();
     this.tree.setMounted(false);

@@ -829,6 +829,38 @@ TEST_CASE("a Bezier curve with repeated end poles: its speed's zero at the end i
   CHECK(L.error <= 1e-10 * L.value);
 }
 
+TEST_CASE("a point exactly at a zero-speed end (repeated end poles): the end itself, in few nodes") {
+  // From the corpus (trj7_b1's vertices at their edges' ends): never convex at the end, the search split ranges
+  // there until its budget ran out and gave its best sample, a few ulps off the end.
+  auto c = bspline(3, 3, {0, 1}, {4, 4}, {0, 0, 0, 1, 2, 0, 3, 1, 1, 3, 1, 1});
+  for (double tol : {1e-9, 1e-3, 1.0}) {
+    CurveInversion inv = invertCurve(*c, {3, 1, 1}, {0, 1}, tol);
+    CHECK(inv.status == Status::ok);
+    CHECK_EQ(inv.t, 1.0);
+    CHECK_EQ(inv.distance, 0.0);
+    CHECK(inv.certainty == Certainty::unique);
+    CHECK(inv.nodes >= 1 && inv.nodes <= 200);
+  }
+  // The same at the start, reversed, and over a range ending there from inside.
+  auto r = bspline(3, 3, {0, 1}, {4, 4}, {3, 1, 1, 3, 1, 1, 1, 2, 0, 0, 0, 0});
+  CurveInversion s = invertCurve(*r, {3, 1, 1}, {0, 1}, 1e-9);
+  CHECK_EQ(s.t, 0.0);
+  CHECK(s.nodes <= 200);
+  // A point on the curve away from the end, and one near the end but off it, are found as before.
+  Vec3 q[1];
+  c->derivs(0.999, 0, q);
+  CurveInversion m = invertCurve(*c, q[0], {0, 1}, 1e-9);
+  CHECK_NEAR(m.t, 0.999, 0, 1e-9);
+  CurveInversion o = invertCurve(*c, {3, 1, 1.001}, {0, 1}, 1e-9);
+  CHECK_NEAR(o.distance, 0.001, 1e-9, 0);
+  // Through p twice, at its end (sampled before the search) and inside its first span: once p is found, a range
+  // reaching farther than tol from p is still searched, and the tie goes to the smaller t.
+  auto x = bspline(3, 1, {0, 1, 2, 3}, {2, 1, 1, 2}, {0, 0, 0, 2, 0, 0, 1, 1, 0, 1, 0, 0});
+  CurveInversion k = invertCurve(*x, {1, 0, 0}, {0, 3}, 0.5);
+  CHECK_EQ(k.distance, 0.0);
+  CHECK_EQ(k.t, 0.5);
+}
+
 TEST_CASE("inversion within a coarse tol still finds the foot itself (a rational cubic, a point 1e-7 off it)") {
   // From the corpus (trj7_b1-ec-214.stp, uncertainty 1 mm): ranges narrower than tol aren't one foot, only ranges
   // narrower than their coordinates' rounding; a foot near a range's end isn't the end.

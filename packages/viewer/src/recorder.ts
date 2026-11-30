@@ -43,6 +43,7 @@ import { clientInfo, type ClientInfo } from './client-info.ts';
 import { formatOf } from './formats.ts';
 import { nodeForPick } from './selection.ts';
 import { setSideWidth, sideWidth } from './side-handle.ts';
+import { withEdgeAngle, type TessellationSettings } from './tessellation.ts';
 import type { Ui, UiEvent } from './ui.ts';
 import { isStep, NOT_REPLAYED } from './replay-report.ts';
 import type { EdgeDetection } from './edges.ts';
@@ -366,8 +367,9 @@ export async function replay(rec: Recording, viewer: Viewer, ui: Ui, session: Se
   // the meshing settings then), set before anything loads; the first state then sets the controls' own.
   const first = rec.events.find((e) => e.type === 'state') as Extract<RecordedEvent, { type: 'state' }> | undefined;
   const meshing = (first?.state.model as { meshedWith?: object } | undefined)?.meshedWith ?? first?.state.meshing;
-  // (Recordings from before healing have no heal: as imported.)
-  if (meshing) session.apply({ meshing: { heal: false, ...meshing } });
+  // (Recordings from before healing have no heal: as imported; from before edges had an angle of their own, the one
+  // they were meshed with.)
+  if (meshing) session.apply({ meshing: withEdgeAngle({ heal: false, ...meshing } as Partial<TessellationSettings>) });
   // Mesh edge detection's values too, which every load detects with (recordings before 2026-11-27 have none).
   const detection = first?.state.edgeDetection as EdgeDetection | undefined;
   if (detection) ui.setEdgeDetection(detection);

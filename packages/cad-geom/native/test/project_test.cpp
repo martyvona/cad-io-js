@@ -41,6 +41,52 @@ const PcurvePiece* pieceAt(const std::vector<PcurvePiece>& pieces, double t) {
   return nullptr;
 }
 
+/** Numbers equal, NaN to NaN. */
+bool same(const std::vector<double>& a, const std::vector<double>& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (!(a[i] == b[i] || (std::isnan(a[i]) && std::isnan(b[i])))) return false;
+  return true;
+}
+
+/**
+ * writePcurve, readPcurve and writePcurve again: the same numbers, every piece and seam twin the same (u, v) at 9
+ * parameters, kind-0 pieces through `c3`; and the numbers refused cut short or with a count past them. Counts the
+ * kinds seen into `seen` (0: kind 0, 1: a pole line, 2: a seam twin).
+ */
+void roundTrip(const Pcurve& p, const Curve& c3, const std::string& where, int* seen = nullptr) {
+  std::vector<double> a, b;
+  writePcurve(p, a);
+  Pcurve q;
+  size_t used = 0;
+  const std::shared_ptr<const Curve> view(&c3, [](const Curve*) {});
+  if (!readPcurve(a.data(), a.size(), view, q, used)) check::fail(__FILE__, __LINE__, where + ": not read back");
+  CHECK_EQ(used, a.size());
+  writePcurve(q, b);
+  if (!same(a, b)) check::fail(__FILE__, __LINE__, where + ": not the same numbers again");
+  CHECK_EQ(q.pieces.size(), p.pieces.size());
+  CHECK_EQ(q.seamTwin.size(), p.seamTwin.size());
+  for (int side = 0; side < 2; side++) {
+    const std::vector<PcurvePiece>& P = side ? p.seamTwin : p.pieces;
+    const std::vector<PcurvePiece>& Q = side ? q.seamTwin : q.pieces;
+    for (size_t i = 0; i < P.size() && i < Q.size(); i++) {
+      if (seen) seen[0] += P[i].kind == 0 && !P[i].poleLine, seen[1] += P[i].poleLine, seen[2] += side;
+      CHECK_EQ(Q[i].poleLine, P[i].poleLine);
+      CHECK_EQ(static_cast<bool>(Q[i].curve), static_cast<bool>(P[i].curve));
+      for (int k = 0; k <= 8; k++) {
+        const double t = P[i].t.lo + (P[i].t.hi - P[i].t.lo) * k / 8;
+        const Vec2 x = uvAt(P[i], t), y = uvAt(Q[i], t);
+        if (!(x.x == y.x && x.y == y.y)) check::fail(__FILE__, __LINE__, where + ": a piece's (u, v) differs");
+      }
+    }
+  }
+  Pcurve r;
+  CHECK(!readPcurve(a.data(), a.size() - 1, view, r, used));
+  std::vector<double> c = a;
+  c[18] = static_cast<double>(a.size());  // more pieces than numbers
+  CHECK(!readPcurve(c.data(), c.size(), view, r, used));
+}
+
 /** A frame: rotation Q (columns), origin, scale; applied to points and directions given in the shape's own frame. */
 struct Place {
   double Q[9];
@@ -71,7 +117,7 @@ std::vector<double> frame(const Place& P, Vec3 o, Vec3 z, Vec3 x) {
 } // namespace
 
 TEST_CASE("reference shapes: every p-curve made again from its 3D curve, with the table and by tracing") {
-  int compared = 0, exactCount = 0, tracedCount = 0, seamUses = 0;
+  int compared = 0, exactCount = 0, tracedCount = 0, seamUses = 0, kinds[3] = {};
   for (int i = 0; i < fixtures::nReferences; i++) {
     const fixtures::Reference& ref = fixtures::references[i];
     const Model m(ref.data, ref.size);
@@ -121,6 +167,7 @@ TEST_CASE("reference shapes: every p-curve made again from its 3D curve, with th
             } else {
               tracedCount++;
             }
+            roundTrip(p, *c3, where, kinds);
             // The model's p-curve, a whole number of periods apart, or the seam's other copy.
             bool matches = false;
             for (int sideIndex = 0; sideIndex < 2; sideIndex++) {
@@ -179,6 +226,8 @@ TEST_CASE("reference shapes: every p-curve made again from its 3D curve, with th
   CHECK(exactCount > 150);
   CHECK(tracedCount > 200);
   CHECK(seamUses > 40);
+  // (Seam twins' round trips among them; pole lines' in the sphere's case, kind 0's in the tilted circle's.)
+  CHECK(kinds[2] > 0);
 }
 
 TEST_CASE("a plane section of a cylinder, traced, against its closed form, moved, turned and scaled") {
@@ -222,6 +271,7 @@ TEST_CASE("a plane section of a cylinder, traced, against its closed form, moved
 
 TEST_CASE("circles on a sphere: past the poles, through one, and a meridian through both") {
   std::mt19937 rng(11);
+  int poleKinds[3] = {};
   for (double scale : {1e-3, 1.0, 1e3})
     for (Vec3 T : {Vec3{0, 0, 0}, Vec3{-4e5, 1e6, 2e6}}) {
       const Place P = place(rng, scale, T);
@@ -244,6 +294,7 @@ TEST_CASE("circles on a sphere: past the poles, through one, and a meridian thro
         std::unique_ptr<Curve> circ = curves::makeEllipse(cr.data(), 3, rc, rc);
         const Range r{0, kTwoPi};
         Pcurve p = projectCurve(*circ, r, *sph, tol);
+        roundTrip(p, *circ, "a circle on a sphere", poleKinds);
         const std::string where = "scale " + std::to_string(scale) + " tilt " + std::to_string(cs.tilt);
         CHECK(p.status == Status::ok);
         CHECK(p.error <= tol);
@@ -287,6 +338,7 @@ TEST_CASE("circles on a sphere: past the poles, through one, and a meridian thro
         }
       }
     }
+  CHECK(poleKinds[1] > 0);
 }
 
 TEST_CASE("a generatrix on a cylinder's seam: both copies, and the seam rule") {
@@ -299,6 +351,7 @@ TEST_CASE("a generatrix on a cylinder's seam: both copies, and the seam rule") {
   CHECK(p.status == Status::ok);
   CHECK(p.method == PcurveMethod::affineFeet);
   CHECK(p.seamU);
+  roundTrip(p, *line, "a generatrix on a seam");
   CHECK(!p.seamV);
   REQUIRE(p.pieces.size() == 1 && p.seamTwin.size() == 1);
   const Vec2 a = uvAt(p.pieces[0], 1), b = uvAt(p.seamTwin[0], 1);
@@ -1707,6 +1760,9 @@ TEST_CASE("the exact table on a plane: a short arc of a circle tilted from it ma
   CHECK(p.offSurface < 3e-6);
   REQUIRE(p.pieces.size() == 1);
   CHECK_EQ(p.pieces[0].kind, 0);
+  int kinds[3] = {};
+  roundTrip(p, *circle, "a tilted circle's map", kinds);
+  CHECK_EQ(kinds[0], 1);
   // The same circle in the face's plane (not tilted) stays a circle.
   const double flat[10] = {0, 0, 0, 0, 0, 1, 1, 0, 0, R};
   std::unique_ptr<Curve> inPlane = curves::makeEllipse(flat, 3, R, R);

@@ -14,8 +14,8 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { around, chooseLod, describeStretched, meshDeflections, type Diagnostic, type Mesh, type Properties,
   type Vec3 } from 'cad-scene';
-import { AXIS_VIEWS, clipTo, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs, setAspect,
-  smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
+import { AXIS_VIEWS, clipTo, cornerView, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs,
+  setAspect, smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
   from './camera.ts';
 import type { CameraState } from './view-state.ts';
 import { formatOf, type Format } from './formats.ts';
@@ -98,6 +98,8 @@ export interface MeshedWith {
   profile: TessellationSettings['profile'];
   linearDeflection: number;
   angularDeflection: number;
+  /** Absent: an older recording's, from before edges had an angle of their own (tessellation.ts's withEdgeAngle). */
+  edgeAngularDeflection?: number;
   /** Seconds a part could take (which decides which parts time out). */
   timeout: number;
   /** Whether the models were healed, and with which fixes. */
@@ -113,9 +115,9 @@ export interface MeshedWith {
 
 /** The settings' MeshedWith (copies). */
 export function meshedWithOf(s: TessellationSettings): MeshedWith {
-  const { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal, healFixes, healFit,
-    minAngle, keepFailing, target } = s;
-  return { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal,
+  const { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
+    healFixes, healFit, minAngle, keepFailing, target } = s;
+  return { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
     healFixes: { ...healFixes }, healFit, minAngle, keepFailing, target };
 }
 
@@ -283,7 +285,10 @@ export class Viewer {
   private drawing = false;
   /** What the pointer is over changed (undefined: nothing, or it left the view). */
   onHover?: (hit: Pick | undefined) => void;
-  /** The file's axes (gnomon.ts), drawn over the view where `gnomonBox` is while a model is shown and `showGnomon`. */
+  /**
+   * The file's axes and the view cube (gnomon.ts; each shown or not by its showAxes and showCube), drawn over the view
+   * where `gnomonBox` is while a model is shown and `showGnomon`.
+   */
   readonly gnomon = new Gnomon();
   showGnomon = true;
   private gnomonElement?: HTMLElement;
@@ -294,6 +299,8 @@ export class Viewer {
   /** A click on a corner or an edge of the view cube asks for a view along it (camera.ts's cubeLook); else setView. */
   onCubeLook?: (look: { dir: readonly [number, number, number]; up: readonly [number, number, number] },
     shift: boolean) => void;
+  /** A right-click or a long press on the gnomon (one of its targets, as a click or a tap would hit), not a pick. */
+  onGnomonMenu?: (at: { clientX: number; clientY: number }) => void;
   /** The view cube's tooltip (cubeTip), made when first shown. */
   private tip?: HTMLElement;
 
@@ -430,8 +437,8 @@ export class Viewer {
       if (press) clearTimeout(press.timer);
       press = undefined;
     };
-    const contextPick = (x: number, y: number) => {
-      if (this.gnomonTarget(x, y, true)) return;
+    const contextPick = (x: number, y: number, touch: boolean) => {
+      if (this.gnomonTarget(x, y, touch)) return this.onGnomonMenu?.({ clientX: x, clientY: y });
       this.onContextPick?.(this.pickAt(x, y), { clientX: x, clientY: y });
     };
     canvas.addEventListener('pointerdown', (e) => {
@@ -442,7 +449,7 @@ export class Viewer {
         const { clientX: x, clientY: y } = e;
         press = { id: e.pointerId, fired: false, timer: setTimeout(() => {
           if (press) press.fired = true;
-          contextPick(x, y);
+          contextPick(x, y, true);
         }, LONG_PRESS_MS) };
       }
     });
@@ -460,7 +467,7 @@ export class Viewer {
       const pressed = press?.id === e.pointerId && press.fired;
       if (press?.id === e.pointerId) stopPress();
       if (!d || !single || pressed || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
-      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY);
+      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY, false);
       if (e.button > 0 || performance.now() - d.t > 600) return;
       // On the gnomon: its view (or nothing, if the view is that already), not a pick.
       const target = this.gnomonTarget(e.clientX, e.clientY, e.pointerType === 'touch');
@@ -494,7 +501,9 @@ export class Viewer {
       this.gnomonPointer(e.clientX, e.clientY);
       const target = this.gnomonTarget(e.clientX, e.clientY);
       canvas.style.cursor = target ? 'pointer' : '';
-      const view = typeof target === 'object' ? this.gnomonView(target) : undefined;
+      // (A face's view, or the view a corner looks as: Look Along an Axis's, with its key.)
+      const view = typeof target === 'object' ? this.gnomonView(target) ?? cornerView(target.cube,
+        this.gnomon.axesInWorld) : undefined;
       this.cubeTip(e.pointerType === 'touch' ? undefined : view, e.clientX, e.clientY);
     });
     for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
@@ -855,7 +864,7 @@ export class Viewer {
   }
 
   /**
-   * Shows the view cube's tooltip for a face's view near a point (client pixels): the view's name and its key, the key
+   * Shows the view cube's tooltip for a face's or a corner's view near a point (client pixels): the view's name and its key, the key
    * as the controls show theirs (.cv-key); no view, hidden.
    */
   private cubeTip(view?: ViewName, x = 0, y = 0): void {
