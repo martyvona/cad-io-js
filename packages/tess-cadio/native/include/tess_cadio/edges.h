@@ -235,6 +235,12 @@ struct FaceBoundary {
    */
   bool keptPoleUses = false, droppedPoleUses = false;
   /**
+   * Its one edge loop lies wholly at a pole (every sample within the tolerance of it: trj3_s1-al-214 #6704's faces
+   * healing closed through the pole, under a tolerance of 1 mm), so in (u, v) it is no domain: kept as it is, its
+   * uses' samples in order, for PartMesher to fan where the face is under the part's tolerance (else it fails).
+   */
+  bool loopAtPole = false;
+  /**
    * Boundary folds repaired: a point whose (u, v) made a convex corner with its loop's neighbours while its 3D point
    * turns the other way about the surface's normal there (an ear on it would face against the surface: vertices off
    * their surface past its range's edge, their feet clamped), its (u, v) moved onto their (u, v) chord, at its share

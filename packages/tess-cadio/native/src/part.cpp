@@ -2546,7 +2546,7 @@ struct PartMesher::Impl {
         }
     // (Not where the seam's side wasn't settled: such a boundary is a guess, and its face stays singular.)
     std::vector<Fan> fans;
-    if (fb.status == Status::ok) fans = makeFans(f, fb);
+    if (fb.status == Status::ok && !fb.loopAtPole) fans = makeFans(f, fb);
     // The domain: the loops' points, then the interior chains' (segments between consecutive ones). A point exactly
     // equal to one before, in (u, v) and in 3D, is that point again (mesh2d.h's Domain2): a vertex a loop passes
     // twice (a hole of circles touching at their vertices), or loops share.
@@ -2846,18 +2846,46 @@ struct PartMesher::Impl {
     // output's sense keeps the loop's: at once where it's no wider than the deflection either, else where meshing
     // fails.)
     const double tol = cadgeom::Tolerances(m).part();
+    // (A loop wholly at a pole, FaceBoundary::loopAtPole: every sample within the part's tolerance of one pole, so
+    // the face is: fanned from its sample nearest that pole, the samples maybe farther apart than the tolerance.)
+    size_t apex = 0;
+    bool aroundPole = false;
+    if (fb.loopAtPole && d.loops.size() == 1 && surfaces[f]) {
+      std::vector<Singularity> sg;
+      surfaces[f]->singularities(sg);
+      for (const Singularity& g : sg) {
+        if (g.kind == Singularity::normalVanishes || aroundPole) continue;
+        bool all = true;
+        for (const BoundaryPoint& q : bp) all = all && norm(q.point - g.point) <= tol;
+        if (!all) continue;
+        aroundPole = true;
+        const std::vector<int32_t>& L = d.loops[0];
+        for (size_t k = 1; k < L.size(); k++)
+          if (norm(bp[L[k]].point - g.point) < norm(bp[L[apex]].point - g.point)) apex = k;
+      }
+    }
     const bool fannable = o.fanUnderTolerance && d.loops.size() == 1 && d.loops[0].size() >= 3 &&
-      std::set<int32_t>(d.loops[0].begin(), d.loops[0].end()).size() == d.points.size() && underTolerance(bp, tol);
+      std::set<int32_t>(d.loops[0].begin(), d.loops[0].end()).size() == d.points.size() &&
+      (fb.loopAtPole ? aroundPole : underTolerance(bp, tol));
     auto fan = [&](Mesh2& mesh) {
       mesh = Mesh2{};
       mesh.status = Status::ok;
       mesh.points = d.points;
-      const std::vector<int32_t>& L = d.loops[0];
+      std::vector<int32_t> L = d.loops[0];
+      std::rotate(L.begin(), L.begin() + static_cast<long>(apex), L.end());
       for (size_t k = 1; k + 1 < L.size(); k++) mesh.triangles.insert(mesh.triangles.end(), {L[0], L[k], L[k + 1]});
       out.fannedUnderTolerance = true;
     };
     Mesh2 mesh;
-    if (fannable && underTolerance(bp, std::fmin(tol, o.d.linear))) fan(mesh);
+    // (A loop wholly at a pole, FaceBoundary::loopAtPole, is no domain in (u, v): fanned at once where the fan's rule
+    // takes it, else failed.)
+    if (fb.loopAtPole && !fannable) {
+      out.status = Status::invalidModel;
+      out.cause = o.fanUnderTolerance ? "its edge loop wholly at a pole, not within the part's tolerance of it"
+        : "its edge loop wholly within the tolerance of a pole, not fanned (fanUnderTolerance off)";
+      return;
+    }
+    if (fannable && (fb.loopAtPole || underTolerance(bp, std::fmin(tol, o.d.linear)))) fan(mesh);
     else mesh = meshDomain(d);
     // (Meshing from the seeds failed, or left a triangle its criteria refuse, which a kept point can stand in the way
     // of without the triangle asking a split: from the boundary alone, as the first time. Not where each refused one

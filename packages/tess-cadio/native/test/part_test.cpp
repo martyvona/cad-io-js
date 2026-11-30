@@ -404,6 +404,44 @@ TEST_CASE("a plane with a slit its loop runs out and back (slitCut), under the a
   }
 }
 
+TEST_CASE("a face whose one loop lies within the part's tolerance of a pole (poleLoopsCut): its loop kept, fanned "
+  "from its sample at the pole (fanUnderTolerance), watertight with its neighbours; failed without the fan") {
+  for (bool on : {true, false}) {
+    cadgeom::Model m = load("poleLoopsCut");
+    REQUIRE(m.ok());
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    o.fanUnderTolerance = on;
+    PartMesher pm(m, o);
+    const uint32_t* id = m.u32(CBR_FACE_ID);
+    std::vector<Vec3> apexes;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      const bool pole = id[f] == 1311 || id[f] == 1312;
+      if ((fm.status == cadgeom::Status::ok) != (on || !pole) || fm.fannedUnderTolerance != (on && pole))
+        std::printf("  poleLoopsCut %s: #%u status %d (%s), fanned %d\n", on ? "on" : "off", id[f],
+          static_cast<int>(fm.status), fm.cause.c_str(), fm.fannedUnderTolerance ? 1 : 0);
+      CHECK((fm.status == cadgeom::Status::ok) == (on || !pole));
+      CHECK(fm.fannedUnderTolerance == (on && pole));
+      CHECK(pm.edges().face(f).loopAtPole == pole);
+      if (!(on && pole) || fm.triangles.empty()) continue;
+      // (Every triangle has the loop's sample at the pole, the vertex the two lines share, as a corner.)
+      const Vec3 apex = fm.points[fm.triangles[0]];
+      apexes.push_back(apex);
+      for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+        bool has = false;
+        for (int k = 0; k < 3; k++) has = has || norm(fm.points[fm.triangles[t + k]] - apex) == 0;
+        CHECK(has);
+      }
+    }
+    if (on) {
+      CHECK(apexes.size() == 2 && norm(apexes[0] - apexes[1]) == 0);
+      CHECK(sharedEdges(m, pm, "poleLoopsCut") == 0);
+      CHECK(overUsedSides(pm, m.faces()) == 0);
+    }
+  }
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
   // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)
@@ -570,12 +608,23 @@ TEST_CASE("a strip whose ends are within the tolerance: refined past them (froze
   }
 }
 
-TEST_CASE("a face whose edge loops all lie within the tolerance of a pole: invalidModel, and said so") {
-  // capWithinPole: a cap of radius 0.2 at a pole under an uncertainty of 1, its circle dropped as on the pole line;
-  // not a face without loops (loopless's plane, which has none and no natural extent, keeps that cause).
+TEST_CASE("a face whose edge loops all lie within the tolerance of a pole: fanned (fanUnderTolerance), else "
+  "invalidModel, and said so") {
+  // capWithinPole: a cap of radius 0.2 at a pole under an uncertainty of 1, its circle on the pole line in (u, v):
+  // fanned over its samples (FaceBoundary::loopAtPole); without the fan, failed, not as a face without loops
+  // (loopless's plane, which has none and no natural extent, keeps that cause).
   cadgeom::Model m = load("capWithinPole");
   REQUIRE(m.ok());
-  PartMesher pm(m, options(0.1, 0.26));
+  {
+    PartMesher pm(m, options(0.1, 0.26));
+    const FaceMesh& fm = pm.face(0);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK(fm.fannedUnderTolerance);
+    CHECK_EQ(fm.triangles.size() / 3 + 2, pm.edges().face(0).loops[0].size());
+  }
+  PartOptions o = options(0.1, 0.26);
+  o.fanUnderTolerance = false;
+  PartMesher pm(m, o);
   const FaceMesh& fm = pm.face(0);
   CHECK(fm.status == cadgeom::Status::invalidModel);
   CHECK(fm.triangles.empty());

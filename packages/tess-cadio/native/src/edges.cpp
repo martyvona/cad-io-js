@@ -2745,6 +2745,25 @@ struct EdgeMesh::Impl {
     std::vector<std::vector<BoundaryPoint>> loops;
     std::vector<BoundaryPoint> joined, joinedB;
     int atPole = 0;  // edge loops dropped as lying on a pole line
+    int edgeLoops = 0;
+    // (The first loop dropped at a pole: its uses' own samples in order, each junction once, no pole line between
+    // them; kept where it is the face's one loop.)
+    std::vector<BoundaryPoint> poleLoop;
+    auto keepPoleLoop = [&](const std::vector<int>& all) {
+      if (!poleLoop.empty()) return;
+      std::vector<BoundaryPoint> pts;
+      auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+      for (int c : all) {
+        std::vector<BoundaryPoint> run;
+        std::vector<int> owner;
+        coedgePoints(c, {0, 0}, run, owner, 0);
+        for (const BoundaryPoint& q : run)
+          if (q.kind == BoundaryPoint::edgeSample && (pts.empty() || !same(pts.back().point, q.point)))
+            pts.push_back(q);
+      }
+      if (pts.size() > 1 && same(pts.front().point, pts.back().point)) pts.pop_back();
+      if (pts.size() >= 3) poleLoop = std::move(pts);
+    };
     for (int i = 0; i < m.faceLoopCount(f); i++) {
       int l = m.faceFirstLoop(f) + i;
       if (m.loopKind(l) == CBR_LOOP_VERTEX) {
@@ -2754,6 +2773,7 @@ struct EdgeMesh::Impl {
         out.interior.push_back({{BoundaryPoint::vertexPoint, si.uv, -1, -1, p}});
         continue;
       }
+      edgeLoops++;
       std::vector<int> internal;
       // (A loop's uses wholly at a pole kept unless its face needs a cut, as makeCut found, or dropPoleUses asked:
       // FaceBoundary::keptPoleUses.)
@@ -2785,6 +2805,7 @@ struct EdgeMesh::Impl {
       Chain ch = chain(f, cs, &all);
       if (ch.pts.size() >= 2 && chainPole(f, ch) >= 0) {  // (its pole line comes with the cut)
         atPole++;
+        keepPoleLoop(all);
         continue;
       }
       out.status = worse(out.status, ch.status);
@@ -2907,6 +2928,11 @@ struct EdgeMesh::Impl {
     // Nothing but vertex loops, or no loops (a sphere bounded by a point): the surface's natural extent, where it
     // has one (makeNatural).
     if (loops.empty() && F.natural != Face::Natural::none) loops.push_back(naturalLoop(f));
+    // The face's one edge loop wholly at a pole: kept as its uses run, for the fan (FaceBoundary::loopAtPole).
+    if (loops.empty() && atPole == 1 && edgeLoops == 1 && !poleLoop.empty()) {
+      loops.push_back(std::move(poleLoop));
+      out.loopAtPole = true;
+    }
     if (!m.faceSameSense(f))
       for (auto& l : loops) std::reverse(l.begin(), l.end());
     if (loops.empty() && atPole > 0) {

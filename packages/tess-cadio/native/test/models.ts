@@ -340,7 +340,7 @@ export function cap(pcurve = false, rest = false, below = false): BrepBuilder {
 
 /**
  * A cap of radius 0.2 about the north pole of a sphere of radius 10 under an uncertainty of 1: its one edge loop all
- * within the tolerance of the pole, so nothing to mesh (trj3_s1-al-214's caps).
+ * within the tolerance of the pole, so no domain in (u, v), its loop fanned (trj3_s1-al-214's caps).
  */
 export function capWithinPole(): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 1 });
@@ -3525,6 +3525,12 @@ export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
  */
 export const slitCut = (): BrepBuilder => cut('bug24383-slit.cbr');
 /**
+ * trj3_s1-al-214 #6704's #1311 and #1312, healed (cad-heal's poleClose: each one B-spline edge arcing about 0.8 mm
+ * round its surface's pole, closed by two lines through a vertex at the pole that the two share), with #1309 and
+ * #1310 beside them; tolerance 1: every sample within it of the pole, the faces 1.63 mm across.
+ */
+export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3615,7 +3621,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
   poleEdgeLune, ballWithFlat: () => ballWithFlat(),
