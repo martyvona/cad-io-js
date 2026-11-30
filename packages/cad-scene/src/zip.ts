@@ -21,6 +21,11 @@ import type { TessellationResult } from './tessellator.ts';
 
 /** The width a zip holds to, times the deflection: the old boundary to the polylines, the old points to the new. */
 export const ZIP_WIDTH = 1;
+/**
+ * A loop of a face zipped whole is split at two of its corners only where it has at most this many (a pair each tried,
+ * so the work grows as their square).
+ */
+export const ZIP_SPLIT_CORNERS = 8;
 
 export interface Zipped {
   /** The result, zipped (`r` itself where nothing was). */
@@ -33,6 +38,11 @@ export interface Zipped {
   open: number[];
   /** Why each face asked for with an open edge wasn't zipped, by id. */
   skipped: Map<number, string>;
+  /**
+   * The open edges of three or more faces met (not a manifold in the model: left as they are, the faces with them not
+   * zipped), by id, each with how far apart its polylines are where it has several (manyFacesGap).
+   */
+  manyFaces: { edge: number; polylines: number; gap: number }[];
 }
 
 type V3 = [number, number, number];
@@ -87,8 +97,10 @@ type Corner = V3 | number;
  * its edges' polylines'. A result without edge polylines comes back as it is.
  */
 export function zipFaces(d: BrepData, r: TessellationResult, deflection: number, faces: ReadonlySet<number>): Zipped {
-  const skipped = new Map<number, string>();
-  const none = (open: number[]): Zipped => ({ result: r, zipped: [], faces: [], open, skipped });
+  const skipped = new Map<number, string>(), many = new Map<number, { edge: number; polylines: number; gap: number }>();
+  const manyFaces = () => [...many.values()].sort((a, b) => a.edge - b.edge);
+  const none = (open: number[]): Zipped => ({ result: r, zipped: [], faces: [], open, skipped,
+    manyFaces: manyFaces() });
   if (!r.edges || !r.edgePositions) return none([]);
   const open0 = openEdges(d, r).open;
   if (!open0.length) return none([]);
@@ -116,8 +128,8 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
     const t = tris.get(f.entityId) ?? tris.set(f.entityId, []).get(f.entityId)!;
     for (let k = f.start; k < f.start + f.count; k++) t.push(r.indices[k]!);
   }
-  // Each edge's polyline (where it has exactly one with points).
-  const polyline = new Map<number, V3[] | null>();
+  // Each edge's polyline (where it has exactly one with points), and all of them.
+  const polyline = new Map<number, V3[] | null>(), polylines = new Map<number, V3[][]>();
   for (const e of r.edges) {
     if (e.entityId === null || e.count === 0) continue;
     const pts: V3[] = [];
@@ -126,6 +138,7 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       pts.push([r.edgePositions[j]!, r.edgePositions[j + 1]!, r.edgePositions[j + 2]!]);
     }
     polyline.set(e.entityId, polyline.has(e.entityId) ? null : pts);
+    (polylines.get(e.entityId) ?? polylines.set(e.entityId, []).get(e.entityId)!).push(pts);
   }
   // A face's mesh edges by position: how many of its triangles have each, and one of them (its offset, its ends as
   // that triangle runs).
@@ -174,6 +187,11 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
         let kind: Use['kind'] = 'joined';
         if (P && lacks(P) && others.length && others.every((x) => !meshed(x))) kind = 'free';
         else if (open.has(id) || (P && lacks(P))) {
+          if (others.length > 1) {
+            const Ps = polylines.get(id) ?? [];
+            many.set(id, { edge: id, polylines: Ps.length, gap: manyFacesGap(Ps) });
+            bad = 'an open edge of three or more faces'; break;
+          }
           if (others.length !== 1 || faces.has(others[0]!) || !P) { bad = 'an open edge not shared with the other '
             + 'backend\'s face alone'; break; }
           kind = 'open';
@@ -312,11 +330,32 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       }
       return undefined;
     };
-    // A closed loop's points split where farthest from its start, both halves run from the start: zipped.
-    const zipLoop = (L: readonly V3[]) => {
+    // A closed loop's points (`corners` the indices where one coedge's polyline meets the next) split where farthest
+    // from its start, both halves run from the start, and zipped; where those halves don't zip, split at two of its
+    // corners instead (a loop of at most ZIP_SPLIT_CORNERS), of the splits whose halves zip the one whose longest new
+    // edge is shortest. (A strip's right split pairs its two long sides; a wrong one pairs a side with an end, its
+    // triangles reaching across the end along the strip. The farthest point fails where the strip curls: on a helix
+    // it isn't the other end. The area and the triangle count don't tell the splits apart, nor the edges' total
+    // length by much: LMP1 #172490's thread, 263.343 mm^2 and 11,735 triangles either way, 9,156 against 9,178 mm,
+    // the longest edge 0.338 against 1.008 mm.)
+    const zipLoop = (L: readonly V3[], corners: readonly number[]) => {
       let far = 0;
       L.forEach((p, i) => { if (dist(p, L[0]!) > dist(L[far]!, L[0]!)) far = i; });
-      return far ? zip(L.slice(0, far + 1), [L[0]!, ...L.slice(far).reverse()]) : undefined;
+      const z = far ? zip(L.slice(0, far + 1), [L[0]!, ...L.slice(far).reverse()]) : undefined;
+      if (z || corners.length < 2 || corners.length > ZIP_SPLIT_CORNERS) return z;
+      let best: Corner[][] | undefined, bestEdge = Infinity;
+      for (let x = 0; x < corners.length; x++) for (let y = x + 1; y < corners.length; y++) {
+        const i = corners[x]!, j = corners[y]!;
+        const zz = zip(L.slice(i, j + 1), [...L.slice(j), ...L.slice(0, i + 1)].reverse());
+        if (!zz) continue;
+        let longest = 0;
+        for (const c of zz) {
+          const p = c.map(pos);
+          longest = Math.max(longest, dist(p[0]!, p[1]!), dist(p[1]!, p[2]!), dist(p[2]!, p[0]!));
+        }
+        if (longest < bestEdge) { best = zz; bestEdge = longest; }
+      }
+      return best;
     };
     // The bands, run by run: the dropped triangles' boundary not along the run as one path, from near its start.
     const drop = new Set<number>();
@@ -362,13 +401,16 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       if (loops.length !== 1 || loops[0]!.some((c) => !c.P)) {
         fail(`its band not zipped (${band})`); continue;
       }
-      const L: V3[] = [];
+      const L: V3[] = [], corners: number[] = [];
       for (const c of loops[0]!) {
         if (L.length && kp(L[L.length - 1]!) !== kp(c.P![0]!)) { bad = 'polylines that don\'t chain'; break; }
+        if (!corners.length || corners[corners.length - 1] !== Math.max(L.length - 1, 0)) {
+          corners.push(Math.max(L.length - 1, 0));
+        }
         L.push(...(L.length ? c.P!.slice(1) : c.P!));
       }
       if (bad || kp(L[0]!) !== kp(L[L.length - 1]!)) { fail('polylines that don\'t chain'); continue; }
-      made = zipLoop(L.slice(0, -1));
+      made = zipLoop(L.slice(0, -1), corners.filter((i) => i < L.length - 1));
       if (!made) {
         fail(`neither its band (${band}) nor its loop (no triangle facing the face's way) zipped`);
         continue;
@@ -434,7 +476,24 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
   const result: TessellationResult = { ...r, positions: positions.slice(0, 3 * used),
     indices: Uint32Array.from(indices), faces: outFaces, ...(normals ? { normals: normals.slice(0, 3 * used) } : {}) };
   const still = openEdges(d, result).open;
-  return { result, zipped: zipped.filter((id) => !still.includes(id)), faces: zippedFaces, open: still, skipped };
+  return { result, zipped: zipped.filter((id) => !still.includes(id)), faces: zippedFaces, open: still, skipped,
+    manyFaces: manyFaces() };
+}
+
+/** How far apart an edge's polylines are: the farthest any point of one lies from another (0 for fewer than two). */
+export function manyFacesGap(Ps: readonly (readonly V3[])[]): number {
+  let m = 0;
+  for (const P of Ps) for (const Q of Ps) if (P !== Q) for (const p of P) m = Math.max(m, project(Q, p).d);
+  return m;
+}
+
+/** The note for open edges of three or more faces, which the zip leaves to the join. */
+export function manyFacesMessage(edges: Zipped['manyFaces']): string {
+  const n = edges.length;
+  return `${n} open ${n === 1 ? 'edge' : 'edges'} of three or more faces not zipped (not a manifold in the model: `
+    + `left to the join): ${edges.slice(0, 10).map((e) => `#${e.edge} (${e.polylines < 2 ? `${e.polylines} `
+      + `${e.polylines === 1 ? 'polyline' : 'polylines'}` : `its ${e.polylines} polylines up to ${e.gap.toFixed(3)} `
+      + 'apart'})`).join(', ')}${n > 10 ? ', ...' : ''}`;
 }
 
 /** The note for edges zipped. */
@@ -457,8 +516,9 @@ export function zipResult(d: BrepData, r: TessellationResult, deflection: number
 }
 
 /**
- * zipResult, and where it comes back as `r` itself having joined it to see what the join leaves open, that join
- * (joinEdges of `r`), for joinResult to take rather than joining `r` again.
+ * zipResult, and where it comes back with `r`'s mesh (`r` itself, or with the note of edges of three or more faces)
+ * having joined it to see what the join leaves open, that join (joinEdges of `r`), for joinResult to take rather than
+ * joining `r` again.
  */
 export function zipJoin(d: BrepData, r: TessellationResult, deflection: number, faces: ReadonlySet<number>):
   { result: TessellationResult; joined?: Joined } {
@@ -467,8 +527,10 @@ export function zipJoin(d: BrepData, r: TessellationResult, deflection: number, 
   for (const e of joined.open) for (const f of users.get(e) ?? []) if (faces.has(f)) need.add(f);
   if (!need.size) return { result: r, joined };
   const z = zipFaces(d, r, deflection, need);
-  if (!z.zipped.length) return { result: r, joined };
-  const diagnostics: Diagnostic[] = [{ severity: 'info', message: zippedMessage(z.zipped.length, z.faces) },
+  const many: Diagnostic[] = z.manyFaces.length ? [{ severity: 'info', message: manyFacesMessage(z.manyFaces) }] : [];
+  // (Nothing zipped: the result's mesh as it was, so the join made of it still holds.)
+  if (!z.zipped.length) return { result: many.length ? { ...r, diagnostics: [...r.diagnostics, ...many] } : r, joined };
+  const diagnostics: Diagnostic[] = [{ severity: 'info', message: zippedMessage(z.zipped.length, z.faces) }, ...many,
     ...r.diagnostics.filter((x) => !openEdgesCount([x]))];
   if (z.open.length) diagnostics.push({ severity: 'error', message: openEdgesMessage(z.open.length) });
   const out = { ...z.result, diagnostics };

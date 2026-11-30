@@ -18,8 +18,10 @@
 #include <string>
 
 #include "cad_geom/curve.h"
+#include "cad_geom/predicates.h"
 #include "cad_geom/project.h"
 #include "cad_geom/surface.h"
+#include "iso_geom.h"
 
 namespace tesscadio {
 
@@ -51,21 +53,32 @@ constexpr double kNarrowSpan = 1e-9;
 constexpr double kCrossingFloor = 1e-2;
 /** Pole lines: at least this many points per period. */
 constexpr int kMinPolePoints = 16;
+/** Passes of repairTouches over a face's loops: each a move per crossing it finds, the moves' extents seen next. */
+constexpr int kTouchPasses = 4;
+/**
+ * How far apart in 3D, as a fraction of the coordinates' size, two chords at their crossing in (u, v) must be for it to
+ * be a touch: past rounding (on a plane, where (u, v) is 3D, chords that cross meet at X up to rounding).
+ */
+constexpr double kTouchApart = 1e-12;
+
+/** Segments a b and c d meeting anywhere but at shared ends (exactly, by orient2d). */
+bool segmentsMeet(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+  const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+  const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  auto on = [](Vec2 p, Vec2 q, Vec2 x, double o) {
+    return o == 0 && std::min(p.x, q.x) <= x.x && x.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= x.y &&
+      x.y <= std::max(p.y, q.y);
+  };
+  const bool sameA = (a.x == c.x && a.y == c.y) || (a.x == d.x && a.y == d.y);
+  const bool sameB = (b.x == c.x && b.y == c.y) || (b.x == d.x && b.y == d.y);
+  return (!sameA && !sameB) && (on(a, b, c, o1) || on(a, b, d, o2) || on(c, d, a, o3) || on(c, d, b, o4));
+}
 
 Status worse(Status a, Status b) { return a == Status::ok ? b : a; }
 
-/** What an edge is sampled on: its parameter to a 3D point, with bounds on its derivatives over a range. */
-struct Geom {
-  virtual ~Geom() = default;
-  virtual Vec3 at(double t) const = 0;
-  virtual Vec3 d1(double t) const = 0;
-  /** An upper bound on |C^(order)| over [a, b] (order 1 or 2); infinity where none. */
-  virtual double bound(double a, double b, int order) const = 0;
-  /** The less smooth parameters inside (a, b), sorted. */
-  virtual void breaks(double a, double b, std::vector<double>& out) const = 0;
-  /** Whether the speed vanishes somewhere in [a, b] (the angle can't be bounded there). */
-  virtual bool singular(double a, double b) const = 0;
-};
+using detail::Geom;
+using detail::IsoGeom;
 
 struct CurveGeom : Geom {
   const Curve& c;
@@ -177,44 +190,6 @@ struct ComposedGeom : Geom {
     pc.singular({a, b}, z);
     return !z.empty();
   }
-};
-
-/** A surface's iso-line (a cut): coordinate `free` runs as the parameter, the other fixed at `fixed`. */
-struct IsoGeom : Geom {
-  const Surface& s;
-  int free;
-  double fixed;
-  IsoGeom(const Surface& surface, int f, double x) : s(surface), free(f), fixed(x) {}
-  Vec2 uv(double t) const { return free == 1 ? Vec2{fixed, t} : Vec2{t, fixed}; }
-  Vec3 at(double t) const override {
-    SurfacePoint p;
-    Vec2 q = uv(t);
-    s.eval(q.x, q.y, 0, p);
-    return p.p;
-  }
-  Vec3 d1(double t) const override {
-    SurfacePoint p;
-    Vec2 q = uv(t);
-    s.eval(q.x, q.y, 1, p);
-    return free == 1 ? p.dv : p.du;
-  }
-  double bound(double a, double b, int order) const override {
-    Range rf{a, b}, rx{fixed, fixed};
-    double o[3] = {kInf, kInf, kInf};
-    if (s.derivBound(free == 1 ? rx : rf, free == 1 ? rf : rx, order, o) == Status::ok) {
-      double m = order == 1 ? o[free] : (free == 1 ? o[2] : o[0]);
-      if (std::isfinite(m)) return m;
-    }
-    return kInf;
-  }
-  void breaks(double a, double b, std::vector<double>& out) const override {
-    std::vector<double> us, vs;
-    Range rf{a, b}, rx{fixed, fixed};
-    s.breaks(free == 1 ? rx : rf, free == 1 ? rf : rx, us, vs);
-    for (double x : free == 1 ? vs : us)
-      if (x > a && x < b) out.push_back(x);
-  }
-  bool singular(double, double) const override { return false; }
 };
 
 struct Criteria {
@@ -460,9 +435,10 @@ struct EdgeMesh::Impl {
     double spacing = kInf;
     int polePerPeriod = kMinPolePoints;
     // The cut, where its loops wind: the period's direction d, the fixed value, the pseudo-edge, the loops it joins
-    // (loop rows; -1 for the pole), where it crosses them, the pole's singularity.
+    // (loop rows; -1 for the pole), where it crosses them, the pole's singularity. A leaning cut's shear: its d value
+    // at the other coordinate y is cut + shear (y - shearAt) (0: an iso-line).
     int cutDir = -1, pseudo = -1, loopA = -1, loopB = -1, pole = -1;
-    double cut = 0;
+    double cut = 0, shear = 0, shearAt = 0;
     Crossing cross[2];
     bool againstSense = false;  // a loop of it runs against its sense (Chain::againstSense)
     Status status = Status::ok;
@@ -663,6 +639,330 @@ struct EdgeMesh::Impl {
         B.uv = to;
         n++;
       }
+    }
+    return n;
+  }
+
+  /**
+   * Face f's loops' spikes repaired, counted: where a loop turns straight back at a point V along one line in (u, v)
+   * (its two segments there exactly collinear, the second back over the first), the nearer of V's neighbours lies on
+   * V's other segment, the mesher's boundary through its own point (trj7_b1-ec-214 #10's #18168: two vertices 2.2e-5
+   * mm apart on its side v = 1, their (u, v) in reversed order). That neighbour P is moved off the line to the face's
+   * side of that segment (left, the loops counterclockwise), its 3D point kept, by the least step that leaves the
+   * line (1e-3 of its distance from V in (u, v)): where P and V are within the face's tolerance in 3D, the surface at
+   * the new (u, v) is within it of P's point (as repairFolds), and neither of P's new segments crosses or touches any
+   * other of the loops'.
+   */
+  int repairSpikes(int f, std::vector<std::vector<BoundaryPoint>>& loops) const {
+    const Face& F = faces[f];
+    const double within = tols.face(f);
+    int n = 0;
+    for (auto& L : loops) {
+      const size_t k = L.size();
+      if (k < 4) continue;
+      for (size_t i = 0; i < k; i++) {
+        const size_t ia = (i + k - 1) % k, ic = (i + 1) % k;
+        const Vec2 A = L[ia].uv, V = L[i].uv, C = L[ic].uv;
+        if (cadgeom::orient2d(A, V, C) != 0 || !(dot(V - A, C - V) < 0)) continue;
+        // (P: the neighbour nearer V, on V's segment to the other, Q; that segment runs V to Q or Q to V.)
+        const bool pa = norm(V - A) < norm(C - V);
+        const size_t ip = pa ? ia : ic;
+        const Vec2 Q = pa ? C : A;
+        BoundaryPoint& P = L[ip];
+        if (P.kind == BoundaryPoint::poleLine || !(norm(P.point - L[i].point) <= within)) continue;
+        // (The face's side of the segment through P: left of its direction in the loop's order.)
+        const Vec2 dir = pa ? Q - V : V - Q;
+        const double len = std::hypot(dir.x, dir.y), step = 1e-3 * norm(V - P.uv);
+        if (!(len > 0 && step > 0)) continue;
+        const Vec2 to = P.uv + (step / len) * Vec2{-dir.y, dir.x};
+        SurfacePoint q;
+        if (F.s->eval(to.x, to.y, 0, q) != Status::ok || !(norm(q.p - P.point) <= within)) continue;
+        // (P's two segments as they'd be, against every segment of the loops but themselves.)
+        const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
+        bool clear = true;
+        for (const auto& M : loops)
+          for (size_t j = 0; j < M.size() && clear; j++) {
+            const BoundaryPoint *s0 = &M[j], *s1 = &M[(j + 1) % M.size()];
+            if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
+            clear = !segmentsMeet(before, to, s0->uv, s1->uv) && !segmentsMeet(to, after, s0->uv, s1->uv);
+          }
+        if (!clear) continue;
+        P.uv = to;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * repairTouches' move of a run, where no one point can be moved: loop lb's use of one edge (B) at its segment from
+   * point ib, beside loop la's use of another (A) at its segment from point ia, the two interleaving in (u, v) over a
+   * stretch closer than the chords' sag (a cusp: the loop out along one edge to a vertex and straight back along the
+   * other, the two within the tolerance in 3D; LMP1 #172719's #1057813 after splits). From that segment outwards both
+   * ways along B: up to a point at one of A's in 3D (their vertex: an anchor, kept, offset 0 there), or to the first
+   * point of B left of A's polyline (the face's side, the loops counterclockwise) whose segment outwards meets none of
+   * A's (a clean end, kept, offset there the less of half its distance from A's polyline and the run's widest). B's
+   * points between are laid on A's polyline in (u, v) at their own feet, made monotone from one end's foot to the
+   * other's, and stepped left of it by the offset varying linearly between the ends', their 3D points kept. All or
+   * nothing: every moved point of B within the tolerance of A in 3D, the surface at each new (u, v) within it of its
+   * point, and B's new segments meeting none of the loops'.
+   */
+  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib) const {
+    const Face& F = faces[f];
+    const double within = tols.face(f);
+    std::vector<BoundaryPoint>&LA = loops[la], &LB = loops[lb];
+    const size_t ka = LA.size(), kb = LB.size();
+    const int ea = LA[(ia + 1) % ka].edgeIndex, eb = LB[(ib + 1) % kb].edgeIndex;
+    auto same = [](const Vec3& x, const Vec3& y) { return x.x == y.x && x.y == y.y && x.z == y.z; };
+    // (Whether p is one of edge e's samples in 3D: a junction's point carries either edge, so it is tested so.)
+    auto sampleOf = [&](int e, const Vec3& p) {
+      for (const Vec3& q : edges[e].s.points)
+        if (same(q, p)) return true;
+      return false;
+    };
+    // A's polyline: the points carrying edge ea contiguous with ia's segment's end, in loop order, with the point at
+    // either end beyond them where it is one of ea's samples (their vertex); and their arc lengths in (u, v).
+    std::vector<size_t> chain;  // point indices; segment c from chain[c] to chain[c + 1]
+    {
+      size_t s = (ia + 1) % ka, c = 0;
+      while (c + 1 < ka && LA[(s + ka - 1) % ka].edgeIndex == ea) s = (s + ka - 1) % ka, c++;
+      if (c + 1 < ka && sampleOf(ea, LA[(s + ka - 1) % ka].point)) s = (s + ka - 1) % ka;
+      chain.push_back(s);
+      size_t j = (s + 1) % ka;
+      for (; chain.size() < ka && LA[j].edgeIndex == ea; j = (j + 1) % ka) chain.push_back(j);
+      if (chain.size() < ka && sampleOf(ea, LA[j].point)) chain.push_back(j);
+    }
+    if (chain.size() < 2) return false;
+    std::vector<double> at(chain.size(), 0);
+    for (size_t c = 1; c < chain.size(); c++) at[c] = at[c - 1] + norm(LA[chain[c]].uv - LA[chain[c - 1]].uv);
+    // (The nearest point of A's polyline to q in (u, v): its arc length, distance, which side (orient2d's sign).)
+    struct Foot {
+      double s = 0, d = kInf;
+      int side = 0;
+    };
+    auto foot = [&](Vec2 q) {
+      Foot best;
+      for (size_t c = 0; c + 1 < chain.size(); c++) {
+        const Vec2 a = LA[chain[c]].uv, b = LA[chain[c + 1]].uv, ab = b - a;
+        const double l2 = dot(ab, ab), t = l2 > 0 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0;
+        const double d = norm(q - (a + t * ab));
+        if (d < best.d) {
+          const double o = cadgeom::orient2d(a, b, q);
+          best = {at[c] + t * (at[c + 1] - at[c]), d, o > 0 ? 1 : o < 0 ? -1 : 0};
+        }
+      }
+      return best;
+    };
+    auto onChain = [&](Vec2 p, Vec2 q) {
+      for (size_t c = 0; c + 1 < chain.size(); c++)
+        if (segmentsMeet(p, q, LA[chain[c]].uv, LA[chain[c + 1]].uv)) return true;
+      return false;
+    };
+    auto nearA = [&](const Vec3& p) {
+      double best = kInf;
+      for (size_t c = 0; c + 1 < chain.size(); c++) {
+        const Vec3 a = LA[chain[c]].point, ab = LA[chain[c + 1]].point - a;
+        const double l2 = dot(ab, ab), t = l2 > 0 ? std::clamp(dot(p - a, ab) / l2, 0.0, 1.0) : 0;
+        best = std::min(best, norm(p - (a + t * ab)));
+      }
+      return best;
+    };
+    auto isA = [&](const Vec3& p) { return sampleOf(ea, p); };
+    // The ends: walking outwards from ib (backwards) and from ib + 1 (forwards).
+    struct End {
+      size_t at;
+      bool anchor;
+      double off = 0;
+    };
+    std::vector<size_t> run;  // the points moved, in loop order
+    auto walk = [&](size_t from, int dir, End& end) {
+      std::vector<size_t> got;
+      for (size_t c = 0, j = from; c < kb; c++, j = (j + kb + dir) % kb) {
+        const BoundaryPoint& q = LB[j];
+        if (isA(q.point)) {
+          end = {j, true};
+          return got;
+        }
+        if (q.kind != BoundaryPoint::edgeSample && q.kind != BoundaryPoint::vertexPoint) break;
+        // (A point of another edge, the junction the walk reaches first, ends it where it is on the face's side.)
+        const BoundaryPoint& out = LB[(j + kb + dir) % kb];
+        const Foot fq = foot(q.uv);
+        const bool other = q.edgeIndex != eb;
+        if ((c > 0 || other) && fq.d > 0 && fq.side > 0 && (other || !onChain(q.uv, out.uv))) {
+          end = {j, false, 0.5 * fq.d};
+          return got;
+        }
+        if (other || !(nearA(q.point) <= within)) break;
+        got.push_back(j);
+      }
+      end = {kb, false};
+      return got;
+    };
+    End e0{kb, false}, e1{kb, false};
+    std::vector<size_t> back = walk(ib, -1, e0), fwd = walk((ib + 1) % kb, 1, e1);
+    if (e0.at == kb || e1.at == kb || back.size() + fwd.size() + 2 > kb) return false;
+    run.assign(back.rbegin(), back.rend());
+    run.insert(run.end(), fwd.begin(), fwd.end());
+    if (run.empty()) return false;
+    // (Each moved point at its own foot on A's polyline, made monotone from e0's to e1's; the offset at an anchor 0,
+    // at a clean end the least of its own distance's half and the run's widest distance from A.)
+    const double s0 = foot(LB[e0.at].uv).s, s1 = foot(LB[e1.at].uv).s, dir = s1 > s0 ? 1 : -1;
+    if (!(s1 != s0)) return false;
+    double wide = 0;
+    std::vector<double> place(run.size());
+    for (size_t r = 0; r < run.size(); r++) {
+      const Foot fr = foot(LB[run[r]].uv);
+      wide = std::max(wide, fr.d), place[r] = fr.s;
+    }
+    const double step = 1e-9 * std::fabs(s1 - s0);
+    double last = s0;
+    for (size_t r = 0; r < run.size(); r++) {
+      if (dir * (place[r] - last) < step) place[r] = last + dir * step;
+      last = place[r];
+    }
+    if (!(dir * (s1 - last) > 0)) return false;
+    const double off0 = e0.anchor ? 0 : std::min(e0.off, wide), off1 = e1.anchor ? 0 : std::min(e1.off, wide);
+    std::vector<Vec2> to(run.size());
+    for (size_t r = 0; r < run.size(); r++) {
+      const double s = place[r], w = (s - s0) / (s1 - s0), off = off0 + w * (off1 - off0);
+      size_t c = 0;
+      while (c + 2 < chain.size() && at[c + 1] < s) c++;
+      const Vec2 a = LA[chain[c]].uv, b = LA[chain[c + 1]].uv, ab = b - a;
+      const double l = norm(ab);
+      if (!(l > 0)) return false;
+      const Vec2 left{-ab.y / l, ab.x / l};
+      to[r] = a + ((s - at[c]) / (at[c + 1] - at[c])) * ab + off * left;
+      SurfacePoint sp;
+      if (F.s->eval(to[r].x, to[r].y, 0, sp) != Status::ok || !(norm(sp.p - LB[run[r]].point) <= within)) return false;
+    }
+    // (B's new segments, from e0 through the run to e1, against every segment of the loops but those.)
+    std::vector<Vec2> path{LB[e0.at].uv};
+    path.insert(path.end(), to.begin(), to.end());
+    path.push_back(LB[e1.at].uv);
+    std::vector<bool> mine(kb, false);
+    for (size_t j : run) mine[j] = true;
+    for (size_t p = 0; p + 1 < path.size(); p++)
+      for (const auto& M : loops)
+        for (size_t j = 0; j < M.size(); j++) {
+          const size_t j1 = (j + 1) % M.size();
+          if (&M == &LB && (mine[j] || mine[j1] || (j == e0.at && j1 == (e0.at + 1) % kb) ||
+            (j1 == e1.at && j == (e1.at + kb - 1) % kb)))
+            continue;
+          if (segmentsMeet(path[p], path[p + 1], M[j].uv, M[j1].uv)) return false;
+        }
+    for (size_t r = 0; r < run.size(); r++) LB[run[r]].uv = to[r];
+    return true;
+  }
+
+  /**
+   * Face f's loops' touches uncrossed, counted: where two segments of two model edges' uses cross in (u, v) while
+   * the curves there stay within the face's tolerance of each other in 3D (their chords' points at the crossing X
+   * within it, apart, and each on the face's side of the other: not crossing in 3D), a chord's crossing where the
+   * curves only touch (LMP1 #172719's #1057813: two edges leaving a vertex
+   * tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no split mends a crossing
+   * closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
+   * that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one nearest X of those
+   * where the surface at the new (u, v) is within the tolerance of p's point (as repairFolds) and neither of p's new
+   * segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves to p's other
+   * segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to four passes,
+   * until none is left.
+   */
+  int repairTouches(int f, std::vector<std::vector<BoundaryPoint>>& loops) const {
+    const Face& F = faces[f];
+    const double within = tols.face(f);
+    int n = 0;
+    struct Seg {
+      int loop;
+      size_t i;  // from point i to i + 1 (cyclically) of its loop
+      double lo, hi;  // its u extent
+    };
+    auto edgeSeg = [&](const std::vector<BoundaryPoint>& L, size_t i) {
+      const BoundaryPoint &a = L[i], &b = L[(i + 1) % L.size()];
+      auto plain = [](const BoundaryPoint& q) {
+        return q.kind == BoundaryPoint::edgeSample || q.kind == BoundaryPoint::vertexPoint;
+      };
+      return plain(a) && plain(b) && b.edgeIndex >= 0;
+    };
+    for (int pass = 0; pass < kTouchPasses; pass++) {
+      std::vector<Seg> segs;
+      for (size_t l = 0; l < loops.size(); l++)
+        for (size_t i = 0; i < loops[l].size(); i++) {
+          if (loops[l].size() < 3 || !edgeSeg(loops[l], i)) continue;
+          const Vec2 a = loops[l][i].uv, b = loops[l][(i + 1) % loops[l].size()].uv;
+          segs.push_back({static_cast<int>(l), i, std::min(a.x, b.x), std::max(a.x, b.x)});
+        }
+      std::sort(segs.begin(), segs.end(), [](const Seg& x, const Seg& y) { return x.lo < y.lo; });
+      // (A move leaves the extents stale for the rest of the pass: what they hide, the next pass sees.)
+      int moved = 0;
+      for (size_t s = 0; s < segs.size(); s++)
+        for (size_t t = s + 1; t < segs.size() && segs[t].lo <= segs[s].hi; t++) {
+          const Seg *S = &segs[s], *T = &segs[t];
+          std::vector<BoundaryPoint>&LA = loops[S->loop], &LB = loops[T->loop];
+          const size_t a1 = (S->i + 1) % LA.size(), b1 = (T->i + 1) % LB.size();
+          if (LA[a1].edgeIndex == LB[b1].edgeIndex) continue;
+          const Vec2 A0 = LA[S->i].uv, A1 = LA[a1].uv, B0 = LB[T->i].uv, B1 = LB[b1].uv;
+          const double o1 = cadgeom::orient2d(A0, A1, B0), o2 = cadgeom::orient2d(A0, A1, B1);
+          const double o3 = cadgeom::orient2d(B0, B1, A0), o4 = cadgeom::orient2d(B0, B1, A1);
+          if (!(((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0)))) continue;
+          // (X, and each chord's 3D point there.)
+          const double sa = o3 / (o3 - o4), sb = o1 / (o1 - o2);
+          const Vec2 X = A0 + sa * (A1 - A0);
+          const Vec3 pa = LA[S->i].point + sa * (LA[a1].point - LA[S->i].point);
+          const Vec3 pb = LB[T->i].point + sb * (LB[b1].point - LB[T->i].point);
+          if (!(norm(pa - pb) <= within)) continue;
+          // (A touch, not a crossing: in 3D the chords at X apart past rounding (kTouchApart), each on the other's
+          // side of the face (n x t, n the surface's S_u x S_v, t the chord's direction in its loop's order), as in
+          // (u, v) the loops have it; where the curves cross in 3D, or meet at X, it's a crossing, the splits' or a
+          // curl's.)
+          SurfacePoint sx;
+          if (F.s->eval(X.x, X.y, 1, sx) != Status::ok) continue;
+          const Vec3 nx = cross(sx.du, sx.dv), sideA = cross(nx, LA[a1].point - LA[S->i].point);
+          const Vec3 sideB = cross(nx, LB[b1].point - LB[T->i].point);
+          const double past = kTouchApart * (1 + norm(pa)), la = norm(sideA), lb = norm(sideB);
+          if (!(la > 0 && lb > 0 && dot(pb - pa, sideA) > past * la && dot(pa - pb, sideB) > past * lb)) continue;
+          // (The ends: loop, index, the other end of its segment; none at the other segment's ends in 3D.)
+          struct End {
+            std::vector<BoundaryPoint>* L;
+            size_t at, partner;
+            const Vec3 *o0, *o1;
+          };
+          const End ends[4] = {{&LA, S->i, a1, &LB[T->i].point, &LB[b1].point},
+            {&LA, a1, S->i, &LB[T->i].point, &LB[b1].point}, {&LB, T->i, b1, &LA[S->i].point, &LA[a1].point},
+            {&LB, b1, T->i, &LA[S->i].point, &LA[a1].point}};
+          int best = -1;
+          double bestD = kInf;
+          Vec2 bestTo{};
+          for (int e = 0; e < 4; e++) {
+            std::vector<BoundaryPoint>& L = *ends[e].L;
+            const BoundaryPoint &p = L[ends[e].at], &q = L[ends[e].partner];
+            auto same = [](const Vec3& x, const Vec3& y) { return x.x == y.x && x.y == y.y && x.z == y.z; };
+            if (same(p.point, *ends[e].o0) || same(p.point, *ends[e].o1)) continue;
+            const double dp = norm(p.uv - X), dq = norm(q.uv - X);
+            if (!(dp > 0 && dq > 0) || !(dp < bestD)) continue;
+            const Vec2 to = X + (1e-3 * dp / dq) * (q.uv - X);
+            SurfacePoint sp;
+            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= within)) continue;
+            const size_t k = L.size(), ip = ends[e].at;
+            const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
+            bool clear = true;
+            for (const auto& M : loops)
+              for (size_t j = 0; j < M.size() && clear; j++) {
+                if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
+                const Vec2 c = M[j].uv, d = M[(j + 1) % M.size()].uv;
+                clear = !segmentsMeet(before, to, c, d) && !segmentsMeet(to, after, c, d);
+              }
+            if (clear) best = e, bestD = dp, bestTo = to;
+          }
+          if (best < 0) {
+            // (No one end: B's run, else A's, moved.)
+            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i) || moveRun(f, loops, T->loop, T->i, S->loop, S->i))
+              n++, moved++;
+            continue;
+          }
+          (*ends[best].L)[ends[best].at].uv = bestTo;
+          n++, moved++;
+        }
+      if (!moved) break;
     }
     return n;
   }
@@ -2455,91 +2755,123 @@ struct EdgeMesh::Impl {
     // Whether the period's start will do: not if a point of the face's loops is within the tolerance of that line or
     // the line crosses a loop that doesn't wind (a hole: its values span it).
     double P = F.period[d], lo = F.lo[d];
-    bool near = false;
-    for (size_t k = 0; k < chains.size(); k++) {
-      double a = INFINITY, b = -INFINITY;
-      for (const BoundaryPoint& q : chains[k].pts) {
-        double x = d ? q.uv.y : q.uv.x;
-        a = std::min(a, x), b = std::max(b, x);
-        Vec2 on = q.uv;
-        (d ? on.y : on.x) = lo;
-        near = near || norm(surfaceAt(f, on) - q.point) <= tol;
-      }
-      // A hole across the line u = lo (any of its copies a period apart).
-      if (chains[k].winding[d] == 0 && b - a < P) {
-        double first = lo + std::ceil((a - lo) / P) * P;
-        near = near || first <= b;
-      }
-    }
-    // Where each winding loop crosses the line once, between two points neither at a pole (a loop through a pole
-    // crosses every value of the pole line there, at no one point): the period's start, unless nearness says
-    // otherwise, else the gaps' middles, the widest first.
-    auto atPole = [&](const BoundaryPoint& q) {
-      return q.kind == BoundaryPoint::poleLine || poleAt(f, q.point) >= 0 || poleAt(f, surfaceAt(f, q.uv)) >= 0;
-    };
-    // (And across no loop that doesn't wind: a hole whose values span the line, in any copy, would be cut through,
-    // the cut's segment crossing its loop: lightarm-ap203 #92840's slot, u 5.30 to 5.38, its points' gap the widest.)
-    auto missesHoles = [&](double c0) {
+    // (A point's value along the cut's direction: its d coordinate for an iso-line cut; for one leaning with slope
+    // shear, x - shear (y - y0), y the other coordinate: a sheared frame where the cut is an iso-line.)
+    double shear = 0, y0 = 0;
+    auto X = [&](Vec2 q) { return (d ? q.y : q.x) - shear * ((d ? q.x : q.y) - y0); };
+    auto search = [&]() -> double {
+      bool near = false;
       for (size_t k = 0; k < chains.size(); k++) {
-        if (chains[k].winding[d] != 0) continue;
         double a = INFINITY, b = -INFINITY;
         for (const BoundaryPoint& q : chains[k].pts) {
-          const double x = d ? q.uv.y : q.uv.x;
+          double x = X(q.uv);
           a = std::min(a, x), b = std::max(b, x);
+          Vec2 on = q.uv;
+          (d ? on.y : on.x) = lo + shear * ((d ? q.uv.x : q.uv.y) - y0);
+          near = near || norm(surfaceAt(f, on) - q.point) <= tol;
         }
-        if (!(b - a < P)) continue;
-        const double first = c0 + std::ceil((a - c0) / P) * P;
-        if (first <= b) return false;
+        // A hole across the line u = lo (any of its copies a period apart).
+        if (chains[k].winding[d] == 0 && b - a < P) {
+          double first = lo + std::ceil((a - lo) / P) * P;
+          near = near || first <= b;
+        }
       }
-      return true;
+      // Where each winding loop crosses the line once, between two points neither at a pole (a loop through a pole
+      // crosses every value of the pole line there, at no one point): the period's start, unless nearness says
+      // otherwise, else the gaps' middles, the widest first.
+      auto atPole = [&](const BoundaryPoint& q) {
+        return q.kind == BoundaryPoint::poleLine || poleAt(f, q.point) >= 0 || poleAt(f, surfaceAt(f, q.uv)) >= 0;
+      };
+      // (And across no loop that doesn't wind: a hole whose values span the line, in any copy, would be cut through,
+      // the cut's segment crossing its loop: lightarm-ap203 #92840's slot, u 5.30 to 5.38, its points' gap the widest.)
+      auto missesHoles = [&](double c0) {
+        for (size_t k = 0; k < chains.size(); k++) {
+          if (chains[k].winding[d] != 0) continue;
+          double a = INFINITY, b = -INFINITY;
+          for (const BoundaryPoint& q : chains[k].pts) {
+            const double x = X(q.uv);
+            a = std::min(a, x), b = std::max(b, x);
+          }
+          if (!(b - a < P)) continue;
+          const double first = c0 + std::ceil((a - c0) / P) * P;
+          if (first <= b) return false;
+        }
+        return true;
+      };
+      auto once = [&](double c0) {
+        if (!missesHoles(c0)) return false;
+        for (int w : W) {
+          int crossings = 0;
+          const Chain& ch = chains[w];
+          for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
+            double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
+            double c = nearest(c0, 0.5 * (xa + xb), P);
+            if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
+            if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1])) return false;
+            crossings++;
+          }
+          if (crossings != 1) return false;
+        }
+        return true;
+      };
+      std::vector<double> candidates;
+      if (!near) candidates.push_back(lo);
+      {
+        std::vector<double> regular;
+        for (size_t k = 0; k < chains.size(); k++)
+          for (const BoundaryPoint& q : chains[k].pts) {
+            if (atPole(q)) continue;
+            double r = std::fmod(X(q.uv) - lo, P);
+            regular.push_back(r < 0 ? r + P : r);
+          }
+        std::sort(regular.begin(), regular.end());
+        std::vector<std::pair<double, double>> gaps;  // width, middle
+        for (size_t i = 0; i < regular.size(); i++) {
+          double a = regular[i], b = i + 1 < regular.size() ? regular[i + 1] : regular[0] + P;
+          if (b > a) gaps.push_back({b - a, lo + std::fmod(0.5 * (a + b), P)});
+        }
+        std::stable_sort(gaps.begin(), gaps.end(), [](auto& x, auto& y) { return x.first > y.first; });
+        for (auto& g : gaps) candidates.push_back(g.second);
+      }
+      for (double c : candidates)
+        if (once(c)) return c;
+      return NAN;
     };
-    auto once = [&](double c0) {
-      if (!missesHoles(c0)) return false;
-      for (int w : W) {
-        int crossings = 0;
-        const Chain& ch = chains[w];
-        for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
-          double xa = d ? ch.pts[i].uv.y : ch.pts[i].uv.x, xb = d ? ch.pts[i + 1].uv.y : ch.pts[i + 1].uv.x;
-          double c = nearest(c0, 0.5 * (xa + xb), P);
-          if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
-          if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1])) return false;
-          crossings++;
+    double cut = search();
+    // A band between two winding loops that no iso-line crosses once each (a thread: its flanks' helices running
+    // round the band's length, bug24593 #49): a line leaning by shear, tried where the other coordinate doesn't wrap,
+    // 64 slopes evenly over +/-4 periods across the band's height, the least leaning first. A loop whose uses turn (a
+    // V down one flank and up the next) has no slope that keeps it monotone, and its uses' own slopes say little:
+    // which slopes cross it once depends on where its turns lie. Iso-lines first: a face one cuts is cut as before.
+    const int oth = 1 - d;
+    if (std::isnan(cut) && W.size() == 2 && pole < 0 && !(F.period[oth] > 0)) {
+      double yLo = kInf, yHi = -kInf;
+      for (int w : W)
+        for (const BoundaryPoint& q : chains[w].pts) {
+          const double y = d ? q.uv.x : q.uv.y;
+          yLo = std::min(yLo, y), yHi = std::max(yHi, y);
         }
-        if (crossings != 1) return false;
-      }
-      return true;
-    };
-    std::vector<double> candidates;
-    if (!near) candidates.push_back(lo);
-    {
-      std::vector<double> regular;
-      for (size_t k = 0; k < chains.size(); k++)
-        for (const BoundaryPoint& q : chains[k].pts) {
-          if (atPole(q)) continue;
-          double r = std::fmod((d ? q.uv.y : q.uv.x) - lo, P);
-          regular.push_back(r < 0 ? r + P : r);
+      if (yHi > yLo && P > 0) {
+        constexpr int kSlopes = 64;
+        constexpr double kPeriods = 4;
+        const double most = kPeriods * P / (yHi - yLo);
+        std::vector<double> slopes;
+        for (int k = 0; k < kSlopes; k++) slopes.push_back(-most + 2 * most * (k + 0.5) / kSlopes);
+        std::stable_sort(slopes.begin(), slopes.end(), [](double x, double y) { return std::fabs(x) < std::fabs(y); });
+        y0 = yLo;
+        for (double k : slopes) {
+          shear = k;
+          if (!std::isnan(cut = search())) break;
         }
-      std::sort(regular.begin(), regular.end());
-      std::vector<std::pair<double, double>> gaps;  // width, middle
-      for (size_t i = 0; i < regular.size(); i++) {
-        double a = regular[i], b = i + 1 < regular.size() ? regular[i + 1] : regular[0] + P;
-        if (b > a) gaps.push_back({b - a, lo + std::fmod(0.5 * (a + b), P)});
       }
-      std::stable_sort(gaps.begin(), gaps.end(), [](auto& x, auto& y) { return x.first > y.first; });
-      for (auto& g : gaps) candidates.push_back(g.second);
+      if (std::isnan(cut)) shear = 0, y0 = 0;
     }
-    double cut = NAN;
-    for (double c : candidates)
-      if (once(c)) {
-        cut = c;
-        break;
-      }
     if (std::isnan(cut)) {
       F.status = Status::unsupported;
       F.why = "no cut crossing each winding loop once away from a pole";
       return;
     }
-    F.cutDir = d, F.cut = cut, F.pole = pole;
+    F.cutDir = d, F.cut = cut, F.pole = pole, F.shear = shear, F.shearAt = y0;
     F.loopA = loopOf[W[0]];
     F.loopB = W.size() == 2 ? loopOf[W[1]] : -1;
     // Each winding loop's crossing: the span where its values pass cut + k P, solved for the edge's parameter.
@@ -2547,7 +2879,7 @@ struct EdgeMesh::Impl {
       const Chain& ch = chains[W[j]];
       int found = 0;
       for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
-        double xa = d ? ch.pts[i].uv.y : ch.pts[i].uv.x, xb = d ? ch.pts[i + 1].uv.y : ch.pts[i + 1].uv.x;
+        double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
         double c = nearest(cut, 0.5 * (xa + xb), P);
         if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
         found++;
@@ -2619,14 +2951,14 @@ struct EdgeMesh::Impl {
         for (size_t q = 0; q < coedges[co].s.index.size(); q++)
           if (coedges[co].s.index[q] == as) {
             raw = coedges[co].s.uv[q];
-            shiftD = xa - (d ? raw.y : raw.x);
+            shiftD = xa - X(raw);
           }
         double fa = xa - c;
         Vec2 hint = raw;
         for (int it = 0; it < 80; it++) {
           double tm = 0.5 * (ta + tb);
           Vec2 q = coedgeUv(co, tm, hint);
-          double xm = nearest((d ? q.y : q.x) + shiftD, xa, P) - c;
+          double xm = nearest(X(q) + shiftD, xa, P) - c;
           if ((xm < 0) == (fa < 0)) ta = tm, fa = xm;
           else tb = tm;
           hint = q;
@@ -2667,7 +2999,7 @@ struct EdgeMesh::Impl {
     }
     Edge E;
     E.face = f, E.free = other, E.fixed = cut;
-    E.geom = std::make_unique<IsoGeom>(*F.s, other, cut);
+    E.geom = std::make_unique<IsoGeom>(*F.s, other, cut, shear, y0);
     E.ends[0] = pa, E.ends[1] = pb;
     E.spacing = F.spacing;
     Status st;
@@ -2745,6 +3077,25 @@ struct EdgeMesh::Impl {
     std::vector<std::vector<BoundaryPoint>> loops;
     std::vector<BoundaryPoint> joined, joinedB;
     int atPole = 0;  // edge loops dropped as lying on a pole line
+    int edgeLoops = 0;
+    // (The first loop dropped at a pole: its uses' own samples in order, each junction once, no pole line between
+    // them; kept where it is the face's one loop.)
+    std::vector<BoundaryPoint> poleLoop;
+    auto keepPoleLoop = [&](const std::vector<int>& all) {
+      if (!poleLoop.empty()) return;
+      std::vector<BoundaryPoint> pts;
+      auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+      for (int c : all) {
+        std::vector<BoundaryPoint> run;
+        std::vector<int> owner;
+        coedgePoints(c, {0, 0}, run, owner, 0);
+        for (const BoundaryPoint& q : run)
+          if (q.kind == BoundaryPoint::edgeSample && (pts.empty() || !same(pts.back().point, q.point)))
+            pts.push_back(q);
+      }
+      if (pts.size() > 1 && same(pts.front().point, pts.back().point)) pts.pop_back();
+      if (pts.size() >= 3) poleLoop = std::move(pts);
+    };
     for (int i = 0; i < m.faceLoopCount(f); i++) {
       int l = m.faceFirstLoop(f) + i;
       if (m.loopKind(l) == CBR_LOOP_VERTEX) {
@@ -2754,6 +3105,7 @@ struct EdgeMesh::Impl {
         out.interior.push_back({{BoundaryPoint::vertexPoint, si.uv, -1, -1, p}});
         continue;
       }
+      edgeLoops++;
       std::vector<int> internal;
       // (A loop's uses wholly at a pole kept unless its face needs a cut, as makeCut found, or dropPoleUses asked:
       // FaceBoundary::keptPoleUses.)
@@ -2785,6 +3137,7 @@ struct EdgeMesh::Impl {
       Chain ch = chain(f, cs, &all);
       if (ch.pts.size() >= 2 && chainPole(f, ch) >= 0) {  // (its pole line comes with the cut)
         atPole++;
+        keepPoleLoop(all);
         continue;
       }
       out.status = worse(out.status, ch.status);
@@ -2840,11 +3193,15 @@ struct EdgeMesh::Impl {
       int other = 1 - d;
       double Po = F.period[other], a0 = other ? aEnd.y : aEnd.x;
       double offO = Po > 0 ? nearest(E.s.t.front(), a0, Po) - E.s.t.front() : 0;
+      // (A sample's d value: the cut's at A's crossing, `at`, leaning with the cut's shear from there.)
       auto pseudoPoint = [&](int i, double at) {
-        Vec2 q = d == 0 ? Vec2{at, E.s.t[i] + offO} : Vec2{E.s.t[i] + offO, at};
+        const double x = at + F.shear * (E.s.t[i] - E.s.t.front());
+        Vec2 q = d == 0 ? Vec2{x, E.s.t[i] + offO} : Vec2{E.s.t[i] + offO, x};
         return BoundaryPoint{BoundaryPoint::pseudoSample, q, F.pseudo, i, E.s.points[i]};
       };
-      double atEnd = nearest(F.cut, d ? aEnd.y : aEnd.x, P), atStart = nearest(F.cut, d ? aStart.y : aStart.x, P);
+      // (The cut's d value at A's crossing, E.s.t.front(), as A's end and start are placed.)
+      const double at0 = F.cut + F.shear * (E.s.t.front() - F.shearAt);
+      double atEnd = nearest(at0, d ? aEnd.y : aEnd.x, P), atStart = nearest(at0, d ? aStart.y : aStart.x, P);
       std::vector<BoundaryPoint> loop = joined;  // A, from its crossing round to it again
       // Up the cut at A's end.
       for (int i = 1; i < n - 1; i++) loop.push_back(pseudoPoint(i, atEnd));
@@ -2852,7 +3209,7 @@ struct EdgeMesh::Impl {
         // B from its crossing, shifted to start at A's end, round to A's start.
         Vec2 sh{0, 0};
         double bx = d ? B.front().uv.y : B.front().uv.x, bo = other ? B.front().uv.y : B.front().uv.x;
-        (d ? sh.y : sh.x) = nearest(bx, d ? aEnd.y : aEnd.x, P) - bx;
+        (d ? sh.y : sh.x) = nearest(bx, (d ? aEnd.y : aEnd.x) + F.shear * (E.s.t.back() - E.s.t.front()), P) - bx;
         if (Po > 0) (other ? sh.y : sh.x) = nearest(bo, E.s.t.back() + offO, Po) - bo;
         for (BoundaryPoint q : B) {
           q.uv = q.uv + sh;
@@ -2907,6 +3264,11 @@ struct EdgeMesh::Impl {
     // Nothing but vertex loops, or no loops (a sphere bounded by a point): the surface's natural extent, where it
     // has one (makeNatural).
     if (loops.empty() && F.natural != Face::Natural::none) loops.push_back(naturalLoop(f));
+    // The face's one edge loop wholly at a pole: kept as its uses run, for the fan (FaceBoundary::loopAtPole).
+    if (loops.empty() && atPole == 1 && edgeLoops == 1 && !poleLoop.empty()) {
+      loops.push_back(std::move(poleLoop));
+      out.loopAtPole = true;
+    }
     if (!m.faceSameSense(f))
       for (auto& l : loops) std::reverse(l.begin(), l.end());
     if (loops.empty() && atPole > 0) {
@@ -2941,7 +3303,7 @@ struct EdgeMesh::Impl {
       for (size_t i = 0; i < n; i++)
         if (move[i]) l[i].uv = moved[i];
     }
-    out.foldsRepaired = repairFolds(f, loops);
+    out.foldsRepaired = repairFolds(f, loops) + repairSpikes(f, loops) + repairTouches(f, loops);
     out.loops = std::move(loops);
     return out;
   }
@@ -3096,6 +3458,7 @@ bool EdgeMesh::projection(int c, const Pcurve*& out, bool& twin, double& madeWit
 }
 
 bool EdgeMesh::dropPoleUses(int f) {
+  revision_++;
   if (f < 0 || f >= static_cast<int>(impl_->faces.size()) || !impl_->face(f).keptPoleUses) return false;
   impl_->dropPole.resize(impl_->faces.size(), 0);
   impl_->dropPole[f] = 1;
@@ -3114,6 +3477,7 @@ bool EdgeMesh::endSpanFrozen(int e, int span) const {
 }
 
 Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
+  revision_++;
   Impl& I = *impl_;
   bool bad = false;
   // Per edge, the new parameters (each at its fraction of its span as it was).
@@ -3234,6 +3598,7 @@ Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
 }
 
 Status EdgeMesh::respace(const std::vector<double>& faceSpacing) {
+  revision_++;
   Impl& I = *impl_;
   for (size_t f = 0; f < I.faces.size() && f < faceSpacing.size(); f++) I.faces[f].spacing = faceSpacing[f];
   // Each edge's spacing: the least of its faces' (its uses', a pseudo-edge's own face's), at most maxSpacing.
@@ -3303,6 +3668,7 @@ Status EdgeMesh::respace(const std::vector<double>& faceSpacing) {
 }
 
 Status EdgeMesh::cutRings(const std::vector<RingCut>& cuts) {
+  revision_++;
   Impl& I = *impl_;
   // (A cut's sample within the refinement floor of an existing one in 3D is that one: no two of an edge's samples a
   // hair apart, a needle between them: cnc-box #92's cone #35567, a ring's crossing 2.1e-5 from the edge's middle.)
@@ -3368,6 +3734,7 @@ Status EdgeMesh::cutRings(const std::vector<RingCut>& cuts) {
 }
 
 void EdgeMesh::restore(int e, const EdgeSamples& saved) {
+  revision_++;
   Impl& I = *impl_;
   if (e < 0 || e >= static_cast<int>(I.edges.size())) return;
   I.edges[e].s = saved;

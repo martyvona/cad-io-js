@@ -1226,7 +1226,7 @@ test('expectedCounts with the edges\' angle: a boundary sampled finer than the f
 const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
   + 'bug24383_224013.stp');
 test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' facets tilting past the angle, a few '
-  + 'percent over their areas off, within half a percent at 1%; off by default', { timeout: 600_000,
+  + 'percent over their areas off, within half a percent at 1% and by default (2%)', { timeout: 600_000,
   skip: skip || (!fs.existsSync(B24383) ? 'corpus not pulled' : false) }, async () => {
   const { importStep } = await import('../../step-import/src/index.ts');
   const { init: initOracle, Oracle } = await import('../../cad-oracle/src/index.ts');
@@ -1237,13 +1237,15 @@ test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' 
     angularDeflection: 15 * Math.PI / 180 };
   using o = new Oracle(await initOracle(), p.brep!.model.buffer);
   const exact = (id: number) => o.face(Array.from(d.face.id).indexOf(id)).area.value;
-  const off = new CadioTessellator(), on = new CadioTessellator();
-  await off.init(), await on.init({ thinTiltLimit: 0.01 });
-  const a = areas(await off.tessellate(rq)), b = areas(await on.tessellate(rq));
+  const off = new CadioTessellator(), on = new CadioTessellator(), dflt = new CadioTessellator();
+  await off.init({ thinTiltLimit: 0 }), await on.init({ thinTiltLimit: 0.01 }), await dflt.init();
+  const a = areas(await off.tessellate(rq)), b = areas(await on.tessellate(rq)), c = areas(await dflt.tessellate(rq));
   for (const id of [11519, 11258]) {
     const before = a.get(id)! / exact(id) - 1, after = b.get(id)! / exact(id) - 1;
+    const byDefault = c.get(id)! / exact(id) - 1;
     assert.ok(before > 0.02, `#${id} off: ${before}`);
     assert.ok(Math.abs(after) <= 0.005, `#${id} at 1%: ${after}`);
+    assert.ok(Math.abs(byDefault) <= 0.005, `#${id} by default: ${byDefault}`);
   }
 });
 

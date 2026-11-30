@@ -21,6 +21,7 @@ import { faceRecords } from './records.ts';
 import { classifyAll, type Criterion, type CriterionClass, CRITERIA, type FaceClass, resolveTarget, type Target,
   type TargetName } from './targets.ts';
 import { orientResult, shellsOriented } from './orient.ts';
+import { dispatchOrder, type PartOrder } from './order.ts';
 import { describeWires, missingWires, noneMissing } from './wires.ts';
 
 export interface TessellateOptions {
@@ -42,6 +43,11 @@ export interface TessellateOptions {
   parts?: readonly number[];
   /** Requests in flight at once; set it to a worker pool's size. Default 1. */
   concurrency?: number;
+  /**
+   * The order the parts go out in (order.ts): 'file' (the default) or 'largest' (the largest model first, which ends a
+   * run sooner where a large part would start last, and shows the first meshes later). The result is the same.
+   */
+  order?: PartOrder;
   /**
    * Turn shells facing into the material over, with a warning per part: by the model, solids' shells whose closed
    * meshes enclose volume of the wrong sign (orientResult: the outer shell's to be positive, a void's negative; the
@@ -508,14 +514,25 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
             ...(source ? { source } : {}) });
         }
       }
+      // (Under a target whose (a) only warns, rendering's, the mesh's open edges and its other defects are warnings.)
+      const warnOnly = !!target && target.levels.a.error === undefined;
       if (mesh && (opts.manifold ?? true)) {
-        const x = reported(shellDefects(brep.model, mesh), openEdgesCount(diagnostics) > 0);
+        const all = shellDefects(brep.model, mesh), openSaid = openEdgesCount(diagnostics) > 0;
+        const x = reported(all, openSaid);
         if (!shellsManifold(x)) {
-          // (Under a target, as its (a) is: rendering warns of it.)
-          const severity = target && target.levels.a.error === undefined ? 'warning' : 'error';
-          diagnostics.push({ severity, message: notManifoldMessage(x), ...(source ? { source } : {}) });
-          mesh = { ...mesh, defectFaces: x.faces.map(([f]) => f),
-            ...(x.edges.length ? { defectEdgePositions: Float32Array.from(x.edges.flatMap((e) => e.ends)) } : {}) };
+          diagnostics.push({ severity: warnOnly ? 'warning' : 'error', message: notManifoldMessage(x),
+            ...(source ? { source } : {}) });
+        }
+        // The faces and mesh edges at a defect, the open ones the open-edge diagnostic counts included.
+        const faces = [...x.faces.map(([f]) => f), ...(openSaid ? all.facesBy.open.map(([f]) => f) : [])];
+        const ends = [...x.edges.flatMap((e) => e.ends), ...(openSaid || x.open ? all.openEnds : [])];
+        if (faces.length) mesh = { ...mesh, defectFaces: [...new Set(faces)],
+          ...(ends.length ? { defectEdgePositions: Float32Array.from(ends) } : {}) };
+      }
+      if (warnOnly) {
+        for (let k = 0; k < diagnostics.length; k++) {
+          const d = diagnostics[k]!;
+          if (d.severity === 'error' && openEdgesCount([d])) diagnostics[k] = { ...d, severity: 'warning' };
         }
       }
     } catch (e) {
@@ -537,7 +554,8 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
     madeBy[k] = by;
     opts.onPart?.(i, mesh, ++done, todo.length);
   };
-  const lane = async () => { while (next < todo.length) await one(next++); };
+  const order = dispatchOrder(todo.map((i) => scene.parts[i]!.brep?.model.buffer.byteLength ?? 0), opts.order);
+  const lane = async () => { while (next < todo.length) await one(order[next++]!); };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 1, todo.length)) }, lane));
   // Both in part order, whatever order the parts finished in. Each mesh a level of its part; a part that failed loses
   // an earlier level of the same backend and settings (it would stand for this run's).

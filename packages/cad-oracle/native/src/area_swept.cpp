@@ -179,9 +179,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
     const SweptPiece& p = P[i];
     std::vector<double> br;
     // Cut where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and, as the
-    // projection is in its edge's curve's parameter, that curve's breaks, every knot (an extrusion's profile copy: the
-    // profile's knots, which are the surface's, where H's rule needs its spans to end; unlike free.cpp, this engine
-    // doesn't cut at the surface's own breaks, so these stand in for them, smooth or not).
+    // projection is in its edge's curve's parameter, that curve's (an extrusion's profile copy: the profile's knots,
+    // where C' and so H may kink).
     const Range span{std::fmin(p.t0, p.t1), std::fmax(p.t0, p.t1)};
     const int32_t nb = cg_coedge_breaks(I.h, p.coedge, span.lo, span.hi);
     if (nb >= 2) br.assign(cg_scratch(), cg_scratch() + nb);
