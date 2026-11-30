@@ -15,13 +15,15 @@ export { edgeUsers, openEdges, openEdgesCount, openEdgesDiagnostic, openEdgesMes
 export { notManifoldCount, notManifoldDiagnostic, notManifoldMessage, reported, shellDefects, shellsManifold,
   type ShellDefects } from './manifold.ts';
 export { composeResults } from './compose.ts';
-export { failedMessage, FILL_WIDTH, filledMessage, fillFaces, fillResult, type Filled } from './fill.ts';
+export { failedMessage, faceTolerance, FILL_WIDTH, filledMessage, fillFaces, fillResult, type Filled }
+  from './fill.ts';
 export { AREA, CHECK, RECORDS_VERSION, composeRecords, DEFAULT_MIN_ANGLE, EXPECTED, faceRecords, ORIENTATION, type RecordInputs,
   recordFilled, recordOriented, recordsFromJson, recordSewn, recordsJson, shareExpected } from './records.ts';
 export { chooseFace, type ClassifyContext, classify, classifyAll, compareFaces, CRITERIA, type Criterion,
   type CriterionClass, describeTarget, type FaceClass, type FaceClasses, H_FLOOR, H_MULTIPLE, type Level,
   resolveTarget, type Target, TARGET_NAMES, type TargetName, TARGETS, wantsFallback } from './targets.ts';
 export { JOIN_CORNER, JOIN_SNAP, joinedMessage, joinEdges, joinResult, type Joined } from './join.ts';
+export { ZIP_WIDTH, type Zipped, zipFaces, zippedMessage, zipResult } from './zip.ts';
 export { againstHealedMessage, orientResult, shellsOriented, type Turned, turnedMessage, wrongShells }
   from './orient.ts';
 export { tessellateScene, toMesh, type TessellateOptions, type TessellateResult } from './tessellate.ts';

@@ -158,11 +158,24 @@ struct PartOptions {
   double elementaryLensAngle = 0;
   /**
    * Each face's first meshing stops at its point cap's expected count (FaceMesh::capExpected: the criteria's integral
-   * over its domain, as the cap takes it), with no triangles, cause "expected count only", and nothing after it runs
-   * (no cap checks, retries, split rounds or checks of the meshes): the count any backend's mesh of the face is judged
-   * by (triage's h). A face that fails before it keeps its status and cause, its capExpected 0 (no count).
+   * over its domain and its boundary's samples past the metric, as the cap takes it), with no triangles, cause
+   * "expected count only", and nothing after it runs (no cap checks, retries, split rounds or checks of the meshes):
+   * the count any backend's mesh of the face is judged by (triage's h). A face that fails before it keeps its status
+   * and cause, its capExpected 0 (no count).
    */
   bool expectedOnly = false;
+  /**
+   * A face of one loop, every point of its domain on it, smaller than the part's tolerance every way (no two of its
+   * boundary's points farther apart): fanned from its loop's first point over its own samples, no point of its own,
+   * so every span of its edges stays its boundary and the part watertight; at once where it's smaller than the
+   * linear deflection too, else where its meshing fails (bug24383 #11's B-spline faces, 0.05 mm across under an
+   * uncertainty of 0.0508, their boundaries crossing themselves in (u, v)). Not at once where only the tolerance
+   * holds: a part whose tolerance is far past the deflection (trj7_b1-ec #10's, 1) has faces under it that mesh
+   * within the deflection, which a fan of their corners would leave. FaceMesh::fannedUnderTolerance, a warning; its
+   * triangles aren't judged (below the tolerance the model doesn't say where the surface is). False: meshed as any
+   * face.
+   */
+  bool fanUnderTolerance = true;
   /**
    * A face at its point cap at two meshings in a row, the second refusing no fewer triangles than the first, is
    * frozen (FaceMesh::frozen): not meshed again in the split rounds, its split requests dropped, as failCapped or
@@ -271,9 +284,9 @@ struct PartOptions {
    * edge that is no fixed segment (the boundary's, a crease's, a ring's), its end that is the mesher's own point (on
    * none of them, at no fan) moved onto the other. Kept where the result is manifold, no triangle at the merged point
    * turns in the mesher's plane (its (u, v), or its development) nor as shipped, lies past the deviation, and no more
-   * of them are refused by the criteria than before; else undone. Off by default.
+   * of them are refused by the criteria than before; else undone. On by default.
    */
-  bool collapseNeedles = false;
+  bool collapseNeedles = true;
   /**
    * Each face's domain meshed in a plane it develops to (develop.h): a cone's exact development, an isometry onto a
    * plane sector, its apex in the face or not; any other face's under x = sqrt(E) u + F / sqrt(E) v,
@@ -418,6 +431,8 @@ struct FaceMesh {
   std::string note;
   /** Whether a seam's side in (u, v) wasn't settled by its neighbours (FaceBoundary's Status::singular), meshed. */
   bool seamUnsettled = false;
+  /** Fanned from its boundary, smaller than the part's tolerance (PartOptions::fanUnderTolerance). */
+  bool fannedUnderTolerance = false;
   /** Its point cap in triangles (PartOptions::capFloor and the rest) and the expected count it came from. */
   double cap = 0, capExpected = 0;
   /** Whether refinement stopped at the point cap (maxPointsPerFace): the face failed, or kept (failCapped false). */

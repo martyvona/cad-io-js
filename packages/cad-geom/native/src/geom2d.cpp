@@ -9,16 +9,18 @@
 // candidate pair, Newton on the squared distance finds a local minimum of the gap; one above tol is nothing. Otherwise
 // the stretch of a around it where the gap stays within tol (its "contact") is measured by projecting a's points onto
 // b, and classified:
-// - The rule: within tol, points are one, so any contact is a stretch, not a point. A contact is isolated (a
-//   crossing, or a tangency) when the curves' own local shape where the gap is least, their relative angle theta and
-//   curvature difference dk, separates them by at least half the tolerance at one of its ends,
-//   |theta| s + |dk| s^2 / 2 >= tol / 2 with s the arc length to that end: the stretch is then the tolerance's blur
-//   of a point contact (one-sided where a range ends at the contact). Otherwise their local shape can't account for
-//   the stretch: they coincide there, an overlap, reported as the intervals on each and whether they run the same
-//   way. (Two lines crossing at an angle below tol over their length coincide within tol: an overlap; a circle
-//   touching a line separates quadratically: a tangency, however small the tolerance.) An overlap is longer than tol
-//   on both curves: one that's a point on either (collinear pieces meeting end to end, where the gap grows only
-//   because a range ends) is a contact.
+// - The rule: within tol, points are one, so any contact is a stretch, not a point. A contact is isolated (a crossing,
+//   or a tangency) when the curves' own local shape where the gap is least, their relative angle theta and curvature
+//   difference dk, separates them by at least half the tolerance at one of its ends,
+//   |theta| s + |dk| s^2 / 2 >= tol / 2 with s the arc length to that end: the stretch is then the tolerance's blur of
+//   a point contact (one-sided where a range ends at the contact). Each side takes its own one-sided shape; where the
+//   two differ (a kink at a knot), each side must separate, but one of no length on either curve: a stretch along which
+//   the curves coincide up to a kink is an overlap whichever of its points the least gap is found at (an exact
+//   coincidence has none unique). Otherwise their local shape can't account for the stretch: they coincide there, an
+//   overlap, reported as the intervals on each and whether they run the same way. (Two lines crossing at an angle below
+//   tol over their length coincide within tol: an overlap; a circle touching a line separates quadratically: a
+//   tangency, however small the tolerance.) An overlap is longer than tol on both curves: one that's a point on either
+//   (collinear pieces meeting end to end, where the gap grows only because a range ends) is a contact.
 // - An isolated contact is a tangency when the signed gap has the same sign at both its ends (they touch without
 //   crossing), a crossing otherwise; its point is where the gap is least (at a crossing, where it's 0). A
 //   closed curve's contact across its seam is one contact.
@@ -434,15 +436,39 @@ Intersections2 intersect2(const Curve& a, Range ra, const Curve& b, Range rb, do
       contacts.erase(contacts.begin() + static_cast<long>(j));
       j = i;
     }
+  // (A parameter a few ulps from t toward `end`, not past it: the side's own derivatives where t is a knot.)
+  auto toward = [](double t, double end) {
+    double u = t + std::copysign(8 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(t)), end - t);
+    return end == t || (end > t ? u >= end : u <= end) ? t : u;
+  };
   for (const Contact& c : contacts) {
-    // The rule (the file's comment): the local shape where the gap is least against the tolerance at each end.
-    P2 A0 = at(a, c.ta), B0 = at(b, c.tb);
-    double sinTheta = std::fabs(cross(A0.d1, B0.d1)) / (len(A0.d1) * len(B0.d1));
-    double cosTheta = dot(A0.d1, B0.d1);
-    double dk = std::fabs(curvature(A0) - (cosTheta < 0 ? -1 : 1) * curvature(B0));
-    auto separates = [&](double s) { return sinTheta * s + dk * s * s / 2 >= tol / 2; };
-    bool isolated = c.t0 == c.t1 || separates(length(a, c.t0, c.ta)) || separates(length(a, c.ta, c.t1))
+    // The rule (the file's comment): the local shape where the gap is least against the tolerance at each end, each
+    // end's side by its own one-sided derivatives (a knot's kink: a polyline along a line up to its knot, then away).
+    // Where both sides have one shape, one side separating is enough; where they differ, both must (a side of no
+    // length, at a range end, excepted), else a stretch the curves coincide along up to a kink is called a tangency.
+    // An exact coincidence has no unique least-gap point, so the rule must not depend on which is picked: from any
+    // point of the stretch a coincident side separates nothing.
+    struct Shape {
+      double sinTheta, dk;
+    };
+    auto shape = [&](double endA, double endB) {
+      P2 A0 = at(a, toward(c.ta, endA)), B0 = at(b, toward(c.tb, endB));
+      double cosT = dot(A0.d1, B0.d1);
+      return Shape{std::fabs(cross(A0.d1, B0.d1)) / (len(A0.d1) * len(B0.d1)),
+        std::fabs(curvature(A0) - (cosT < 0 ? -1 : 1) * curvature(B0))};
+    };
+    const Shape lo = shape(c.t0, c.tb0), hi = shape(c.t1, c.tb1);
+    auto separates = [&](const Shape& k, double s) { return k.sinTheta * s + k.dk * s * s / 2 >= tol / 2; };
+    const double sLo = length(a, c.t0, c.ta), sHi = length(a, c.ta, c.t1);
+    // (A side either curve has no length on: a range ends at the contact there.)
+    const bool noLo = sLo == 0 || c.tb0 == c.tb, noHi = sHi == 0 || c.tb1 == c.tb;
+    auto same = [](double x, double y) { return std::fabs(x - y) <= 1e-9 * std::max(1.0, std::max(x, y)); };
+    bool smooth = same(lo.sinTheta, hi.sinTheta) && same(lo.dk, hi.dk);
+    bool sepLo = separates(lo, sLo), sepHi = separates(hi, sHi);
+    bool explained = smooth ? sepLo || sepHi : (sepLo || noLo) && (sepHi || noHi);
+    bool isolated = c.t0 == c.t1 || explained
       || length(a, c.t0, c.t1) <= tol || length(b, std::min(c.tb0, c.tb1), std::max(c.tb0, c.tb1)) <= tol;
+    const double cosTheta = dot(at(a, c.ta).d1, at(b, c.tb).d1);
     if (!isolated) {
       out.overlaps.push_back({{c.t0, c.t1}, {std::min(c.tb0, c.tb1), std::max(c.tb0, c.tb1)}, cosTheta > 0});
       continue;

@@ -7,6 +7,7 @@
 #include "tess_cadio/part.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -416,7 +417,10 @@ struct PartMesher::Impl {
    * The triangles the criteria's size metric expects over the domain: the integral of its graded grid's sqrt(det M)
    * (SurfaceCriteria::gridDensity) over the region its loops bound in (u, v) (even-odd), over sqrt(3) / 4. By rows: at
    * each of kRows heights across the loops' box, the loops' crossings sorted and each inside interval sampled at
-   * kRows points.
+   * kRows points. Plus the loops' samples past what the metric would place on them: their number less the loops'
+   * length in the grid's metric (each span's at its middle), where positive. An edge sampled finer than the face's
+   * metric (by the edges' angle, or a neighbour's) gives the face a triangle a sample there, which the integral
+   * doesn't see.
    */
   static double domainExpected(const Domain2& d, const SurfaceCriteria& c) {
     constexpr int kRows = 64;
@@ -445,7 +449,14 @@ struct PartMesher::Impl {
         for (int j = 0; j < kRows; j++) metricArea += w * dy * c.gridDensity({xs[k] + (j + 0.5) * w, y});
       }
     }
-    return metricArea / (std::sqrt(3.0) / 4);
+    double samples = 0, metricLength = 0;
+    for (const auto& l : d.loops)
+      for (size_t k = 0; k < l.size(); k++) {
+        const Vec2 a = d.points[l[k]], b = d.points[l[(k + 1) % l.size()]], e = b - a;
+        const Metric2 g = c.gridMetric(0.5 * (a + b));
+        samples++, metricLength += std::sqrt(std::max(0.0, g.a * e.x * e.x + 2 * g.b * e.x * e.y + g.c * e.y * e.y));
+      }
+    return metricArea / (std::sqrt(3.0) / 4) + std::max(0.0, samples - metricLength);
   }
 
   /**
@@ -637,6 +648,21 @@ struct PartMesher::Impl {
       L = out;
     }
     return fans;
+  }
+
+  /** Whether no two of the points are farther apart than tol in 3D (their box first). */
+  static bool underTolerance(const std::vector<BoundaryPoint>& bp, double tol) {
+    if (bp.empty() || !(tol > 0)) return false;
+    Vec3 lo = bp[0].point, hi = lo;
+    for (const BoundaryPoint& q : bp)
+      lo = {std::fmin(lo.x, q.point.x), std::fmin(lo.y, q.point.y), std::fmin(lo.z, q.point.z)},
+      hi = {std::fmax(hi.x, q.point.x), std::fmax(hi.y, q.point.y), std::fmax(hi.z, q.point.z)};
+    if (norm(hi - lo) <= tol) return true;
+    if (norm(hi - lo) > std::sqrt(3.0) * tol) return false;
+    for (size_t i = 0; i < bp.size(); i++)
+      for (size_t j = i + 1; j < bp.size(); j++)
+        if (norm(bp[i].point - bp[j].point) > tol) return false;
+    return true;
   }
 
   /** Triangle t turned counterclockwise in (u, v). */
@@ -1468,13 +1494,42 @@ struct PartMesher::Impl {
       const Vec2 t[3] = {uv[a], uv[b], uv[c]};
       return criteria[f]->accept(t);
     };
+    // Each triangle's two measures once (a flip's candidates come back pass after pass, and its old triangles are
+    // its neighbours' too): by its corners from the least, in their order (a triangle's facet turns with its winding),
+    // and measured from that corner, so a value doesn't depend on which call asked first (rounding differs by corner).
+    struct Measures {
+      double normal, metric = NAN;
+    };
+    struct CornersHash {
+      size_t operator()(const std::array<int32_t, 3>& k) const {
+        const uint64_t ab = uint64_t(uint32_t(k[0])) << 32 | uint32_t(k[1]);
+        return std::hash<uint64_t>()(ab ^ (uint64_t(uint32_t(k[2])) << 17));
+      }
+    };
+    std::unordered_map<std::array<int32_t, 3>, Measures, CornersHash> measured;
+    auto measures = [&](int32_t a, int32_t b, int32_t c) -> Measures& {
+      std::array<int32_t, 3> k{a, b, c};
+      std::rotate(k.begin(), std::min_element(k.begin(), k.end()), k.end());
+      auto [it, fresh] = measured.try_emplace(k);
+      if (fresh) it->second.normal = normalAngle(k[0], k[1], k[2]);
+      return it->second;
+    };
+    auto metricOf = [&](int32_t a, int32_t b, int32_t c) {
+      Measures& x = measures(a, b, c);
+      if (std::isnan(x.metric)) {
+        std::array<int32_t, 3> k{a, b, c};
+        std::rotate(k.begin(), std::min_element(k.begin(), k.end()), k.end());
+        x.metric = leastMetric(k[0], k[1], k[2]);
+      }
+      return x.metric;
+    };
     // (Old (a, b, c) and (b, a, d), new (c, a, d) and (c, d, b): the cheap measures first, the criteria last.)
     auto better = [&](int32_t a, int32_t b, int32_t c, int32_t d) {
-      const double oldN = std::fmax(normalAngle(a, b, c), normalAngle(b, a, d));
-      const double newN = std::fmax(normalAngle(c, a, d), normalAngle(c, d, b));
+      const double oldN = std::fmax(measures(a, b, c).normal, measures(b, a, d).normal);
+      const double newN = std::fmax(measures(c, a, d).normal, measures(c, d, b).normal);
       if (newN > oldN + kFlipNormalTie) return false;
-      const double oldM = std::fmin(leastMetric(a, b, c), leastMetric(b, a, d));
-      const double newM = std::fmin(leastMetric(c, a, d), leastMetric(c, d, b));
+      const double oldM = std::fmin(metricOf(a, b, c), metricOf(b, a, d));
+      const double newM = std::fmin(metricOf(c, a, d), metricOf(c, d, b));
       if (newM < std::fmin(oldM, minAngle)) return false;
       if (!(newN < oldN - kFlipNormalTie) && !(newM > oldM)) return false;
       return inPlane(c, a, d) && inPlane(c, d, b) && !x.turned(c, a, d) && !x.turned(c, d, b) &&
@@ -1966,7 +2021,8 @@ struct PartMesher::Impl {
     const cadgeom::Tolerances tols(m);
     for (size_t f = 0; f < faces.size(); f++) {
       FaceMesh& fm = faces[f];
-      if (fm.status != Status::ok || !surfaces[f]) continue;
+      // (A face fanned under the tolerance isn't judged: PartOptions::fanUnderTolerance.)
+      if (fm.status != Status::ok || !surfaces[f] || fm.fannedUnderTolerance) continue;
       std::vector<Singularity> sing;
       surfaces[f]->singularities(sing);
       const double near = tols.face(static_cast<int>(f));
@@ -2478,7 +2534,7 @@ struct PartMesher::Impl {
     // half as many; maxPointsPerFace, given, instead.
     out.capExpected = domainExpected(d, *criteria[f]);
     out.cap = std::min(o.capCeiling, std::max(o.capFloor, o.capMultiple * out.capExpected));
-    if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps its first cap)
+    if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps the cap it had)
     if (o.expectedOnly) {
       out.cause = "expected count only (PartOptions::expectedOnly)";
       return;
@@ -2609,7 +2665,24 @@ struct PartMesher::Impl {
       }
       return r;
     };
-    Mesh2 mesh = mesh2In(d);
+    // (PartOptions::fanUnderTolerance: a face of one loop, every point of its domain on it (no hole, vertex or
+    // crease inside), no wider than the part's tolerance, fanned over its own samples in the loop's order, which the
+    // output's sense keeps the loop's: at once where it's no wider than the deflection either, else where meshing
+    // fails.)
+    const double tol = cadgeom::Tolerances(m).part();
+    const bool fannable = o.fanUnderTolerance && d.loops.size() == 1 && d.loops[0].size() >= 3 &&
+      std::set<int32_t>(d.loops[0].begin(), d.loops[0].end()).size() == d.points.size() && underTolerance(bp, tol);
+    auto fan = [&](Mesh2& mesh) {
+      mesh = Mesh2{};
+      mesh.status = Status::ok;
+      mesh.points = d.points;
+      const std::vector<int32_t>& L = d.loops[0];
+      for (size_t k = 1; k + 1 < L.size(); k++) mesh.triangles.insert(mesh.triangles.end(), {L[0], L[k], L[k + 1]});
+      out.fannedUnderTolerance = true;
+    };
+    Mesh2 mesh;
+    if (fannable && underTolerance(bp, std::fmin(tol, o.d.linear))) fan(mesh);
+    else mesh = mesh2In(d);
     // (Meshing from the seeds failed, or left a triangle its criteria refuse, which a kept point can stand in the way
     // of without the triangle asking a split: from the boundary alone, as the first time. Not where each refused one
     // was kept from mending only by a neighbour's vertex shipping where its point would, Mesh2::rejectedWeld: meshed
@@ -2621,6 +2694,8 @@ struct PartMesher::Impl {
       d.seeds.clear();
       mesh = mesh2In(d);
     }
+    if (fannable && !out.fannedUnderTolerance && mesh.status != Status::ok && mesh.status != Status::noConvergence)
+      fan(mesh);
     {
       const int meshings = last[f].meshings + 1;
       last[f] = {};
@@ -2779,11 +2854,12 @@ struct PartMesher::Impl {
     auto samePoint = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
     // (Not where refinement stopped at its point cap and the face fails for that: a capped face's many refused
     // triangles cost as many tries.)
-    if (o.flipTurned && o.failTurnedOver && !(mesh.status == Status::noConvergence && o.failCapped))
+    if (o.flipTurned && o.failTurnedOver && !out.fannedUnderTolerance &&
+      !(mesh.status == Status::noConvergence && o.failCapped))
       out.turnedFlips = flipTurnedFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0);
     // (PartOptions::flipShape; the thin triangles' list, by triangle index, then measured again where it flipped:
     // in the criteria's metric, their flags but the angle's lost.)
-    if (o.flipShape && !(mesh.status == Status::noConvergence && o.failCapped)) {
+    if (o.flipShape && !out.fannedUnderTolerance && !(mesh.status == Status::noConvergence && o.failCapped)) {
       std::vector<int32_t> flipped;
       out.shapeFlips =
         flipShapeFace(f, mesh, out.points, out.normals, segs, ringSegments, onCrease, sense > 0, developed, flipped);

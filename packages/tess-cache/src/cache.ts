@@ -77,7 +77,9 @@ export async function cacheKey(info: TessellatorInfo, req: TessellationRequest):
 /**
  * What a cache holds for a request, and when (milliseconds since the epoch): the backend's result, with what the
  * request asked for besides the triangles (`edges`, `measures`: the result has what the backend could give of
- * them; `records`, the version of the triage records' measuring, records.ts's RECORDS_VERSION, 0 where not asked), or the TessellationError (or WebAssembly trap) the request threw, with its time limit if it ran out of time.
+ * them; `records`, the version of the triage records' measuring, records.ts's RECORDS_VERSION, 0 where not asked),
+ * or the TessellationError (or WebAssembly trap) the request threw; `timeoutMs` a timeout's limit, in entries
+ * written before timeouts were left out (they answer nothing).
  */
 export type CacheEntry =
   | { at: number; result: TessellationResult; edges: boolean; measures: boolean; records?: number }
@@ -215,11 +217,11 @@ export interface CacheStats {
 
 /**
  * A Tessellator that caches `inner`'s results in `store`, failures included: failed parts' results (isFailure), and
- * requests that throw a TessellationError (`cad-scene`; the worker pool's timeouts and backend traps) or a WebAssembly
- * trap. Other errors (a worker that died, a pool disposed) aren't the part's, and aren't cached. A cached timeout
- * answers only when `inner`'s time limit (`timeoutMs`) is no longer than the one that ran out; a cached failure says
- * so in a diagnostic (a result) or its message (a throw). A store holding entries of an older cache format is cleared
- * on first use. The store's failures never fail a request: the backend
+ * requests that throw a TessellationError (`cad-scene`; backend traps) or a WebAssembly trap. Timeouts aren't cached:
+ * how long a part takes depends on the machine and its load as much as on the part, so the next request tries again
+ * (an entry of one stored before is ignored). Other errors (a worker that died, a pool disposed) aren't the part's,
+ * and aren't cached. A cached failure says so in a diagnostic (a result) or its message (a throw). A store holding
+ * entries of an older cache format is cleared on first use. The store's failures never fail a request: the backend
  * answers instead. A store can be shared by several backends; dispose() doesn't close it.
  */
 export class CachedTessellator implements Tessellator {
@@ -282,9 +284,8 @@ export class CachedTessellator implements Tessellator {
     try {
       r = await this.inner.tessellate(req, onProgress);
     } catch (e) {
-      if (e instanceof TessellationError) await this.put(key,
-        { at: Date.now(), thrown: e.timeoutMs === undefined ? { message: e.message } : { message: e.message,
-        timeoutMs: e.timeoutMs } });
+      if (e instanceof TessellationError && e.timeoutMs === undefined) await this.put(key,
+        { at: Date.now(), thrown: { message: e.message } });
       else if (e instanceof WebAssembly.RuntimeError) await this.put(key,
         { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } });
       throw e;
@@ -305,18 +306,16 @@ export class CachedTessellator implements Tessellator {
 
   /**
    * Whether an entry answers a request: a result if its request asked for at least the edges and measures this one
-   * does, and for records measured as now (RECORDS_VERSION) where this one asks for them (a backend that gave none when asked had none to give: a part without faces, a backend that can't measure),
-   * else the part is meshed again and the new entry replaces it; a failure, as the options and time limit say (edges
-   * and measures don't change how meshing fails).
+   * does, and for records measured as now (RECORDS_VERSION) where this one asks for them (a backend that gave none
+   * when asked had none to give: a part without faces, a backend that can't measure), else the part is meshed again
+   * and the new entry replaces it; a failure unless retryFailures (edges and measures don't change how meshing
+   * fails), never a timeout.
    */
   private reusable(e: CacheEntry, req: TessellationRequest): boolean {
     if ('result' in e && !isFailure(e)) return (!req.edges || e.edges) && (!req.measures || e.measures)
       && (!req.records || e.records === RECORDS_VERSION);
     if (this.opts.retryFailures) return false;
-    const ran = 'thrown' in e ? e.thrown.timeoutMs : undefined;
-    if (ran === undefined) return true;
-    const limit = this.inner.timeoutMs;
-    return limit !== undefined && limit > 0 && limit <= ran;
+    return !('thrown' in e && e.thrown.timeoutMs !== undefined);
   }
 
   private async put(key: string, e: CacheEntry): Promise<void> {

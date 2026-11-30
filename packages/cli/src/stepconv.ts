@@ -236,17 +236,20 @@ ${PROFILE_LINES}
       --heal-on <fixes>, --heal-off <fixes>
                            these fixes on or off (comma-separated), healing on: strayPole, pcurveMissingOnPlane,
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
-                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight,
-                           coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide (all on by default
-                           but the pcurveMissing ones, which make a p-curve for every bare use on planes, on
-                           cylinders, cones, spheres and tori, and on other surfaces; pcurveMissing: the last two;
+                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
+                           trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse (all on
+                           by default but shortEdgeCollapse and the pcurveMissing ones, which make a p-curve for
+                           every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
+                           pcurveMissing: the last two;
                            orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
                            tightly where the loose projections collapse a face; coincidentEdges merges consecutive
                            edges within their tolerance of each other, removing a face left with no area;
                            trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
                            gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
                            vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
-                           with one loop on a sphere or torus the side away from its neighbours)
+                           with one loop on a sphere or torus the side away from its neighbours; poleClose closes a
+                           face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
+                           shorter than their tolerance, merging their vertices, removing a face left with none)
       --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
                            than its edge's (default ${PCURVE_FIT_TOLERANCE}: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default ${defaultWorkers()}); 0: one at a time
@@ -259,10 +262,12 @@ ${PROFILE_LINES}
       --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (docs/triage.md):
                            the target's meshing limits asked of the backends, each face's mesh chosen between the
                            backend's and the fallback's by its levels, a face in error withheld and its part
-                           failing the run: exit 4, nothing written (default: 3MF manufacturing, glTF and three.js
-                           rendering, STEP none)
-      --exclude-failing    with a target, the parts with a face in error (or that failed to tessellate) left out
-                           and the rest written, their errors still said
+                           failing the run, as does a mesh not a closed manifold under manufacturing and analysis:
+                           exit 4, nothing written (default: 3MF manufacturing, glTF and three.js rendering, STEP
+                           none)
+      --exclude-failing    with a target, the parts failing it (a face in error, a mesh not a closed manifold
+                           under manufacturing or analysis, or a part that failed to tessellate) left out and the
+                           rest written, their errors still said
       --describe-target <name>
                            print the target's levels, each criterion's true limit, its meshing limits and when
                            the fallback is asked; exit
@@ -603,8 +608,9 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   if (failing.length && !o['exclude-failing']) {
     const n = failing.length;
     diagnostics.unshift({ severity: 'error', message: `${n} ${n === 1 ? 'part fails' : 'parts fail'} the `
-      + `${target!.name} target (a face in error, or no mesh), so nothing is written (--exclude-failing writes the `
-      + `rest): ${failing.slice(0, 10).map((i) => `#${scene.parts[i]!.sources[0]?.id ?? `part ${i}`}`).join(', ')}`
+      + `${target!.name} target (a face in error, a mesh not a closed manifold where the target says so, or no mesh), `
+      + `so nothing is written (--exclude-failing writes the rest): `
+      + `${failing.slice(0, 10).map((i) => `#${scene.parts[i]!.sources[0]?.id ?? `part ${i}`}`).join(', ')}`
       + (n > 10 ? ', ...' : '') });
     abandon();
     // (The summary's placed parts and triangles those the output would have had.)
@@ -655,18 +661,20 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
 
 /**
  * The brep parts failing the target named: meshed with a face withheld (Lod.withheld) at these deflections, smallest
- * angle and target, or not meshed at all; by index.
+ * angle and target, or, under a target whose (a) is an error (manufacturing, analysis), not a closed, oriented
+ * manifold over its closed shells (Mesh.defectFaces); or not meshed at all; by index.
  */
 export function failingParts(scene: Scene, meshes: ReadonlyMap<number, unknown>, target: string, d: Deflections,
   minAngle?: number): number[] {
   const out: number[] = [];
+  const manifold = TARGETS[target as TargetName]?.levels.a.error !== undefined;
   scene.parts.forEach((part, i) => {
     if (!part.brep) return;
     if (!meshes.has(i)) { out.push(i); return; }
     const lod = part.lods.find((l) => l.from === 'tessellated' && l.target === target
       && l.linearDeflection === d.linearDeflection && l.angularDeflection === d.angularDeflection
       && l.edgeAngularDeflection === edgeAngle(d) && l.minAngle === minAngle);
-    if (lod?.withheld?.length) out.push(i);
+    if (lod?.withheld?.length || (manifold && lod?.mesh.defectFaces?.length)) out.push(i);
   });
   return out;
 }

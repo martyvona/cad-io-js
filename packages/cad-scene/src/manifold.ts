@@ -9,9 +9,13 @@ import type { Diagnostic } from './scene.ts';
 
 /** cad-brep's SHELL_KIND.closed. */
 const CLOSED = 1;
+/** cad-brep's LOOP_KIND.edge. */
+const EDGE_LOOP = 1;
 
 /** A mesh's faces as a result (`entityId`) or a scene mesh (`source`) names them. */
 type FaceRange = { entityId?: number | null; source?: number | null; start: number; count: number };
+/** A mesh's edge polylines (Mesh.edges and edgePositions), where it has them. */
+type EdgeRange = { entityId?: number | null; source?: number | null; start: number; count: number };
 
 /** What keeps a part's mesh from being a closed, oriented manifold over its model's closed shells. */
 export interface ShellDefects {
@@ -27,6 +31,21 @@ export interface ShellDefects {
   faces: [number, number][];
   /** The same by kind: edges used once, the other edges, vertices (for `reported`). */
   facesBy: { open: [number, number][]; edges: [number, number][]; vertices: [number, number][] };
+  /**
+   * Each mesh edge used twice the same way or more than twice, in the order found: its kind, its ends (welded
+   * positions, as `mesh.positions` holds them), the faces using it with how often (most first), and the model's edges
+   * it may lie on (ids: those every face using it bounds, narrowed by the mesh's edge polylines where it has them;
+   * none for an edge inside one face).
+   */
+  edges: DefectEdge[];
+}
+
+/** A mesh edge at a defect (ShellDefects.edges). */
+export interface DefectEdge {
+  kind: 'misoriented' | 'nonManifold';
+  ends: [number, number, number, number, number, number];
+  uses: [number, number][];
+  on: number[];
 }
 
 /** Face counts (id to count) as `faces` lists them: most first, then by id. */
@@ -47,9 +66,9 @@ function sum(...lists: [number, number][][]): [number, number][] {
  * shells of no such faces, are left out.
  */
 export function shellDefects(d: BrepData, mesh: { positions: Float32Array; indices: Uint32Array;
-  faces: readonly FaceRange[] }): ShellDefects {
+  faces: readonly FaceRange[]; edges?: readonly EdgeRange[]; edgePositions?: Float32Array }): ShellDefects {
   const out: ShellDefects = { shells: 0, open: 0, misoriented: 0, nonManifold: 0, vertices: 0, faces: [],
-    facesBy: { open: [], edges: [], vertices: [] } };
+    facesBy: { open: [], edges: [], vertices: [] }, edges: [] };
   const uses = new Map<number, number>();
   for (let k = 0; k < d.faceUse.face.length; k++) {
     const id = d.face.id[d.faceUse.face[k]!]!;
@@ -121,6 +140,16 @@ export function shellDefects(d: BrepData, mesh: { positions: Float32Array; indic
       if (bad) {
         out[bad]++;
         for (let k = i; k < j; k++) blame(bad === 'open' ? 'open' : 'edges', faceOf[Math.floor(order[k]! / 3)]!);
+        if (bad !== 'open') {
+          const by = new Map<number, number>();
+          for (let k = i; k < j; k++) {
+            const f = faceOf[Math.floor(order[k]! / 3)]!;
+            by.set(f, (by.get(f) ?? 0) + 1);
+          }
+          const a = Math.floor(edge / nv), b = edge % nv;
+          out.edges.push({ kind: bad, ends: [positions[3 * a]!, positions[3 * a + 1]!, positions[3 * a + 2]!,
+            positions[3 * b]!, positions[3 * b + 1]!, positions[3 * b + 2]!], uses: ranked(by), on: [] });
+        }
       }
       i = j;
     }
@@ -149,8 +178,54 @@ export function shellDefects(d: BrepData, mesh: { positions: Float32Array; indic
     }
   }
   out.facesBy = { open: ranked(blamed.open), edges: ranked(blamed.edges), vertices: ranked(blamed.vertices) };
+  const byFace = out.edges.length ? faceEdges(d) : undefined;
+  for (const e of out.edges) e.on = modelEdgesOf(byFace!, mesh, e);
   out.faces = sum(out.facesBy.open, out.facesBy.edges, out.facesBy.vertices);
   return out;
+}
+
+/** The model edges (ids) every face of a model bounds, by the face's id. */
+function faceEdges(d: BrepData): Map<number, Set<number>> {
+  const out = new Map<number, Set<number>>();
+  for (let f = 0; f < d.face.id.length; f++) {
+    const set = new Set<number>();
+    for (let l = d.face.firstLoop[f]!; l < d.face.firstLoop[f]! + d.face.loopCount[f]!; l++) {
+      if (d.loop.kind[l] !== EDGE_LOOP) continue;
+      for (let c = d.loop.first[l]!; c < d.loop.first[l]! + d.loop.count[l]!; c++) {
+        const id = d.edge.id[d.coedge.edge[c]!]!;
+        if (id) set.add(id);
+      }
+    }
+    const id = d.face.id[f]!;
+    if (id) out.set(id, set);
+  }
+  return out;
+}
+
+/**
+ * The model edges a defect edge may lie on (`byFace` faceEdges'): those every face using it bounds; where several,
+ * those whose polyline in the mesh (Mesh.edges, where asked for) has a segment with both its ends; none if no face
+ * pair shares one.
+ */
+function modelEdgesOf(byFace: Map<number, Set<number>>, mesh: { edges?: readonly EdgeRange[];
+  edgePositions?: Float32Array }, e: DefectEdge): number[] {
+  let common: number[] | undefined;
+  for (const [f] of e.uses) {
+    const s = byFace.get(f) ?? new Set<number>();
+    common = common ? common.filter((x) => s.has(x)) : [...s];
+  }
+  if (e.uses.length < 2 || !common?.length) return [];
+  if (common.length === 1 || !mesh.edges || !mesh.edgePositions) return common.sort((a, b) => a - b);
+  const p = mesh.edgePositions, at = (k: number, o: number) => p[3 * k] === e.ends[o] && p[3 * k + 1] === e.ends[o + 1]
+    && p[3 * k + 2] === e.ends[o + 2];
+  const hit = common.filter((id) => mesh.edges!.some((r) => {
+    if ((r.entityId ?? r.source) !== id) return false;
+    for (let k = r.start; k + 1 < r.start + r.count; k++) {
+      if ((at(k, 0) && at(k + 1, 3)) || (at(k, 3) && at(k + 1, 0))) return true;
+    }
+    return false;
+  }));
+  return (hit.length ? hit : common).sort((a, b) => a - b);
 }
 
 /** Whether nothing keeps the mesh from being a closed, oriented manifold over its closed shells. */
@@ -169,23 +244,46 @@ export function reported(x: ShellDefects, openReported: boolean): ShellDefects {
   return { ...x, open, vertices, faces };
 }
 
+/** How many defect edges notManifoldMessage describes one by one. */
+const EDGES_DESCRIBED = 3;
+
+/**
+ * A defect edge in words: where it lies and who uses it how often ("on edge #7, used 4 times: twice by #1, ..."; one
+ * used twice the same way, "on edge #7, by #1 and #2").
+ */
+function edgeWords(e: DefectEdge): string {
+  const where = e.on.length ? `on edge ${e.on.map((x) => `#${x}`).join(' or ')}`
+    : e.uses.length === 1 ? `inside face #${e.uses[0]![0]}` : 'on no edge its faces share';
+  const n = e.uses.reduce((t, [, k]) => t + k, 0);
+  const times = (k: number) => (k === 1 ? 'once' : k === 2 ? 'twice' : `${k} times`);
+  const by = e.uses.map(([f, k]) => `${times(k)} by #${f}`).join(', ');
+  return e.kind === 'misoriented' ? `${where}, by ${e.uses.map(([f]) => `#${f}`).join(' and ')}`
+    : `${where}, used ${n} times: ${by}`;
+}
+
 /** The error for a mesh that isn't a closed, oriented manifold over its closed shells (every backend's wording). */
 export function notManifoldMessage(x: ShellDefects): string {
   const edges = x.open + x.misoriented + x.nonManifold;
   const kinds = [[x.open, 'used once'], [x.misoriented, 'used twice the same way'], [x.nonManifold,
     'used more than twice']].filter(([k]) => k).map(([k, w]) => `${k} ${w}`);
-  const what = [edges ? `${edges} mesh ${edges === 1 ? 'edge' : 'edges'} (${kinds.join(', ')})` : '',
-    x.vertices ? `${x.vertices} ${x.vertices === 1 ? 'vertex' : 'vertices'} whose triangles aren't one fan` : '']
+  const described = x.edges.slice(0, EDGES_DESCRIBED).map(edgeWords).join('; ')
+    + (x.edges.length > EDGES_DESCRIBED ? '; ...' : '');
+  const what = [edges ? `${edges} mesh ${edges === 1 ? 'edge' : 'edges'} (${kinds.join(', ')}${described
+    ? `: ${described}` : ''})` : '',
+  x.vertices ? `${x.vertices} ${x.vertices === 1 ? 'vertex' : 'vertices'} whose triangles aren't one fan` : '']
     .filter((s) => s).join(' and ');
   const ids = x.faces.slice(0, 10).map(([f]) => `#${f}`).join(', ') + (x.faces.length > 10 ? ', ...' : '');
   return `not a closed, oriented manifold over its closed shells: ${what}; faces ${ids}`;
 }
 
-/** The mesh edges and vertices an error diagnostic of notManifoldMessage's counts, summed (0 if none). */
+/**
+ * The mesh edges and vertices a diagnostic of notManifoldMessage's counts (an error, or a warning under a target that
+ * only warns of them), summed (0 if none).
+ */
 export function notManifoldCount(diagnostics: readonly Diagnostic[]): number {
   let n = 0;
   for (const d of diagnostics) {
-    if (d.severity !== 'error' || !d.message.startsWith('not a closed, oriented manifold over its closed shells: '))
+    if (d.severity === 'info' || !d.message.startsWith('not a closed, oriented manifold over its closed shells: '))
       continue;
     const e = /: (\d+) mesh edges? /.exec(d.message), v = /(\d+) vert(?:ex|ices) whose/.exec(d.message);
     n += Number(e?.[1] ?? 0) + Number(v?.[1] ?? 0);

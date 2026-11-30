@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CHECK, faceRecords, openEdges, oracleMeasures, type TessellationProgress, type TessellationResult } from
-  'cad-scene';
+import { CHECK, faceRecords, openEdges, oracleMeasures, setAreaOracle, type TessellationProgress,
+  type TessellationResult } from 'cad-scene';
 import { MODELS } from '../../cad-brep/test/models.ts';
-import { ballWithFlat, looseTorusPatch } from '../../cad-heal/test/models.ts';
+import { ballWithFlat, bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';
+import { areaOracle, init as initOracle } from '../../cad-oracle/src/index.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { type CadioFactory, CadioTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
   ROUNDS_HEAD, VERSION } from '../src/index.ts';
@@ -70,6 +71,35 @@ test('measures: the area oracle\'s areas (this thread\'s oracleMeasures), none o
   assert.equal(r.oracle!.length, 6);
   assert.equal(r.measures, undefined);
   assert.equal((await t.tessellate(req('cube'))).oracle, undefined);
+});
+
+test('measures: the uses it projected handed to the area oracle (one record each), so it measures those faces '
+  + 'through them; none where every use has a p-curve', { skip }, async () => {
+  const t = await tessellator();
+  // The B-spline cylinder with none of its four uses given a p-curve.
+  const d = bsplineCylinder(line2([1, 0], [0, 1])).finish();
+  for (let c = 0; c < d.coedge.pcurve.length; c++) d.coedge.pcurve[c] = -1;
+  const data = new Uint8Array(d.buffer);
+  const seen: (Float64Array | undefined)[] = [];
+  setAreaOracle({ name: 'spy', areas: (_m, _a, pr) => { seen.push(pr); return new Map(); } });
+  try {
+    await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26, measures: true });
+    // (The seam cylinder's every use has a p-curve; without measures nothing is asked.)
+    await t.tessellate({ ...req('seamCylinder'), measures: true });
+    await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26 });
+  } finally {
+    setAreaOracle(undefined);
+  }
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1], undefined);
+  const given = seen[0]!, rows: number[] = [];
+  for (let at = 0; at < given.length; at += 2 + given[at + 1]!) rows.push(given[at]!);
+  assert.deepEqual(rows, [0, 1, 2, 3]);
+  // Through them alone (the oracle's own projections off): the face's area, 20 pi, trusted.
+  const a = areaOracle(await initOracle(), { projectBare: false });
+  assert.equal(a.areas(d).size, 0);
+  const f = a.areas(d, undefined, given).get(9);
+  assert.ok(f && Math.abs(f.area - 20 * Math.PI) <= f.error + 1e-6 * f.area, JSON.stringify(f));
 });
 
 test('closed models: every face meshed to its area, no open edge, every edge shared at its dihedral', { skip },
@@ -1152,6 +1182,47 @@ test('edges at the request\'s edges\' angle (edgeAngle: half the faces\' when ab
     assert.ok(fine.circle >= 2 * Math.PI / 0.1 && fine.circle <= 2 * Math.PI / (0.9 * 0.1) + 1, `${fine.circle}`);
   });
 
+test('expectedCounts with the edges\' angle: a boundary sampled finer than the face\'s metric counted, a triangle a '
+  + 'sample past it, none taken off for one coarser; the meshes within 2 x of their counts; a face\'s count the same '
+  + 'for its (u, v) skewed', { skip }, async () => {
+  const t = await tessellator();
+  // (seamCylinder, radius 2, faces' angle 0.5: at 1 mm its metric wants a few triangles, its circles' chords set by
+  // the edges' angle alone.)
+  const run = async (linearDeflection: number, edgeAngularDeflection: number) => {
+    const r = req('seamCylinder', { linearDeflection, angularDeflection: 0.5, edgeAngularDeflection });
+    const res = await t.tessellate(r);
+    return { tris: res.indices.length / 3, circle: Math.max(...(res.edges ?? []).map((e) => e.count - 1)),
+      expected: [...t.expectedCounts(r).values()][0]! };
+  };
+  // (run's faces' angle 0.5; at 0.1, the face's metric finer than its edges at 0.5: a boundary coarser than the
+  // metric takes nothing off, the count the same as with its edges at the metric's spacing, within the polygon's
+  // shape.)
+  const at = async (angularDeflection: number, edgeAngularDeflection: number) => [...t.expectedCounts(
+    req('seamCylinder', { linearDeflection: 1, angularDeflection, edgeAngularDeflection })).values()][0]!;
+  const matched = await at(0.1, 0.1), sparse = await at(0.1, 0.5);
+  assert.ok(sparse >= 0.9 * matched && sparse <= 1.1 * matched, `${matched} ${sparse}`);
+  const coarse = await run(1, 0.5), fine = await run(1, 0.1);
+  // Its two circles' chords nearly all past the metric's: counted.
+  assert.ok(fine.expected >= 0.9 * 2 * fine.circle, `${fine.expected} ${fine.circle}`);
+  assert.ok(fine.expected > 3 * coarse.expected, `${coarse.expected} ${fine.expected}`);
+  for (const [d, a] of [[1, 0.5], [1, 0.1], [0.01, 0.5], [0.01, 0.1], [0.01, 0.03]] as const) {
+    const x = await run(d, a);
+    assert.ok(x.tris <= 2 * x.expected && x.tris >= 0.5 * x.expected, `${d} ${a}: ${x.tris} ${x.expected}`);
+  }
+  // One quarter disc on a flat patch parameterized two ways, its (u, v) skewed (its sides diagonal there, its metric
+  // with a cross term) or not, its arc sampled finer than a longest edge of 0.4 mm: the same count, the boundary's
+  // length in the metric being the same in 3D.
+  const quarter = async (name: 'quarterDiscSkew' | 'quarterDiscStraight') => {
+    const d = TESS_MODELS[name]().finish();
+    d.face.id[0] = 7;
+    const data = new Uint8Array(d.buffer);
+    return [...t.expectedCounts({ data, linearDeflection: 0.1, angularDeflection: 0.26, edgeAngularDeflection: 0.03,
+      maxEdge: 0.4 / t.partSize(data) }).values()][0]!;
+  };
+  const skewed = await quarter('quarterDiscSkew'), straight = await quarter('quarterDiscStraight');
+  assert.ok(Math.abs(skewed - straight) < 3e-3 * straight, `${skewed} ${straight}`);
+});
+
 const B24383 = path.join(import.meta.dirname, '../../../test_corpus/third_party/gkv311-opencascade-dataset/step/'
   + 'bug24383_224013.stp');
 test('init({thinTiltLimit}): bug24383 #11\'s small tori, their thin triangles\' facets tilting past the angle, a few '
@@ -1201,7 +1272,7 @@ async function needlesOffOn(file: string, id: number) {
   const rq = { format: 'cad-brep' as const, data: new Uint8Array(p.brep!.model.buffer), origin: p.origin,
     linearDeflection: 0.1, angularDeflection: 15 * Math.PI / 180 };
   const off = new CadioTessellator(), on = new CadioTessellator();
-  await off.init(), await on.init({ collapseNeedles: true });
+  await off.init({ collapseNeedles: false }), await on.init();
   const a = await off.tessellate(rq), b = await on.tessellate(rq);
   const turned = (r: TessellationResult) => new Map([...keptDefects(r)].map(([f, w]) =>
     [f, Number(/(\d+) triangles turned/.exec(w)?.[1] ?? 0)]));
@@ -1215,6 +1286,18 @@ async function needlesOffOn(file: string, id: number) {
   return { ta, tb };
 }
 const corpus = (file: string) => skip || (!fs.existsSync(path.join(GKV, file)) ? 'corpus not pulled' : false);
+test('init({fanUnderTolerance}): faces no wider than the part\'s tolerance fanned and said in a warning; off, '
+  + 'meshed as any face, none said', { skip }, async () => {
+  const rq = { format: 'cad-brep' as const, data: new Uint8Array(TESS_MODELS.underToleranceTriangles().finish().buffer),
+    linearDeflection: 0.1, angularDeflection: 0.26 };
+  const on = new CadioTessellator(), off = new CadioTessellator();
+  await on.init(), await off.init({ fanUnderTolerance: false });
+  const a = await on.tessellate(rq), b = await off.tessellate(rq);
+  assert.deepEqual(a.diagnostics.filter((x) => x.message.includes('fanned')), [{ severity: 'warning',
+    message: '3 faces smaller than the part\'s tolerance fanned from their boundary\'s samples, not meshed, their '
+      + 'triangles not judged (fanUnderTolerance): #2, #4, #6' }]);
+  assert.deepEqual(b.diagnostics.filter((x) => x.message.includes('fanned')), []);
+});
 test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needles collapsed: most of its turned '
   + 'triangles gone, no face with more turned than off, the same faces failed, every border unchanged',
   { timeout: 600_000, skip: corpus('OCC8228.stp') }, async () => {

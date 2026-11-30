@@ -3284,9 +3284,9 @@ await check('problems dialog', async () => {
   }
   expect(broken.errors > 0 && broken.warnings > 0 && broken.open && shown(broken, broken.auto, 'broken.stp')
     && !broken.auto!.copyErrors && broken.closed, `a file with errors: ${j}`);
-  // (Its target's warnings alone: listed, not counted, their ids copied with the warnings'.)
-  expect(clean.errors + clean.warnings === 0 && clean.targets > 0 && !clean.open && !!clean.fromAbout?.copyErrors
-    && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
+  // (No target's warnings either, the rendering target not judging its thin triangles: no ids to copy.)
+  expect(clean.errors + clean.warnings === 0 && clean.targets === 0 && !clean.open && !!clean.fromAbout?.copyErrors
+    && clean.fromAbout.copyWarnings === true, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
   expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
@@ -4663,7 +4663,8 @@ await check('heal B-reps', async () => {
   expect(a.triangles > 0 && a.parts.total === 4 && a.parts.failed === 0, `meshed: ${j}`);
   expect(a.closed && a.fixes.join() === 'strayPole,pcurveMissingOnPlane,pcurveMissingOnElementary,'
     + 'pcurveMissingOnFreeForm,pcurveReparam,pcurveReplace,pcurveEnds,edgeTolerance,vertexTolerance,orientShells,'
-    + 'pcurveTight,coincidentEdges,trimOvershoot,vertexOnEdge,vertexSplit,looseSide,Fit (mm)',
+    + 'pcurveTight,coincidentEdges,trimOvershoot,vertexOnEdge,vertexSplit,looseSide,poleClose,shortEdgeCollapse,'
+    + 'Fit (mm)',
     `the fixes and the fit, closed: ${j}`);
   expect(a.off.said.join() === 'strayPole' && !a.off.heal && a.off.triangles > 0,
     `unticked, meshed again as imported in place (the moved pole said kept): ${j}`);
@@ -5010,7 +5011,8 @@ await check('meshing target', async () => {
     analysis: number }; after: { meshedWith: string; rendering: number; analysis: number };
     events: string[] } };
   const a = r.after, j = JSON.stringify(a);
-  expect(a.first.value === 'rendering' && a.first.meshedWith === 'rendering' && a.first.rendering > 0
+  // (as1 passes rendering, so nothing is said under it; analysis says why its faces fail.)
+  expect(a.first.value === 'rendering' && a.first.meshedWith === 'rendering' && a.first.rendering === 0
     && a.first.analysis === 0 && a.first.options.join() === 'Rendering,Manufacturing,Analysis',
   `rendering by default: ${j}`);
   expect(a.after.meshedWith === 'analysis' && a.after.analysis > 0 && a.after.rendering === 0,
@@ -5165,7 +5167,8 @@ await check('go to a face', async () => {
   // (At its point cap there, tess-cadio keeps the face with its mesh, keepDefects, a warning; but its triangles are
   // past the rendering target's ceiling, (h), so the target withholds it: failed, its error the cause.)
   expect(f.details.includes('Failed to mesh: its outline is drawn in red') && f.details.some((x) =>
-    /^Cause: \d+ triangles, past \d+ \(tess-cadio's mesh, withheld, under the rendering target\)$/.test(x)),
+    /^Cause: \d+ triangles, past \d+ \(tess-cadio's mesh; an error under the rendering target's limits, so /
+      .test(x)),
   `its Details: ${j}`);
   expect(f.rows.length === 1 && f.rows[0]![0] === 'error #77' && f.kept.length === 1
     && f.kept[0]!.startsWith('warning: faces kept with defects: 1 ') && f.kept[0]!.includes('#77')
