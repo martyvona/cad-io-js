@@ -12,6 +12,7 @@
 #include "cad_analysis.h"
 #include "geom_api.h"
 #include "oracle_impl.h"
+#include "quad.h"
 
 namespace cadoracle {
 
@@ -356,7 +357,9 @@ FaceMeasure Oracle::face(int f, const Integrand* g, std::vector<Estimate>* gOut)
   }
   m.perimeter = I.perimeter(f);
   if (I.loose[f]) m.flags |= flagLoose;
-  // The boundary's error reported with the area's (FaceMeasure::boundary).
+  // The quadrature's floor (quad.h), then the boundary's error reported with the area's (FaceMeasure::boundary).
+  m.area = floored(m.area);
+  if (g) for (Estimate& e : *gOut) e = floored(e);
   if (std::isfinite(m.boundary)) m.area.error += m.boundary;
   return m;
 }
