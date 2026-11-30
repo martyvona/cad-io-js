@@ -21,7 +21,8 @@ import { Geometry, type GeomModule, init } from 'cad-geom';
 import { type Estimate, FLAGS, type FaceMeasure, init as initOracle, JUDGE_PROJECT, JUDGE_REL_TOL, METHOD, Oracle,
   shellBox, solidShells, STATUS } from 'cad-oracle';
 import { RayShellSide } from 'cad-oracle/shell-side';
-import type { Brep, Diagnostic, Scene, SourceId, Vec3 } from 'cad-scene';
+import { type Brep, type Diagnostic, dispatchOrder, type PartOrder, type Scene, type SourceId, type Vec3 }
+  from 'cad-scene';
 import { type CurvesRecord, healCurves } from './curves.ts';
 import { compactCurves } from './compact.ts';
 import { ModelEdit } from './edit.ts';
@@ -834,6 +835,8 @@ export interface HealSceneOptions extends HealOptions {
   healer?: PartHealer;
   /** How many parts heal at once (with a healer elsewhere: in parallel). Default 1. */
   concurrency?: number;
+  /** The order the parts go out in (cad-scene's PartOrder): 'file' (the default) or 'largest'; the result the same. */
+  order?: PartOrder;
   /** Told as each part is healed: how many of the parts with models are done. */
   onPart?: (done: number, total: number) => void;
 }
@@ -849,16 +852,17 @@ export interface HealSceneOptions extends HealOptions {
 export async function healScene(scene: Scene, opts: HealSceneOptions = {}, module?: GeomModule): Promise<void> {
   // Healing off: only the parts healed before, put back as their sources.
   const off = !fixesOn(opts).length;
-  const { progress, healer, concurrency, onPart, ...options } = opts;
+  const { progress, healer, concurrency, onPart, order, ...options } = opts;
   const heal: PartHealer = healer
     ?? ((req, said) => healPart(req.model, { ...req.options, progress: said }, module, req.source, req.analysis));
   const parts = scene.parts.flatMap((p, i) => (p.brep && (!off || p.brep.analysis) ? [i] : []));
   if (!parts.length) return;
   const said: Diagnostic[][] = [];
   let next = 0, done = 0;
+  const sequence = dispatchOrder(parts.map((i) => scene.parts[i]!.brep!.model.buffer.byteLength), order);
   const run = async () => {
     while (next < parts.length) {
-      const k = next++, i = parts[k]!, part = scene.parts[i]!, brep = part.brep!, source = part.sources[0];
+      const k = sequence[next++]!, i = parts[k]!, part = scene.parts[i]!, brep = part.brep!, source = part.sources[0];
       const where = `part ${i} of ${scene.parts.length}`;
       progress?.(where);
       let r: HealedPart;

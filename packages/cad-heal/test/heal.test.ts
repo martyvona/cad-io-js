@@ -126,6 +126,36 @@ test('healScene with parts healing at once: diagnostics in the parts\' order how
   }
 });
 
+for (const concurrency of [1, 3]) {
+  test(`healScene, concurrency ${concurrency}, order 'largest': the parts healed largest model first (ties in file `
+    + 'order), every model, analysis and diagnostic the same as in file order', async () => {
+    const { healTestScene } = await import('./scene.ts');
+    const file = healTestScene(), largest = healTestScene();
+    const sizes = largest.parts.map((p) => p.brep!.model.buffer.byteLength);
+    assert.ok(new Set(sizes).size > 1, `${sizes}`);
+    const started: number[] = [];
+    await healScene(file, { concurrency });
+    await healScene(largest, { concurrency, order: 'largest', healer: async (req, progress) => {
+      started.push(req.source!.id - 100);
+      return healPart(req.model, { ...req.options, progress }, undefined, req.source);
+    } });
+    // (Each started no smaller than the one before, an equal one after it in file order.)
+    assert.equal(started.length, sizes.length);
+    for (let j = 1; j < started.length; j++) {
+      const a = started[j - 1]!, b = started[j]!;
+      assert.ok(sizes[a]! > sizes[b]! || (sizes[a] === sizes[b] && a < b), `${started} by ${sizes}`);
+    }
+    assert.notDeepEqual(started, sizes.map((_, k) => k));
+    assert.deepEqual(largest.diagnostics, file.diagnostics);
+    for (const [i, p] of largest.parts.entries()) {
+      const q = file.parts[i]!.brep!;
+      assert.deepEqual(new Uint8Array(p.brep!.model.buffer), new Uint8Array(q.model.buffer));
+      assert.deepEqual(p.brep!.analysis && new Uint8Array(p.brep!.analysis.buffer),
+        q.analysis && new Uint8Array(q.analysis.buffer));
+    }
+  });
+}
+
 test('healScene: a throw healing here propagates (a caller bug or a trap), unlike a healer elsewhere', async () => {
   const { healTestScene } = await import('./scene.ts');
   const scene = healTestScene();
