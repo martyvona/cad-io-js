@@ -93,13 +93,17 @@ struct CurveInversion {
    * snapped to an end: edge ranges and p-curves are built from it), so the caller chooses the end it needs.
    */
   bool onSeam = false;
+  /** The ranges the search took from its queue (its budget 20000, those past it only sampled): what it cost. */
+  int nodes = 0;
 };
 
 /**
  * The parameter in r of the point of c nearest p, global over r (branch and bound on bound(), then guarded Newton),
  * `tol` a distance in the curve's units. A periodic curve's result lies in [lo, lo + period). On an exact tie the
- * smaller t is the result and the alternatives are sorted. (A trimmed curve's domain has no period, even where its
- * trims go once round a closed basis.)
+ * smaller t is the result and the alternatives are sorted, except at distance 0: once a sample is p itself, what lies
+ * within tol of p isn't searched, so of several parameters at p (a vertex at the end of an edge whose last ulps all
+ * evaluate to it) the first sampled is the result. (A trimmed curve's domain has no period, even where its trims go
+ * once round a closed basis.)
  */
 CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol);
 

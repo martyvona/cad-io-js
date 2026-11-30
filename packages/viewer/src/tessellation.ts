@@ -8,8 +8,8 @@
 // workers, which fails the requests still pending. The meshing settings are a profile of the library's (cad-scene's
 // profiles.ts), or custom deflections.
 
-import { FallbackTessellator, MESH_PROFILES, meshDeflections, TARGET_NAMES, TARGETS, type Deflections,
-  type MeshProfile, type TargetName, type Tessellator } from 'cad-scene';
+import { EDGE_ANGLE_RATIO, FallbackTessellator, MESH_PROFILES, meshDeflections, TARGET_NAMES, TARGETS,
+  type Deflections, type FullDeflections, type MeshProfile, type TargetName, type Tessellator } from 'cad-scene';
 import { FIXES_OFF_BY_DEFAULT, HEAL_BY_DEFAULT, HEAL_FIXES, type HealFix, PCURVE_FIT_TOLERANCE } from
   'cad-heal/options';
 import { DEFAULT_MIN_ANGLE_DEGREES, KEEP_FAILING } from 'tess-cadio/options';
@@ -42,8 +42,10 @@ export interface TessellationSettings {
   profile: MeshProfile | 'custom';
   /** Millimetres: the profile's, or custom. */
   linearDeflection: number;
-  /** Degrees: the profile's, or custom. */
+  /** Degrees, between faces' normals: the profile's, or custom. */
   angularDeflection: number;
+  /** Degrees an edge's tangent may turn across a chord: the profile's, or custom (independent of the faces' angle). */
+  edgeAngularDeflection: number;
   /**
    * What the meshes are for (cad-scene's targets.ts, docs/triage.md): its meshing limits asked of the backends, the
    * fallback asked where it says (a face in error; under analysis, any face missing a true limit), and a face in error
@@ -97,9 +99,26 @@ export const DEFAULT_TIMEOUT = DEFAULT_TIMEOUT_MS / 1000;
 
 /** A profile's settings: its deflections shown in millimetres and degrees. */
 export function profileSettings(profile: MeshProfile): Pick<TessellationSettings, 'profile' | 'linearDeflection' |
-  'angularDeflection'> {
+  'angularDeflection' | 'edgeAngularDeflection'> {
   const p = MESH_PROFILES[profile];
-  return { profile, linearDeflection: p.linearDeflection, angularDeflection: p.angularDeflection * 180 / Math.PI };
+  // (Rounded back to the degrees the profile is defined in: 15, not 14.999999999999998.)
+  const degrees = (r: number) => Number((r * 180 / Math.PI).toPrecision(12));
+  return { profile, linearDeflection: p.linearDeflection, angularDeflection: degrees(p.angularDeflection),
+    edgeAngularDeflection: degrees(p.edgeAngularDeflection) };
+}
+
+/**
+ * An older recording's meshing settings (from before edges had an angle of their own), with the edges' angle they were
+ * meshed with where they give the faces' without it: a profile's own, or custom, the faces' angle times
+ * EDGE_ANGLE_RATIO, as meshing such deflections would (cad-scene's edgeAngle). Only for settings with no edges' angle
+ * at all: settings set now keep the one in effect (the angles are independent).
+ */
+export function withEdgeAngle<T extends Partial<Pick<TessellationSettings, 'profile' | 'angularDeflection' |
+  'edgeAngularDeflection'>>>(m: T): T {
+  if (m.angularDeflection === undefined || m.edgeAngularDeflection !== undefined) return m;
+  const edge = m.profile !== undefined && m.profile !== 'custom' ? profileSettings(m.profile).edgeAngularDeflection
+    : EDGE_ANGLE_RATIO * m.angularDeflection;
+  return { ...m, edgeAngularDeflection: edge };
 }
 
 /** The targets, in the control's order (cad-scene's TARGET_NAMES). */
@@ -120,7 +139,8 @@ export const targetOf = (s: Pick<TessellationSettings, 'backend' | 'fallback'> &
  * cad-heal's HEAL_BY_DEFAULT.
  */
 export function defaultSettings(profile: MeshProfile): TessellationSettings {
-  return { backend: 'cadio', fallback: 'smlib', ...profileSettings(profile), target: TARGET, cache: true, timeout: DEFAULT_TIMEOUT,
+  return { backend: 'cadio', fallback: 'smlib', ...profileSettings(profile), target: TARGET, cache: true,
+    timeout: DEFAULT_TIMEOUT,
     heal: HEAL_BY_DEFAULT, healFixes: defaultFixes(), healFit: PCURVE_FIT_TOLERANCE,
     minAngle: DEFAULT_MIN_ANGLE_DEGREES, keepFailing: false };
 }
@@ -170,11 +190,14 @@ export function wantedOf(s: TessellationSettings): Deflections & { minAngle?: nu
     ...(target ? { target } : {}) };
 }
 
-/** What tessellateScene takes for the settings: the profile by name, or the custom deflections (in radians). */
-export function deflectionsOf(s: TessellationSettings): { profile: MeshProfile } | { linearDeflection: number;
-  angularDeflection: number } {
+/**
+ * What tessellateScene takes for the settings: the profile by name, or the custom deflections (in radians), both
+ * angles given (the faces' alone would keep the default profile's edges' angle).
+ */
+export function deflectionsOf(s: TessellationSettings): { profile: MeshProfile } | FullDeflections {
   return s.profile !== 'custom' ? { profile: s.profile } : { linearDeflection: s.linearDeflection,
-    angularDeflection: s.angularDeflection * Math.PI / 180 };
+    angularDeflection: s.angularDeflection * Math.PI / 180,
+    edgeAngularDeflection: s.edgeAngularDeflection * Math.PI / 180 };
 }
 
 export const CACHE_NAME = 'cad-viewer';

@@ -605,7 +605,7 @@ TEST_CASE("retryStretch (the default): a lantern, its mesh far over its patch, m
   "area the exact's; off, the lantern kept") {
   // lanternBand at d 0.1: its circles' chords sag about as far as the tube's radius, the band meshed across the tube
   // 1.14 x its area, its patch ratio past 1.1. Retried: within 1% of 2 pi r (1.6 R + 2 r sin 0.8), its ratio under
-  // 1.1, its first point cap kept.
+  // 1.1, its point cap kept.
   cadgeom::Model m = load("lanternBand");
   REQUIRE(m.ok());
   const double exact = 2 * M_PI * 0.1 * (1.6 * 29 + 0.2 * std::sin(0.8));
@@ -629,7 +629,9 @@ TEST_CASE("retryStretch (the default): a lantern, its mesh far over its patch, m
   CHECK(fm.retried);
   CHECK(std::fabs(area(fm) / exact - 1) < 0.01);
   CHECK(fm.patchRatio <= 1.1);
-  CHECK_EQ(fm.cap, plain.face(0).cap);
+  // (The cap it had when retried, not the capped stretch's larger count; the plain face's later rounds' split edges
+  // add to its boundary's samples, so to its count.)
+  CHECK(fm.cap > 0 && fm.cap <= plain.face(0).cap);
 }
 TEST_CASE("retryStretch: a lantern the capped stretch doesn't mend, meshed with its triangles over their patches "
   "refused too: its area the exact's, its ratio under the limit") {
@@ -820,12 +822,13 @@ TEST_CASE("thinTiltLimit (off by default): a face over its patch meshed again ho
   }
 }
 
-TEST_CASE("collapseNeedles (off by default): no face left more turned than off; run after collapseTurned, which it "
+TEST_CASE("collapseNeedles (on by default): no face left more turned than off; run after collapseTurned, which it "
   "would take a mend from before it (lmp1NeedleOrder's #1040745)") {
   cadgeom::Model m = load("lmp1NeedleOrder");
   REQUIRE(m.ok());
   PartOptions o = options(0.1, 15 * M_PI / 180);
-  REQUIRE(!o.collapseNeedles);
+  REQUIRE(o.collapseNeedles);
+  o.collapseNeedles = false;
   // (The output's origin as the importer sets it, the centre of the vertices' box: the needles turn as shipped.)
   Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
   for (int i = 0; i < m.vertices(); i++) {

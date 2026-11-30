@@ -106,11 +106,12 @@ test('backendsFromQuery: backend= and fallback= by name, minAngle= and keepFaili
     'fallback: not one of occt, smlib, cadio, none: cad'] });
 });
 
-test('deflectionFromQuery: profile= by name, linearDeflection= and angularDeflection= making it custom (the other '
-  + 'the settings\'), what\'s malformed said and left out; deflectionQuery writes what it reads back', async () => {
+test('deflectionFromQuery: profile= by name, linearDeflection=, angularDeflection= and edgeAngularDeflection= making '
+  + 'it custom (the others the settings\': the angles independent), what\'s malformed said and left out; '
+  + 'deflectionQuery writes what it reads back', async () => {
   const { deflectionFromQuery, deflectionQuery } = await import('../src/view-state.ts');
   const { profileSettings } = await import('../src/tessellation.ts');
-  const cur = { linearDeflection: 0.1, angularDeflection: 17 };
+  const cur = { linearDeflection: 0.1, angularDeflection: 17, edgeAngularDeflection: 6 };
   const q = (s: string) => deflectionFromQuery(new URLSearchParams(s), cur);
   assert.deepEqual(q(''), { problems: [] });
   assert.deepEqual(q('profile=fine'), { meshing: profileSettings('fine'), problems: [] });
@@ -118,37 +119,68 @@ test('deflectionFromQuery: profile= by name, linearDeflection= and angularDeflec
   assert.deepEqual(q('profile=custom'), { meshing: { profile: 'custom', ...cur }, problems: [] });
   // Below the control's least (0.001 mm): a deflection that fails a face by construction.
   assert.deepEqual(q('linearDeflection=1.2e-6'), { meshing: { profile: 'custom', linearDeflection: 1.2e-6,
-    angularDeflection: 17 }, problems: [] });
+    angularDeflection: 17, edgeAngularDeflection: 6 }, problems: [] });
+  // The faces' angle alone keeps the edges', and the edges' alone the faces'.
   assert.deepEqual(q('angularDeflection=90'), { meshing: { profile: 'custom', linearDeflection: 0.1,
-    angularDeflection: 90 }, problems: [] });
-  assert.deepEqual(q('linearDeflection=0.5&angularDeflection=20&profile=custom'), { meshing: { profile: 'custom',
-    linearDeflection: 0.5, angularDeflection: 20 }, problems: [] });
+    angularDeflection: 90, edgeAngularDeflection: 6 }, problems: [] });
+  assert.deepEqual(q('edgeAngularDeflection=2.5'), { meshing: { profile: 'custom', linearDeflection: 0.1,
+    angularDeflection: 17, edgeAngularDeflection: 2.5 }, problems: [] });
+  assert.deepEqual(q('linearDeflection=0.5&angularDeflection=20&edgeAngularDeflection=90&profile=custom'), { meshing: {
+    profile: 'custom', linearDeflection: 0.5, angularDeflection: 20, edgeAngularDeflection: 90 }, problems: [] });
   assert.deepEqual(q('profile=fine&linearDeflection=0.5'), { meshing: { profile: 'custom', linearDeflection: 0.5,
-    angularDeflection: 17 }, problems: ['profile=fine with a deflection: custom'] });
+    angularDeflection: 17, edgeAngularDeflection: 6 }, problems: ['profile=fine with a deflection: custom'] });
+  assert.deepEqual(q('profile=fine&edgeAngularDeflection=3'), { meshing: { profile: 'custom', linearDeflection: 0.1,
+    angularDeflection: 17, edgeAngularDeflection: 3 }, problems: ['profile=fine with a deflection: custom'] });
   assert.deepEqual(q('profile=best'), { problems: ['profile: not one of coarse, medium, fine, custom: best'] });
   for (const v of ['0', '-1', 'x', '', 'Infinity']) {
     assert.deepEqual(q(`linearDeflection=${v}`), { problems: [
       `linearDeflection: not a positive number of millimetres: ${v}`] });
   }
-  for (const v of ['0', '91', 'x']) {
-    assert.deepEqual(q(`angularDeflection=${v}`), { problems: [
-      `angularDeflection: not a number of degrees above 0, at most 90: ${v}`] });
+  for (const k of ['angularDeflection', 'edgeAngularDeflection']) {
+    for (const v of ['0', '91', 'x']) {
+      assert.deepEqual(q(`${k}=${v}`), { problems: [`${k}: not a number of degrees above 0, at most 90: ${v}`] });
+    }
   }
   // A bad deflection beside a good one: the good one, custom.
   assert.deepEqual(q('linearDeflection=x&angularDeflection=30'), { meshing: { profile: 'custom', linearDeflection: 0.1,
-    angularDeflection: 30 }, problems: ['linearDeflection: not a positive number of millimetres: x'] });
+    angularDeflection: 30, edgeAngularDeflection: 6 }, problems: ['linearDeflection: not a positive number of '
+    + 'millimetres: x'] });
+  assert.deepEqual(q('edgeAngularDeflection=-2&angularDeflection=30'), { meshing: { profile: 'custom',
+    linearDeflection: 0.1, angularDeflection: 30, edgeAngularDeflection: 6 }, problems: ['edgeAngularDeflection: not '
+    + 'a number of degrees above 0, at most 90: -2'] });
   // Written back: the device's profile not at all, another by name, custom by its deflections; each read back.
   assert.deepEqual(deflectionQuery(profileSettings('medium'), 'medium'), []);
   assert.deepEqual(deflectionQuery(profileSettings('medium'), 'coarse'), [['profile', 'medium']]);
   // No device profile (Include device defaults): always written, the device's too.
   assert.deepEqual(deflectionQuery(profileSettings('medium')), [['profile', 'medium']]);
+  assert.deepEqual(deflectionQuery({ profile: 'custom', linearDeflection: 0.5, angularDeflection: 20,
+    edgeAngularDeflection: 4 }), [['linearDeflection', '0.5'], ['angularDeflection', '20'],
+    ['edgeAngularDeflection', '4']]);
+  // An older model's, meshed without the edges' angle: the one it was meshed with, half the faces'.
   assert.deepEqual(deflectionQuery({ profile: 'custom', linearDeflection: 0.5, angularDeflection: 20 }),
-    [['linearDeflection', '0.5'], ['angularDeflection', '20']]);
+    [['linearDeflection', '0.5'], ['angularDeflection', '20'], ['edgeAngularDeflection', '10']]);
   for (const m of [profileSettings('fine'), { profile: 'custom' as const, linearDeflection: 1.2e-6,
-    angularDeflection: 22.5 }]) {
+    angularDeflection: 22.5, edgeAngularDeflection: 40 }]) {
     const back = deflectionFromQuery(new URLSearchParams(deflectionQuery(m, 'medium')), cur);
     assert.deepEqual(back, { meshing: m, problems: [] });
   }
+});
+
+test('withEdgeAngle: the faces\' angle given without the edges\' (an older recording\'s): a profile\'s own, custom '
+  + 'half the faces\'; anything else as given', async () => {
+  const { profileSettings, withEdgeAngle } = await import('../src/tessellation.ts');
+  assert.deepEqual(withEdgeAngle({ profile: 'custom', angularDeflection: 20 }), { profile: 'custom',
+    angularDeflection: 20, edgeAngularDeflection: 10 });
+  assert.deepEqual(withEdgeAngle({ angularDeflection: 20 }), { angularDeflection: 20, edgeAngularDeflection: 10 });
+  // (A profile's own edges' angle, not half the angle given: here they differ.)
+  assert.deepEqual(withEdgeAngle({ profile: 'coarse', angularDeflection: 20 }), { profile: 'coarse',
+    angularDeflection: 20, edgeAngularDeflection: profileSettings('coarse').edgeAngularDeflection });
+  assert.equal(profileSettings('coarse').edgeAngularDeflection, 15);
+  assert.equal(profileSettings('fine').edgeAngularDeflection, 3.75);
+  const given = { profile: 'custom' as const, angularDeflection: 20, edgeAngularDeflection: 30 };
+  assert.equal(withEdgeAngle(given), given);
+  const none = { profile: 'custom' as const, backend: 'occt' };
+  assert.equal(withEdgeAngle(none), none);
 });
 
 test('the settings\' tess-cadio: its minAngle asked (radians) only where it meshes and not its own default; the '
@@ -221,7 +253,7 @@ test('healingFromQuery: heal=1 or 0, healOn and healOff from the defaults turnin
   assert.deepEqual(q('healOn=nope,pcurveMissing'), { meshing: { heal: true, healFixes: { ...d, ...both } },
     problems: [`healOn: not one of strayPole, pcurveMissingOnPlane, pcurveMissingOnElementary, `
       + 'pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, vertexTolerance, '
-      + 'orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide: nope'] });
+      + 'orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose: nope'] });
   assert.deepEqual(q('healOn=strayPole,pcurveMissing&healOff=strayPole'), { meshing: { heal: true, healFixes: { ...d,
     ...both } }, problems: ['healOn and healOff: strayPole in both, left as it is'] });
   assert.deepEqual(q('heal=0&healOff=strayPole'), { meshing: { heal: false, healFixes: d },
@@ -235,7 +267,7 @@ test('healingFromQuery: heal=1 or 0, healOn and healOff from the defaults turnin
   assert.deepEqual(q('healOff=nope'), { problems: ['healOff: not one of strayPole, pcurveMissingOnPlane, '
     + 'pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, '
     + 'vertexTolerance, orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, '
-    + 'vertexSplit, looseSide: nope'] });
+    + 'vertexSplit, looseSide, poleClose: nope'] });
 });
 
 test('healingOf: the fixes on, and the fit tolerance where it isn\'t cad-heal\'s default (an older recording\'s none)',

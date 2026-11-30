@@ -4,7 +4,8 @@
 #   ./build.sh            the library; T=wasm (default: the project's Emscripten, -Os, WebAssembly exceptions) or
 #                         T=native (the host's compiler, -O2)
 #   ./build.sh module     the WebAssembly module src/index.ts loads: dist/tess_cadio.{mjs,wasm}, the C API of
-#                         native/src/tess_cadio_api.cpp linked with cad-geom's wasm library
+#                         native/src/tess_cadio_api.cpp linked with cad-geom's library, both at -O3 -flto (cad-geom's
+#                         T=wasm-lto; docs/backends.md says why), in build/tess-cadio-wasm-lto/
 #   ./build.sh test       builds and runs native/test/*_test.cpp (one binary each, cad-geom's harness check.h)
 #                         natively with AddressSanitizer and UBSan (cad-geom's sources compiled again with them) and
 #                         as WebAssembly against cad-geom's wasm library, run by node
@@ -61,15 +62,16 @@ if [ "$MODE" = module ]; then
   # scripts/check-dist.ts (npm test refuses a module older than its sources).
   inputs=$(node ../../scripts/check-dist.ts --hash tess_cadio.wasm)
   rm -f dist/tess_cadio.wasm.inputs
-  $G/build.sh > /dev/null
+  T=wasm-lto $G/build.sh > /dev/null
   names=$(grep -oE '^[a-z0-9_ ]*[ *]+tc_[a-z0-9_]+\(' native/src/tess_cadio_api.cpp | grep -oE 'tc_[a-z0-9_]+' |
     sort -u | sed 's/^/"_/; s/$/"/' | paste -sd, -)
   [ -n "$names" ] || { echo "no tc_ functions in native/src/tess_cadio_api.cpp" >&2; exit 1; }
   mkdir -p dist
   (
     emsdk
-    library wasm em++ emar -Os -fwasm-exceptions -DNDEBUG "${COMMON[@]}" > /dev/null
-    em++ -Os -fwasm-exceptions build/tess-cadio-wasm/libtesscadio.a $G/build/cad-geom-wasm/libcadgeom.a \
+    library wasm-lto em++ emar -O3 -flto -fwasm-exceptions -DNDEBUG "${COMMON[@]}" > /dev/null
+    em++ -O3 -flto -fwasm-exceptions build/tess-cadio-wasm-lto/libtesscadio.a \
+      $G/build/cad-geom-wasm-lto/libcadgeom.a \
       -o dist/tess_cadio.mjs -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=tessCadio -sENVIRONMENT=web,worker,node \
       -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=16MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB \
       -sEXPORTED_FUNCTIONS="[$names,\"_malloc\",\"_free\"]" \

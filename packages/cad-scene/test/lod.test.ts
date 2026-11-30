@@ -156,8 +156,8 @@ test('levels at another edges\' angle are others; one wanted without an edges\' 
   assert.ok(!('edgeAngularDeflection' in levelFrom({ edgeAngularDeflection: 0 })));
 });
 
-test('tessellateScene asks for and keeps the profile\'s edges\' angle, or half an angle given alone', async () => {
-  for (const [opts, edge] of [[{ profile: 'coarse' }, Math.PI / 12], [{ angularDeflection: 0.4 }, 0.2],
+test('tessellateScene asks for and keeps the profile\'s edges\' angle, an angle given alone leaving it', async () => {
+  for (const [opts, edge] of [[{ profile: 'coarse' }, Math.PI / 12], [{ angularDeflection: 0.4 }, Math.PI / 24],
     [{ angularDeflection: 0.4, edgeAngularDeflection: 0.3 }, 0.3]] as const) {
     const scene: Scene = {
       unit: 'millimetre', materials: [], layers: [], overrides: [], properties: {}, diagnostics: [],

@@ -51,8 +51,8 @@ test('interpolateCamera: the pan straight, none at either end none between', () 
 
 // The iso views in the file's axes; the legs of a move to a view that fits; the screw motion between two cameras.
 import * as THREE from 'three';
-import { AXIS_VIEWS, centred, cubeLook, fitCamera, heightShowing, legacyIso, legCamera, lookLegs, screwCamera, upIso,
-  viewAxes, viewCamera, VIEWS } from '../src/camera.ts';
+import { AXIS_VIEWS, centred, cornerView, cubeLook, fitCamera, heightShowing, legacyIso, legCamera, lookLegs,
+  screwCamera, upIso, viewAxes, viewCamera, VIEWS } from '../src/camera.ts';
 
 // A Y-up file's axes in the world (glTF's, turned so its Y is the world's Z): x -> x, y -> z, z -> -y.
 const Y_UP = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1),
@@ -262,4 +262,24 @@ test("the isos: from above each of the top's corners, Z up, the faces they're na
   const yUp = new THREE.Matrix4().fromArray([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]);
   assert.deepEqual([legacyIso('iso'), legacyIso('isoZ'), legacyIso('isoY', yUp), legacyIso('isoX'),
     legacyIso('isoY')], ['isoFrontRight', 'isoFrontRight', 'isoFrontRight', undefined, undefined]);
+});
+
+test("the view a corner of the view cube looks as: a top corner's iso (a Y-up file's too), else none", () => {
+  assert.equal(cornerView([1, -1, 1]), 'isoFrontRight');
+  assert.equal(cornerView([1, 1, 1]), 'isoRightBack');
+  assert.equal(cornerView([-1, 1, 1]), 'isoBackLeft');
+  assert.equal(cornerView([-1, -1, 1]), 'isoLeftFront');
+  // A bottom corner, an edge, a face: none.
+  assert.equal(cornerView([1, -1, -1]), undefined);
+  assert.equal(cornerView([1, -1, 0]), undefined);
+  assert.equal(cornerView([0, -1, 0]), undefined);
+  // A Y-up file: its +Y the world's up, its +Z the world's -Y (front).
+  assert.equal(cornerView([1, 1, 1], Y_UP), 'isoFrontRight');
+  assert.equal(cornerView([-1, 1, -1], Y_UP), 'isoBackLeft');
+  assert.equal(cornerView([1, -1, 1], Y_UP), undefined);
+  // A file upside down (turned half about X): a corner looks along Iso (top, front, right)'s direction, but with its
+  // file's up axis up, not the world's (its look is not that view's).
+  const flip = new THREE.Matrix4().makeRotationX(Math.PI);
+  assert.ok(new THREE.Vector3(...cubeLook([1, 1, -1], flip).dir).dot(new THREE.Vector3(1, -1, 1).normalize()) > 0.9999);
+  assert.equal(cornerView([1, 1, -1], flip), undefined);
 });
