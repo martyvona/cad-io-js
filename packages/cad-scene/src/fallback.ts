@@ -14,6 +14,7 @@ import { chooseFace, classifyAll, CRITERIA, type Criterion, type FaceClasses, ty
   from './targets.ts';
 import { fillResult } from './fill.ts';
 import { joinEdges, joinResult } from './join.ts';
+import { zipResult } from './zip.ts';
 import { orientResult, shellsOriented } from './orient.ts';
 import { edgeUsers, openEdgesCount } from './open-edges.ts';
 import { notManifoldMessage, reported, shellDefects, shellsManifold } from './manifold.ts';
@@ -154,11 +155,11 @@ export function pastLimits(r: TessellationResult): number[] {
  * part, whichever is the better (compareVerdicts: kind by kind, a face missing worst; the primary's on a tie), or the
  * primary's with the faces it meshes wrongly the fallback's (the per-face fallback, unless `perFace` is false). The
  * result says which (`backend`), with a warning naming what was wrong with the primary's, or an info diagnostic where
- * the fallback's was no better. Each result is joined (joinResult), its sliver faces filled (fillResult) and its
- * solids' shells facing into the material turned over (orientResult) before it's judged, unless `join`, `fill` or
- * `orient` is false. Both are asked for measures (to judge by) and edges (to join by),
- * which the result keeps only if the request asked. Both start at init (a worker pool starts one worker then, the rest
- * as requests come).
+ * the fallback's was no better. Each result is joined (joinResult; a composite's faces from the fallback that the join
+ * would leave open zipped first, zipResult), its sliver faces filled (fillResult) and its solids' shells facing into
+ * the material turned over (orientResult) before it's judged, unless `join`, `zip`, `fill` or `orient` is false. Both
+ * are asked for measures (to judge by) and edges (to join by), which the result keeps only if the request asked. Both
+ * start at init (a worker pool starts one worker then, the rest as requests come).
  */
 export class FallbackTessellator implements Tessellator {
   readonly primary: Tessellator;
@@ -170,6 +171,13 @@ export class FallbackTessellator implements Tessellator {
   readonly perFace: boolean;
   /** Whether faces no backend meshed are filled where slivers (fillResult) before results are judged. */
   readonly fill: boolean;
+  /** Whether that fill also takes faces narrower than their own tolerance; tessellateScene's `fillTolerance`. */
+  readonly fillTolerance: boolean;
+  /**
+   * Whether the per-face fallback's faces taken from the fallback that the join would leave open against the
+   * primary's faces are zipped (zipResult) before the composite is joined and judged.
+   */
+  readonly zip: boolean;
   /** Whether solids' shells facing into the material are turned over (orientResult) before results are judged. */
   readonly orient: boolean;
   /**
@@ -180,12 +188,15 @@ export class FallbackTessellator implements Tessellator {
   readonly judgeDeviation: boolean;
 
   constructor(primary: Tessellator, fallback: Tessellator,
-    opts: { join?: boolean; perFace?: boolean; fill?: boolean; orient?: boolean; judgeDeviation?: boolean } = {}) {
+    opts: { join?: boolean; perFace?: boolean; fill?: boolean; fillTolerance?: boolean; zip?: boolean;
+      orient?: boolean; judgeDeviation?: boolean } = {}) {
     this.primary = primary;
     this.fallback = fallback;
     this.join = opts.join ?? true;
     this.perFace = opts.perFace ?? true;
     this.fill = opts.fill ?? true;
+    this.fillTolerance = opts.fillTolerance ?? true;
+    this.zip = opts.zip ?? true;
     this.orient = opts.orient ?? true;
     this.judgeDeviation = opts.judgeDeviation ?? false;
   }
@@ -261,10 +272,12 @@ export class FallbackTessellator implements Tessellator {
     const ask = { ...req, measures: true, ...((this.join || this.fill) && model ? { edges: true } : {}),
       ...(req.target ? { records: true } : {}) };
     const healed = shellsOriented(req.analysis);
-    const tidy = (r: TessellationResult, t: Tessellator | string) => {
+    // (`taken`: a composite's faces from the fallback, zipped first where the join would leave them open.)
+    const tidy = (r: TessellationResult, t: Tessellator | string, taken?: ReadonlySet<number>) => {
       if (!model) return r;
-      const j = this.join ? joinResult(model, r, req.linearDeflection) : r;
-      const f = this.fill ? fillResult(model, j, req.linearDeflection) : j;
+      const z = this.zip && taken ? zipResult(model, r, req.linearDeflection, taken) : r;
+      const j = this.join ? joinResult(model, z, req.linearDeflection) : z;
+      const f = this.fill ? fillResult(model, j, req.linearDeflection, { byTolerance: this.fillTolerance }) : j;
       return this.orient ? orientResult(model, f, req.linearDeflection, healed
         ? { backend: typeof t === 'string' ? t : `${t.info.name} ${t.info.version}` } : undefined) : f;
     };
@@ -319,7 +332,7 @@ export class FallbackTessellator implements Tessellator {
       const meshedB = new Set(b.faces.filter((x) => x.count > 0).map((x) => x.entityId));
       let swapped = [...want].filter((x) => meshedB.has(x) && !badB.has(x) && within(x)).sort((x, y) => x - y);
       const by = `${this.primary.info.name} with faces from ${this.fallback.info.name}`;
-      let c = swapped.length ? tidy(composeResults(model, a, b, new Set(swapped)), by) : undefined;
+      let c = swapped.length ? tidy(composeResults(model, a, b, new Set(swapped)), by, new Set(swapped)) : undefined;
       // (A past-limit face taken whose edges aren't all closed once joined: put back, the rest composed again.)
       if (c) {
         const users = edgeUsers(model), open = new Set<number>();
@@ -327,7 +340,7 @@ export class FallbackTessellator implements Tessellator {
         const unmatched = swapped.filter((x) => past.has(x) && open.has(x));
         if (unmatched.length) {
           swapped = swapped.filter((x) => !unmatched.includes(x));
-          c = swapped.length ? tidy(composeResults(model, a, b, new Set(swapped)), by) : undefined;
+          c = swapped.length ? tidy(composeResults(model, a, b, new Set(swapped)), by, new Set(swapped)) : undefined;
         }
       }
       if (c) {
@@ -363,7 +376,7 @@ export class FallbackTessellator implements Tessellator {
    */
   private async byTarget(req: TessellationRequest, target: Target, model: BrepData,
     run: (t: Tessellator) => Promise<TessellationResult | Error>,
-    tidy: (r: TessellationResult, t: Tessellator | string) => TessellationResult,
+    tidy: (r: TessellationResult, t: Tessellator | string, taken?: ReadonlySet<number>) => TessellationResult,
     held: { fallback?: Promise<TessellationResult | Error> }): Promise<TessellationResult> {
     const ctx = { linearDeflection: req.linearDeflection, angularDeflection: req.angularDeflection };
     const classes = (r: TessellationResult) => new Map<number, FaceClasses>(r.records
@@ -417,7 +430,8 @@ export class FallbackTessellator implements Tessellator {
     let taken = [...ca.values()].filter((x) => wantsFallback(x, target) && chooseFace(x, cb.get(x.entityId))
       === 'fallback').map((x) => x.entityId).sort((x, y) => x - y);
     const by = `${p} with faces from ${f}`;
-    const compose = () => (taken.length ? tidy(composeResults(model, ra, rb, new Set(taken)), by) : undefined);
+    const compose = () => (taken.length ? tidy(composeResults(model, ra, rb, new Set(taken)), by, new Set(taken))
+      : undefined);
     let c = compose();
     if (c) {
       const cc = classes(c);
