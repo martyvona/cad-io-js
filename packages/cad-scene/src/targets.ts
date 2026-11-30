@@ -30,10 +30,11 @@ export interface Target {
   /**
    * What the target asks of the backends' meshing (docs/triage.md: "backends are told the true limits"): the smallest
    * angle (f's true limit too), the longest edge as a fraction of the part's size (g's; absent: none), elementary
-   * faces' size metric's stretch capped from the start; sent in each request (TessellationRequest's minAngle, maxEdge,
-   * elementaryStretchCap), which backends that can't aim at one ignore.
+   * faces' size metric's stretch capped from the start, shape flips after meshing; sent in each request
+   * (TessellationRequest's minAngle, maxEdge, elementaryStretchCap, flipShape), which backends that can't aim at one
+   * ignore.
    */
-  meshing: { minAngle: number; maxEdge?: number; elementaryStretchCap?: number };
+  meshing: { minAngle: number; maxEdge?: number; elementaryStretchCap?: number; flipShape?: boolean };
   /**
    * Where FallbackTessellator asks the fallback for a part: wherever a primary face is in error under the target
    * (`error`), or wherever one misses any true limit, warned of or in error (`warn`); and wherever the part failed.
@@ -60,7 +61,8 @@ export const TARGETS: Readonly<Record<TargetName, Target>> = {
       b: { warn: 1, errorFraction: 0.15 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 },
       m: { warn: 1, errorFraction: 0.01 }, f: { warn: 1 }, g: { warn: 1 } } },
   analysis: { name: 'analysis', ceiling: DESKTOP_CEILING, fallbackOn: 'warn',
-    meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16 }, levels: { ...common, a: { error: 1 },
+    meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16, flipShape: true },
+    levels: { ...common, a: { error: 1 },
       b: { error: 1 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, m: { warn: 1, errorFraction: 0.001 },
       f: { warn: 1, error: 1.5 },
       g: { warn: 1, error: 1.5 } } },
@@ -237,7 +239,7 @@ export function describeTarget(t: Target): string {
   lines.push(`  meshing limits: smallest angle ${+(m.minAngle * 180 / Math.PI).toFixed(2)} deg`
     + `${m.maxEdge !== undefined ? `, longest edge ${100 * m.maxEdge} % of the part's size` : ''}`
     + `${m.elementaryStretchCap !== undefined ? `, elementary faces' stretch capped at ${m.elementaryStretchCap}`
-      : ''}`);
+      : ''}${m.flipShape ? ', shape flips' : ''}`);
   lines.push(`  fallback: asked where a face ${t.fallbackOn === 'error' ? 'is in error'
     : 'misses a true limit (warned of or in error)'}, or the part failed`);
   return lines.join('\n') + '\n';

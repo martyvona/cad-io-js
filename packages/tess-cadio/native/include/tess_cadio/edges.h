@@ -361,6 +361,13 @@ public:
    */
   Status split(const std::vector<SplitRequest>& requests);
   /**
+   * Face f's projected uses whose curve lies off the surface past the tight tolerance, within the edge's, fitted near
+   * their feet: fitted again at the edge's tolerance (as when the tight fit fails), their p-curves smoother. For a
+   * face whose tight p-curves cross each other in (u, v) where the looser ones lay apart (a narrow face). Its uses
+   * alone: the other faces' are their own. Returns how many it fitted again.
+   */
+  int loosen(int f);
+  /**
    * Whether split() drops every point in edge e's span `span` for its end: an end span with no point within 0.9 of
    * the way from the edge's end past the reach that drops a sample near an end (min(tol, d / 10)). PartMesher
    * freezes it, as one within the refinement floor.

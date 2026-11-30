@@ -389,7 +389,7 @@ namespace {
  * all lie on the surface while it leaves it within a span narrower than their spacing (a stray pole in a knot span a
  * millionth of the range wide). The box (bound() over the domain) holds every point of the surface, so a point's
  * distance from it is a lower bound on its distance from the surface; branch and bound on the spans' hulls finds the
- * largest. 0 where every hull is within tol of the box, or the domain is unbounded; `span` the break-to-break span
+ * largest. 0 where every hull is within `within` of the box, or the domain is unbounded; `span` the break-to-break span
  * holding the farthest point found.
  */
 double beyondSurface(const Job& job, Range& span) {
@@ -417,15 +417,15 @@ double beyondSurface(const Job& job, Range& span) {
     Box3 cb;
     if (!(r.lo < r.hi) || job.c.bound(r, cb) != Status::ok) continue;
     const double ub0 = boxOff(cb);
-    if (!(ub0 > job.tol && ub0 > best)) continue;
-    // Largest upper bound first; done once the largest is within 1% of the best found, or within tol.
+    if (!(ub0 > job.validTol() && ub0 > best)) continue;
+    // Largest upper bound first; done once the largest is within 1% of the best found, or within `within`.
     std::vector<Node> heap{{ub0, r}};
     double here = std::max(pointOff(r.lo), pointOff(r.hi));
     for (int nodes = 0; !heap.empty() && nodes < 200; nodes++) {
       std::pop_heap(heap.begin(), heap.end());
       const Node n = heap.back();
       heap.pop_back();
-      if (n.ub <= std::max(job.tol, 1.01 * std::max(here, best))) break;
+      if (n.ub <= std::max(job.validTol(), 1.01 * std::max(here, best))) break;
       const double m = 0.5 * (n.t.lo + n.t.hi);
       here = std::max(here, pointOff(m));
       for (Range h : {Range{n.t.lo, m}, Range{m, n.t.hi}}) {
@@ -436,7 +436,7 @@ double beyondSurface(const Job& job, Range& span) {
     }
     if (here > best) best = here, span = r;
   }
-  if (best > job.tol) return best;
+  if (best > job.validTol()) return best;
   span = {NAN, NAN};
   return 0;
 }
@@ -510,7 +510,7 @@ void checkEnds(const Job& job, Pcurve& out) {
 }
 
 Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const PcurveEnds* ends, Form curve,
-  Form surface, bool withinTolOnly) {
+  Form surface, bool withinTolOnly, double within) {
   Pcurve out;
   if (!(r.lo < r.hi) || !std::isfinite(r.lo) || !std::isfinite(r.hi) || !(tol > 0) || c.dim() != 3) {
     out.status = Status::invalidModel;
@@ -518,6 +518,7 @@ Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const
   }
   Job job{c, r, s, tol, ends, curve, surface, s.domain(), {}, {}};
   job.withinTolOnly = withinTolOnly;
+  job.within = within;
   s.singularities(job.sing);
   c.breaks(r, job.breaks);
   {
@@ -532,7 +533,8 @@ Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const
       if (x > job.dom.v.lo && x < job.dom.v.hi) job.vBreaks.push_back(x);
   }
   if (!exact(job, out)) trace(job, out);
-  // A curve leaving the surface within a span its samples miss: no p-curve is within tol, whatever the trace found.
+  // A curve leaving the surface within a span its samples miss: no p-curve is within `within`, whatever the trace
+  // found.
   const double beyond = beyondSurface(job, out.offSpan);
   out.offSurface = std::max(out.offSurface, beyond);
   if (out.pieces.empty()) return out;
@@ -564,7 +566,8 @@ Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const
     if (!(d >= 0)) d = invertSurface(job.s, c.p, job.dom.u, job.dom.v, tol).distance;
     if (d >= 0) out.offSurface = std::max(out.offSurface, d);
   }
-  if (out.status == Status::ok && !(out.error <= tol))
+  // (Off the surface by more than tol, the p-curve as near its feet as tol's: ok while its error is within `within`.)
+  if (out.status == Status::ok && !(out.error <= tol) && !(out.offSurface > tol && out.error <= job.validTol()))
     out.status = out.offSurface > tol ? Status::invalidModel : Status::noConvergence;
   // Whatever the trace or the fit said (where the trace gave up, noConvergence; measure samples each of the curve's
   // spans, so the error has the spike).
@@ -575,11 +578,11 @@ Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const
 } // namespace project
 
 Pcurve projectCurve(const Curve& c, Range r, const Surface& s, double tol, const PcurveEnds* ends,
-  const PcurveSource* source, bool withinTolOnly) {
+  const PcurveSource* source, bool withinTolOnly, double within) {
   project::Form cf, sf;
   if (source && source->model) cf = project::curveForm(*source->model, source->curve),
     sf = project::surfaceForm(*source->model, source->surface);
-  return project::projectForms(c, r, s, tol, ends, cf, sf, withinTolOnly);
+  return project::projectForms(c, r, s, tol, ends, cf, sf, withinTolOnly, within);
 }
 
 const std::vector<EndFoot>& EndSearchCache::feet(uint64_t key, const Surface& s, Vec3 p, double tol) {

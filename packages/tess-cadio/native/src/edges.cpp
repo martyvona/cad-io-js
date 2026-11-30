@@ -414,6 +414,7 @@ struct EdgeMesh::Impl {
     bool pcurveOff = false;              // its p-curve parameterized otherwise than its edge's curve: by inversion
     bool projected = false;              // its p-curve projected from its edge's curve (the model gives none)
     double projectedTol = 0;             // the 3D distance its projection was made within
+    bool loose = false;                  // projected at its edge's tolerance, not the tight one (EdgeMesh::loosen)
     bool atVertex[2] = {false, false};   // a projected use's vertices' feet (its edge's start, end), where found
     int seamDir = -1;                    // a projected use on a seam in u (0) or v (1), its copy by the rule
     Vec2 vertexUv[2];
@@ -1141,7 +1142,7 @@ struct EdgeMesh::Impl {
 
   /**
    * Edge e's inside samples within the smaller of the part's tolerance and a tenth of the deflection of either end in
-   * 3D dropped (but those in `keep`, a crease's exact ones): by the model's tolerance they're the vertex, and beside a
+   * 3D dropped (but those in `keep`: a crease's exact ones, a cut's crossings): by the model's tolerance they're the vertex, and beside a
    * vertex whose feet are clamped onto a side of the face's box one can reverse the loop there in (u, v) (LMP1
    * #1044101: a sliver turned, its span frozen). From the edge, so every use loses it and the faces stay conforming.
    * Not the tolerance alone: a coarse one (LMP1's 0.11, past the deflection) would drop detail the faces need there
@@ -1776,96 +1777,108 @@ struct EdgeMesh::Impl {
    * vertices' feet.
    */
   void projectMissing() {
-    for (int c = 0; c < m.coedges(); c++) {
-      Coedge& C = coedges[c];
-      const int e = m.coedgeEdge(c);
-      Edge& E = edges[e];
-      // (A p-curve healing projected: placed as this code's own are, at its tolerance, its ends at its vertices'
-      // feet.)
-      const bool healed = C.pcurve && C.healedTol > 0 && o.placeHealedPcurves;
-      if ((C.pcurve && !healed) || C.face < 0 || !faces[C.face].s || E.s.t.size() < 2) continue;
-      if (!healed && (!o.projectMissingPcurves || !E.curve || E.pcurveOnly)) continue;
-      const double t0 = E.s.t.front(), t1 = E.s.t.back();
-      if (!(t0 != t1)) continue;
-      // Its ends at its vertices' feet (each vertex searched once per face, the copy a use takes by its next
-      // sample's side: vertexFoot), so uses meeting at a vertex meet in (u, v) and a closed edge closes; not at a
-      // pole (its free coordinate the projection's, by continuation).
-      PcurveEnds ends;
-      const bool up = t1 > t0;
-      for (int k = 0; k < 2; k++) {
-        // (k: the edge's start, end; the projection's range runs low to high.)
-        const Vec3 at = k == 0 ? E.s.points.front() : E.s.points.back();
-        C.atVertex[k] = false;
-        if (poleAt(C.face, at) >= 0) continue;
-        const int vertex = k == 0 ? E.start : E.end;
-        const size_t np = E.s.points.size();
-        const Vec3 next = np < 2 ? at : k == 0 ? E.s.points[1] : E.s.points[np - 2];
-        Vec2 uv;
-        if (vertex >= 0) {
-          if (!vertexFoot(vertex, C.face, next, uv)) continue;
-        } else {
-          const SurfaceInversion si = invert(C.face, at, nullptr);
-          if (si.status != Status::ok) continue;
-          uv = si.uv;
-        }
-        C.atVertex[k] = true, C.vertexUv[k] = uv;
-        const bool low = (k == 0) == up;
-        (low ? ends.hasStart : ends.hasEnd) = true;
-        (low ? ends.start : ends.end) = uv;
+    for (int c = 0; c < m.coedges(); c++) projectUse(c);
+  }
+
+  /** projectMissing's for one use, c. */
+  void projectUse(int c) {
+    Coedge& C = coedges[c];
+    const int e = m.coedgeEdge(c);
+    Edge& E = edges[e];
+    // (A p-curve healing projected: placed as this code's own are, at its tolerance, its ends at its vertices'
+    // feet.)
+    const bool healed = C.pcurve && C.healedTol > 0 && o.placeHealedPcurves;
+    if ((C.pcurve && !healed) || C.face < 0 || !faces[C.face].s || E.s.t.size() < 2) return;
+    if (!healed && (!o.projectMissingPcurves || !E.curve || E.pcurveOnly)) return;
+    const double t0 = E.s.t.front(), t1 = E.s.t.back();
+    if (!(t0 != t1)) return;
+    // Its ends at its vertices' feet (each vertex searched once per face, the copy a use takes by its next
+    // sample's side: vertexFoot), so uses meeting at a vertex meet in (u, v) and a closed edge closes; not at a
+    // pole (its free coordinate the projection's, by continuation).
+    PcurveEnds ends;
+    const bool up = t1 > t0;
+    for (int k = 0; k < 2; k++) {
+      // (k: the edge's start, end; the projection's range runs low to high.)
+      const Vec3 at = k == 0 ? E.s.points.front() : E.s.points.back();
+      C.atVertex[k] = false;
+      if (poleAt(C.face, at) >= 0) continue;
+      const int vertex = k == 0 ? E.start : E.end;
+      const size_t np = E.s.points.size();
+      const Vec3 next = np < 2 ? at : k == 0 ? E.s.points[1] : E.s.points[np - 2];
+      Vec2 uv;
+      if (vertex >= 0) {
+        if (!vertexFoot(vertex, C.face, next, uv)) continue;
+      } else {
+        const SurfaceInversion si = invert(C.face, at, nullptr);
+        if (si.status != Status::ok) continue;
+        uv = si.uv;
       }
-      if (healed) {
-        C.projected = true, C.projectedTol = C.healedTol;
-        continue;
-      }
-      const PcurveSource source{&m, m.edgeCurve(e), m.faceSurface(C.face)};
-      // Judged against the mesh: within kMeshTolerance x the deflection where the curve allows (a p-curve within
-      // the model's tolerance but farther from its feet than that has the mesh chase the difference), else at the
-      // edge's tolerance (the curve that far off its surface), else by inversion.
-      const Range r{std::min(t0, t1), std::max(t0, t1)};
-      const double edgeTol = tols.edge(e), tight = std::min(edgeTol, kMeshTolerance * o.deflection);
-      // (Where the edge's tolerance follows, the tight attempt wants a p-curve within it or none: withinTolOnly stops
-      // it where the curve is plainly farther, before the fit, a failed attempt's cost.)
-      Pcurve p = projectCurve(*E.curve, r, *faces[C.face].s, tight, &ends, &source, tight < edgeTol);
-      bool ok = p.status == Status::ok && !p.pieces.empty();
-      double madeAt = tight;
-      if (!ok && tight < edgeTol) {
-        p = projectCurve(*E.curve, r, *faces[C.face].s, edgeTol, &ends, &source);
-        ok = p.status == Status::ok && !p.pieces.empty();
-        madeAt = edgeTol;
-        if (ok) projections.atEdgeTolerance++;
-      } else if (ok) {
-        projections.withinMesh++;
-      }
-      // (A curve far off the surface, by the projection's measure, is placed on its feet's p-curve where the
-      // projection gives one: inverting each of its samples, a global search each, finds only that it is far off
-      // (bug29979 #174483's edge #417105, 200 mm off face #279826's B-spline, 730 samples at 0.5 s each). Within
-      // this, by inversion: a sloppy model's edges placed nearer their own points.)
-      C.offSurface = p.offSurface;
-      if (!ok && p.status == Status::invalidModel &&
-        p.offSurface > std::max(kOffSurfaceTolerances * edgeTol, kOffSurfaceDeflections * o.deflection)) {
-        if (!p.pieces.empty()) {
-          ok = true;
-          madeAt = p.offSurface;
-          projections.farOff++;
-        }
-      }
-      if (!ok) {
-        projections.byInversion++;
-        continue;
-      }
-      // The use runs start to end forward, end to start reversed.
-      const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
-      const bool twin = (p.seamU || p.seamV) && seamUseTakesTwin(p, back ? t0 > t1 : t1 > t0, m.faceSameSense(C.face));
-      C.seamDir = p.seamU ? 0 : p.seamV ? 1 : -1;
-      std::vector<double> poles;
-      for (const PcurvePiece& q : p.pieces)
-        if (q.poleLine) poles.push_back(q.t.lo);
-      C.pcurve = std::make_unique<ProjectedCurve>(std::move(p), twin, faces[C.face].dom);
-      C.projected = true;
-      C.projectedTol = madeAt;
-      for (double t : poles)
-        if (t > std::min(t0, t1) && t < std::max(t0, t1)) insertSample(e, t);
+      C.atVertex[k] = true, C.vertexUv[k] = uv;
+      const bool low = (k == 0) == up;
+      (low ? ends.hasStart : ends.hasEnd) = true;
+      (low ? ends.start : ends.end) = uv;
     }
+    if (healed) {
+      C.projected = true, C.projectedTol = C.healedTol;
+      return;
+    }
+    const PcurveSource source{&m, m.edgeCurve(e), m.faceSurface(C.face)};
+    // Judged against the mesh: within kMeshTolerance x the deflection where the curve allows (a p-curve within
+    // the model's tolerance but farther from its feet than that has the mesh chase the difference), else at the
+    // edge's tolerance (the curve that far off its surface), else by inversion.
+    const Range r{std::min(t0, t1), std::max(t0, t1)};
+    const double edgeTol = tols.edge(e), tight = std::min(edgeTol, kMeshTolerance * o.deflection);
+    // (The tight attempt is fitted at the tight tolerance but ok within the edge's: a curve off its surface by more
+    // than the tight tolerance gets a p-curve as near its feet as the tight one, not one fitted at the edge's
+    // tolerance, which slides along the surface by up to that. Where the edge's tolerance follows, withinTolOnly
+    // stops it where the curve is plainly farther than that, before the fit, a failed attempt's cost.)
+    // (A loose use, EdgeMesh::loosen's, fitted at the edge's tolerance alone, as a curve farther than the tight one
+    // is otherwise: its p-curve smoother, as near its feet as that allows.)
+    Pcurve p;
+    bool ok = false;
+    double madeAt = tight;
+    if (!C.loose || !(tight < edgeTol)) {
+      p = projectCurve(*E.curve, r, *faces[C.face].s, tight, &ends, &source, tight < edgeTol, edgeTol);
+      ok = p.status == Status::ok && !p.pieces.empty();
+      madeAt = ok ? std::fmax(tight, p.error) : tight;
+    }
+    if (!ok && tight < edgeTol) {
+      p = projectCurve(*E.curve, r, *faces[C.face].s, edgeTol, &ends, &source);
+      ok = p.status == Status::ok && !p.pieces.empty();
+      madeAt = edgeTol;
+      if (ok) projections.atEdgeTolerance++;
+    } else if (ok) {
+      projections.withinMesh++;
+    }
+    // (A curve far off the surface, by the projection's measure, is placed on its feet's p-curve where the
+    // projection gives one: inverting each of its samples, a global search each, finds only that it is far off
+    // (bug29979 #174483's edge #417105, 200 mm off face #279826's B-spline, 730 samples at 0.5 s each). Within
+    // this, by inversion: a sloppy model's edges placed nearer their own points.)
+    C.offSurface = p.offSurface;
+    if (!ok && p.status == Status::invalidModel &&
+      p.offSurface > std::max(kOffSurfaceTolerances * edgeTol, kOffSurfaceDeflections * o.deflection)) {
+      if (!p.pieces.empty()) {
+        ok = true;
+        madeAt = p.offSurface;
+        projections.farOff++;
+      }
+    }
+    if (!ok) {
+      projections.byInversion++;
+      return;
+    }
+    // The use runs start to end forward, end to start reversed.
+    const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
+    const bool twin = (p.seamU || p.seamV) && seamUseTakesTwin(p, back ? t0 > t1 : t1 > t0, m.faceSameSense(C.face));
+    C.seamDir = p.seamU ? 0 : p.seamV ? 1 : -1;
+    std::vector<double> poles;
+    for (const PcurvePiece& q : p.pieces)
+      if (q.poleLine) poles.push_back(q.t.lo);
+    C.pcurve = std::make_unique<ProjectedCurve>(std::move(p), twin, faces[C.face].dom);
+    C.projected = true;
+    C.projectedTol = madeAt;
+    for (double t : poles)
+      if (t > std::min(t0, t1) && t < std::max(t0, t1)) insertSample(e, t);
   }
 
   /** The coedge's (u, v) at edge parameter t (p-curve, else inversion seeded by `hint`). */
@@ -3425,6 +3438,26 @@ EdgeMesh::EdgeMesh(const Model& model, const EdgeOptions& options, const std::ve
 EdgeMesh::~EdgeMesh() { delete impl_; }
 
 int EdgeMesh::edgeCount() const { return static_cast<int>(impl_->edges.size()); }
+int EdgeMesh::loosen(int f) {
+  Impl& I = *impl_;
+  int n = 0;
+  for (size_t c = 0; c < I.coedges.size(); c++) {
+    Impl::Coedge& C = I.coedges[c];
+    if (C.face != f || C.loose || !C.projected || !C.pcurve || C.healedTol > 0) continue;
+    const int e = I.m.coedgeEdge(static_cast<int>(c));
+    const double tight = std::min(I.tols.edge(e), kMeshTolerance * I.o.deflection);
+    // (The uses the tight fit took only because it may lie within the edge's tolerance: their curve off the surface
+    // past the tight tolerance, where a fit to it alone would fail.)
+    if (!(C.offSurface > tight && C.offSurface <= I.tols.edge(e))) continue;
+    C.loose = true;
+    C.pcurve.reset();
+    C.projected = false;
+    I.projectUse(static_cast<int>(c));
+    I.computeCoedge(static_cast<int>(c));
+    n++;
+  }
+  return n;
+}
 bool EdgeMesh::isPseudo(int e) const { return e >= impl_->nModel; }
 const EdgeSamples& EdgeMesh::edge(int e) const { return impl_->edges[e].s; }
 Vec3 EdgeMesh::point(int e, double t) const {
@@ -3586,7 +3619,14 @@ Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
         E.s.points.push_back(E.geom->at(news[k].second));
       }
     }
-    I.dropNearEnds(static_cast<int>(e), exact[e]);
+    // (Kept besides the exact splits: the cuts' crossings on this edge, which their faces' loops are joined at;
+    // dropped, the face fails, its crossing not among its samples: ohmm-ap242 #1201's small circles at coarse.)
+    std::vector<double> keep = exact[e];
+    for (const auto& F : I.faces)
+      if (F.cutDir >= 0)
+        for (const auto& x : F.cross)
+          if (x.edge == static_cast<int>(e)) keep.push_back(x.t);
+    I.dropNearEnds(static_cast<int>(e), keep);
     // (Each use placed again said, its face named: a slow one, a use by inversion on a costly surface, names itself.)
     for (int c : E.coedges) {
       if (I.o.progress) I.o.progress(c, I.m.coedges(), I.coedges[c].face);

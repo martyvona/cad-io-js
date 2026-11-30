@@ -465,6 +465,10 @@ TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its
         static_cast<int>(fm.status), fm.cause.c_str(), spikes, fm.foldsRepaired, fm.defectTurned);
     CHECK(fm.status == cadgeom::Status::ok);
     CHECK_EQ(spikes, 0);
+    // (#18168's tight p-curves cross where the edges' looser fits lay apart: its uses fitted again so,
+    // EdgeMesh::loosen.)
+    if (fm.loosened != (id[f] == 18168)) std::printf("  spikeCut: #%u loosened %d\n", id[f], fm.loosened ? 1 : 0);
+    CHECK(fm.loosened == (id[f] == 18168));
     // (Each face's sliver between the spike's two runs, its corners the edges' samples, is in 3D the other's
     // reversed: #18168's faces against its surface, and the side across it is used by both faces twice, the one
     // side used more than twice and each of its two ways more than once.)
@@ -749,9 +753,39 @@ TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cr
   }
 }
 
+TEST_CASE("a cut whose crossing is a sample beside its circle's vertex, within a tenth of the deflection of it "
+  "(coarseConeCut at the coarse profile): the crossing kept through the splits' dropNearEnds, the cone meshed, its "
+  "area the oracle's within 2%, watertight") {
+  cadgeom::Model m = load("coarseConeCut");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.2, 30 * M_PI / 180);
+  o.edgeAngle = 15 * M_PI / 180;
+  o.minAngle = 10 * M_PI / 180;
+  PartMesher pm(m, o);
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    if (fm.status != cadgeom::Status::ok)
+      std::printf("  coarseConeCut: #%u status %d (%s)\n", m.u32(CBR_FACE_ID)[f], static_cast<int>(fm.status),
+        fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+    if (m.u32(CBR_FACE_ID)[f] != 51126) continue;
+    // (cad-oracle's area of #51126: 4.31238536.)
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      area += 0.5 * cadgeom::norm(cadgeom::cross(fm.points[fm.triangles[t + 1]] - fm.points[fm.triangles[t]],
+        fm.points[fm.triangles[t + 2]] - fm.points[fm.triangles[t]]));
+    if (std::fabs(area / 4.31238536 - 1) > 0.02) std::printf("  coarseConeCut: #51126's area %.9g\n", area);
+    CHECK(std::fabs(area / 4.31238536 - 1) <= 0.02);
+  }
+  CHECK(sharedEdges(m, pm, "coarseConeCut") == 0);
+  CHECK_EQ(overUsedSides(pm, m.faces()), 0);
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
-  // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)
+  // (The rounds' splits mend the first two; LMP1's slivers #1039657 and #1039658 stay refused, their sides crossing
+  // within the tolerance. #1039664, the larger, meshes: its uses fitted near their feet within the edges' tolerance,
+  // its area SMLib's 91.92 mm^2 within 2%.)
   for (const char* name : {"crossingMendedLmp1", "crossingMendedVw", "lmp1Slivers"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
@@ -769,7 +803,16 @@ TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lm
           static_cast<int>(a.status), static_cast<int>(b.status), a.triangles.size() / 3, b.triangles.size() / 3,
           a.curled ? 1 : 0);
       CHECK(!a.curled);
-      CHECK((a.status == cadgeom::Status::ok) == !slivers);
+      const bool larger = slivers && m.u32(CBR_FACE_ID)[f] == 1039664;
+      CHECK((a.status == cadgeom::Status::ok) == (!slivers || larger));
+      if (larger && a.status == cadgeom::Status::ok) {
+        double area = 0;
+        for (size_t t = 0; t + 2 < a.triangles.size(); t += 3)
+          area += 0.5 * cadgeom::norm(cadgeom::cross(a.points[a.triangles[t + 1]] - a.points[a.triangles[t]],
+            a.points[a.triangles[t + 2]] - a.points[a.triangles[t]]));
+        if (std::fabs(area / 91.92 - 1) > 0.02) std::printf("  lmp1Slivers: #1039664's area %.6g\n", area);
+        CHECK(std::fabs(area / 91.92 - 1) <= 0.02);
+      }
       CHECK(a.status == b.status);
       CHECK(a.triangles == b.triangles);
     }
