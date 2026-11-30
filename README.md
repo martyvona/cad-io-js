@@ -1235,7 +1235,7 @@ for (const run of [1, 2]) {
 tess.dispose();
 ```
 
-Failures are cached too (failed parts' results, an error and no triangles, as cad-scene's `failedPart` says; and timeouts: a cached timeout answers only for a time limit no longer than the one that ran out); `retryFailures: true` sends them to the backend again. The first time a cache sees a backend version, it deletes that backend's entries for other versions, which would never be read again (`keepOtherVersions: true` keeps them); other backends' entries are kept. A store's failures never fail a request: the backend answers instead, and `stats().errors` counts them. A miss costs nothing measurable, a hit about 0.4 ms.
+Failures are cached too (failed parts' results, an error and no triangles, as cad-scene's `failedPart` says; and backend traps), timeouts not: how long a part takes depends on the machine and its load; `retryFailures: true` sends them to the backend again. The first time a cache sees a backend version, it deletes that backend's entries for other versions, which would never be read again (`keepOtherVersions: true` keeps them); other backends' entries are kept. A store's failures never fail a request: the backend answers instead, and `stats().errors` counts them. A miss costs nothing measurable, a hit about 0.4 ms.
 
 ### `export-threejs`, `export-gltf`, `export-3mf`
 

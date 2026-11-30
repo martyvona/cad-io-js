@@ -109,8 +109,10 @@ test('(c) and (d): by their ratio to max(d, the face\'s tolerance) and the angle
 });
 
 test('(f), (g) and (h): the smallest angle, the longest edge, the triangles against their limits', () => {
-  assert.deepEqual(classes(one({ minAngle: deg(8) }), 'f'), all('warn'));
-  assert.deepEqual(classes(one({ minAngle: deg(6) }), 'f'), ['warn', 'warn', 'error']);
+  // Rendering doesn't judge it (its minAngle still asked).
+  assert.deepEqual(classes(one({ minAngle: deg(8) }), 'f'), ['pass', 'warn', 'warn']);
+  assert.deepEqual(classes(one({ minAngle: deg(6) }), 'f'), ['pass', 'warn', 'error']);
+  assert.equal(TARGETS.rendering.meshing.minAngle, deg(10));
   // The longest edge: only analysis sets a limit, 5 % of the part's size (100: 5).
   assert.deepEqual(classes(one({ longestEdge: 6 }), 'g'), ['pass', 'pass', 'warn']);
   assert.deepEqual(classes(one({ longestEdge: 8 }), 'g'), ['pass', 'pass', 'error']);
@@ -171,7 +173,8 @@ test('the targets as docs/triage.md has them; describeTarget names each criterio
   assert.equal(resolveTarget(custom), custom);
 });
 
-const R = TARGETS.rendering, A = TARGETS.analysis;
+// (Manufacturing: the first target to warn of (f), which these use for a warning.)
+const R = TARGETS.manufacturing, A = TARGETS.analysis;
 const cl = (x: Parameters<typeof one>[0], t = R) => classify(one(x), 0, t, ctx);
 
 test('chooseFace: passing first, the primary\'s on a tie; warned over in error; both warned: compareFaces; both in '

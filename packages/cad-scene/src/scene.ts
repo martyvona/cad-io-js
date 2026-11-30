@@ -301,6 +301,11 @@ export interface Mesh {
    * it is one, or wasn't checked.
    */
   defectFaces?: number[];
+  /**
+   * The mesh edges that error or warning counts used twice the same way or more than twice, as segments: each 6
+   * numbers, its two ends (as `positions` holds them). None where there are none, or it wasn't checked.
+   */
+  defectEdgePositions?: Float32Array;
 }
 
 export type EdgeKind = 'shared' | 'seam' | 'free' | 'degenerate';
