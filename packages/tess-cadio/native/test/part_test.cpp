@@ -749,6 +749,34 @@ TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cr
   }
 }
 
+TEST_CASE("a cut whose crossing is a sample beside its circle's vertex, within a tenth of the deflection of it "
+  "(coarseConeCut at the coarse profile): the crossing kept through the splits' dropNearEnds, the cone meshed, its "
+  "area the oracle's within 2%, watertight") {
+  cadgeom::Model m = load("coarseConeCut");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.2, 30 * M_PI / 180);
+  o.edgeAngle = 15 * M_PI / 180;
+  o.minAngle = 10 * M_PI / 180;
+  PartMesher pm(m, o);
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    if (fm.status != cadgeom::Status::ok)
+      std::printf("  coarseConeCut: #%u status %d (%s)\n", m.u32(CBR_FACE_ID)[f], static_cast<int>(fm.status),
+        fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+    if (m.u32(CBR_FACE_ID)[f] != 51126) continue;
+    // (cad-oracle's area of #51126: 4.31238536.)
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+      area += 0.5 * cadgeom::norm(cadgeom::cross(fm.points[fm.triangles[t + 1]] - fm.points[fm.triangles[t]],
+        fm.points[fm.triangles[t + 2]] - fm.points[fm.triangles[t]]));
+    if (std::fabs(area / 4.31238536 - 1) > 0.02) std::printf("  coarseConeCut: #51126's area %.9g\n", area);
+    CHECK(std::fabs(area / 4.31238536 - 1) <= 0.02);
+  }
+  CHECK(sharedEdges(m, pm, "coarseConeCut") == 0);
+  CHECK_EQ(overUsedSides(pm, m.faces()), 0);
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
   // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)

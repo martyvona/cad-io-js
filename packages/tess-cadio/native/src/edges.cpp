@@ -1141,7 +1141,7 @@ struct EdgeMesh::Impl {
 
   /**
    * Edge e's inside samples within the smaller of the part's tolerance and a tenth of the deflection of either end in
-   * 3D dropped (but those in `keep`, a crease's exact ones): by the model's tolerance they're the vertex, and beside a
+   * 3D dropped (but those in `keep`: a crease's exact ones, a cut's crossings): by the model's tolerance they're the vertex, and beside a
    * vertex whose feet are clamped onto a side of the face's box one can reverse the loop there in (u, v) (LMP1
    * #1044101: a sliver turned, its span frozen). From the edge, so every use loses it and the faces stay conforming.
    * Not the tolerance alone: a coarse one (LMP1's 0.11, past the deflection) would drop detail the faces need there
@@ -3586,7 +3586,14 @@ Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
         E.s.points.push_back(E.geom->at(news[k].second));
       }
     }
-    I.dropNearEnds(static_cast<int>(e), exact[e]);
+    // (Kept besides the exact splits: the cuts' crossings on this edge, which their faces' loops are joined at;
+    // dropped, the face fails, its crossing not among its samples: ohmm-ap242 #1201's small circles at coarse.)
+    std::vector<double> keep = exact[e];
+    for (const auto& F : I.faces)
+      if (F.cutDir >= 0)
+        for (const auto& x : F.cross)
+          if (x.edge == static_cast<int>(e)) keep.push_back(x.t);
+    I.dropNearEnds(static_cast<int>(e), keep);
     // (Each use placed again said, its face named: a slow one, a use by inversion on a costly surface, names itself.)
     for (int c : E.coedges) {
       if (I.o.progress) I.o.progress(c, I.m.coedges(), I.coedges[c].face);
