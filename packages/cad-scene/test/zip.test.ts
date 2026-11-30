@@ -5,10 +5,9 @@ import { test } from 'node:test';
 import { BrepBuilder, type BrepData, decode, openBrep } from 'cad-brep';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
-import { FallbackTessellator, joinEdges, joinResult, oracleMeasures, openEdges, openEdgesMessage, TARGETS,
-  type TessellationRequest,
-  type TessellationResult, type Tessellator, tidyJob, type TidyRequest, ZIP_WIDTH, zipFaces, zipJoin, zippedMessage,
-  zipResult } from '../src/index.ts';
+import { edgeUsers, FallbackTessellator, joinEdges, joinResult, manyFacesGap, manyFacesMessage, oracleMeasures,
+  openEdges, openEdgesMessage, TARGETS, type TessellationRequest, type TessellationResult, type Tessellator, tidyJob,
+  type TidyRequest, ZIP_WIDTH, zipFaces, zipJoin, zippedMessage, zipResult } from '../src/index.ts';
 
 const D = 0.1;
 const DATA = path.join(import.meta.dirname, 'data');
@@ -230,9 +229,10 @@ test('zip: a face all of whose edges are open made again from its polylines alon
  * `cuts` along it), the inner arc back to `taper`, the line to the start; its coedges from the `start`th. Each edge
  * shared with a face of its own (from 22, the edge and a line back, a fan from a point below it), and a result: the
  * strip's mesh quads between the arcs every 4 degrees of the outer (facing +z), the arcs' polylines every 2 and the
- * lines' with their midpoint, so every edge is open.
+ * lines' with their midpoint, so every edge is open. With `third`, the outer arc a third face's too (its own line back,
+ * its fan), and a second polyline for the arc, `third` above the first.
  */
-function curledStrip(sweep: number, taper = 0, cuts: number[] = [], start = 0) {
+function curledStrip(sweep: number, taper = 0, cuts: number[] = [], start = 0, third?: number) {
   const b = new BrepBuilder(), a = (sweep * Math.PI) / 180, tp = (taper * Math.PI) / 180, R = 10, r = 9.7;
   const pt = (rad: number, t: number): V3 => [rad * Math.cos(t), rad * Math.sin(t), 0];
   const lerp = (p: V3, q: V3, f: number): V3 => [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1]), 0];
@@ -287,6 +287,17 @@ function curledStrip(sweep: number, taper = 0, cuts: number[] = [], start = 0) {
     for (let i = 0; i + 1 < ps.length; i++) indices.push(ps[i + 1]!, ps[i]!, apex);
     rFaces.push({ entityId: 22 + k, start: s0, count: indices.length - s0 });
   });
+  if (third !== undefined) {
+    const [edge, , P] = loop[0]!, up = P.map((p): V3 => [p[0], p[1], p[2] + third]);
+    const back = b.addEdge({ curve: line(P[P.length - 1]!, P[0]!), start: vs[0]!, end: vs[0]!, sameSense: true,
+      range: [0, 1], id: 90 });
+    faces.push(face(30, [{ edge, orientation: 'reversed' }, { edge: back, orientation: 'forward' }]));
+    edges.push({ entityId: 11, start: edgePositions.length / 3, count: up.length, kind: 'shared' });
+    for (const p of up) edgePositions.push(...p);
+    const apex = add([0, 0, 1]), ps = up.map(add), s0 = indices.length;
+    for (let i = 0; i + 1 < ps.length; i++) indices.push(ps[i]!, ps[i + 1]!, apex);
+    rFaces.push({ entityId: 30, start: s0, count: indices.length - s0 });
+  }
   const shell = b.addShell({ kind: 'open', faces: faces.map((f) => ({ face: f, sense: true })) });
   b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
   const r0: TessellationResult = { origin: [0, 0, 0], positions: Float32Array.from(positions),
@@ -328,6 +339,82 @@ test('zip: a face of one loop all open, curled past where its farthest point fro
   // (Its end tapered over 5 degrees, cut in two: six splits zip, the best neither the first nor the last tried from
   // some starts.)
   for (let start = 0; start < 5; start++) check(curledStrip(300, 5, [0.9], start), `tapered, from ${start}`, false);
+});
+
+test('zip: a face with an open edge of three or more faces not zipped, the edge and its polylines\' gap named in '
+  + 'zipJoin\'s note (the result\'s mesh as it was, the join made of it kept)', () => {
+  const { d, r } = curledStrip(120, 0, [], 0, 0.2);
+  const z = zipFaces(d, r, D, new Set([21]));
+  assert.deepEqual([z.zipped, [...z.skipped]], [[], [[21, 'an open edge of three or more faces']]]);
+  assert.equal(z.manyFaces.length, 1);
+  const [m] = z.manyFaces;
+  assert.deepEqual([m!.edge, m!.polylines], [11, 2]);
+  assert.ok(Math.abs(m!.gap - 0.2) < 1e-6, `${m!.gap}`);
+  const ro = { ...r, diagnostics: [{ severity: 'error' as const, message: openEdgesMessage(openEdges(d, r).open
+    .length) }] };
+  const zj = zipJoin(d, ro, D, new Set([21]));
+  assert.deepEqual(zj.result.diagnostics, [...ro.diagnostics, { severity: 'info', message: '1 open edge of three or '
+    + 'more faces not zipped (not a manifold in the model: left to the join): #11 (its 2 polylines up to 0.200 '
+    + 'apart)' }]);
+  assert.deepEqual([zj.result.positions, zj.result.indices], [r.positions, r.indices]);
+  assert.deepEqual(zj.joined, joinEdges(d, ro, D));
+  // (Two such edges, each face's: named in order.)
+  const two = zipFaces(d, r, D, new Set([21, 30]));
+  assert.deepEqual(two.manyFaces.map((x) => x.edge), [11]);
+  // (Without the third face: zipped, nothing said of it.)
+  const plain = curledStrip(120);
+  const zp = zipJoin(plain.d, { ...plain.r, diagnostics: [{ severity: 'error', message: openEdgesMessage(4) }] }, D,
+    new Set([21]));
+  assert.ok(!zp.result.diagnostics.some((x) => x.message.includes('three or more')));
+});
+
+test('zipJoin: a face zipped and another with an open edge of three or more faces: both notes', () => {
+  // The unit cube with a fin standing on its top face's edge 13 (from (0, 0, 1) to (1, 0, 1)): face 27, so edge 13 is
+  // three faces'. Face 21's corner off its edge's end (zipped), face 22's at edge 13's start too (not zipped).
+  const b = cube();
+  const v = [[0, 0, 2], [1, 0, 2]].map((point, k) => b.addVertex({ point, id: 40 + k }));
+  const line = (p: V3, q: V3) => b.addCurve({ kind: 'line', point: p, direction: sub(q, p), magnitude: 1 });
+  const e1 = b.addEdge({ curve: line([1, 0, 1], [1, 0, 2]), start: 5, end: v[1]!, sameSense: true, range: [0, 1],
+    id: 42 });
+  const e2 = b.addEdge({ curve: line([1, 0, 2], [0, 0, 2]), start: v[1]!, end: v[0]!, sameSense: true, range: [0, 1],
+    id: 43 });
+  const e3 = b.addEdge({ curve: line([0, 0, 2], [0, 0, 1]), start: v[0]!, end: 4, sameSense: true, range: [0, 1],
+    id: 44 });
+  const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 1], axis: [0, -1, 0], xDir: [1, 0, 0] } });
+  const fin = b.addFace({ surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [{ edge: 4, orientation: 'forward' }, { edge: e1, orientation: 'forward' },
+      { edge: e2, orientation: 'forward' }, { edge: e3, orientation: 'forward' }] }], id: 27 });
+  b.addShell({ kind: 'open', faces: [{ face: fin, sense: true }] });
+  const d = b.finish();
+  assert.deepEqual([edgeUsers(d).get(13)!.length, edgeUsers(d).get(13)!.includes(27)], [3, true]);
+  const r1 = cornerOff(d, 0.8), f22 = r1.faces.find((x) => x.entityId === 22)!;
+  const c0 = r1.indices[f22.start]!, a = P(r1, c0), c = P(r1, r1.indices[f22.start + 1]!), u = sub(a, c);
+  const l = Math.hypot(...u), positions = Float32Array.from(r1.positions);
+  for (let j = 0; j < 3; j++) positions[3 * c0 + j]! += (0.8 * D * u[j]!) / l;
+  const r = { ...r1, positions };
+  const ro = { ...r, diagnostics: [{ severity: 'error' as const, message: openEdgesMessage(openEdges(d, r).open
+    .length) }] };
+  const z = zipJoin(d, ro, D, new Set([21, 22]));
+  assert.deepEqual(z.result.diagnostics.map((x) => x.message.replace(/:.*/, '')), ['2 edges zipped',
+    '1 open edge of three or more faces not zipped (not a manifold in the model', '1 edges along which the meshes '
+    + 'of the faces they join don\'t meet']);
+  // (Face 22's corner moved along edge 13's line: the edge open by its mesh lacking the polyline's end, not by
+  // openEdges; edge 16 open by both.)
+  assert.deepEqual(openEdges(d, z.result).open, [16]);
+  assert.ok(z.result.diagnostics[1]!.message.endsWith('#13 (1 polyline)'), z.result.diagnostics[1]!.message);
+});
+
+test('manyFacesMessage: one polyline, none, several edges (ten named at most); manyFacesGap: none, one, apart', () => {
+  assert.equal(manyFacesMessage([{ edge: 5, polylines: 1, gap: 0 }, { edge: 6, polylines: 0, gap: 0 }]), '2 open edges '
+    + 'of three or more faces not zipped (not a manifold in the model: left to the join): #5 (1 polyline), #6 (0 '
+    + 'polylines)');
+  const eleven = Array.from({ length: 11 }, (_, k) => ({ edge: k + 1, polylines: 2, gap: 0.5 }));
+  assert.ok(manyFacesMessage(eleven).endsWith('#10 (its 2 polylines up to 0.500 apart), ...'));
+  assert.deepEqual([manyFacesGap([]), manyFacesGap([[[0, 0, 0], [1, 0, 0]]])], [0, 0]);
+  // (The farthest where the last point looked at is on the other: 0.3 at the first ends, 0 at the last.)
+  assert.ok(Math.abs(manyFacesGap([[[0, 0, 0], [1, 0, 0]], [[0, 0, 0.3], [1, 0, 0]]]) - 0.3) < 1e-12);
+  // (The farthest of either's points from the other: the short one's from the long one 0, the long one's end 1.)
+  assert.equal(manyFacesGap([[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [2, 0, 0]]]), 1);
 });
 
 test('zip: an open edge whose other face is to be zipped too not zipped', () => {
