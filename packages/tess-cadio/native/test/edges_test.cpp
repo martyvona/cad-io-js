@@ -15,10 +15,12 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 
 #include "brep_models.h"
+#include "../src/iso_geom.h"
 #include "check.h"
 #include "tess_models.h"
 
@@ -1886,5 +1888,66 @@ TEST_CASE("a seam's vertices, each visited twice, keep their copies (seamPcurves
     }
     FaceBoundary fb = em.face(0);
     CHECK(fb.status == cadgeom::Status::ok);
+  }
+}
+
+TEST_CASE("a cut's line in (u, v), iso or leaning (detail::IsoGeom): its derivative as the surface's by finite "
+  "differences, and its bounds on |C'| and |C''| over a span at least what finite differences find there, on a "
+  "cylinder (band), a sphere (meridianHemisphere) and a B-spline (bsplineDome), along u and along v, at slopes up to "
+  "4 in their parameters") {
+  std::mt19937 rng(12345);
+  for (const char* name : {"band", "meridianHemisphere", "bsplineDome"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    cadgeom::Status st;
+    std::unique_ptr<cadgeom::Surface> s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+    REQUIRE(s != nullptr);
+    const cadgeom::SurfaceDomain dom = s->domain();
+    // (A finite stretch of each direction: a cylinder's v from 0 to 5, else its domain; a sphere's latitudes short
+    // of its poles.)
+    auto finite = [](cadgeom::Range r) { return std::isfinite(r.lo) && std::isfinite(r.hi); };
+    cadgeom::Range r[2] = {finite(dom.u) ? dom.u : cadgeom::Range{0, 5}, finite(dom.v) ? dom.v : cadgeom::Range{0, 5}};
+    const double period[2] = {dom.uPeriod, dom.vPeriod};
+    for (int k = 0; k < 2; k++)
+      if (!(period[k] > 0) && finite(k ? dom.v : dom.u)) {
+        const double w = r[k].hi - r[k].lo;
+        r[k] = {r[k].lo + 0.05 * w, r[k].hi - 0.05 * w};
+      }
+    int checked = 0, bad1 = 0, bad2 = 0, badD = 0;
+    for (int free = 0; free < 2; free++) {
+      const cadgeom::Range rf = r[free], ro = r[1 - free];
+      const double wf = rf.hi - rf.lo, wo = ro.hi - ro.lo;
+      for (double shear : {0.0, 0.3, -1.7, 4.0}) {
+        const double fixed = ro.lo + 0.5 * wo, t0 = rf.lo + 0.5 * wf;
+        // (Where the other direction isn't periodic, the spans kept to where the line stays in its stretch.)
+        const double reach =
+          period[1 - free] > 0 || shear == 0 ? 0.5 * wf : std::min(0.5 * wf, 0.5 * wo / std::fabs(shear));
+        detail::IsoGeom g(*s, free, fixed, shear, t0);
+        for (int span = 0; span < 30; span++) {
+          std::uniform_real_distribution<double> at(t0 - reach, t0 + reach);
+          double a = at(rng), b = at(rng);
+          if (a > b) std::swap(a, b);
+          if (!(b - a > 1e-3 * wf)) continue;
+          const double b1 = g.bound(a, b, 1), b2 = g.bound(a, b, 2), h = 1e-4 * (b - a);
+          for (int i = 0; i <= 20; i++) {
+            const double t = a + h + (b - a - 2 * h) * i / 20;
+            const Vec3 p0 = g.at(t - h), p1 = g.at(t), p2 = g.at(t + h);
+            const Vec3 c1 = (1 / (2 * h)) * (p2 - p0), c2 = (1 / (h * h)) * (p2 - 2 * p1 + p0);
+            const Vec3 d = g.d1(t);
+            bad1 += cadgeom::norm(c1) > b1 * (1 + 1e-6) + 1e-9;
+            bad2 += cadgeom::norm(c2) > b2 * (1 + 1e-3) + 1e-6;
+            badD += cadgeom::norm(d - c1) > 1e-5 * std::max(1.0, cadgeom::norm(c1));
+            checked++;
+          }
+        }
+      }
+    }
+    if (bad1 || bad2 || badD)
+      std::printf("  %s: %d points, |C'| past its bound %d, |C''| past its bound %d, d1 off %d\n", name, checked, bad1,
+        bad2, badD);
+    CHECK(checked > 1000);
+    CHECK_EQ(bad1, 0);
+    CHECK_EQ(bad2, 0);
+    CHECK_EQ(badD, 0);
   }
 }

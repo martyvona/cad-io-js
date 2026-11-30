@@ -21,6 +21,7 @@
 #include "cad_geom/predicates.h"
 #include "cad_geom/project.h"
 #include "cad_geom/surface.h"
+#include "iso_geom.h"
 
 namespace tesscadio {
 
@@ -52,21 +53,24 @@ constexpr double kNarrowSpan = 1e-9;
 constexpr double kCrossingFloor = 1e-2;
 /** Pole lines: at least this many points per period. */
 constexpr int kMinPolePoints = 16;
+/** Segments a b and c d meeting anywhere but at shared ends (exactly, by orient2d). */
+bool segmentsMeet(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+  const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+  const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  auto on = [](Vec2 p, Vec2 q, Vec2 x, double o) {
+    return o == 0 && std::min(p.x, q.x) <= x.x && x.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= x.y &&
+      x.y <= std::max(p.y, q.y);
+  };
+  const bool sameA = (a.x == c.x && a.y == c.y) || (a.x == d.x && a.y == d.y);
+  const bool sameB = (b.x == c.x && b.y == c.y) || (b.x == d.x && b.y == d.y);
+  return (!sameA && !sameB) && (on(a, b, c, o1) || on(a, b, d, o2) || on(c, d, a, o3) || on(c, d, b, o4));
+}
 
 Status worse(Status a, Status b) { return a == Status::ok ? b : a; }
 
-/** What an edge is sampled on: its parameter to a 3D point, with bounds on its derivatives over a range. */
-struct Geom {
-  virtual ~Geom() = default;
-  virtual Vec3 at(double t) const = 0;
-  virtual Vec3 d1(double t) const = 0;
-  /** An upper bound on |C^(order)| over [a, b] (order 1 or 2); infinity where none. */
-  virtual double bound(double a, double b, int order) const = 0;
-  /** The less smooth parameters inside (a, b), sorted. */
-  virtual void breaks(double a, double b, std::vector<double>& out) const = 0;
-  /** Whether the speed vanishes somewhere in [a, b] (the angle can't be bounded there). */
-  virtual bool singular(double a, double b) const = 0;
-};
+using detail::Geom;
+using detail::IsoGeom;
 
 struct CurveGeom : Geom {
   const Curve& c;
@@ -178,63 +182,6 @@ struct ComposedGeom : Geom {
     pc.singular({a, b}, z);
     return !z.empty();
   }
-};
-
-/**
- * A surface's iso-line (a cut): coordinate `free` runs as the parameter t, the other fixed at `fixed`; with a shear,
- * a straight line in (u, v) instead, the other coordinate fixed + shear (t - t0) (a cut leaning with a thread's helix).
- */
-struct IsoGeom : Geom {
-  const Surface& s;
-  int free;
-  double fixed, shear = 0, t0 = 0;
-  IsoGeom(const Surface& surface, int f, double x, double k = 0, double from = 0)
-    : s(surface), free(f), fixed(x), shear(k), t0(from) {}
-  double other(double t) const { return fixed + shear * (t - t0); }
-  Vec2 uv(double t) const { return free == 1 ? Vec2{other(t), t} : Vec2{t, other(t)}; }
-  Vec3 at(double t) const override {
-    SurfacePoint p;
-    Vec2 q = uv(t);
-    s.eval(q.x, q.y, 0, p);
-    return p.p;
-  }
-  Vec3 d1(double t) const override {
-    SurfacePoint p;
-    Vec2 q = uv(t);
-    s.eval(q.x, q.y, 1, p);
-    return free == 1 ? p.dv + shear * p.du : p.du + shear * p.dv;
-  }
-  // (|C'| <= |S_free| + |k| |S_other|; |C''| <= |S_ff| + 2 |k| |S_uv| + k^2 |S_oo|, over the box the span sweeps.)
-  double bound(double a, double b, int order) const override {
-    const double x0 = other(a), x1 = other(b);
-    Range rf{a, b}, rx{std::min(x0, x1), std::max(x0, x1)};
-    double o[3] = {kInf, kInf, kInf};
-    if (s.derivBound(free == 1 ? rx : rf, free == 1 ? rf : rx, order, o) == Status::ok) {
-      const double k = std::fabs(shear);
-      double m = order == 1 ? o[free] + (k > 0 ? k * o[1 - free] : 0)
-        : (free == 1 ? o[2] + (k > 0 ? 2 * k * o[1] + k * k * o[0] : 0)
-                     : o[0] + (k > 0 ? 2 * k * o[1] + k * k * o[2] : 0));
-      if (std::isfinite(m)) return m;
-    }
-    return kInf;
-  }
-  // (The surface's breaks in the free coordinate, and with a shear the other's, where the line crosses them.)
-  void breaks(double a, double b, std::vector<double>& out) const override {
-    std::vector<double> us, vs;
-    const double x0 = other(a), x1 = other(b);
-    Range rf{a, b}, rx{std::min(x0, x1), std::max(x0, x1)};
-    s.breaks(free == 1 ? rx : rf, free == 1 ? rf : rx, us, vs);
-    for (double x : free == 1 ? vs : us)
-      if (x > a && x < b) out.push_back(x);
-    if (shear != 0) {
-      for (double x : free == 1 ? us : vs) {
-        const double t = t0 + (x - fixed) / shear;
-        if (t > a && t < b) out.push_back(t);
-      }
-      std::sort(out.begin(), out.end());
-    }
-  }
-  bool singular(double, double) const override { return false; }
 };
 
 struct Criteria {
@@ -702,19 +649,6 @@ struct EdgeMesh::Impl {
     const Face& F = faces[f];
     const double within = tols.face(f);
     int n = 0;
-    // (Segments a b and c d meeting anywhere but at shared ends.)
-    auto meet = [](Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
-      const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
-      const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
-      if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
-      auto on = [](Vec2 p, Vec2 q, Vec2 x, double o) {
-        return o == 0 && std::min(p.x, q.x) <= x.x && x.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= x.y &&
-          x.y <= std::max(p.y, q.y);
-      };
-      const bool sameA = (a.x == c.x && a.y == c.y) || (a.x == d.x && a.y == d.y);
-      const bool sameB = (b.x == c.x && b.y == c.y) || (b.x == d.x && b.y == d.y);
-      return (!sameA && !sameB) && (on(a, b, c, o1) || on(a, b, d, o2) || on(c, d, a, o3) || on(c, d, b, o4));
-    };
     for (auto& L : loops) {
       const size_t k = L.size();
       if (k < 4) continue;
@@ -742,7 +676,7 @@ struct EdgeMesh::Impl {
           for (size_t j = 0; j < M.size() && clear; j++) {
             const BoundaryPoint *s0 = &M[j], *s1 = &M[(j + 1) % M.size()];
             if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
-            clear = !meet(before, to, s0->uv, s1->uv) && !meet(to, after, s0->uv, s1->uv);
+            clear = !segmentsMeet(before, to, s0->uv, s1->uv) && !segmentsMeet(to, after, s0->uv, s1->uv);
           }
         if (!clear) continue;
         P.uv = to;
