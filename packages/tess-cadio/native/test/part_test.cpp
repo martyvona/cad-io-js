@@ -522,6 +522,90 @@ TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segmen
   }
 }
 
+TEST_CASE("a band between two loops winding round a cylinder that no line along its axis crosses once each "
+  "(threadBand, threadCut): cut by a line leaning between its notches' helices, the least leaning that crosses each "
+  "loop once, sampled within the deflection; meshed, its area as its loops' in (u, v) says, every triangle facing "
+  "out and on the surface") {
+  struct Case {
+    const char* model;
+    double r, d, area, slopeLo, slopeHi, onLine;
+  };
+  // (threadBand's slopes 0.1 to 0.4 cross its loops once: from the least leaning of 64 over +/-4 periods across
+  // its 25 of height, steps of 0.031, 0.11; threadCut's 0.11 to 0.22, steps of 0.011 over its 71.)
+  // (Where the cut meets the loops: threadBand's crossings on its line within rounding; threadCut's on its helix
+  // 0.0016 in u off it, 0.008 mm, within its tolerance.)
+  for (const Case& c : {Case{"threadBand", 5, 0.01, 150 * M_PI, 0.1, 0.13, 1e-6},
+         Case{"threadCut", 5, 0.1, 1595.95, 0.1, 0.13, 0.002}}) {
+    cadgeom::Model m = load(c.model);
+    REQUIRE(m.ok());
+    PartOptions o = options(c.d, 7.5 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    PartMesher pm(m, o);
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok) std::printf("  %s: %s\n", c.model, fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+    // (The cut's samples in order along one of its two runs: its slope in (u, v), du / dz, and its chords' midpoints
+    // within the deflection of the cylinder.)
+    std::vector<BoundaryPoint> cut;
+    for (const auto& L : pm.edges().face(0).loops)
+      for (const BoundaryPoint& q : L)
+        if (q.kind == BoundaryPoint::pseudoSample) cut.push_back(q);
+    double slope = NAN, sag = 0;
+    size_t run = 0;
+    while (run + 1 < cut.size() && cut[run + 1].sample == cut[run].sample + 1) run++;
+    if (run > 0) slope = std::fabs((cut[run].uv.x - cut[0].uv.x) / (cut[run].uv.y - cut[0].uv.y));
+    for (size_t i = 0; i < run; i++)
+      sag = std::max(sag, std::fabs(std::hypot(0.5 * (cut[i].point.x + cut[i + 1].point.x),
+        0.5 * (cut[i].point.y + cut[i + 1].point.y)) - c.r));
+    if (!(slope >= c.slopeLo && slope <= c.slopeHi) || sag > c.d)
+      std::printf("  %s: cut samples %zu, run %zu, slope %g, sag %g\n", c.model, cut.size(), run + 1, slope, sag);
+    CHECK(slope >= c.slopeLo && slope <= c.slopeHi);
+    CHECK(sag <= c.d);
+    // (Where the cut meets the loops, the points beside its two runs, on its line in (u, v).)
+    double off = 0;
+    int ends = 0;
+    for (const auto& L : pm.edges().face(0).loops)
+      for (size_t i = 0; i < L.size(); i++) {
+        const BoundaryPoint &a = L[i], &b = L[(i + 1) % L.size()];
+        if ((a.kind == BoundaryPoint::pseudoSample) == (b.kind == BoundaryPoint::pseudoSample)) continue;
+        const BoundaryPoint &q = a.kind == BoundaryPoint::pseudoSample ? b : a,
+          &on = a.kind == BoundaryPoint::pseudoSample ? a : b;
+        const double du = q.uv.x - on.uv.x, dz = q.uv.y - on.uv.y;
+        const double want = (cut[run].uv.x - cut[0].uv.x) / (cut[run].uv.y - cut[0].uv.y);
+        off = std::max(off, std::fabs(du - want * dz - 2 * M_PI * std::round((du - want * dz) / (2 * M_PI))));
+        ends++;
+      }
+    if (ends != 4 || off > c.onLine) std::printf("  %s: cut's ends %d, off its line %g\n", c.model, ends, off);
+    CHECK_EQ(ends, 4);
+    CHECK(off <= c.onLine);
+    const Stats st = stats(fm, [&](Vec3 p) { return std::fabs(std::hypot(p.x, p.y) - c.r); });
+    // (Its area in 3D within 2e-3 either way: its triangles' corners on the cylinder, skinny ones across its curve
+    // can exceed it. And in (u, v), the axis z: every triangle turning one way, together the loops' area, once over.)
+    double uvArea = 0;
+    int against = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      Vec2 q[3];
+      for (int k = 0; k < 3; k++) {
+        const Vec3 p = fm.points[fm.triangles[t + k]];
+        q[k] = {std::atan2(p.y, p.x), p.z};
+        if (k) q[k].x -= 2 * M_PI * std::round((q[k].x - q[0].x) / (2 * M_PI));
+      }
+      const double a = 0.5 * cadgeom::orient2d(q[0], q[1], q[2]);
+      uvArea += a, against += a <= 0;
+    }
+    if (std::fabs(st.area / c.area - 1) > 2e-3 || std::fabs(c.r * uvArea / c.area - 1) > 1e-4 || against ||
+        st.facing || st.worst > c.d)
+      std::printf("  %s: area %.9g, in (u, v) x r %.9g, against %.9g; turned %d in (u, v), %d in 3D; worst %g\n",
+        c.model, st.area, c.r * uvArea, c.area, against, st.facing, st.worst);
+    CHECK(std::fabs(st.area / c.area - 1) <= 2e-3);
+    CHECK(std::fabs(c.r * uvArea / c.area - 1) <= 1e-4);
+    CHECK_EQ(against, 0);
+    CHECK_EQ(st.facing, 0);
+    CHECK(st.worst <= c.d);
+    CHECK(sharedEdges(m, pm, c.model) == 0);
+  }
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
   // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)

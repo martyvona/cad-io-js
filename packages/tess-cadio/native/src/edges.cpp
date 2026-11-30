@@ -180,13 +180,18 @@ struct ComposedGeom : Geom {
   }
 };
 
-/** A surface's iso-line (a cut): coordinate `free` runs as the parameter, the other fixed at `fixed`. */
+/**
+ * A surface's iso-line (a cut): coordinate `free` runs as the parameter t, the other fixed at `fixed`; with a shear,
+ * a straight line in (u, v) instead, the other coordinate fixed + shear (t - t0) (a cut leaning with a thread's helix).
+ */
 struct IsoGeom : Geom {
   const Surface& s;
   int free;
-  double fixed;
-  IsoGeom(const Surface& surface, int f, double x) : s(surface), free(f), fixed(x) {}
-  Vec2 uv(double t) const { return free == 1 ? Vec2{fixed, t} : Vec2{t, fixed}; }
+  double fixed, shear = 0, t0 = 0;
+  IsoGeom(const Surface& surface, int f, double x, double k = 0, double from = 0)
+    : s(surface), free(f), fixed(x), shear(k), t0(from) {}
+  double other(double t) const { return fixed + shear * (t - t0); }
+  Vec2 uv(double t) const { return free == 1 ? Vec2{other(t), t} : Vec2{t, other(t)}; }
   Vec3 at(double t) const override {
     SurfacePoint p;
     Vec2 q = uv(t);
@@ -197,23 +202,37 @@ struct IsoGeom : Geom {
     SurfacePoint p;
     Vec2 q = uv(t);
     s.eval(q.x, q.y, 1, p);
-    return free == 1 ? p.dv : p.du;
+    return free == 1 ? p.dv + shear * p.du : p.du + shear * p.dv;
   }
+  // (|C'| <= |S_free| + |k| |S_other|; |C''| <= |S_ff| + 2 |k| |S_uv| + k^2 |S_oo|, over the box the span sweeps.)
   double bound(double a, double b, int order) const override {
-    Range rf{a, b}, rx{fixed, fixed};
+    const double x0 = other(a), x1 = other(b);
+    Range rf{a, b}, rx{std::min(x0, x1), std::max(x0, x1)};
     double o[3] = {kInf, kInf, kInf};
     if (s.derivBound(free == 1 ? rx : rf, free == 1 ? rf : rx, order, o) == Status::ok) {
-      double m = order == 1 ? o[free] : (free == 1 ? o[2] : o[0]);
+      const double k = std::fabs(shear);
+      double m = order == 1 ? o[free] + (k > 0 ? k * o[1 - free] : 0)
+        : (free == 1 ? o[2] + (k > 0 ? 2 * k * o[1] + k * k * o[0] : 0)
+                     : o[0] + (k > 0 ? 2 * k * o[1] + k * k * o[2] : 0));
       if (std::isfinite(m)) return m;
     }
     return kInf;
   }
+  // (The surface's breaks in the free coordinate, and with a shear the other's, where the line crosses them.)
   void breaks(double a, double b, std::vector<double>& out) const override {
     std::vector<double> us, vs;
-    Range rf{a, b}, rx{fixed, fixed};
+    const double x0 = other(a), x1 = other(b);
+    Range rf{a, b}, rx{std::min(x0, x1), std::max(x0, x1)};
     s.breaks(free == 1 ? rx : rf, free == 1 ? rf : rx, us, vs);
     for (double x : free == 1 ? vs : us)
       if (x > a && x < b) out.push_back(x);
+    if (shear != 0) {
+      for (double x : free == 1 ? us : vs) {
+        const double t = t0 + (x - fixed) / shear;
+        if (t > a && t < b) out.push_back(t);
+      }
+      std::sort(out.begin(), out.end());
+    }
   }
   bool singular(double, double) const override { return false; }
 };
@@ -461,9 +480,10 @@ struct EdgeMesh::Impl {
     double spacing = kInf;
     int polePerPeriod = kMinPolePoints;
     // The cut, where its loops wind: the period's direction d, the fixed value, the pseudo-edge, the loops it joins
-    // (loop rows; -1 for the pole), where it crosses them, the pole's singularity.
+    // (loop rows; -1 for the pole), where it crosses them, the pole's singularity. A leaning cut's shear: its d value
+    // at the other coordinate y is cut + shear (y - shearAt) (0: an iso-line).
     int cutDir = -1, pseudo = -1, loopA = -1, loopB = -1, pole = -1;
-    double cut = 0;
+    double cut = 0, shear = 0, shearAt = 0;
     Crossing cross[2];
     bool againstSense = false;  // a loop of it runs against its sense (Chain::againstSense)
     Status status = Status::ok;
@@ -2520,91 +2540,123 @@ struct EdgeMesh::Impl {
     // Whether the period's start will do: not if a point of the face's loops is within the tolerance of that line or
     // the line crosses a loop that doesn't wind (a hole: its values span it).
     double P = F.period[d], lo = F.lo[d];
-    bool near = false;
-    for (size_t k = 0; k < chains.size(); k++) {
-      double a = INFINITY, b = -INFINITY;
-      for (const BoundaryPoint& q : chains[k].pts) {
-        double x = d ? q.uv.y : q.uv.x;
-        a = std::min(a, x), b = std::max(b, x);
-        Vec2 on = q.uv;
-        (d ? on.y : on.x) = lo;
-        near = near || norm(surfaceAt(f, on) - q.point) <= tol;
-      }
-      // A hole across the line u = lo (any of its copies a period apart).
-      if (chains[k].winding[d] == 0 && b - a < P) {
-        double first = lo + std::ceil((a - lo) / P) * P;
-        near = near || first <= b;
-      }
-    }
-    // Where each winding loop crosses the line once, between two points neither at a pole (a loop through a pole
-    // crosses every value of the pole line there, at no one point): the period's start, unless nearness says
-    // otherwise, else the gaps' middles, the widest first.
-    auto atPole = [&](const BoundaryPoint& q) {
-      return q.kind == BoundaryPoint::poleLine || poleAt(f, q.point) >= 0 || poleAt(f, surfaceAt(f, q.uv)) >= 0;
-    };
-    // (And across no loop that doesn't wind: a hole whose values span the line, in any copy, would be cut through,
-    // the cut's segment crossing its loop: lightarm-ap203 #92840's slot, u 5.30 to 5.38, its points' gap the widest.)
-    auto missesHoles = [&](double c0) {
+    // (A point's value along the cut's direction: its d coordinate for an iso-line cut; for one leaning with slope
+    // shear, x - shear (y - y0), y the other coordinate: a sheared frame where the cut is an iso-line.)
+    double shear = 0, y0 = 0;
+    auto X = [&](Vec2 q) { return (d ? q.y : q.x) - shear * ((d ? q.x : q.y) - y0); };
+    auto search = [&]() -> double {
+      bool near = false;
       for (size_t k = 0; k < chains.size(); k++) {
-        if (chains[k].winding[d] != 0) continue;
         double a = INFINITY, b = -INFINITY;
         for (const BoundaryPoint& q : chains[k].pts) {
-          const double x = d ? q.uv.y : q.uv.x;
+          double x = X(q.uv);
           a = std::min(a, x), b = std::max(b, x);
+          Vec2 on = q.uv;
+          (d ? on.y : on.x) = lo + shear * ((d ? q.uv.x : q.uv.y) - y0);
+          near = near || norm(surfaceAt(f, on) - q.point) <= tol;
         }
-        if (!(b - a < P)) continue;
-        const double first = c0 + std::ceil((a - c0) / P) * P;
-        if (first <= b) return false;
+        // A hole across the line u = lo (any of its copies a period apart).
+        if (chains[k].winding[d] == 0 && b - a < P) {
+          double first = lo + std::ceil((a - lo) / P) * P;
+          near = near || first <= b;
+        }
       }
-      return true;
+      // Where each winding loop crosses the line once, between two points neither at a pole (a loop through a pole
+      // crosses every value of the pole line there, at no one point): the period's start, unless nearness says
+      // otherwise, else the gaps' middles, the widest first.
+      auto atPole = [&](const BoundaryPoint& q) {
+        return q.kind == BoundaryPoint::poleLine || poleAt(f, q.point) >= 0 || poleAt(f, surfaceAt(f, q.uv)) >= 0;
+      };
+      // (And across no loop that doesn't wind: a hole whose values span the line, in any copy, would be cut through,
+      // the cut's segment crossing its loop: lightarm-ap203 #92840's slot, u 5.30 to 5.38, its points' gap the widest.)
+      auto missesHoles = [&](double c0) {
+        for (size_t k = 0; k < chains.size(); k++) {
+          if (chains[k].winding[d] != 0) continue;
+          double a = INFINITY, b = -INFINITY;
+          for (const BoundaryPoint& q : chains[k].pts) {
+            const double x = X(q.uv);
+            a = std::min(a, x), b = std::max(b, x);
+          }
+          if (!(b - a < P)) continue;
+          const double first = c0 + std::ceil((a - c0) / P) * P;
+          if (first <= b) return false;
+        }
+        return true;
+      };
+      auto once = [&](double c0) {
+        if (!missesHoles(c0)) return false;
+        for (int w : W) {
+          int crossings = 0;
+          const Chain& ch = chains[w];
+          for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
+            double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
+            double c = nearest(c0, 0.5 * (xa + xb), P);
+            if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
+            if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1])) return false;
+            crossings++;
+          }
+          if (crossings != 1) return false;
+        }
+        return true;
+      };
+      std::vector<double> candidates;
+      if (!near) candidates.push_back(lo);
+      {
+        std::vector<double> regular;
+        for (size_t k = 0; k < chains.size(); k++)
+          for (const BoundaryPoint& q : chains[k].pts) {
+            if (atPole(q)) continue;
+            double r = std::fmod(X(q.uv) - lo, P);
+            regular.push_back(r < 0 ? r + P : r);
+          }
+        std::sort(regular.begin(), regular.end());
+        std::vector<std::pair<double, double>> gaps;  // width, middle
+        for (size_t i = 0; i < regular.size(); i++) {
+          double a = regular[i], b = i + 1 < regular.size() ? regular[i + 1] : regular[0] + P;
+          if (b > a) gaps.push_back({b - a, lo + std::fmod(0.5 * (a + b), P)});
+        }
+        std::stable_sort(gaps.begin(), gaps.end(), [](auto& x, auto& y) { return x.first > y.first; });
+        for (auto& g : gaps) candidates.push_back(g.second);
+      }
+      for (double c : candidates)
+        if (once(c)) return c;
+      return NAN;
     };
-    auto once = [&](double c0) {
-      if (!missesHoles(c0)) return false;
-      for (int w : W) {
-        int crossings = 0;
-        const Chain& ch = chains[w];
-        for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
-          double xa = d ? ch.pts[i].uv.y : ch.pts[i].uv.x, xb = d ? ch.pts[i + 1].uv.y : ch.pts[i + 1].uv.x;
-          double c = nearest(c0, 0.5 * (xa + xb), P);
-          if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
-          if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1])) return false;
-          crossings++;
+    double cut = search();
+    // A band between two winding loops that no iso-line crosses once each (a thread: its flanks' helices running
+    // round the band's length, bug24593 #49): a line leaning by shear, tried where the other coordinate doesn't wrap,
+    // 64 slopes evenly over +/-4 periods across the band's height, the least leaning first. A loop whose uses turn (a
+    // V down one flank and up the next) has no slope that keeps it monotone, and its uses' own slopes say little:
+    // which slopes cross it once depends on where its turns lie. Iso-lines first: a face one cuts is cut as before.
+    const int oth = 1 - d;
+    if (std::isnan(cut) && W.size() == 2 && pole < 0 && !(F.period[oth] > 0)) {
+      double yLo = kInf, yHi = -kInf;
+      for (int w : W)
+        for (const BoundaryPoint& q : chains[w].pts) {
+          const double y = d ? q.uv.x : q.uv.y;
+          yLo = std::min(yLo, y), yHi = std::max(yHi, y);
         }
-        if (crossings != 1) return false;
-      }
-      return true;
-    };
-    std::vector<double> candidates;
-    if (!near) candidates.push_back(lo);
-    {
-      std::vector<double> regular;
-      for (size_t k = 0; k < chains.size(); k++)
-        for (const BoundaryPoint& q : chains[k].pts) {
-          if (atPole(q)) continue;
-          double r = std::fmod((d ? q.uv.y : q.uv.x) - lo, P);
-          regular.push_back(r < 0 ? r + P : r);
+      if (yHi > yLo && P > 0) {
+        constexpr int kSlopes = 64;
+        constexpr double kPeriods = 4;
+        const double most = kPeriods * P / (yHi - yLo);
+        std::vector<double> slopes;
+        for (int k = 0; k < kSlopes; k++) slopes.push_back(-most + 2 * most * (k + 0.5) / kSlopes);
+        std::stable_sort(slopes.begin(), slopes.end(), [](double x, double y) { return std::fabs(x) < std::fabs(y); });
+        y0 = yLo;
+        for (double k : slopes) {
+          shear = k;
+          if (!std::isnan(cut = search())) break;
         }
-      std::sort(regular.begin(), regular.end());
-      std::vector<std::pair<double, double>> gaps;  // width, middle
-      for (size_t i = 0; i < regular.size(); i++) {
-        double a = regular[i], b = i + 1 < regular.size() ? regular[i + 1] : regular[0] + P;
-        if (b > a) gaps.push_back({b - a, lo + std::fmod(0.5 * (a + b), P)});
       }
-      std::stable_sort(gaps.begin(), gaps.end(), [](auto& x, auto& y) { return x.first > y.first; });
-      for (auto& g : gaps) candidates.push_back(g.second);
+      if (std::isnan(cut)) shear = 0, y0 = 0;
     }
-    double cut = NAN;
-    for (double c : candidates)
-      if (once(c)) {
-        cut = c;
-        break;
-      }
     if (std::isnan(cut)) {
       F.status = Status::unsupported;
       F.why = "no cut crossing each winding loop once away from a pole";
       return;
     }
-    F.cutDir = d, F.cut = cut, F.pole = pole;
+    F.cutDir = d, F.cut = cut, F.pole = pole, F.shear = shear, F.shearAt = y0;
     F.loopA = loopOf[W[0]];
     F.loopB = W.size() == 2 ? loopOf[W[1]] : -1;
     // Each winding loop's crossing: the span where its values pass cut + k P, solved for the edge's parameter.
@@ -2612,7 +2664,7 @@ struct EdgeMesh::Impl {
       const Chain& ch = chains[W[j]];
       int found = 0;
       for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
-        double xa = d ? ch.pts[i].uv.y : ch.pts[i].uv.x, xb = d ? ch.pts[i + 1].uv.y : ch.pts[i + 1].uv.x;
+        double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
         double c = nearest(cut, 0.5 * (xa + xb), P);
         if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
         found++;
@@ -2684,14 +2736,14 @@ struct EdgeMesh::Impl {
         for (size_t q = 0; q < coedges[co].s.index.size(); q++)
           if (coedges[co].s.index[q] == as) {
             raw = coedges[co].s.uv[q];
-            shiftD = xa - (d ? raw.y : raw.x);
+            shiftD = xa - X(raw);
           }
         double fa = xa - c;
         Vec2 hint = raw;
         for (int it = 0; it < 80; it++) {
           double tm = 0.5 * (ta + tb);
           Vec2 q = coedgeUv(co, tm, hint);
-          double xm = nearest((d ? q.y : q.x) + shiftD, xa, P) - c;
+          double xm = nearest(X(q) + shiftD, xa, P) - c;
           if ((xm < 0) == (fa < 0)) ta = tm, fa = xm;
           else tb = tm;
           hint = q;
@@ -2732,7 +2784,7 @@ struct EdgeMesh::Impl {
     }
     Edge E;
     E.face = f, E.free = other, E.fixed = cut;
-    E.geom = std::make_unique<IsoGeom>(*F.s, other, cut);
+    E.geom = std::make_unique<IsoGeom>(*F.s, other, cut, shear, y0);
     E.ends[0] = pa, E.ends[1] = pb;
     E.spacing = F.spacing;
     Status st;
@@ -2926,11 +2978,15 @@ struct EdgeMesh::Impl {
       int other = 1 - d;
       double Po = F.period[other], a0 = other ? aEnd.y : aEnd.x;
       double offO = Po > 0 ? nearest(E.s.t.front(), a0, Po) - E.s.t.front() : 0;
+      // (A sample's d value: the cut's at A's crossing, `at`, leaning with the cut's shear from there.)
       auto pseudoPoint = [&](int i, double at) {
-        Vec2 q = d == 0 ? Vec2{at, E.s.t[i] + offO} : Vec2{E.s.t[i] + offO, at};
+        const double x = at + F.shear * (E.s.t[i] - E.s.t.front());
+        Vec2 q = d == 0 ? Vec2{x, E.s.t[i] + offO} : Vec2{E.s.t[i] + offO, x};
         return BoundaryPoint{BoundaryPoint::pseudoSample, q, F.pseudo, i, E.s.points[i]};
       };
-      double atEnd = nearest(F.cut, d ? aEnd.y : aEnd.x, P), atStart = nearest(F.cut, d ? aStart.y : aStart.x, P);
+      // (The cut's d value at A's crossing, E.s.t.front(), as A's end and start are placed.)
+      const double at0 = F.cut + F.shear * (E.s.t.front() - F.shearAt);
+      double atEnd = nearest(at0, d ? aEnd.y : aEnd.x, P), atStart = nearest(at0, d ? aStart.y : aStart.x, P);
       std::vector<BoundaryPoint> loop = joined;  // A, from its crossing round to it again
       // Up the cut at A's end.
       for (int i = 1; i < n - 1; i++) loop.push_back(pseudoPoint(i, atEnd));
@@ -2938,7 +2994,7 @@ struct EdgeMesh::Impl {
         // B from its crossing, shifted to start at A's end, round to A's start.
         Vec2 sh{0, 0};
         double bx = d ? B.front().uv.y : B.front().uv.x, bo = other ? B.front().uv.y : B.front().uv.x;
-        (d ? sh.y : sh.x) = nearest(bx, d ? aEnd.y : aEnd.x, P) - bx;
+        (d ? sh.y : sh.x) = nearest(bx, (d ? aEnd.y : aEnd.x) + F.shear * (E.s.t.back() - E.s.t.front()), P) - bx;
         if (Po > 0) (other ? sh.y : sh.x) = nearest(bo, E.s.t.back() + offO, Po) - bo;
         for (BoundaryPoint q : B) {
           q.uv = q.uv + sh;

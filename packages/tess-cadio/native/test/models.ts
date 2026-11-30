@@ -556,6 +556,38 @@ export function curlPlane(w = 4, lift = 0): BrepBuilder {
   return b;
 }
 
+/**
+ * A thread's band: a cylinder (radius 5) from its circle z = 0 up to a loop at z = 25 of three V notches, each one
+ * polyline edge (samples 0.02 apart in u, on the cylinder) down a helix with u falling 0.3047 per unit of z to z = 5
+ * and up one rising 0.2 to z = 25 again, each 2 pi / 3 on from the last: every line along the axis crosses the top
+ * loop three times or more, a line leaning between the helices' slopes once away from the notches' tips. Its area
+ * 2 pi r (25 - 20 / 2) = 150 pi (the notches' triangles in (u, v) taking 2 pi x 10 of 2 pi x 25).
+ */
+export function threadBand(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const r = 5, h = 25, depth = 20, down = 0.3047, step = (2 * Math.PI) / 3, up = down - step / depth;
+  const at = (u: number, z: number) => [r * Math.cos(u), r * Math.sin(u), z];
+  const tops = [0, 1, 2].map((i) => b.addVertex({ point: at(-i * step, h) }));
+  const notch = (i: number) => {
+    const u0 = -i * step, ub = u0 - down * depth, points: number[][] = [];
+    const nDown = Math.ceil((down * depth) / 0.02), nUp = Math.ceil((up * depth) / 0.02);
+    for (let k = 0; k <= nDown; k++) points.push(at(u0 - (down * depth * k) / nDown, h - (depth * k) / nDown));
+    for (let k = 1; k <= nUp; k++) points.push(at(ub + (up * depth * k) / nUp, h - depth + (depth * k) / nUp));
+    return b.addEdge({ curve: b.addCurve({ kind: 'polyline', points }), start: tops[i]!, end: tops[(i + 1) % 3]!,
+      sameSense: true, range: [0, points.length - 1] });
+  };
+  const v0 = b.addVertex({ point: [r, 0, 0] });
+  const bottom = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: r }), start: v0, end: v0,
+    sameSense: true });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'cylinder', position: AXIS, radius: r }), sameSense: true,
+    loops: [
+      { kind: 'edge', bound: 'outer', sense: true, coedges: [{ edge: bottom, orientation: 'forward' }] },
+      { kind: 'edge', bound: 'inner', sense: true,
+        coedges: [0, 1, 2].map((i) => ({ edge: notch(i), orientation: 'forward' as const })) },
+    ] }));
+  return b;
+}
+
 /** A face on the plane z = 0 bounded by lines through the points c, with a hole through the points h (if any). */
 export function planePolygon(c: number[][], h: number[][] = []): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 0.01 });
@@ -3565,6 +3597,13 @@ export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
  */
 export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
 /**
+ * bug24594 #13's cylinder #49 (radius 5), healed, alone: a thread's band between a circle and a loop of V notches
+ * (each one edge down one flank's helix and up the next's, 4.8 radians round), no line along the axis crossing it
+ * once; a line leaning with the helices crosses the band 13.5 radians round. Its area r times its loop's in (u, v),
+ * 5 x 319.190 = 1595.95.
+ */
+export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3659,6 +3698,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
+  threadBand, threadCut,
   curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
