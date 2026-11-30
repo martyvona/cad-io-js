@@ -238,9 +238,11 @@ export class NodeModel {
   private readonly looks?: Looks;
   private detail = false;
   /** The scene's parts still to be meshed, and a count of their changes (set by the viewer: Viewer.pending). */
-  loadingParts?: () => { parts: ReadonlySet<number>; version: number };
-  /** The nodes `loading` says are, for one version of the parts. */
-  private loadingNodes?: { version: number; ids: Set<number> };
+  loadingParts?: () => { parts: ReadonlySet<number>; healing?: ReadonlySet<number>; version: number };
+  /** The nodes `loadingPhase` says are meshing and healing, for one version of the parts. */
+  private loadingNodes?: { version: number; ids: Set<number>; healing: Set<number> };
+  /** The nodes `failedWithin` says are, until a part's mesh changes (invalidate); undefined, to be worked out. */
+  private failingNodes?: Set<number>;
   /** Whether any node has `reveal: true` (kept by `apply`). */
   private reveals = false;
 
@@ -392,6 +394,7 @@ export class NodeModel {
   invalidate(object: THREE.Object3D): void {
     const id = this.byObject.get(object);
     if (id === undefined || this.nodes[id]!.kind !== 'part') return;
+    this.failingNodes = undefined;
     const groups = this.nodes[id]!.children;
     if (groups) {
       const old = groups.flatMap((g) => [g, ...this.nodes[g]!.children ?? []]);
@@ -484,24 +487,37 @@ export class NodeModel {
     return undefined;
   }
 
-  /**
-   * Whether a node is still loading: a part whose mesh is still to come (a load's or Mesh again's), or a node holding
-   * one (its assemblies). A part's faces, edges and vertices aren't: a backend meshes the part whole.
-   */
+  /** Whether a node is still loading (`loadingPhase`). */
   loading(id: number): boolean {
+    return this.loadingPhase(id) !== undefined;
+  }
+
+  /**
+   * Whether a node is still loading, and in which phase: a part still to be healed, `healing`, else one whose mesh is
+   * still to come (a load's or Mesh again's), `meshing`; and a node holding such parts (its assemblies), healing while
+   * any of them is. Not a top node holding other parts or assemblies (its rows would all say so). A part's faces,
+   * edges and vertices aren't: a backend meshes the part whole.
+   */
+  loadingPhase(id: number): 'healing' | 'meshing' | undefined {
     const l = this.loadingParts?.();
-    if (!l?.parts.size) return false;
+    if (!l?.parts.size && !l?.healing?.size) return undefined;
     if (this.loadingNodes?.version !== l.version) {
-      const ids = new Set<number>();
+      const ids = new Set<number>(), healing = new Set<number>();
       for (const n of this.nodes) {
-        if (n.kind !== 'part' || n.object?.userData.cad !== 'part' || !l.parts.has(n.object.userData.part as number)) {
-          continue;
+        if (n.kind !== 'part' || n.object?.userData.cad !== 'part') continue;
+        const part = n.object.userData.part as number;
+        const heals = !!l.healing?.has(part);
+        if (!heals && !l.parts.has(part)) continue;
+        for (let k = n.id; k >= 0; k = this.nodes[k]!.parent) {
+          if (k !== n.id && this.nodes[k]!.parent < 0) break;
+          if (ids.has(k) && (!heals || healing.has(k))) break;
+          ids.add(k);
+          if (heals) healing.add(k);
         }
-        for (let k = n.id; k >= 0 && !ids.has(k); k = this.nodes[k]!.parent) ids.add(k);
       }
-      this.loadingNodes = { version: l.version, ids };
+      this.loadingNodes = { version: l.version, ids, healing };
     }
-    return this.loadingNodes.ids.has(id);
+    return this.loadingNodes.healing.has(id) ? 'healing' : this.loadingNodes.ids.has(id) ? 'meshing' : undefined;
   }
 
   /**
@@ -523,6 +539,25 @@ export class NodeModel {
       if (failed || defects) return 'partly';
     }
     return undefined;
+  }
+
+  /**
+   * Whether a node holds a part with a meshing failure (`failure`, wholly or partly) and isn't a top node: the part's
+   * assemblies but the root, which the tree draws failed as it does the part (the part itself, its faces group and
+   * its faces are `failure`'s).
+   */
+  failedWithin(id: number): boolean {
+    if (!this.failingNodes) {
+      const ids = new Set<number>();
+      for (const n of this.nodes) {
+        if (n.kind !== 'part' || n.dead || !this.failure(n.id)) continue;
+        for (let k = n.parent; k >= 0 && this.nodes[k]!.parent >= 0 && !ids.has(k); k = this.nodes[k]!.parent) {
+          ids.add(k);
+        }
+      }
+      this.failingNodes = ids;
+    }
+    return this.failingNodes.has(id);
   }
 
   /**

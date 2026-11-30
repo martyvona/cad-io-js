@@ -105,6 +105,8 @@ export interface Ui {
   currentUrl(): string | undefined;
   /** Settles once the tree, the highlight and the restored state have caught up with the meshes that arrived. */
   refreshed(): Promise<void>;
+  /** Settles once the tree panel is done opening or closing. */
+  treeSettled(): Promise<void>;
   /** Settles once the last model opened, by any means, has loaded or failed. */
   opened(): Promise<unknown>;
   /** The current model's source: its name, size, SHA-256, and its File or URL. */
@@ -233,8 +235,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   Ui {
   const gui = new GUI({ title: `cad-io-js ${VERSION}`.trim() });
   // A badge after the version in the title while the server has another (update-check.ts: checked when the tab becomes
-  // active again), saying which in its tooltip; a click on it opens About (which says so too, as touch screens have no tooltips) and doesn't fold the
-  // controls as the title does. Set lil-gui's title only by this: its title() replaces the badge.
+  // active again), saying which in its tooltip; a click on it opens About (which says so too, as touch screens have no
+  // tooltips) and doesn't fold the controls as the title does. Set lil-gui's title only by this: its title() replaces
+  // the badge.
   const updates = new UpdateCheck();
   const badge = document.createElement('span');
   badge.className = 'update-badge';
@@ -268,8 +271,11 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
   const statusShown = autoHide(status);
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
-  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends.
+  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: healing's
+  // while healing is under way or still to come (its `healing` class: Viewer.healing, told by onMeshes), else meshing's
+  // (index.html).
   let opens = 0;
+  const phase = () => status.classList.toggle('healing', viewer.healing);
   const say = (text: string, error = false) => {
     if (text !== status.textContent) statusShown(opens > 0);
     status.textContent = text;
@@ -419,7 +425,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     return showAbout(m && s ? { rows: [['File', m.name + author],
       ['Objects', `${s.objects.toLocaleString()} (${s.meshes.toLocaleString()} meshes)`],
       ['Triangles', s.triangles.toLocaleString()]], properties: m.properties, stretched: m.stretched,
-    problems: () => void showProblems(m.name, m.diagnostics ?? []) } : undefined,
+    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy) } : undefined,
     updates, () => void loadDemo(), () => ui.reload ? ui.reload() : location.reload(),
     () => void showClientInfo(clientInfo(viewer.renderer, viewer.device)));
   };
@@ -559,7 +565,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       // Then the modals, one after another: the problems dialog by itself for errors only (warnings are only counted
       // here, and listed from About), what Mesh again didn't find again, and why it loaded the file again.
       const modals: (() => Promise<void>)[] = [];
-      if (errors && problemsDialog) modals.push(() => showProblems(src.name, m.diagnostics ?? []));
+      if (errors && problemsDialog) {
+        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy));
+      }
       if (notRestored) modals.push(() => notice(`${src.name}: not found again`, 'Meshed again, these weren\'t found '
         + 'in the new meshes (such as the faces of a part that failed this time), so they were let go:',
       [...lost.overrides.map((p) => `appearance override: ${p}`), ...lost.selected.map((p) => `selected: ${p}`)]));
@@ -682,27 +690,28 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const zoomSelected = view.add({ zoom: () => ui.zoomSelected() }, 'zoom').name('Zoom selected').disable();
   // The file's axes over the view (gnomon.ts), shown or not as remembered in this browser (gnomonShown).
   const axes = { on: gnomonShown(location.search, gnomonRemembered()) };
-  viewer.showGnomon = axes.on;
-  // The view cube in the gnomon (gnomon.ts), the same way; only while the axes are shown.
+  // The view cube in the gnomon (gnomon.ts), the same way, shown with or without the axes.
   const cube = { on: gnomonShown(location.search, gnomonRemembered(CUBE_KEY), 'cube') };
-  viewer.gnomon.showCube = cube.on;
-  let cubeControl: { enable(on: boolean): unknown } | undefined;
+  const showGnomon = () => {
+    viewer.gnomon.showAxes = axes.on;
+    viewer.gnomon.showCube = cube.on;
+    viewer.showGnomon = axes.on || cube.on;
+  };
+  showGnomon();
   view.add(axes, 'on').name('Axes').onChange((on: boolean) => {
-    viewer.showGnomon = on;
-    cubeControl?.enable(on);
+    showGnomon();
     try {
       localStorage.setItem(GNOMON_KEY, on ? '1' : '0');
     } catch { /* not remembered */ }
     viewer.redraw();
   });
-  cubeControl = view.add(cube, 'on').name('Cube').onChange((on: boolean) => {
-    viewer.gnomon.showCube = on;
+  view.add(cube, 'on').name('Cube').onChange((on: boolean) => {
+    showGnomon();
     try {
       localStorage.setItem(CUBE_KEY, on ? '1' : '0');
     } catch { /* not remembered */ }
     viewer.redraw();
   });
-  cubeControl.enable(axes.on);
   // How a view that fits moves (Viewer.lookAlong): zooming out to the whole model, orbiting, zooming in; or at once.
   const looking: { fit: boolean; motion: LookMotion } = { fit: true, motion: 'steps' };
   const motionControl = view.add(looking, 'motion', { Sequential: 'steps', Simultaneous: 'together' })
@@ -961,13 +970,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       if (p !== 'custom') Object.assign(settings, profileSettings(p));
       shown();
     });
-  // Either deflection moved: custom.
+  // Any deflection moved: custom (the others as they were: the angles are independent).
   const custom = () => {
     settings.profile = 'custom';
     shown();
   };
   step.add(settings, 'linearDeflection', 0.001, 10).name('Deflection (mm)').onChange(custom);
   step.add(settings, 'angularDeflection', 1, 90).name('Angle (degrees)').onChange(custom);
+  step.add(settings, 'edgeAngularDeflection', 1, 90).name('Edge angle (degrees)').onChange(custom);
   step.add(settings, 'timeout', 0, 600, 1).name('Timeout (s, 0: none)');
   step.add(settings, 'cache').name('Cache (IndexedDB)');
   // Healing (cad-heal), before meshing; its fixes under a disclosure, closed.
@@ -992,18 +1002,35 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const narrow = matchMedia('(max-width: 700px)').matches;
   if (narrow) gui.close();
   const tree = { open: false, detail: false, closedByHand: false };
-  const setOpen = (open: boolean) => document.body.classList.toggle('tree-closed', !open);
-  addSideHandle(treeElement.parentElement!);
-  setOpen(tree.open);
   let openControl: { setValue(v: boolean): unknown } | undefined;
+  // Opened and closed eased when the user does it (the control, its key, the panel's tab), at once otherwise (a link,
+  // the API, a model opening it).
+  let instantly = false;
+  const instant = (f: () => void) => {
+    instantly = true;
+    try { f(); } finally { instantly = false; }
+  };
+  const sidePanel = addSideHandle(treeElement.parentElement!, (open) => openControl?.setValue(open));
+  const setOpen = (open: boolean) => sidePanel.show(open, instantly);
+  sidePanel.show(tree.open, true);
+  // The panel's width changed (opened, closed, dragged): drawn again, for the gnomon, which follows its edge where the
+  // panel lies over the view (narrow screens: the view's size unchanged, nothing else would draw it).
+  new ResizeObserver(() => viewer.redraw()).observe(treeElement.parentElement!);
   // The selection: the tree's and the 3D view's, one; highlighted, described, zoomed to.
   let selected: readonly number[] = [];
   /**
    * The node of the tree's row under the mouse, or Pick...'s list's, if any (highlighted as the 3D view's hover is).
    */
   let treeHovered: number | undefined;
-  // The node highlighted under the mouse (the tree's row, else the view's pick at the pick level), which Details
-  // describes while nothing is selected.
+  /**
+   * The node the tree's cursor moved to (tree-panel.ts's onCursor: a drag of it with a finger, keys, clicks, picks),
+   * highlighted until the mouse moves onto something else (the latest wins; not rows scrolled under a still mouse, as
+   * a key's move scrolls them): where touch screens have no hover, a drag of the cursor shows which geometry each
+   * row is.
+   */
+  let cursorNode: number | undefined;
+  // The node highlighted (the tree's cursor's, else under the mouse: the tree's row, else the view's pick at the pick
+  // level), which Details describes while nothing is selected.
   let hoveredNode: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
@@ -1122,7 +1149,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     // (On several: how many, `Hide 5`; Remove's those with an override, which it changes.)
     const many = (label: string, n: number) => (targets.length > 1 ? `${label} ${compact(n)}` : label);
     const overridden = targets.filter((t) => nodes.ownOverride(t)).length;
-    // (Each greyed where it would change nothing: every node already hidden, shown or revealed, itself or inherited.)
+    // (Hide and Show greyed where they'd change nothing: every node already hidden or shown, itself or inherited.
+    // Every node revealed already: Exit reveal in Reveal's place, every reveal gone, as Selection's.)
     const looks = targets.map((t) => nodes.look(t));
     showMenu(x, y, [
       // Hide takes away a reveal first (a node can't be both).
@@ -1132,8 +1160,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       }) },
       { label: many('Show', targets.length), disabled: looks.every((l) => !l.hidden),
         action: () => each((t) => ({ ...nodes.ownOverride(t), hidden: false })) },
-      { label: many('Reveal', targets.length), disabled: looks.every((l) => l.reveal === true),
-        action: () => each((t) => ({ ...nodes.ownOverride(t), reveal: true })) },
+      looks.every((l) => l.reveal === true) ? { label: 'Exit reveal', action: () => press(revealControl) }
+        : { label: many('Reveal', targets.length),
+          action: () => each((t) => ({ ...nodes.ownOverride(t), reveal: true })) },
       { label: 'Hide others', action: () => othersRecorded(true, targets) },
       { label: 'Show others', action: () => othersRecorded(false, targets) },
       { label: 'Show all', action: () => press(showAllControl) },
@@ -1173,11 +1202,17 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     panel.multi = () => selection.multi;
     panel.onSelect = (ids) => select(ids, 'tree');
     panel.onContextMenu = nodeMenu;
-    panel.onHover = (id) => {
+    panel.onHover = (id, moved) => {
       treeHovered = id;
+      if (moved) cursorNode = undefined;
+      hover();
+    };
+    panel.onCursor = (id) => {
+      cursorNode = id;
       hover();
     };
     treeHovered = undefined;
+    cursorNode = undefined;
     hoveredNode = undefined;
     if (tree.detail) panel.setDetail(true);
     if (restore) {
@@ -1187,7 +1222,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       restoreNodes();
       anchorTree();
     } else resetPlanes();
-    if (!narrow && !tree.closedByHand && !tree.open) openControl?.setValue(true);
+    if (!narrow && !tree.closedByHand && !tree.open) instant(() => openControl?.setValue(true));
     nameReveal();
     describe();
   };
@@ -1205,24 +1240,26 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     detailControl?.updateDisplay();
   };
   // What the pointer's over, highlighted at the pick level (the last kept, for a change of level); or the tree's row
-  // under the mouse, its node.
+  // under the mouse, its node; or before both the tree's cursor's node.
   let hovering: Pick | undefined;
   const hover = () => {
     const nodes = viewer.nodes;
-    viewer.setHighlight(!nodes ? undefined : treeHovered !== undefined ? highlightForNode(nodes, treeHovered)
+    const node = cursorNode ?? treeHovered;
+    viewer.setHighlight(!nodes ? undefined : node !== undefined ? highlightForNode(nodes, node)
       : hovering ? highlightForPick(nodes, hovering, selection.level) : undefined);
     // The tree marks what the view highlights (its node at the pick level; the tree's detail left as it is, so a face
     // without its node is its part's), on its row or its nearest ancestor's drawn.
-    const picked = nodes && hovering && treeHovered === undefined ? nodeForPick(nodes, hovering.object,
+    const picked = nodes && hovering && node === undefined ? nodeForPick(nodes, hovering.object,
       hovering.faceIndex, selection.level, hovering.item) : undefined;
-    panel?.markHovered(picked);
-    const now = nodes ? treeHovered ?? picked : undefined;
+    panel?.markHovered(cursorNode ?? picked);
+    const now = nodes ? node ?? picked : undefined;
     if (now === hoveredNode) return;
     hoveredNode = now;
     if (!selected.length) describe();
   };
   viewer.onHover = (hit) => {
     hovering = hit;
+    cursorNode = undefined;
     hover();
   };
   // A right-click or long press on the view: the node there gets the tree's menu and the tree's focus (outlined), the
@@ -1256,6 +1293,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       },
       onHover: (h) => {
         treeHovered = h;
+        cursorNode = undefined;
         hover();
       },
       onCursor: (c) => viewer.alertNodes([c]),
@@ -1283,6 +1321,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   let refresh = false;
   let refreshed = Promise.resolve();
   viewer.onMeshes = () => {
+    phase();
     if (refresh) return;
     refresh = true;
     let done!: () => void;
@@ -1483,6 +1522,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     openFiles: async (files, read) => (await openFiles(files, read)) ?? { error: 'no files' },
     currentUrl: () => last?.url,
     refreshed: () => refreshed,
+    treeSettled: () => sidePanel.settled(),
     opened: () => opening,
     source: () => last,
     linkDeviceDefaults: () => linkDefaults.on,
@@ -1503,7 +1543,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     },
     setTree: (t) => {
       if (t.detail !== undefined && t.detail !== tree.detail) detailControl?.setValue(t.detail);
-      if (t.open !== undefined && t.open !== tree.open) openControl?.setValue(t.open);
+      const open = t.open;
+      if (open !== undefined && open !== tree.open) instant(() => openControl?.setValue(open));
     },
     setPickLevel: (level) => {
       selection.level = level;
@@ -1608,6 +1649,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   // Each control's key, greyed after its name (index.html's .cv-key; not on touch screens).
   const hint = (c: unknown, key: string) => (c as { $name: HTMLElement }).$name.append(Object.assign(
     document.createElement('span'), { className: 'cv-key', textContent: key }));
+  // The gnomon's menu (a right-click or a long press on its axes or its cube): View's zoom buttons and Look Along an
+  // Axis's views, each pressing its button (recorded as that control).
+  viewer.onGnomonMenu = ({ clientX, clientY }) => showMenu(clientX, clientY, [
+    { label: 'Zoom all', action: () => press(zoomAll) },
+    { label: 'Zoom selected', disabled: !selected.length, action: () => press(zoomSelected) },
+    ...AXIS_VIEWS.map(({ view: v, name }, i) => ({ label: name, divider: i === 0, action: () => pressView(v, false) })),
+  ]);
   hint(zoomAll, 'f');
   hint(zoomSelected, 'f');
   for (const v of AXIS_VIEWS) hint(viewControls.get(v.view), v.key);

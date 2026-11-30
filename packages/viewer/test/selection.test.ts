@@ -42,6 +42,15 @@ test('pieces: a part whole (its mesh and lines), a face as ranges, a face inside
   assert.ok(piecesOf(model, [face, plateLeft]).every((p) => !p.ranges));
 });
 
+test("pieces: a part's whole leaves out its mesh edges at a defect (the alerts' own)", () => {
+  const graph = new SceneGraph(scene(), 'model');
+  graph.addMesh(0, { ...plate(), defectFaces: [8], defectEdgePositions: Float32Array.of(0, 0, 0, 1, 0, 0) });
+  const model = new NodeModel(graph.root, graph);
+  const part = model.nodes.find((n) => n.kind === 'part' && n.name === 'plate')!.id;
+  const objects = piecesOf(model, [part]).map((p) => p.object);
+  assert.ok(objects.length > 0 && !objects.some((o) => o.userData.defectEdges), objects.map((o) => o.name).join());
+});
+
 test("measures in the world's millimetres: triangles' area, segments' length, points", () => {
   const { model, left, partOf, find } = stepModel();
   const plateLeft = partOf(left, 0);

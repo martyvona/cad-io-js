@@ -4,9 +4,10 @@
 //   import (step-import) -> heal the parts' models (cad-heal, --heal: in the pool's workers, or one without a backend
 //   when nothing is meshed) -> tessellate each part (a backend, in a tess-workers pool unless --workers 0, cached with
 //   tess-cache when --cache names a directory; a fallback backend, its own pool and cache, for the parts the first
-//   fails: cad-scene's FallbackTessellator) -> the export view (cad-scene) -> an exporter, chosen by the output's
-//   extension or --format. STEP output writes the exact geometry, so nothing is meshed unless --step-meshes asks for
-//   B-rep parts' meshes beside it. A summary and the diagnostics go to standard error.
+//   fails: cad-scene's FallbackTessellator, its results tidied in the first's pool) -> the export view (cad-scene)
+//   -> an exporter, chosen by the output's extension or --format. STEP output writes the exact geometry, so nothing
+//   is meshed unless --step-meshes asks for B-rep parts' meshes beside it. A summary and the diagnostics go to
+//   standard error.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,8 @@ import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MESH_PROFILE, describeTarget, edgeAngle, exportView, FallbackTessellator,
-  MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, TARGET_NAMES, TARGETS,
+  MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, poolTidier,
+  TARGET_NAMES, TARGETS,
   tessellateScene, type Deflections, type Diagnostic, type ExportView, type LengthUnitName,
   type Scene, type TargetName, type Tessellator } from 'cad-scene';
 import { threemf } from 'export-3mf';
@@ -236,17 +238,20 @@ ${PROFILE_LINES}
       --heal-on <fixes>, --heal-off <fixes>
                            these fixes on or off (comma-separated), healing on: strayPole, pcurveMissingOnPlane,
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
-                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight,
-                           coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide (all on by default
-                           but the pcurveMissing ones, which make a p-curve for every bare use on planes, on
-                           cylinders, cones, spheres and tori, and on other surfaces; pcurveMissing: the last two;
+                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
+                           trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse (all on
+                           by default but shortEdgeCollapse and the pcurveMissing ones, which make a p-curve for
+                           every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
+                           pcurveMissing: the last two;
                            orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
                            tightly where the loose projections collapse a face; coincidentEdges merges consecutive
                            edges within their tolerance of each other, removing a face left with no area;
                            trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
                            gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
                            vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
-                           with one loop on a sphere or torus the side away from its neighbours)
+                           with one loop on a sphere or torus the side away from its neighbours; poleClose closes a
+                           face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
+                           shorter than their tolerance, merging their vertices, removing a face left with none)
       --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
                            than its edge's (default ${PCURVE_FIT_TOLERANCE}: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default ${defaultWorkers()}); 0: one at a time
@@ -259,10 +264,12 @@ ${PROFILE_LINES}
       --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (docs/triage.md):
                            the target's meshing limits asked of the backends, each face's mesh chosen between the
                            backend's and the fallback's by its levels, a face in error withheld and its part
-                           failing the run: exit 4, nothing written (default: 3MF manufacturing, glTF and three.js
-                           rendering, STEP none)
-      --exclude-failing    with a target, the parts with a face in error (or that failed to tessellate) left out
-                           and the rest written, their errors still said
+                           failing the run, as does a mesh not a closed manifold under manufacturing and analysis:
+                           exit 4, nothing written (default: 3MF manufacturing, glTF and three.js rendering, STEP
+                           none)
+      --exclude-failing    with a target, the parts failing it (a face in error, a mesh not a closed manifold
+                           under manufacturing or analysis, or a part that failed to tessellate) left out and the
+                           rest written, their errors still said
       --describe-target <name>
                            print the target's levels, each criterion's true limit, its meshing limits and when
                            the fallback is asked; exit
@@ -517,7 +524,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   let tess: Tessellator | undefined;
   // Each backend's cache, by its name; one store for both.
   const cached = new Map<string, CachedTessellator>();
-  // The first backend's pool, which heals too.
+  // The first backend's pool, which heals too, and tidies FallbackTessellator's results.
   let pool: WorkerTessellator | undefined;
   if (meshing) try {
     const store = o.cache === undefined ? undefined : new FileStore({ dir: o.cache, maxBytes: cacheMb * 2 ** 20 });
@@ -545,7 +552,11 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
       return t;
     };
     tess = await make(o.backend, backend);
-    if (fallback) tess = new FallbackTessellator(tess, await make(fallbackName, fallback));
+    // (Results tidied in the primary's pool, so a large part's tidy doesn't hold up the others' dispatch.)
+    if (fallback) {
+      tess = new FallbackTessellator(tess, await make(fallbackName, fallback),
+        pool ? { tidier: poolTidier(pool, import.meta.resolve('cad-scene')) } : {});
+    }
     await tess.init();
   } catch (e) {
     io.stderr.write(`stepconv: can't start the ${o.backend}${fallback ? ` or ${fallbackName}` : ''} backend: `
@@ -603,8 +614,9 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   if (failing.length && !o['exclude-failing']) {
     const n = failing.length;
     diagnostics.unshift({ severity: 'error', message: `${n} ${n === 1 ? 'part fails' : 'parts fail'} the `
-      + `${target!.name} target (a face in error, or no mesh), so nothing is written (--exclude-failing writes the `
-      + `rest): ${failing.slice(0, 10).map((i) => `#${scene.parts[i]!.sources[0]?.id ?? `part ${i}`}`).join(', ')}`
+      + `${target!.name} target (a face in error, a mesh not a closed manifold where the target says so, or no mesh), `
+      + `so nothing is written (--exclude-failing writes the rest): `
+      + `${failing.slice(0, 10).map((i) => `#${scene.parts[i]!.sources[0]?.id ?? `part ${i}`}`).join(', ')}`
       + (n > 10 ? ', ...' : '') });
     abandon();
     // (The summary's placed parts and triangles those the output would have had.)
@@ -655,18 +667,20 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
 
 /**
  * The brep parts failing the target named: meshed with a face withheld (Lod.withheld) at these deflections, smallest
- * angle and target, or not meshed at all; by index.
+ * angle and target, or, under a target whose (a) is an error (manufacturing, analysis), not a closed, oriented
+ * manifold over its closed shells (Mesh.defectFaces); or not meshed at all; by index.
  */
 export function failingParts(scene: Scene, meshes: ReadonlyMap<number, unknown>, target: string, d: Deflections,
   minAngle?: number): number[] {
   const out: number[] = [];
+  const manifold = TARGETS[target as TargetName]?.levels.a.error !== undefined;
   scene.parts.forEach((part, i) => {
     if (!part.brep) return;
     if (!meshes.has(i)) { out.push(i); return; }
     const lod = part.lods.find((l) => l.from === 'tessellated' && l.target === target
       && l.linearDeflection === d.linearDeflection && l.angularDeflection === d.angularDeflection
       && l.edgeAngularDeflection === edgeAngle(d) && l.minAngle === minAngle);
-    if (lod?.withheld?.length) out.push(i);
+    if (lod?.withheld?.length || (manifold && lod?.mesh.defectFaces?.length)) out.push(i);
   });
   return out;
 }

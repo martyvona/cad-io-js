@@ -71,7 +71,7 @@ export interface CadViewer {
   readonly ready: Promise<void>;
   /** Opens a model by URL; resolves with its report once it's loaded (STEP: every part meshed), rejects if not. */
   load(url: string): Promise<Record<string, unknown>>;
-  /** Resolves once nothing is loading and the last frame wanted has been drawn. */
+  /** Resolves once nothing is loading, the tree panel isn't opening or closing, and the last frame wanted is drawn. */
   idle(): Promise<void>;
   state(): FullState;
   /** Applies a state (what's absent stays as it is); returns what couldn't be applied. */
@@ -331,7 +331,7 @@ export function buildAutomation(viewer: Viewer, ui: Ui, location: Location): Cad
     const backends = backendsFromQuery(params, viewer.settings);
     if (backends.meshing) ui.setMeshing(backends.meshing);
     problems.push(...backends.problems);
-    // The deflections (profile=, linearDeflection=, angularDeflection=) likewise.
+    // The deflections (profile=, linearDeflection=, angularDeflection=, edgeAngularDeflection=) likewise.
     const deflection = deflectionFromQuery(params, viewer.settings);
     if (deflection.meshing) ui.setMeshing(deflection.meshing);
     problems.push(...deflection.problems);
@@ -373,6 +373,7 @@ export function buildAutomation(viewer: Viewer, ui: Ui, location: Location): Cad
         if (b === busy && o === ui.opened()) break;
       }
       await ui.refreshed();
+      await ui.treeSettled();
       await viewer.frames.whenIdle();
     },
     state,

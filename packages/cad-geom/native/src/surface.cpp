@@ -75,8 +75,16 @@ Status SurfaceImpl::normal(double u, double v, Vec3& out) const {
     out = (1 / norm(n)) * n;
     return s;
   }
-  // Vanishing: where one partial is zero (a pole: S_u = 0) the limit of S_uv x S_v along the other, else none.
-  Vec3 lim = norm(su) <= norm(sv) ? cross(d[pidx(1, 1)], sv) : cross(su, d[pidx(1, 1)]);
+  // Vanishing: where one partial is zero (a pole: S_u = 0) the limit of S_uv x S_v along the other, else none. Its
+  // sign is the side the surface lies on: near a row v0 where S_u vanishes, S_u x S_v ~ (v - v0) S_uv x S_v, so from
+  // below (v0 nearer its range's upper end) the limit is reversed; likewise (u - u0) where S_v vanishes.
+  const bool uZero = norm(su) <= norm(sv);
+  Vec3 lim = uZero ? cross(d[pidx(1, 1)], sv) : cross(su, d[pidx(1, 1)]);
+  const SurfaceDomain dom = domain();
+  const Range r = uZero ? dom.v : dom.u;
+  const double x = uZero ? v : u;
+  if ((uZero ? dom.vPeriod : dom.uPeriod) == 0 && std::isfinite(r.lo) && std::isfinite(r.hi) && x - r.lo > r.hi - x)
+    lim = -1 * lim;
   out = norm(lim) > 0 ? (1 / norm(lim)) * lim : Vec3{};
   return Status::singular;
 }

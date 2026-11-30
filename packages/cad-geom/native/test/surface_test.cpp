@@ -427,6 +427,41 @@ TEST_CASE("singularities: each iso-line given is one point on the surface, its p
   CHECK(n > 50);
 }
 
+TEST_CASE("a pole line's limit normal faces as the surface beside it does, at either end of the range") {
+  // (Near a row where S_u vanishes, S_u x S_v ~ (v - v0) S_uv x S_v: the limit's sign is the side the domain lies on.
+  // The B-spline sphere's two pole rows lie at its v range's two ends.)
+  int bad = 0, n = 0;
+  for (Made& m : zoo({"s1", "far", "mirror"})) {
+    std::vector<Singularity> sing;
+    m.s->singularities(sing);
+    SurfaceDomain d = m.s->domain();
+    Range ru, rv;
+    sampleRange(d, ru, rv);
+    for (const Singularity& g : sing) {
+      if (g.kind == Singularity::normalVanishes) continue;
+      // (The range across the row: the row at its lower end steps up into it, at its upper end down; else skipped.)
+      const Range across = g.isoU ? d.u : d.v;
+      const double w = across.hi - across.lo;
+      if (!(std::isfinite(w) && w > 0) || (g.isoU ? d.uPeriod : d.vPeriod) > 0) continue;
+      const double step = g.at == across.lo ? 1e-4 * w : g.at == across.hi ? -1e-4 * w : 0;
+      if (step == 0) continue;
+      for (int k = 1; k < 6; k++) {
+        const double t = g.isoU ? rv.lo + (rv.hi - rv.lo) * k / 6 : ru.lo + (ru.hi - ru.lo) * k / 6;
+        Vec3 at, in;
+        const Status sa = m.s->normal(g.isoU ? g.at : t, g.isoU ? t : g.at, at);
+        const Status si = m.s->normal(g.isoU ? g.at + step : t, g.isoU ? t : g.at + step, in);
+        if (sa != Status::singular || si != Status::ok || !(norm(at) > 0)) continue;
+        n++;
+        if (!(dot(at, in) > 0.9) && bad++ < 10)
+          std::printf("  %s: pole line at %s %.17g: limit %s, beside it %s\n", m.name.c_str(), g.isoU ? "u" : "v", g.at,
+            show(at).c_str(), show(in).c_str());
+      }
+    }
+  }
+  CHECK(bad == 0);
+  CHECK(n > 20);
+}
+
 TEST_CASE("evalRow: every surface's rows along u and along v as eval gives them (the same statuses; a B-spline's "
   "partials within rounding, the others bit for bit), in its domain and past it, as made and closed in fact") {
   std::mt19937_64 rng(11);

@@ -8,8 +8,8 @@
 // workers, which fails the requests still pending. The meshing settings are a profile of the library's (cad-scene's
 // profiles.ts), or custom deflections.
 
-import { FallbackTessellator, MESH_PROFILES, meshDeflections, TARGET_NAMES, TARGETS, type Deflections,
-  type MeshProfile, type TargetName, type Tessellator } from 'cad-scene';
+import { EDGE_ANGLE_RATIO, FallbackTessellator, MESH_PROFILES, meshDeflections, poolTidier, TARGET_NAMES, TARGETS,
+  type Deflections, type FullDeflections, type MeshProfile, type TargetName, type Tessellator } from 'cad-scene';
 import { FIXES_OFF_BY_DEFAULT, HEAL_BY_DEFAULT, HEAL_FIXES, type HealFix, PCURVE_FIT_TOLERANCE } from
   'cad-heal/options';
 import { DEFAULT_MIN_ANGLE_DEGREES, KEEP_FAILING } from 'tess-cadio/options';
@@ -42,8 +42,10 @@ export interface TessellationSettings {
   profile: MeshProfile | 'custom';
   /** Millimetres: the profile's, or custom. */
   linearDeflection: number;
-  /** Degrees: the profile's, or custom. */
+  /** Degrees, between faces' normals: the profile's, or custom. */
   angularDeflection: number;
+  /** Degrees an edge's tangent may turn across a chord: the profile's, or custom (independent of the faces' angle). */
+  edgeAngularDeflection: number;
   /**
    * What the meshes are for (cad-scene's targets.ts, docs/triage.md): its meshing limits asked of the backends, the
    * fallback asked where it says (a face in error; under analysis, any face missing a true limit), and a face in error
@@ -97,9 +99,26 @@ export const DEFAULT_TIMEOUT = DEFAULT_TIMEOUT_MS / 1000;
 
 /** A profile's settings: its deflections shown in millimetres and degrees. */
 export function profileSettings(profile: MeshProfile): Pick<TessellationSettings, 'profile' | 'linearDeflection' |
-  'angularDeflection'> {
+  'angularDeflection' | 'edgeAngularDeflection'> {
   const p = MESH_PROFILES[profile];
-  return { profile, linearDeflection: p.linearDeflection, angularDeflection: p.angularDeflection * 180 / Math.PI };
+  // (Rounded back to the degrees the profile is defined in: 15, not 14.999999999999998.)
+  const degrees = (r: number) => Number((r * 180 / Math.PI).toPrecision(12));
+  return { profile, linearDeflection: p.linearDeflection, angularDeflection: degrees(p.angularDeflection),
+    edgeAngularDeflection: degrees(p.edgeAngularDeflection) };
+}
+
+/**
+ * An older recording's meshing settings (from before edges had an angle of their own), with the edges' angle they were
+ * meshed with where they give the faces' without it: a profile's own, or custom, the faces' angle times
+ * EDGE_ANGLE_RATIO, as meshing such deflections would (cad-scene's edgeAngle). Only for settings with no edges' angle
+ * at all: settings set now keep the one in effect (the angles are independent).
+ */
+export function withEdgeAngle<T extends Partial<Pick<TessellationSettings, 'profile' | 'angularDeflection' |
+  'edgeAngularDeflection'>>>(m: T): T {
+  if (m.angularDeflection === undefined || m.edgeAngularDeflection !== undefined) return m;
+  const edge = m.profile !== undefined && m.profile !== 'custom' ? profileSettings(m.profile).edgeAngularDeflection
+    : EDGE_ANGLE_RATIO * m.angularDeflection;
+  return { ...m, edgeAngularDeflection: edge };
 }
 
 /** The targets, in the control's order (cad-scene's TARGET_NAMES). */
@@ -107,6 +126,9 @@ export { TARGET_NAMES };
 
 /** The default target, and an older recording's (from before there was one). */
 export const TARGET: TargetName = 'rendering';
+
+/** cad-scene's module in the pool's workers: the key the viewer's tess-worker.ts gives it (for its tidyJob). */
+export const TIDY_MODULE = 'cad-scene';
 
 /**
  * The target the settings mesh for: TARGET where they have none (an older recording's); none while tess-cadio's
@@ -120,7 +142,8 @@ export const targetOf = (s: Pick<TessellationSettings, 'backend' | 'fallback'> &
  * cad-heal's HEAL_BY_DEFAULT.
  */
 export function defaultSettings(profile: MeshProfile): TessellationSettings {
-  return { backend: 'cadio', fallback: 'smlib', ...profileSettings(profile), target: TARGET, cache: true, timeout: DEFAULT_TIMEOUT,
+  return { backend: 'cadio', fallback: 'smlib', ...profileSettings(profile), target: TARGET, cache: true,
+    timeout: DEFAULT_TIMEOUT,
     heal: HEAL_BY_DEFAULT, healFixes: defaultFixes(), healFit: PCURVE_FIT_TOLERANCE,
     minAngle: DEFAULT_MIN_ANGLE_DEGREES, keepFailing: false };
 }
@@ -170,11 +193,14 @@ export function wantedOf(s: TessellationSettings): Deflections & { minAngle?: nu
     ...(target ? { target } : {}) };
 }
 
-/** What tessellateScene takes for the settings: the profile by name, or the custom deflections (in radians). */
-export function deflectionsOf(s: TessellationSettings): { profile: MeshProfile } | { linearDeflection: number;
-  angularDeflection: number } {
+/**
+ * What tessellateScene takes for the settings: the profile by name, or the custom deflections (in radians), both
+ * angles given (the faces' alone would keep the default profile's edges' angle).
+ */
+export function deflectionsOf(s: TessellationSettings): { profile: MeshProfile } | FullDeflections {
   return s.profile !== 'custom' ? { profile: s.profile } : { linearDeflection: s.linearDeflection,
-    angularDeflection: s.angularDeflection * Math.PI / 180 };
+    angularDeflection: s.angularDeflection * Math.PI / 180,
+    edgeAngularDeflection: s.edgeAngularDeflection * Math.PI / 180 };
 }
 
 export const CACHE_NAME = 'cad-viewer';
@@ -241,7 +267,10 @@ export class Tessellation {
         return { pool, tess: cached ?? step };
       };
       const first = make(s.backend);
-      const tess = fallback ? new FallbackTessellator(first.tess, make(fallback).tess) : first.tess;
+      // (The fallback's tidying of a part (join, zip, fill, orient: seconds for some) in the primary's pool, not this
+      // worker, which would stop handing out parts meanwhile.)
+      const tess = fallback ? new FallbackTessellator(first.tess, make(fallback).tess,
+        { tidier: poolTidier(first.pool, TIDY_MODULE) }) : first.tess;
       this.current = { key, tess, pool: first.pool, caches, debug };
       this.pools++;
       try {
@@ -280,4 +309,33 @@ export class Tessellation {
 /** Empties the IndexedDB cache. */
 export async function clearCache(): Promise<void> {
   await new IndexedDbStore({ name: CACHE_NAME }).clear();
+}
+
+/** Where the page remembers the build that last used the mesh cache (clearCacheForBuild). */
+export const CACHE_BUILD_KEY = 'cad-viewer.cache-build';
+
+/**
+ * Empties the mesh cache the first time a build runs (`version`, the running one's: a new build has taken over),
+ * before anything is meshed (Viewer.waitBeforeMeshing), as a safety net against entries an older build stored wrongly
+ * (a timeout once kept a part on the fallback in every later load); remembered in `storage` once emptied. Whether it
+ * emptied it. No version (tests, a page without one): nothing. Storage that can't be read or written: emptied each
+ * time; a cache that can't be emptied: left, and tried again next time.
+ */
+export async function clearCacheForBuild(version: string, storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  clear: () => Promise<void> = clearCache): Promise<boolean> {
+  if (!version) return false;
+  let last: string | null = null;
+  try {
+    last = storage?.getItem(CACHE_BUILD_KEY) ?? null;
+  } catch { /* unknown: emptied */ }
+  if (last === version) return false;
+  try {
+    await clear();
+  } catch {
+    return false;
+  }
+  try {
+    storage?.setItem(CACHE_BUILD_KEY, version);
+  } catch { /* not remembered: emptied again next time */ }
+  return true;
 }

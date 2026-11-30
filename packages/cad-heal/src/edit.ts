@@ -1,6 +1,6 @@
-// ModelEdit: a copy of a model with some values changed and 2D curve rows appended, written as a new buffer
-// (cad-brep's writeBrep). Columns are copied when first changed; rows are only ever appended to the curve table and
-// its pools, so every other row keeps its index (the analysis buffer's rows stay the model's).
+// ModelEdit: a copy of a model with some values changed and curve rows (2D, or 3D for poleClose's lines) appended,
+// written as a new buffer (cad-brep's writeBrep). Columns are copied when first changed; rows are only ever appended to
+// the curve table and its pools, so every other row keeps its index (the analysis buffer's rows stay the model's).
 
 import { type BrepData, type ColumnSpec, CURVE_KIND, rowCount, writeBrep } from 'cad-brep';
 
@@ -15,7 +15,7 @@ export interface Curve2 {
 
 export class ModelEdit {
   private readonly changed = new Map<string, Float64Array | Int32Array | Uint8Array | Uint32Array>();
-  private readonly added: Curve2[] = [];
+  private readonly added: { c: Curve2; dim: number }[] = [];
   private readonly curves: number;
   readonly model: BrepData;
 
@@ -53,8 +53,17 @@ export class ModelEdit {
   /** Appends a 2D curve row (id 0: none), returning its index. Its references (a trimmed or composite curve's) must
    * be to earlier rows. */
   addCurve2(c: Curve2): number {
+    return this.addCurve(c, 2);
+  }
+
+  /** Appends a 3D curve row (id 0: none), as addCurve2 does. */
+  addCurve3(c: Curve2): number {
+    return this.addCurve(c, 3);
+  }
+
+  private addCurve(c: Curve2, dim: number): number {
     if (!Object.values(CURVE_KIND).includes(c.kind as never)) throw new Error(`cad-heal: no curve kind ${c.kind}`);
-    this.added.push(c);
+    this.added.push({ c, dim });
     return this.curves + this.added.length - 1;
   }
 
@@ -65,8 +74,8 @@ export class ModelEdit {
     let real = m.pool.curveReal.length, int = m.pool.curveInt.length;
     const kind: number[] = [], dim: number[] = [], realAt: number[] = [], intAt: number[] = [], id: number[] = [];
     const reals: number[] = [], ints: number[] = [];
-    for (const c of this.added) {
-      kind.push(c.kind), dim.push(2), realAt.push(real), intAt.push(int), id.push(0);
+    for (const { c, dim: n } of this.added) {
+      kind.push(c.kind), dim.push(n), realAt.push(real), intAt.push(int), id.push(0);
       for (let i = 0; i < c.reals.length; i++) reals.push(c.reals[i]!);
       for (let i = 0; i < c.ints.length; i++) ints.push(c.ints[i]!);
       real += c.reals.length, int += c.ints.length;

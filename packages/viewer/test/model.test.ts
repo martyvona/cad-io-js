@@ -495,8 +495,8 @@ test("vertices: a part's B-rep vertices once the page holds its model, a node ea
   assert.equal(meshes[0]!.children.find((c) => c.name === 'vertices'), dots);
 });
 
-test('loading: a part still to be meshed (every placement of it) and what holds it; none once done, its detail never',
-  () => {
+test('loading: a part still to be meshed (every placement of it) and what holds it, but the top node; none once done, '
+  + 'its detail never', () => {
   const { graph, model } = stepModel();
   const [asm] = model.roots;
   const [left, sub] = model.children(asm!);
@@ -507,12 +507,13 @@ test('loading: a part still to be meshed (every placement of it) and what holds 
   let version = 1;
   model.loadingParts = () => ({ parts, version });
   const all = model.nodes.filter((n) => model.loading(n.id)).map((n) => n.id);
-  // Every placement of the plate, and their assemblies up to the root; the wire not.
+  // Every placement of the plate, and their assemblies up to the root, not the root itself; the wire not.
   const plates = model.nodes.filter((n) => n.kind === 'part' && index(n.id) === index(plateNode!)).map((n) => n.id);
   const expected = new Set<number>();
-  for (const p of plates) for (let k = p; k >= 0; k = model.nodes[k]!.parent) expected.add(k);
+  for (const p of plates) for (let k = p; model.nodes[k]!.parent >= 0; k = model.nodes[k]!.parent) expected.add(k);
   assert.deepEqual(new Set(all), expected);
-  assert.ok(plates.length > 1 && all.includes(asm!) && all.includes(left!) && !all.includes(wireNode!));
+  assert.ok(plates.length > 1 && !all.includes(asm!) && all.includes(left!) && !all.includes(wireNode!));
+  assert.ok(all.every((i) => model.loadingPhase(i) === 'meshing'), 'nothing healing: meshing');
   // A change seen by its version; the same version kept as it was; none left, none.
   parts.clear();
   parts.add(index(wireNode!));
@@ -529,6 +530,36 @@ test('loading: a part still to be meshed (every placement of it) and what holds 
   const faces = model.children(plateNode!).flatMap((g) => [g, ...model.children(g)]);
   assert.ok(faces.length > 0 && faces.every((f) => !model.loading(f)) && model.loading(plateNode!));
   void sub;
+});
+
+test('loadingPhase: a part still to heal, and what holds it, healing (before meshing, which every part is still to '
+  + 'have); the rest meshing; healed, meshing', () => {
+  const { model } = stepModel();
+  const [asm] = model.roots;
+  const [left] = model.children(asm!);
+  const [plateNode, wireNode] = model.children(left!);
+  const index = (id: number) => model.nodes[id]!.object!.userData.part as number;
+  const parts = new Set([index(plateNode!), index(wireNode!)]), healing = new Set([index(plateNode!)]);
+  let version = 1;
+  model.loadingParts = () => ({ parts, healing, version });
+  assert.deepEqual([asm, left, plateNode, wireNode].map((i) => model.loadingPhase(i!) ?? null),
+    [null, 'healing', 'healing', 'meshing']);
+  healing.delete(index(plateNode!));
+  version++;
+  assert.deepEqual([asm, left, plateNode, wireNode].map((i) => model.loadingPhase(i!) ?? null),
+    [null, 'meshing', 'meshing', 'meshing']);
+  // A part still to heal after one still to mesh in the same assembly: the assembly healing.
+  healing.add(index(wireNode!));
+  version++;
+  assert.deepEqual([left, plateNode, wireNode].map((i) => model.loadingPhase(i!) ?? null),
+    ['healing', 'meshing', 'healing']);
+  healing.clear();
+  // Healing alone (parts not yet known to mesh): healing.
+  parts.clear();
+  healing.add(index(wireNode!));
+  version++;
+  assert.deepEqual([asm, left, plateNode, wireNode].map((i) => model.loadingPhase(i!) ?? null),
+    [null, 'healing', null, 'healing']);
 });
 
 test('detected mesh edges: a node of their own beside the edges group, shown and hidden apart from the B-rep edges; '
@@ -675,4 +706,31 @@ test('setRevealed: the nodes covering these revealed; one revealed through an an
   model.setRevealed([leftPlate]);
   assert.equal(model.ownOverride(leftPlate), undefined);
   assert.ok(model.revealing && !model.ghost(leftPlate));
+});
+
+test("a failure within: a failing part's assemblies but the root, worked out again when a part's mesh changes", () => {
+  const { graph, model } = stepModel();
+  const [asm] = model.roots;
+  // (Each assembly holds a placement of the plate, part 0, and of the wire.)
+  const [left, sub, hidden] = model.children(asm!);
+  const [part, wire] = model.children(left!) as [number, number];
+  const mesh = (faces: { source: number; start: number; count: number }[]) => {
+    const m = plate();
+    m.faces = faces;
+    graph.addMesh(0, m);
+    for (const p of graph.placements.get(0)!) model.invalidate(p.group);
+  };
+  mesh([{ source: 8, start: 0, count: 3 }, { source: 7, start: 3, count: 3 }]);
+  assert.ok([asm!, left!, sub!, part].every((id) => !model.failedWithin(id)));
+  // Face #7 without triangles (failed): the plate partly failed (its own), the assemblies holding it within, not the
+  // root, nor the plate itself or the wire.
+  mesh([{ source: 8, start: 0, count: 6 }, { source: 7, start: 6, count: 0 }]);
+  assert.equal(model.failure(part), 'partly');
+  assert.ok([left!, sub!, hidden!].every((id) => model.failedWithin(id)));
+  assert.equal(model.failedWithin(asm!), false);
+  assert.equal(model.failedWithin(part), false);
+  assert.equal(model.failedWithin(wire), false);
+  // Meshed again without the failure: none.
+  mesh([{ source: 8, start: 0, count: 3 }, { source: 7, start: 3, count: 3 }]);
+  assert.equal(model.failedWithin(left!), false);
 });

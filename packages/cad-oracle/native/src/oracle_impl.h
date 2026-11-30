@@ -62,6 +62,13 @@ struct Oracle::Impl {
   FaceMeasure swept(int face);
   /** With g: g integrated in the same pass (freeWith), into *gOut, the area its |n| component. */
   FaceMeasure freeForm(int face, const Integrand* g = nullptr, std::vector<Estimate>* gOut = nullptr);
+  /**
+   * An upper estimate of a free-form face's area (Options::refuseRelative): kRefuseMargin x the integral of |S_u x S_v|
+   * over the box of its loops' (u, v) samples, 2% wider each side within the domain, a whole period in a periodic
+   * direction; NaN where the loops can't be had or it has none. Not a bound: the box rule's error (a fixed composite
+   * Gauss rule, its panels uniform where the surface has many knots in the box) is what the margin covers.
+   */
+  double freeUpper(int face);
   /** faceIntegral (oracle.h), on the faces closedForm, swept and freeForm measure. */
   std::vector<Estimate> integral(int face, const Integrand& g);
   /** The face's surface as the face API closes it in fact (at its tolerance), made once; null where it can't be. */

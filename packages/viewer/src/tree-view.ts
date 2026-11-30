@@ -30,9 +30,14 @@ export interface TreeViewOptions {
   multi?(): boolean;
   /**
    * The row under the mouse changed (moved, or rows scrolled under it; not touch): its node, or undefined once the
-   * mouse leaves the tree. The view marks that row `hovered`.
+   * mouse leaves the tree; `moved`: the mouse moved (or left), not the rows. The view marks that row `hovered`.
    */
-  onHover?(id: string | undefined): void;
+  onHover?(id: string | undefined, moved: boolean): void;
+  /**
+   * The focus (the outlined row, the cursor) moved to another node by the user: keys, a click, a drag of the
+   * focused row (not focus(), nor the move up out of a branch folded away).
+   */
+  onFocus?(id: string): void;
 }
 
 export interface TreeView {
@@ -43,10 +48,13 @@ export interface TreeView {
   /** Sets the selection (from elsewhere, as picking in 3D), without reporting it back. */
   setSelection(ids: readonly string[]): void;
   /**
-   * Moves the focus (the outlined row the arrow keys move from) to a node, the selection left as it is; undefined: no
-   * row outlined (the keys then start from the first).
+   * Moves the focus (the outlined row the arrow keys move from, the cursor) to a node, the selection left as it is;
+   * undefined: the first row. There is always one, on a row drawn: where its node is folded away, its nearest
+   * ancestor's.
    */
   focus(id: string | undefined): void;
+  /** The focused node (none with no rows). */
+  focused(): string | undefined;
   /** Expands these nodes (leaving others as they are). */
   expand(ids: readonly string[]): void;
   /** The expanded nodes. */

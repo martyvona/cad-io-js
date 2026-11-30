@@ -32,7 +32,9 @@
 // before the origin's box) hits a corner or an edge within CUBE_REACH pixels of where it's drawn, either side (outside
 // the cube too), a seen one (a face of it toward the viewer), else the face it's on (cubeFeatureAt); each as the signs
 // of that place from the cube's centre in the file's axes. A finger's tap hits faces only (corners and edges are too
-// small to tell apart under one). What a click at the mouse (`pointer`) would hit is highlighted, found again at each
+// small to tell apart under one), and with the cube shown not the labels or the origin's box (their reaches would
+// cover much of it). The axes and the cube are shown independently (showAxes, showCube): either alone, in the same
+// places. What a click at the mouse (`pointer`) would hit is highlighted, found again at each
 // draw (the cube turns under a still mouse): a face tinted, an edge or a corner's three stubs (cubeMark) drawn over in
 // the highlight colour.
 //
@@ -511,6 +513,8 @@ export class Gnomon {
   hiddenLabels = [false, false, false];
   /** Whether the view cube is drawn (and clicked). */
   showCube = true;
+  /** Whether the axes are drawn (their lines, labels and the symbol where they meet; the labels and origin clicked). */
+  showAxes = true;
   /** The mouse over the box, CSS pixels from its lower left (as `hit` takes them); undefined, none (or a finger). */
   pointer?: Point2;
   /** The view cube's part a click at `pointer` takes (its signs), highlighted, as last drawn; undefined, none. */
@@ -643,12 +647,14 @@ export class Gnomon {
   /**
    * What's at a point (CSS pixels from the viewport's lower left) in the last drawn layout: a label's box or the
    * origin's, reaching its drawn box's half from its centre across and up (`touch`, a finger's: TOUCH_REACH), the
-   * nearest centre where reaches overlap; else the view cube's part (a finger's, its face).
+   * nearest centre where reaches overlap; else the view cube's part (a finger's, its face). With the axes hidden, or
+   * for a finger with the cube shown (the labels' wide reaches would cover much of the cube), the cube's alone.
    */
   hit(x: number, y: number, touch = false): GnomonTarget | undefined {
     const reach = touch ? TOUCH_REACH : LABEL_BOX / 2;
+    const labels = this.showAxes && !(touch && this.showCube);
     let best: number | undefined, nearest = Infinity;
-    for (const [k, b] of this.boxes.entries()) {
+    for (const [k, b] of labels ? this.boxes.entries() : []) {
       if (this.hiddenLabels[k] || Math.abs(x - b.x) > reach || Math.abs(y - b.y) > reach) continue;
       const d = Math.hypot(x - b.x, y - b.y);
       if (d < nearest) [best, nearest] = [k, d];
@@ -684,6 +690,7 @@ export class Gnomon {
     this.drawnSize = { width: box.width, height: box.height };
     this.makeCube();
     this.cube!.visible = this.showCube;
+    for (const line of this.axes.children.slice(0, 3)) line.visible = this.showAxes;
     this.markLit();
     const pr = renderer.getPixelRatio(), canvas = renderer.getDrawingBufferSize(new THREE.Vector2());
     // (In device pixels as setViewport makes them: each rounded.)
@@ -928,7 +935,7 @@ export class Gnomon {
     }
     for (const [i, m] of this.labels.entries()) {
       m.position.set(this.boxes[i]!.x, this.boxes[i]!.y, 0);
-      m.visible = !this.hiddenLabels[i];
+      m.visible = this.showAxes && !this.hiddenLabels[i];
     }
     // The symbol where the axes meet, in the origin's box, which the labels clear.
     if (!this.symbolMesh) {
@@ -945,7 +952,7 @@ export class Gnomon {
       this.labelScene.add(this.symbolMesh);
     }
     const sym = this.symbol, m = this.symbolMesh;
-    m.visible = sym !== undefined;
+    m.visible = this.showAxes && sym !== undefined;
     if (sym) {
       m.material.alphaMap = sym.head ? this.symbolMaps!.head : this.symbolMaps!.tail;
       m.material.opacity = this.disc!.material.opacity = sym.opacity;

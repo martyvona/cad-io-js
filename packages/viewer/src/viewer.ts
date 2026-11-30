@@ -14,8 +14,8 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { around, chooseLod, describeStretched, meshDeflections, type Diagnostic, type Mesh, type Properties,
   type Vec3 } from 'cad-scene';
-import { AXIS_VIEWS, clipTo, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs, setAspect,
-  smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
+import { AXIS_VIEWS, clipTo, cornerView, cubeLook, fitCamera, fitSphere, interpolateCamera, legCamera, lookLegs,
+  setAspect, smoothstep, turnOf, viewCamera, VIEWS, type Leg, type Look, type LookMotion, type ViewName }
   from './camera.ts';
 import type { CameraState } from './view-state.ts';
 import { formatOf, type Format } from './formats.ts';
@@ -98,6 +98,8 @@ export interface MeshedWith {
   profile: TessellationSettings['profile'];
   linearDeflection: number;
   angularDeflection: number;
+  /** Absent: an older recording's, from before edges had an angle of their own (tessellation.ts's withEdgeAngle). */
+  edgeAngularDeflection?: number;
   /** Seconds a part could take (which decides which parts time out). */
   timeout: number;
   /** Whether the models were healed, and with which fixes. */
@@ -113,9 +115,9 @@ export interface MeshedWith {
 
 /** The settings' MeshedWith (copies). */
 export function meshedWithOf(s: TessellationSettings): MeshedWith {
-  const { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal, healFixes, healFit,
-    minAngle, keepFailing, target } = s;
-  return { backend, fallback, profile, linearDeflection, angularDeflection, timeout, heal,
+  const { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
+    healFixes, healFit, minAngle, keepFailing, target } = s;
+  return { backend, fallback, profile, linearDeflection, angularDeflection, edgeAngularDeflection, timeout, heal,
     healFixes: { ...healFixes }, healFit, minAngle, keepFailing, target };
 }
 
@@ -241,6 +243,16 @@ export class Viewer {
    */
   private readonly pending = new Set<number>();
   private pendingVersion = 0;
+  /** The scene's parts healing is still to heal (the tree's healing spinners: NodeModel.loadingPhase), by index. */
+  private readonly unhealed = new Set<number>();
+  private healPhase = false;
+  /**
+   * Whether healing is under way, or still to come in a load that heals (before its parts are known): the status
+   * line's healing spinner (ui.ts); meshing's after.
+   */
+  get healing(): boolean {
+    return this.healPhase;
+  }
   /** The load whose scene is shown whole (every part added): what Mesh again meshes in place. */
   private shown = 0;
   /** Whether a model is loading or being meshed (Export waits for it). */
@@ -268,9 +280,10 @@ export class Viewer {
   /** The highlight (outline.ts): what the pointer is over, at the pick level (ui.ts sets it, from onHover). */
   readonly highlights = new Highlights();
   /**
-   * Alerts: the failed faces' outlines and the nodes `alertNodes` gives, their lines (a vertex's or point's dot) drawn
-   * again in the alert colour over everything, after the model (neither depth test nor write); made again when meshes
-   * or models change, following their sources' visibility and placement each frame.
+   * Alerts: the failed faces' outlines, parts' mesh edges at a defect in error and the nodes `alertNodes` gives,
+   * their lines (a vertex's or point's dot) drawn again in the alert colour over everything, after the model (neither
+   * depth test nor write); made again when meshes or models change, following their sources' visibility and placement
+   * each frame.
    */
   readonly alerts = new Marks('alerts', { grow: 0, onTop: true });
   private alerted: readonly number[] = [];
@@ -283,7 +296,10 @@ export class Viewer {
   private drawing = false;
   /** What the pointer is over changed (undefined: nothing, or it left the view). */
   onHover?: (hit: Pick | undefined) => void;
-  /** The file's axes (gnomon.ts), drawn over the view where `gnomonBox` is while a model is shown and `showGnomon`. */
+  /**
+   * The file's axes and the view cube (gnomon.ts; each shown or not by its showAxes and showCube), drawn over the view
+   * where `gnomonBox` is while a model is shown and `showGnomon`.
+   */
   readonly gnomon = new Gnomon();
   showGnomon = true;
   private gnomonElement?: HTMLElement;
@@ -294,6 +310,10 @@ export class Viewer {
   /** A click on a corner or an edge of the view cube asks for a view along it (camera.ts's cubeLook); else setView. */
   onCubeLook?: (look: { dir: readonly [number, number, number]; up: readonly [number, number, number] },
     shift: boolean) => void;
+  /** What loads and Mesh again wait for before the model worker hears of them (waitBeforeMeshing); none, at once. */
+  private meshGate?: Promise<void>;
+  /** A right-click or a long press on the gnomon (one of its targets, as a click or a tap would hit), not a pick. */
+  onGnomonMenu?: (at: { clientX: number; clientY: number }) => void;
   /** The view cube's tooltip (cubeTip), made when first shown. */
   private tip?: HTMLElement;
 
@@ -306,6 +326,18 @@ export class Viewer {
     this.gnomonElement = el;
     if (el) Object.assign(el.style, { width: `${Gnomon.size.width}px`, height: `${Gnomon.size.height}px` });
   }
+
+  /**
+   * Holds every load and Mesh again until `p` settles (however it settles): the mesh cache emptied for a new build
+   * (tessellation.ts's clearCacheForBuild), before the worker can read it.
+   */
+  waitBeforeMeshing(p: Promise<unknown>): void {
+    const gate: Promise<void> = p.then(() => {}, () => {}).then(() => {
+      if (this.meshGate === gate) this.meshGate = undefined;
+    });
+    this.meshGate = gate;
+  }
+
   private readonly ambient = new THREE.AmbientLight(0xffffff, DEFAULT_RENDER.ambient);
   private readonly headlight = new THREE.DirectionalLight(0xffffff, DEFAULT_RENDER.light);
   /** The rendering settings; apply changes with setRender. */
@@ -430,8 +462,8 @@ export class Viewer {
       if (press) clearTimeout(press.timer);
       press = undefined;
     };
-    const contextPick = (x: number, y: number) => {
-      if (this.gnomonTarget(x, y, true)) return;
+    const contextPick = (x: number, y: number, touch: boolean) => {
+      if (this.gnomonTarget(x, y, touch)) return this.onGnomonMenu?.({ clientX: x, clientY: y });
       this.onContextPick?.(this.pickAt(x, y), { clientX: x, clientY: y });
     };
     canvas.addEventListener('pointerdown', (e) => {
@@ -442,7 +474,7 @@ export class Viewer {
         const { clientX: x, clientY: y } = e;
         press = { id: e.pointerId, fired: false, timer: setTimeout(() => {
           if (press) press.fired = true;
-          contextPick(x, y);
+          contextPick(x, y, true);
         }, LONG_PRESS_MS) };
       }
     });
@@ -460,7 +492,7 @@ export class Viewer {
       const pressed = press?.id === e.pointerId && press.fired;
       if (press?.id === e.pointerId) stopPress();
       if (!d || !single || pressed || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
-      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY);
+      if (e.button === 2 && e.pointerType === 'mouse') return contextPick(e.clientX, e.clientY, false);
       if (e.button > 0 || performance.now() - d.t > 600) return;
       // On the gnomon: its view (or nothing, if the view is that already), not a pick.
       const target = this.gnomonTarget(e.clientX, e.clientY, e.pointerType === 'touch');
@@ -494,7 +526,9 @@ export class Viewer {
       this.gnomonPointer(e.clientX, e.clientY);
       const target = this.gnomonTarget(e.clientX, e.clientY);
       canvas.style.cursor = target ? 'pointer' : '';
-      const view = typeof target === 'object' ? this.gnomonView(target) : undefined;
+      // (A face's view, or the view a corner looks as: Look Along an Axis's, with its key.)
+      const view = typeof target === 'object' ? this.gnomonView(target) ?? cornerView(target.cube,
+        this.gnomon.axesInWorld) : undefined;
       this.cubeTip(e.pointerType === 'touch' ? undefined : view, e.clientX, e.clientY);
     });
     for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
@@ -855,7 +889,7 @@ export class Viewer {
   }
 
   /**
-   * Shows the view cube's tooltip for a face's view near a point (client pixels): the view's name and its key, the key
+   * Shows the view cube's tooltip for a face's or a corner's view near a point (client pixels): the view's name and its key, the key
    * as the controls show theirs (.cv-key); no view, hidden.
    */
   private cubeTip(view?: ViewName, x = 0, y = 0): void {
@@ -1078,12 +1112,17 @@ export class Viewer {
     this.redraw();
   }
 
-  /** The alerts made again: every failed face's outline, and the alerted nodes' pieces (selection.ts). */
+  /**
+   * The alerts made again: every failed face's outline, every part's mesh edges at a defect in error, and the alerted
+   * nodes' pieces (selection.ts).
+   */
   private makeAlerts(): void {
     this.alertsStale = false;
     const pieces: Piece[] = [];
     this.root?.traverse((o) => {
-      if (o.userData.outlineFace !== undefined) pieces.push({ object: o as THREE.LineSegments });
+      if (o.userData.outlineFace !== undefined || o.userData.defectEdges) {
+        pieces.push({ object: o as THREE.LineSegments });
+      }
     });
     const graph = this.graph, nodes = this.nodes;
     const edgesOf = (part: number, face: number) => {
@@ -1123,7 +1162,7 @@ export class Viewer {
     this.hovered = '';
     this.root = root;
     this.nodes = new NodeModel(root, looks);
-    this.nodes.loadingParts = () => ({ parts: this.pending, version: this.pendingVersion });
+    this.nodes.loadingParts = () => ({ parts: this.pending, healing: this.unhealed, version: this.pendingVersion });
     this.triangleEdgesOverridden = false;
     this.display.add(root);
     this.model = model;
@@ -1158,7 +1197,10 @@ export class Viewer {
     const fail = (e: Error) => { error = e; wake?.(); };
     this.abortLoad = () => wake?.();
     this.loadListeners.set(gen, (m) => (m.type === 'error' ? fail(new Error(m.message)) : push(m)));
-    this.modelWorker().postMessage(msg, transfer);
+    // (After waitBeforeMeshing's promise, while there's one.)
+    const post = () => this.modelWorker().postMessage(msg, transfer);
+    if (this.meshGate) void this.meshGate.then(post);
+    else post();
     const listeners = this.loadListeners;
     const latest = () => gen === this.generation;
     return { async *[Symbol.asyncIterator]() {
@@ -1446,6 +1488,8 @@ export class Viewer {
     this.modelsEarly.clear();
     const mb = src.size / 1e6;
     const importing = `${src.name}: importing${mb >= 1 ? ` ${Math.round(mb)} MB` : ''}`;
+    // (Healing first, where the settings heal: its parts known once the scene comes.)
+    this.setUnhealed([], !!this.settings.heal);
     this.onStatus?.(`${importing}...`);
     // Let the page show that first.
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -1484,6 +1528,10 @@ export class Viewer {
       for await (const ev of this.events(gen, msg, [input.bytes.buffer as ArrayBuffer,
         ...Object.values(input.resources ?? {}).map((r) => r.buffer as ArrayBuffer)])) {
         if (gen !== this.generation) return;
+        if (ev.type === 'healing' || ev.type === 'healed') {
+          this.healed(ev);
+          continue;
+        }
         if (ev.type === 'importing') {
           // STEP's phases (a large file said only "importing" for seconds), and healing's after the scene.
           this.onStatus?.(ev.progress.phase === 'healing' && model ? `${src.name}: ${importPhase(ev.progress)}...`
@@ -1501,6 +1549,7 @@ export class Viewer {
             diagnostics: [...scene.diagnostics], meshedWith };
           // (Not told: the tree is new, drawn after, and nothing meshed has changed.)
           this.setPending(brep, false);
+          if (this.healPhase) this.setUnhealed(brep, brep.length > 0, false);
           this.show(graph.root, model, graph, keep);
           this.graph = graph;
           this.display.updateWorldMatrix(true, false);
@@ -1565,6 +1614,7 @@ export class Viewer {
     } finally {
       if (gen === this.generation) {
         this.meshing = false;
+        this.setUnhealed([], false);
         this.setPending([]);
       }
     }
@@ -1610,6 +1660,8 @@ export class Viewer {
     const wanted = wantedOf(this.settings);
     const brep = graph.scene.parts.flatMap((p, i) => (p.brep && graph.placements.has(i) ? [i] : []));
     const parts = model.parts = { total: brep.length, done: 0, failed: 0 };
+    // (Healing again only where the healing asked differs: told by the model worker if so.)
+    this.setUnhealed([], false, false);
     this.setPending(brep);
     model.diagnostics = [...graph.scene.diagnostics];
     delete model.meshing;
@@ -1628,7 +1680,9 @@ export class Viewer {
         edges: { ...this.edgeDetection } };
       for await (const ev of this.events(gen, msg, models.flatMap(([, b]) => partModelBuffers(b)))) {
         if (gen !== this.generation) return true;
-        if (ev.type === 'importing') {
+        if (ev.type === 'healing' || ev.type === 'healed') {
+          this.healed(ev);
+        } else if (ev.type === 'importing') {
           // Healing again, with other settings.
           this.onStatus?.(`${model.name}: meshing again: ${importPhase(ev.progress)}...`);
         } else if (ev.type === 'mesh') {
@@ -1668,6 +1722,7 @@ export class Viewer {
     } finally {
       if (gen === this.generation) {
         this.meshing = false;
+        this.setUnhealed([], false);
         this.setPending([]);
       }
     }
@@ -1684,6 +1739,29 @@ export class Viewer {
     for (const p of parts) this.pending.add(p);
     this.pendingVersion++;
     if (tell) this.onMeshes?.();
+  }
+
+  /**
+   * The parts still to heal are these, healing under way or not (`phase`), the tree told by onMeshes unless not
+   * `tell`.
+   */
+  private setUnhealed(parts: readonly number[], phase: boolean, tell = true): void {
+    if (!parts.length && !this.unhealed.size && phase === this.healPhase) return;
+    this.unhealed.clear();
+    for (const p of parts) this.unhealed.add(p);
+    this.healPhase = phase;
+    this.pendingVersion++;
+    if (tell) this.onMeshes?.();
+  }
+
+  /** Healing's news (model-load.ts): the parts still to heal as it begins, none as it ends; a part healed. */
+  private healed(ev: Extract<ModelEvent, { type: 'healing' | 'healed' }>): void {
+    if (ev.type === 'healing') {
+      this.setUnhealed(ev.parts, ev.parts.length > 0);
+    } else if (this.unhealed.delete(ev.part)) {
+      this.pendingVersion++;
+      this.onMeshes?.();
+    }
   }
 
   /** A part's mesh came (or its failure), and has been handled. */

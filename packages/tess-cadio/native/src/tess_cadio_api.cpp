@@ -100,6 +100,10 @@ double areaBalance = PartOptions{}.areaBalance;
 double thinTiltLimit = PartOptions{}.thinTiltLimit;
 // PartOptions::collapseNeedles for the next calls.
 bool collapseNeedles = PartOptions{}.collapseNeedles;
+// PartOptions::fanUnderTolerance for the next calls.
+bool fanUnderTolerance = PartOptions{}.fanUnderTolerance;
+// PartOptions::meshCurls for the next calls.
+bool meshCurls = PartOptions{}.meshCurls;
 // PartOptions::failFoldedFans for the next calls.
 bool failFoldedFans = PartOptions{}.failFoldedFans;
 // PartOptions::consistentFans and apexCorners for the next calls.
@@ -181,6 +185,8 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.areaBalance = areaBalance;
   opts.thinTiltLimit = thinTiltLimit;
   opts.collapseNeedles = collapseNeedles;
+  opts.fanUnderTolerance = fanUnderTolerance;
+  opts.meshCurls = meshCurls;
   opts.failFoldedFans = failFoldedFans;
   opts.consistentFans = consistentFans, opts.apexCorners = apexCorners;
   opts.analysis = analysis, opts.analysisSize = analysisSize;
@@ -198,7 +204,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 21; }
+int tc_api_version() { return 22; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -286,11 +292,18 @@ void tc_set_develop(int on) { develop = on != 0; }
 void tc_set_area_balance(double limit) { areaBalance = limit >= 0 ? limit : PartOptions{}.areaBalance; }
 /**
  * How far over its patch a face's mesh may be before it's meshed again holding its thin triangles to the angle, for
- * the next calls (PartOptions::thinTiltLimit; default 0, never); a negative value the default.
+ * the next calls (PartOptions::thinTiltLimit; default 0.02, 0 never); a negative value the default.
  */
 void tc_set_thin_tilt_limit(double limit) { thinTiltLimit = limit >= 0 ? limit : PartOptions{}.thinTiltLimit; }
 /** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 1. */
 void tc_set_collapse_needles(int on) { collapseNeedles = on != 0; }
+/** Whether the next calls fan faces smaller than the part's tolerance (PartOptions::fanUnderTolerance); default 1. */
+void tc_set_fan_under_tolerance(int on) { fanUnderTolerance = on != 0; }
+/**
+ * Whether the next calls mesh a face whose loop crosses itself in 3D as its two loops, overlapping (PartOptions::
+ * meshCurls); default 1.
+ */
+void tc_set_mesh_curls(int on) { meshCurls = on != 0; }
 /**
  * Whether the next calls keep a face whose defect is small rather than failing it (PartOptions::keepDefects: a few
  * turned triangles, a little past its deflection, at its point cap; its defect in the diagnostics' "kept"); default 1.
@@ -331,8 +344,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
     js_progress(p.phase, p.row >= 0 ? faceId[p.row] : 0, p.row, p.round, p.facesDone, p.facesTotal);
   };
   PartMesher pm(m, opts);
-  std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, sampled, againstSense,
-    holesOnly;
+  std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, fanned, curled, sampled,
+    againstSense, holesOnly;
   std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount;
   // (Each face kept with a defect, PartOptions::keepDefects: [id, turned, deviation over max(d, tol), capped 0/1, past
   // the limits 0/1, its edges off its surface past max(d, tol): 1 an edge, 2 a vertex, else 0, its id, the distance
@@ -450,6 +463,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       }
       if (fm.sampled) sampled.push_back(faceId[f]);
       if (fm.seamUnsettled) unsettled.push_back(faceId[f]);
+      if (fm.fannedUnderTolerance) fanned.push_back(faceId[f]);
+      if (fm.curled) curled.push_back(faceId[f]);
       if (fm.againstSense) againstSense.push_back(faceId[f]);
       if (fm.holesOnly) holesOnly.push_back(faceId[f]);
       if (fm.foldsRepaired) folded.push_back(faceId[f]), folds += static_cast<uint32_t>(fm.foldsRepaired);
@@ -593,7 +608,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   fallbacks += "]";
   result.diag = "{\"failed\":" + ids(failed) + ",\"failedRows\":" + ids(failedRows) + ",\"failedStatus\":" +
     ids(failedStatus) + ",\"failedCause\":" + causes + ",\"refused\":" + ids(refused) +
-    ",\"unsplit\":" + ids(unsplit) + ",\"unsettled\":" + ids(unsettled) + ",\"sampled\":" + ids(sampled) +
+    ",\"unsplit\":" + ids(unsplit) + ",\"unsettled\":" + ids(unsettled) + ",\"fanned\":" + ids(fanned) +
+    ",\"curled\":" + ids(curled) + ",\"sampled\":" + ids(sampled) +
     ",\"againstSense\":" + ids(againstSense) + ",\"holesOnly\":" + ids(holesOnly) + ",\"folded\":" + ids(folded) +
     ",\"ringBlocked\":" + ids(ringBlocked) + ",\"ringBlockedRounds\":" + ids(ringBlockedRounds) +
     ",\"splitsDropped\":" + ids(dropped) + ",\"splitsDroppedCount\":" + ids(droppedCount) + ",\"capped\":" +
@@ -676,7 +692,9 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
 /**
  * The last call's diagnostics: {"failed": [face ids], "failedRows", "failedStatus" (each one's result.h Status: an
  * empty triangulation counts as invalidModel), "failedCause" (each one's FaceMesh::cause), "refused", "unsplit",
- * "unsettled", "sampled" (faces whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
+ * "unsettled", "fanned" (faces fanned from their boundary: FaceMesh::fannedUnderTolerance), "curled" (faces whose
+ * loop crosses itself in 3D, meshed as its two loops, overlapping: FaceMesh::curled), "sampled" (faces
+ * whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
  * "refusedBy" (the refused triangles by why: criteria.h's Refusal as indices, [0] unused), "inserted" (with
  * tc_set_count_insertions, the meshed faces' Steiner points by what queued them: part.h's FaceMesh::inserted, summed),
  * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 13 numbers

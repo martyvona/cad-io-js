@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { identity, multiply, type Mesh } from 'cad-scene';
 import { detailOf, plate, scene, translation, wire } from './fixtures.ts';
-import { DEFAULT_COLOR, polylineSegments, SceneGraph } from '../src/scene-graph.ts';
+import { DEFAULT_COLOR, OUTLINE, polylineSegments, SceneGraph } from '../src/scene-graph.ts';
 import { EDGES } from '../src/style.ts';
 import { DETECTED_EDGES } from '../src/items.ts';
 import { capCeilingOf, defaultSettings, fallbackOf, workerCount } from '../src/tessellation.ts';
@@ -354,6 +354,20 @@ test('faces at a defect of the mesh (Mesh.defectFaces, not a closed, oriented ma
   // None: as before.
   const [clean] = new SceneGraph(scene(), 'model').addMesh(0, plate());
   assert.deepEqual(clean!.userData.defectFaces, []);
+});
+
+test('mesh edges at a defect (Mesh.defectEdgePositions): a line object on each placement, drawn as nothing (the '
+  + "alerts draw it), its segments the mesh's; none without", () => {
+  const ends = Float32Array.of(0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0);
+  const graph = new SceneGraph(scene(), 'model');
+  const [obj] = graph.addMesh(0, { ...plate(), defectFaces: [8], defectEdgePositions: ends });
+  const lines = obj!.children.filter((c) => c.userData.defectEdges) as THREE.LineSegments[];
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0]!.isLineSegments && lines[0]!.material === OUTLINE);
+  assert.deepEqual([...lines[0]!.geometry.getAttribute('position').array], [...ends]);
+  assert.equal(lines[0]!.geometry.index, null);
+  const [clean] = new SceneGraph(scene(), 'model').addMesh(0, { ...plate(), defectFaces: [8] });
+  assert.ok(!clean!.children.some((c) => c.userData.defectEdges));
 });
 
 test("setLook: a placement's opacity, its faces' own winning, hidden faces; back to the very materials", () => {

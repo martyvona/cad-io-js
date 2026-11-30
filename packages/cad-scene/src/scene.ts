@@ -223,6 +223,12 @@ export interface Brep {
    * healed model. Tied to `model` by its hash: whatever replaces `model` must replace or drop it.
    */
   analysis?: BrepAnalysis;
+  /**
+   * How long healing this part took (milliseconds of wall time in the thread or worker it healed in: cad-heal's
+   * HealedPart.ms), where healScene healed it; absent where it wasn't healed or its healing failed. Not part of the
+   * model or its analysis: it changes with the host's load.
+   */
+  healMs?: number;
   /** The format it came from. */
   format: BrepFormat;
   /**
@@ -296,11 +302,17 @@ export interface Mesh {
   faceOutlinePositions?: Float32Array;
   faceOutlines?: { source: number; start: number; count: number }[];
   /**
-   * The faces the error of a mesh that isn't a closed, oriented manifold over its closed shells names (all of them,
-   * where its message names ten), in its order: tessellateScene's check (manifold.ts's `reported` defects). None if
-   * it is one, or wasn't checked.
+   * The faces at a defect that keeps the mesh from being a closed, oriented manifold over its closed shells: those
+   * the shell check's diagnostic names (all of them, where its message names ten), in its order, then those along
+   * the mesh edges used once that the open-edge diagnostic counts (tessellateScene's check, manifold.ts's
+   * `shellDefects`). None if it is one, or wasn't checked.
    */
   defectFaces?: number[];
+  /**
+   * Those defects' mesh edges (used once, twice the same way, or more than twice) as segments: each 6 numbers, its two
+   * ends (as `positions` holds them). None where there are none, or it wasn't checked.
+   */
+  defectEdgePositions?: Float32Array;
 }
 
 export type EdgeKind = 'shared' | 'seam' | 'free' | 'degenerate';

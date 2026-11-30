@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import type { Mesh, Scene, TessellationRequest, TessellationResult, Tessellator } from 'cad-scene';
-import { edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable, meshBuffers, meshModelIn,
-  needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent, type ModelInput }
+import { defectsInError, edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable, meshBuffers,
+  meshModelIn, needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent, type ModelInput }
   from '../src/model-load.ts';
 import type { PartModel } from '../src/part-model.ts';
 import { exportView, leafParts, pruneView, viewDifferences } from 'cad-scene';
@@ -39,7 +39,7 @@ const firstFace = (data: Uint8Array) => {
  * A stand-in tessellator: a triangle per request, its face the model's first, after `delay` ms; its pool's jobs (the
  * healing) run here, counted.
  */
-function fake(delay = 0) {
+function fake(delay = 0, name = 'fake', backends: (string | undefined)[] = []) {
   const requests: TessellationRequest[] = [];
   const runs: string[] = [];
   const pool = { run: async <T>(job: { export: string }, input: unknown, o: { onProgress?: (m: string) => void } = {}):
@@ -50,16 +50,17 @@ function fake(delay = 0) {
       input, o.onProgress ?? (() => {}));
   } };
   const tess: Tessellator = {
-    info: { name: 'fake', version: '1', license: 'MIT', formats: ['cad-brep'], supportsFaceIds: true,
+    info: { name, version: '1', license: 'MIT', formats: ['cad-brep'], supportsFaceIds: true,
       supportsEdges: true, supportsCurves: false },
     init: async () => {},
     dispose: () => {},
     tessellate: async (req): Promise<TessellationResult> => {
+      const backend = backends[requests.length];
       requests.push(req);
       await new Promise((r) => setTimeout(r, delay));
       return { origin: req.origin ?? [0, 0, 0], positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0),
         indices: Uint32Array.of(0, 1, 2), faces: [{ entityId: firstFace(req.data), start: 0, count: 3 }],
-        diagnostics: [] };
+        diagnostics: [], ...(backend ? { backend } : {}) };
     },
   };
   return { requests, runs, tessellation: { get: async () => ({ tess, workers: 2, pool }),
@@ -119,9 +120,23 @@ test("meshBuffers: each array's buffer once", () => {
   const shared = new ArrayBuffer(48);
   const m = { origin: [0, 0, 0] as [number, number, number], positions: new Float32Array(shared, 0, 6),
     normals: new Float32Array(shared, 24, 6), indices: Uint32Array.of(0, 1, 2), faces: [],
-    points: Float32Array.of(1, 2, 3) };
-  assert.deepEqual(meshBuffers(m), [shared, m.indices.buffer, m.points.buffer]);
+    points: Float32Array.of(1, 2, 3), defectEdgePositions: Float32Array.of(0, 0, 0, 1, 1, 1) };
+  assert.deepEqual(meshBuffers(m), [shared, m.indices.buffer, m.points.buffer, m.defectEdgePositions.buffer]);
   assert.deepEqual(meshBuffers(undefined), []);
+});
+
+test("defectsInError: a mesh's defects dropped under a target that only warns of them (rendering), kept under the "
+  + 'others and without one', () => {
+  const m = { origin: [0, 0, 0] as [number, number, number], positions: new Float32Array(9),
+    normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), faces: [], defectFaces: [4],
+    defectEdgePositions: Float32Array.of(0, 0, 0, 1, 0, 0) };
+  const warned = defectsInError(m, 'rendering');
+  assert.ok(!('defectFaces' in warned) && !('defectEdgePositions' in warned));
+  assert.equal(warned.positions, m.positions);
+  assert.deepEqual(m.defectFaces, [4], 'the mesh itself as it was');
+  for (const t of ['manufacturing', 'analysis', undefined] as const) assert.equal(defectsInError(m, t), m, String(t));
+  const none = { ...m, defectFaces: undefined, defectEdgePositions: undefined };
+  assert.equal(defectsInError(none, 'rendering'), none);
 });
 
 test('loadModelIn: the scene (postable), a mesh per placed brep part, then the end with what meshed it',
@@ -130,8 +145,11 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     const events: ModelEvent[] = [];
     const transfers: ArrayBuffer[][] = [];
     const told: string[] = [];
+    const order: string[] = [], healing: Extract<ModelEvent, { type: 'healing' | 'healed' }>[] = [];
     await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, tessellation, (e, t) => {
+      if (e.type !== 'importing') order.push(e.type);
       if (e.type === 'importing') told.push(e.progress.phase);
+      else if (e.type === 'healing' || e.type === 'healed') healing.push(e);
       else {
         events.push(e);
         transfers.push(t ?? []);
@@ -143,6 +161,14 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     assert.deepEqual(events.map((e) => e.type), ['scene', ...requests.map(() => 'mesh'), 'done']);
     assert.equal(requests.length, 5);
     const scene = (events[0] as { scene: Scene }).scene;
+    // Healing's parts, every part with a model, as it begins; each healed (once); none left as it ends; before any
+    // mesh.
+    const brep = scene.parts.flatMap((p, i) => (p.brep ? [i] : []));
+    assert.deepEqual(order, ['scene', 'healing', ...brep.map(() => 'healed'), 'healing', ...requests.map(() => 'mesh'),
+      'done']);
+    assert.deepEqual(healing[0], { type: 'healing', parts: brep });
+    assert.deepEqual(healing.slice(1, -1).map((e) => (e as { part: number }).part).sort((a, b) => a - b), brep);
+    assert.deepEqual(healing.at(-1), { type: 'healing', parts: [] });
     assert.doesNotThrow(() => structuredClone(scene));
     // Meshes with their buffers to transfer: positions, indices, and the faces' outlines (the fake's one face is the
     // representation's id, not one of the file's faces, so every face of the file counts as failed: outlined from
@@ -157,11 +183,18 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     assert.ok(meshes.every((e) => e.foundEdges && e.foundEdges.length > 0));
     assert.ok(meshes.every((e) => e.mesh!.faceOutlines!.length > 0 && e.mesh!.faces.length > 1));
     assert.equal(requests[0]!.angularDeflection, MESH_PROFILES.coarse.angularDeflection);
+    assert.equal(requests[0]!.edgeAngularDeflection, MESH_PROFILES.coarse.edgeAngularDeflection);
     // Custom: the settings' deflections, degrees to radians.
     const custom = fake();
     await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, profile: 'custom', angularDeflection: 10 }, 3,
       custom.tessellation, () => {}, () => false);
     assert.equal(custom.requests[0]!.angularDeflection, 10 * Math.PI / 180);
+    // The edges' angle the settings' own, whatever the faces': not the default profile's, nor half the faces'.
+    const edges = fake();
+    await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, profile: 'custom', angularDeflection: 10,
+      edgeAngularDeflection: 2 }, 3, edges.tessellation, () => {}, () => false);
+    assert.equal(edges.requests[0]!.angularDeflection, 10 * Math.PI / 180);
+    assert.equal(edges.requests[0]!.edgeAngularDeflection, 2 * Math.PI / 180);
     // The edges found as the source says: a weld tolerance past the parts' size makes every triangle one point.
     const welded: ModelEvent[] = [];
     await loadModelIn({ input: stepInput(), edges: { angle: 10, grid: 1e6 } }, DEFAULT_SETTINGS, 3, fake().tessellation,
@@ -169,7 +202,16 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     const weldedMeshes = welded.filter((e) => e.type === 'mesh') as Extract<ModelEvent, { type: 'mesh' }>[];
     assert.ok(weldedMeshes.length === 5 && weldedMeshes.every((e) => e.foundEdges?.length === 0));
     const done = events.at(-1) as Extract<ModelEvent, { type: 'done' }>;
-    assert.deepEqual(done.meshing, { backend: 'fake 1', pools: 1, workers: 2 });
+    assert.deepEqual(done.meshing, { backend: 'fake 1', pools: 1, workers: 2, meshedBy: { primary: 'fake',
+      parts: { primary: 5, fallback: 0, mixed: 0 } } });
+    // A primary and a fallback: each part's by its mesh's backend (the primary's with faces the fallback's: either
+    // way FallbackTessellator names it).
+    const both: ModelEvent[] = [];
+    await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, fake(0, 'tess-cadio+smlib', ['smlib 9',
+      'tess-cadio 1, with 2 faces by smlib 9', 'tess-cadio with faces from smlib', undefined, 'smlib 9']).tessellation,
+    (e) => { both.push(e); }, () => false);
+    assert.deepEqual((both.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing?.meshedBy, { primary: 'tess-cadio',
+      fallback: 'smlib', parts: { primary: 1, fallback: 2, mixed: 2 } });
     // The model's sphere: estimated in the scene event, made again from the meshes in the end's.
     assert.equal(scene.bounds?.from, 'estimated');
     assert.equal(done.bounds?.from, 'meshes');
@@ -181,7 +223,7 @@ test('loadModelIn: cancelled, it stops: after the scene, or before meshing', { s
   const events: ModelEvent[] = [];
   let stop = false;
   const run = loadModelIn({ input: bytes }, DEFAULT_SETTINGS, 2, tessellation, (e) => {
-    if (e.type !== 'importing') events.push(e);
+    if (e.type !== 'importing' && e.type !== 'healing' && e.type !== 'healed') events.push(e);
     if (e.type === 'mesh') stop = true;
   }, () => stop);
   await run;
@@ -357,11 +399,14 @@ test('meshModelIn: the scene kept by a load meshed again (Mesh again): a mesh pe
     /B-rep models are with the page/);
   takeBack(kept!, handed(loaded));
   assert.ok(meshable(kept!).every((i) => !isLent(kept!, i)));
-  const { requests, tessellation } = fake();
+  // (This time each part's the fallback's: told by this meshing's level, not the first's.)
+  const { requests, tessellation } = fake(0, 'tess-cadio+smlib', Array(5).fill('smlib 9'));
   const events: ModelEvent[] = [];
   const settings = { ...DEFAULT_SETTINGS, profile: 'custom' as const, angularDeflection: 10 };
   await meshModelIn(kept!, settings, 3, tessellation, (e) => events.push(e), () => false);
   takeBack(kept!, handed(events));
+  assert.deepEqual((events.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing?.meshedBy?.parts,
+    { primary: 0, fallback: 5, mixed: 0 });
   assert.deepEqual(events.map((e) => e.type), [...requests.map(() => 'mesh'), 'done']);
   assert.equal(requests.length, 5);
   assert.equal(requests[0]!.angularDeflection, 10 * Math.PI / 180);
@@ -490,9 +535,13 @@ test('meshModelIn (Mesh again) with other healing: as imported, healed as asked;
     takeBack(kept!, handed(events));
     return kept!;
   };
+  // (Healing's events, the last run's: the parts still to heal as it begins, each healed, none as it ends.)
+  let heals: string[] = [];
   const again = async (scene: Scene, settings: typeof off, cancelled = () => false) => {
     const f = fake(), events: ModelEvent[] = [];
     await meshModelIn(scene, settings, 3, f.tessellation, (e) => events.push(e), cancelled);
+    heals = events.flatMap((e) => e.type === 'healing' ? [`healing ${e.parts.length}`]
+      : e.type === 'healed' ? ['healed'] : []);
     takeBack(scene, handed(events));
     const done = events.find((e) => e.type === 'done') as Extract<ModelEvent, { type: 'done' }> | undefined;
     return { runs: f.runs.length, said: done ? healingSaid(done.diagnostics) : undefined };
@@ -503,13 +552,16 @@ test('meshModelIn (Mesh again) with other healing: as imported, healed as asked;
   const imported = kept.parts.map((p) => bytes(p.brep!.model));
   // As imported again: nothing healed, nothing run.
   assert.deepEqual(await again(kept, off), { runs: 0, said: [] });
+  assert.deepEqual(heals, [], 'nothing healed, nothing said');
   const a = await again(kept, on);
   assert.equal(a.runs, 4);
+  assert.deepEqual(heals, ['healing 4', 'healed', 'healed', 'healed', 'healed', 'healing 0']);
   assert.ok(a.said!.includes('strayPole'));
   const stray = kept.parts.findIndex((p) => p.name === 'stray'), healed = bytes(kept.parts[stray]!.brep!.model);
   assert.notEqual(healed, imported[stray]);
   // The same healing again: kept, the same diagnostics, nothing run.
   assert.deepEqual(await again(kept, on), { runs: 0, said: a.said });
+  assert.deepEqual(heals, []);
   assert.equal(bytes(kept.parts[stray]!.brep!.model), healed);
   const healedBytes = kept.parts.map((p) => bytes(p.brep!.model));
   // Off: each healed part put back as its source in place, but the moved pole, which stays, said.

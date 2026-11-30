@@ -11,7 +11,7 @@ import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scen
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 21;
+const API_VERSION = 22;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -109,6 +109,8 @@ interface CadioExports {
   _tc_set_area_balance: Fn;
   _tc_set_thin_tilt_limit: Fn;
   _tc_set_collapse_needles: Fn;
+  _tc_set_fan_under_tolerance: Fn;
+  _tc_set_mesh_curls: Fn;
   _tc_set_fail_turned_over: Fn;
   _tc_set_keep_defects: Fn;
   _tc_set_fail_folded_fans: Fn;
@@ -216,7 +218,7 @@ export interface CadioInitOptions {
   /**
    * How far over its patch a face's mesh may be (its triangles' 3D area over their (u, v) area times |S_u x S_v|, less
    * 1) before it's meshed again with its triangles thinner than the refinement floor held to the angle too (part.h's
-   * PartOptions::thinTiltLimit: their facets, waived, tilt by up to the angle and add area); default 0, never.
+   * PartOptions::thinTiltLimit: their facets, waived, tilt by up to the angle and add area); default 0.02, 0 for never.
    */
   thinTiltLimit?: number;
   /**
@@ -224,6 +226,18 @@ export interface CadioInitOptions {
    * floor, the corners' normals agreeing, the facet against all three); default true.
    */
   collapseNeedles?: boolean;
+  /**
+   * Fan a face smaller than the part's tolerance (one loop, its samples within it of each other) from its boundary's
+   * own samples rather than mesh it, so the part stays watertight (part.h's PartOptions::fanUnderTolerance), said in a
+   * warning; default true. False meshes it as any face.
+   */
+  fanUnderTolerance?: boolean;
+  /**
+   * Mesh a face whose loop crosses itself in 3D, two of its edges' curves meeting within the part's tolerance and the
+   * loop curling round inside itself, as its two loops, the curl covered twice as the model gives it, watertight
+   * (part.h's PartOptions::meshCurls), said in a warning; default true. False leaves such a face failed.
+   */
+  meshCurls?: boolean;
   /**
    * Keep a face whose defect is small rather than fail it (part.h's PartOptions::keepDefects: a few triangles turned,
    * a little past its deflection, at its point cap), the defect said in a warning (KEPT_HEAD); default true.
@@ -300,6 +314,8 @@ export class CadioTessellator implements Tessellator {
   private areaBalance = -1;
   private thinTiltLimit = -1;
   private collapseNeedles = true;
+  private fanUnderTolerance = true;
+  private meshCurls = true;
   private failTurnedOver = true;
   private keepDefects = true;
   private failFoldedFans = true;
@@ -329,6 +345,8 @@ export class CadioTessellator implements Tessellator {
     this.areaBalance = opts.areaBalance ?? -1;
     this.thinTiltLimit = opts.thinTiltLimit ?? -1;
     this.collapseNeedles = opts.collapseNeedles ?? true;
+    this.fanUnderTolerance = opts.fanUnderTolerance ?? true;
+    this.meshCurls = opts.meshCurls ?? true;
     this.failTurnedOver = opts.failTurnedOver ?? true;
     this.keepDefects = opts.keepDefects ?? true;
     this.failFoldedFans = opts.failFoldedFans ?? true;
@@ -554,6 +572,18 @@ export class CadioTessellator implements Tessellator {
         + 'surface sampled, not bounded (their surfaces\' derivative bounds not yet tight)' });
     }
     note('unsettled', 'with a seam whose side in (u, v) their neighbours didn\'t settle');
+    const fanned = list('fanned');
+    if (fanned.length) {
+      diagnostics.push({ severity: 'warning', message: `${fanned.length} faces smaller than the part's tolerance `
+        + `fanned from their boundary's samples, not meshed, their triangles not judged (fanUnderTolerance): `
+        + fanned.map((i) => `#${i}`).join(', ') });
+    }
+    const curled = list('curled');
+    if (curled.length) {
+      diagnostics.push({ severity: 'warning', message: `${curled.length} faces overlapping themselves, a loop crossing `
+        + `itself in 3D past the part's tolerance, meshed as its two loops, the curl covered twice (meshCurls): `
+        + curled.map((i) => `#${i}`).join(', ') });
+    }
     note('capped', 'failed with refinement stopped at their point cap');
     // The uses without p-curves, by how they were sampled: [within 0.05 x the deflection, at the edge's tolerance,
     // by inversion]; said where any fell back from the first.
@@ -622,6 +652,8 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_area_balance(this.areaBalance);
     m._tc_set_thin_tilt_limit(this.thinTiltLimit);
     m._tc_set_collapse_needles(this.collapseNeedles ? 1 : 0);
+    m._tc_set_fan_under_tolerance(this.fanUnderTolerance ? 1 : 0);
+    m._tc_set_mesh_curls(this.meshCurls ? 1 : 0);
     m._tc_set_fail_turned_over(this.failTurnedOver ? 1 : 0);
     m._tc_set_keep_defects(this.keepDefects ? 1 : 0);
     m._tc_set_fail_folded_fans(this.failFoldedFans ? 1 : 0);

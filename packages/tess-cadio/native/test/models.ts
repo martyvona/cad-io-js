@@ -340,7 +340,7 @@ export function cap(pcurve = false, rest = false, below = false): BrepBuilder {
 
 /**
  * A cap of radius 0.2 about the north pole of a sphere of radius 10 under an uncertainty of 1: its one edge loop all
- * within the tolerance of the pole, so nothing to mesh (trj3_s1-al-214's caps).
+ * within the tolerance of the pole, so no domain in (u, v), its loop fanned (trj3_s1-al-214's caps).
  */
 export function capWithinPole(): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 1 });
@@ -530,6 +530,217 @@ export function sideWobble(y = 1.001): BrepBuilder {
     coedges: [line(0), line(1), top, line(3)].map((edge) => ({ edge, orientation: 'forward' as const })) }] }));
   return b;
 }
+
+/**
+ * A plane face on z = 0 under an uncertainty of 0.01 whose one loop of lines crosses itself once: (0, 0), (10, 0),
+ * (10, 10), (2, 10), (2, 2 - w / 8), (2 + w, 2), (2 + w, 2 + w), (1, 2 + w), (1, 1); the lines from (2, 10) down
+ * and from (2 + w, 2 + w) back to (1, 2 + w) cross at (2, 2 + w), no sample of either there. Split there, the curl
+ * and the rest both run counterclockwise, the curl inside the rest: as given, the face covers the curl twice (at w =
+ * 4, rest 86.5 and curl 17, the loop's signed area 103.5; at 0.005, the curl within 0.0075 of itself, under the
+ * tolerance). `lift`: the two vertices (2 + w, 2 + w) and (1, 2 + w) that far
+ * above the plane, the crossing then in (u, v) alone, its two lines `lift` apart in 3D.
+ */
+export function curlPlane(w = 4, lift = 0): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const c = [[0, 0, 0], [10, 0, 0], [10, 10, 0], [2, 10, 0], [2, 2 - w / 8, 0], [2 + w, 2, 0], [2 + w, 2 + w, lift],
+    [1, 2 + w, lift], [1, 1, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const edges = c.map((p, i) => {
+    const q = c[(i + 1) % c.length]!;
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!, q[1]! - p[1]!,
+      q[2]! - p[2]!], magnitude: 1 }), start: v[i]!, end: v[(i + 1) % c.length]!, sameSense: true, range: [0, 1] });
+  });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true, coedges: edges.map((edge) => ({ edge, orientation: 'forward' as const }))
+  }] }));
+  return b;
+}
+
+/**
+ * A cusp on z = 0 (tolerance 0.01): the loop from V = (0, 0) along A, a polyline on y = 0 sampled every 0.125 to
+ * (2, 0), up to (2, 1), to P = (1, 0.002), and back to V along B, a polyline (x 0.9 down to 0.2) 2e-6 above A in 3D,
+ * on the face's side: the two touch at V and nowhere cross. With cross, B's given p-curve (the same points in (u, v))
+ * puts them about 1e-6 either side of A instead (not evenly, so no split of B lands on A), two in a row on its far
+ * side (v < 0) and one on the face's by turns: in (u, v) B crosses A, and no one point moved past a crossing clears it.
+ * Options (each with cross's p-curve unless said): inThreeD, B's 3D points where cross puts its p-curve's (the curves
+ * cross in 3D), no p-curve; far, B 0.02 above A in 3D, past the tolerance; aOff, A's inner samples' 3D points that far
+ * below its p-curve (y = 0) where aFrom <= x (A's p-curve given); lone, B's p-curve 1.3e-6 above A but at x = 0.6,
+ * 1e-6 below (its 3D point there 0.002 above, a kink a deflection of 0.001 keeps), the crossings' ends 0.04 or more
+ * from them, past the tolerance; rotate, the loop's coedges from the
+ * line (2, 0) to (2, 1) on, so V's point carries B's edge (its first is the loop's start otherwise); zig, B's 3D points
+ * 1e-6 higher where its p-curve's are above A (its turns as the p-curve's), so a deflection under that keeps them all
+ * as samples (a straight B keeps none);
+ * bLift, B's 3D points that far above A where aFrom <= x (each p-curve within the tolerance of its own curve, the two
+ * curves past it apart with aOff); dip and rise, lone's p-curve's point below A and the others above it; kink, lone's
+ * 3D point's step from the others' (0.002).
+ */
+export interface CuspOptions {
+  cross?: boolean;
+  inThreeD?: boolean;
+  far?: boolean;
+  aOff?: number;
+  aFrom?: number;
+  lone?: boolean;
+  rotate?: boolean;
+  zig?: boolean;
+  bLift?: number;
+  dip?: number;
+  rise?: number;
+  kink?: number;
+}
+export function cuspPlane(o: CuspOptions = {}): BrepBuilder {
+  const { cross = true, inThreeD = false, far = false, aOff = 0, aFrom = 0, lone = false, rotate = false } = o;
+  const zig = o.zig ?? false, bLift = o.bLift ?? 2e-6, dip = o.dip ?? 1e-6, rise = o.rise ?? 1.3e-6;
+  const kink = o.kink ?? 0.002;
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
+  const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.002, 0] });
+  const poly = (points: number[][], start: number, end: number) => b.addEdge({ curve: b.addCurve({ kind: 'polyline',
+    points }), start, end, sameSense: true, range: [0, points.length - 1] });
+  const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
+    [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
+  const ax = Array.from({ length: 17 }, (_, i) => i * 0.125);
+  const a = poly(ax.map((x, i) => [x, i > 0 && i < 16 && x >= aFrom ? -aOff : 0, 0]), vV, vQ);
+  const aPcurve = aOff ? b.addCurve({ kind: 'polyline', points: ax.map((x) => [x, 0]) }) : -1;
+  const xs = Array.from({ length: 8 }, (_, i) => 0.9 - i * 0.1);
+  const y = (i: number) => (lone ? (Math.abs(xs[i]! - 0.6) < 1e-9 ? -dip : rise)
+    : i % 3 === 2 ? 1.3e-6 : -0.9e-6 - 0.1e-6 * i);
+  const lift = (x: number) =>
+    (far ? 0.02 : (x >= aFrom ? bLift : 2e-6) + (lone && Math.abs(x - 0.6) < 1e-9 ? kink : 0));
+  const by = (x: number, i: number) => (inThreeD ? y(i) : lift(x) + (zig && i % 3 === 2 ? 1e-6 : 0));
+  const bPoints = [[1, 0.002, 0], ...xs.map((x, i) => [x, by(x, i), 0]), [0, 0, 0]];
+  const pcurve = b.addCurve({ kind: 'polyline', points: [[1, 0.002], ...xs.map((x, i) => [x, y(i)]), [0, 0]] });
+  const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.002, 0], vR, vP), poly(bPoints, vP, vV)];
+  const pc = [aOff ? aPcurve : -1, -1, -1, cross && !inThreeD ? pcurve : -1];
+  const order = rotate ? [1, 2, 3, 0] : [0, 1, 2, 3];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true,
+    coedges: order.map((k) => ({ edge: e[k]!, orientation: 'forward' as const,
+      ...(pc[k]! >= 0 ? { pcurve: pc[k]! } : {}) })),
+  }] }));
+  return b;
+}
+
+/**
+ * A crossing at an angle on z = 0 (tolerance 0.01): the loop from V = (0, 0) along A (y = 0, samples every 0.125) to
+ * (2, 0), up to (2, 1), to P = (1, 0.5), and back to V along B, whose p-curve runs (0.52, 0.02), (0.4999, -0.0001)
+ * across A at 45 degrees, its 3D points 0.001 along A from there and 1e-5 above it: in 3D B is on A's face side,
+ * A not on B's (the chords' gap at the crossing mostly along A). Not a touch.
+ */
+export function cuspAngle(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
+  const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.5, 0] });
+  const poly = (points: number[][], start: number, end: number) => b.addEdge({ curve: b.addCurve({ kind: 'polyline',
+    points }), start, end, sameSense: true, range: [0, points.length - 1] });
+  const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
+    [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
+  const a = poly(Array.from({ length: 17 }, (_, i) => [i * 0.125, 0, 0]), vV, vQ);
+  const pcurve = b.addCurve({ kind: 'polyline', points: [[1, 0.5], [0.52, 0.02], [0.4999, -0.0001], [0, 0]] });
+  const bb = poly([[1, 0.5, 0], [0.521, 0.02, 0], [0.5009, 1e-5, 0], [0, 0, 0]], vP, vV);
+  const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.5, 0], vR, vP), bb];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true,
+    coedges: e.map((edge, k) => ({ edge, orientation: 'forward' as const, ...(k === 3 ? { pcurve } : {}) })),
+  }] }));
+  return b;
+}
+
+/**
+ * A thread's band: a cylinder (radius 5) from its circle z = 0 up to a loop at z = 25 of three V notches, each one
+ * polyline edge (samples 0.02 apart in u, on the cylinder) down a helix with u falling 0.3047 per unit of z to z = 5
+ * and up one rising 0.2 to z = 25 again, each 2 pi / 3 on from the last: every line along the axis crosses the top
+ * loop three times or more, a line leaning between the helices' slopes once away from the notches' tips. Its area
+ * 2 pi r (25 - 20 / 2) = 150 pi (the notches' triangles in (u, v) taking 2 pi x 10 of 2 pi x 25).
+ */
+export function threadBand(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const r = 5, h = 25, depth = 20, down = 0.3047, step = (2 * Math.PI) / 3, up = down - step / depth;
+  const at = (u: number, z: number) => [r * Math.cos(u), r * Math.sin(u), z];
+  const tops = [0, 1, 2].map((i) => b.addVertex({ point: at(-i * step, h) }));
+  const notch = (i: number) => {
+    const u0 = -i * step, ub = u0 - down * depth, points: number[][] = [];
+    const nDown = Math.ceil((down * depth) / 0.02), nUp = Math.ceil((up * depth) / 0.02);
+    for (let k = 0; k <= nDown; k++) points.push(at(u0 - (down * depth * k) / nDown, h - (depth * k) / nDown));
+    for (let k = 1; k <= nUp; k++) points.push(at(ub + (up * depth * k) / nUp, h - depth + (depth * k) / nUp));
+    return b.addEdge({ curve: b.addCurve({ kind: 'polyline', points }), start: tops[i]!, end: tops[(i + 1) % 3]!,
+      sameSense: true, range: [0, points.length - 1] });
+  };
+  const v0 = b.addVertex({ point: [r, 0, 0] });
+  const bottom = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: r }), start: v0, end: v0,
+    sameSense: true });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'cylinder', position: AXIS, radius: r }), sameSense: true,
+    loops: [
+      { kind: 'edge', bound: 'outer', sense: true, coedges: [{ edge: bottom, orientation: 'forward' }] },
+      { kind: 'edge', bound: 'inner', sense: true,
+        coedges: [0, 1, 2].map((i) => ({ edge: notch(i), orientation: 'forward' as const })) },
+    ] }));
+  return b;
+}
+
+/** A face on the plane z = 0 bounded by lines through the points c, with a hole through the points h (if any). */
+export function planePolygon(c: number[][], h: number[][] = []): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const polygon = (c: number[][]) => {
+    const v = c.map((point) => b.addVertex({ point }));
+    return c.map((p, i) => {
+      const q = c[(i + 1) % c.length]!;
+      return { edge: b.addEdge({ curve: b.addCurve(line2(p, [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])),
+        start: v[i]!, end: v[(i + 1) % c.length]!, sameSense: true, range: [0, 1] }), orientation: 'forward' as const };
+    });
+  };
+  const loops = [{ kind: 'edge' as const, bound: 'outer' as 'outer' | 'inner', sense: true, coedges: polygon(c) }];
+  if (h.length) loops.push({ kind: 'edge', bound: 'inner', sense: true, coedges: polygon(h) });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops }));
+  return b;
+}
+
+/**
+ * A unit square on z = 0 (tolerance 0.01) whose loop runs from (1, 1) a spike's length e further along y = 1 and then
+ * back along it to (0, 1): the loop turns straight back at (1 + e, 1), (1, 1) on its next segment. The spike's two
+ * vertices lifted to z = lift; with blocker, a hole (left in the way, whether or not the face can be meshed) whose
+ * side x = 1 + e / 5 runs from 0.5 to just under y = 1.
+ */
+export function spikePlane(e = 1e-5, lift = 0, blocker = false): BrepBuilder {
+  const x = 1 + e / 5, y = 1 - 1e-4 * e;
+  return planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, lift], [1 + e, 1, lift], [0, 1, 0]],
+    blocker ? [[x, y, 0], [x, 0.5, 0], [x + e, 0.5, 0]] : []);
+}
+
+/**
+ * Two unit squares on z = 0 either side of y = 0, sharing their edge along it: a polyline from (0, 0) that folds back
+ * on itself in a Z, (0.6, 0), (0.4, 0.0002), (1, 0), its turns not antiparallel in (u, v). pastEndPair: the shared
+ * edge's curve instead runs on past its end vertex (1, 0), (0.5, 0), (1.003, 0.0005), (1.006, 0.001), its last sample
+ * but one past the vertex beyond the tolerance (a single turn back, a V).
+ */
+export function foldedEdgePair(past = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.001 });
+  const s = b.addSurface({ kind: 'plane', position: AXIS });
+  const c = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, -1, 0], [1, -1, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const line = (i: number, j: number) => {
+    const p = c[i]!, q = c[j]!;
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!, q[1]! - p[1]!, 0],
+      magnitude: 1 }), start: v[i]!, end: v[j]!, sameSense: true, range: [0, 1] });
+  };
+  const fold = b.addEdge({ curve: b.addCurve({ kind: 'polyline', points: past ? [c[0]!, [0.5, 0, 0],
+    [1.003, 0.0005, 0], [1.006, 0.001, 0]] : [c[0]!, [0.6, 0, 0], [0.4, 0.0002, 0], c[1]!] }), start: v[0]!, end: v[1]!,
+    sameSense: true, range: [0, 3] });
+  const face = (coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) =>
+    b.addFace({ surface: s, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] });
+  const above = face([{ edge: fold, orientation: 'forward' }, { edge: line(1, 2), orientation: 'forward' },
+    { edge: line(2, 3), orientation: 'forward' }, { edge: line(3, 0), orientation: 'forward' }]);
+  const below = face([{ edge: fold, orientation: 'reversed' }, { edge: line(0, 4), orientation: 'forward' },
+    { edge: line(4, 5), orientation: 'forward' }, { edge: line(5, 1), orientation: 'forward' }]);
+  const shell = b.addShell({ kind: 'open', faces: [{ face: above, sense: true }, { face: below, sense: true }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
+/**
+ * rpbp's part #2700's B-spline face #49488 and plane #49523, healed, sharing edge #22464, a B-spline whose curve folds
+ * back on itself in a Z about 0.005 mm long near (-23.69, -16.42, -5.89).
+ */
+export const foldedEdgeCut = (): BrepBuilder => cut('rpbp-folded-edge.cbr');
 
 /**
  * A unit disc on z = 0 bounded by a closed edge with no 3D curve (its p-curve the circle, its use's range 0 to
@@ -2125,6 +2336,98 @@ export function skewPatch(): BrepBuilder {
 }
 
 /**
+ * A biquadratic B-spline patch 10 mm square, bulging 2 mm at its middle, whose two poles at its corner (0, 0) along u
+ * are 1.5e-3 mm apart: S_u there 3e-3 against about 10 elsewhere (3e-4 of it, as bug29979_firetherm_12 #14259's), the
+ * surface not collapsed (S_u is not small along u = 0 or v = 0 off the corner). Bounded by its four sides (its
+ * iso-curves, p-curves on the domain's sides), so its vertex sits on the corner exactly (#14259's, healed).
+ */
+export function vanishingCornerPatch(): BrepBuilder {
+  const b = new BrepBuilder();
+  const z = [[0, 0, 0], [0, 4, 0], [0, 0, 0]];
+  const P = [0, 1, 2].map((i) => [0, 1, 2].map((j) => [5 * i, 5 * j, z[i]![j]!]));
+  P[1]![0] = [1.5e-3, 0, 0];
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 2, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [3, 3], poles: P, uClosed: false, vClosed: false, selfIntersect: false,
+    form: 'unspecified' });
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const vs = [P[0]![0]!, P[2]![0]!, P[2]![2]!, P[0]![2]!].map((point) => b.addVertex({ point }));
+  // (Each side's iso-curve from corner k to k + 1: its poles the surface's along it.)
+  const rows = [[0, 1, 2].map((i) => P[i]![0]!), [0, 1, 2].map((j) => P[2]![j]!), [2, 1, 0].map((i) => P[i]![2]!),
+    [2, 1, 0].map((j) => P[0]![j]!)];
+  const coedges: Coedge[] = rows.map((poles, k) => {
+    const a = uv[k]!, c = uv[(k + 1) % 4]!;
+    const curve = b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3], poles, closed: false,
+      selfIntersect: false, form: 'unspecified' });
+    const edge = b.addEdge({ curve, start: vs[k]!, end: vs[(k + 1) % 4]!, sameSense: true, range: [0, 1] });
+    return { edge, orientation: 'forward' as const, pcurve: b.addCurve(line2(a, [c[0]! - a[0]!, c[1]! - a[1]!])) };
+  });
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
+ * The part of a sphere's lower half (radius 5) from u = 0 to `w`, between the meridians there (u = 0 going down,
+ * u = w coming up), joined at the pole by an edge 2e-12 mm long whose p-curve runs along the pole's row from u = 0 to
+ * w, and closed by the equator: every use with its p-curve, the domain the rectangle u 0 to w by v -pi/2 to 0, its
+ * area 25 w. At w = 2 pi (seamPairPoleEdge) the meridians are two edges either side of the seam on one curve
+ * (trj3_s1-al #6704's #52 and #53); at 2 (poleEdgeLune) a lune.
+ */
+function poleEdgeSector(w: number): BrepBuilder {
+  const b = new BrepBuilder();
+  const R = 5, pole = [0, 0, -R], whole = Math.abs(w - 2 * Math.PI) < 1e-12;
+  const dir = (u: number) => [Math.cos(u), Math.sin(u), 0];
+  const e0 = b.addVertex({ point: [R, 0, 0] }), ew = whole ? e0 : b.addVertex({ point: dir(w).map((x) => R * x) });
+  const p0 = b.addVertex({ point: pole });
+  const p1 = b.addVertex({ point: [0, 1, 2].map((k) => pole[k]! + 2e-12 * dir(w)[k]!) });
+  // (The meridian at u: R (cos t dir(u) - sin t z), t 0 at the equator to pi / 2 at the pole.)
+  const meridian = (u: number) => b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0],
+    axis: [-Math.sin(u), Math.cos(u), 0], xDir: dir(u) }, radius: R });
+  const down = b.addEdge({ curve: meridian(0), start: e0, end: p0, sameSense: true, range: [0, Math.PI / 2] });
+  const up = b.addEdge({ curve: meridian(whole ? 0 : w), start: ew, end: p1, sameSense: true,
+    range: [0, Math.PI / 2] });
+  const row = b.addEdge({ curve: b.addCurve(line2(pole, dir(w))), start: p0, end: p1, sameSense: true,
+    range: [0, 2e-12] });
+  const equator = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: R }), start: e0, end: ew,
+    sameSense: true, range: [0, w] });
+  const coedges: Coedge[] = [
+    { edge: down, orientation: 'forward', pcurve: b.addCurve(line2([0, 0], [0, -1])) },
+    { edge: row, orientation: 'forward', pcurve: b.addCurve({ kind: 'line', point: [0, -Math.PI / 2],
+      direction: [1, 0], magnitude: w / 2e-12 }) },
+    { edge: up, orientation: 'reversed', pcurve: b.addCurve(line2([w, 0], [0, -1])) },
+    { edge: equator, orientation: 'reversed', pcurve: b.addCurve(line2([0, 0], [1, 0])) }];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: AXIS, radius: R }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+export const seamPairPoleEdge = (): BrepBuilder => poleEdgeSector(2 * Math.PI);
+export const poleEdgeLune = (): BrepBuilder => poleEdgeSector(2);
+
+/**
+ * A quarter disc of radius 4 in z = 0 (its sides on the x and y axes, its arc from (4, 0, 0) to (0, 4, 0)) on a flat
+ * bilinear B-spline, no p-curves: with `skew`, the rhombus with corners (0, -4), (12, 2), (0, 8), (-12, 2), u and v
+ * along (12, 6) and (-12, 6) (not orthogonal, so its metric in (u, v) has a cross term, the sides running diagonally
+ * in (u, v)); else the rectangle x -12 to 12, y -4 to 8, u and v along x and y. The same face either way.
+ */
+export function quarterDiscPatch(skew: boolean): BrepBuilder {
+  const b = new BrepBuilder();
+  const [O, U, V] = skew ? [[0, -4, 0], [12, 6, 0], [-12, 6, 0]] : [[-12, -4, 0], [24, 0, 0], [0, 12, 0]];
+  const P = (u: number, v: number) => [0, 1, 2].map((k) => O[k]! + u * U[k]! + v * V[k]!);
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 1, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [2, 2], vMultiplicities: [2, 2], poles: [0, 1].map((u) => [0, 1].map((v) => P(u, v))),
+    uClosed: false, vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const o = b.addVertex({ point: [0, 0, 0] }), a = b.addVertex({ point: [4, 0, 0] });
+  const c = b.addVertex({ point: [0, 4, 0] });
+  const side = (start: number, end: number, d: number[]) => b.addEdge({ curve: b.addCurve(line2([0, 0, 0], d)), start,
+    end, sameSense: true, range: [0, 4] });
+  const arc = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: 4 }), start: a, end: c,
+    sameSense: true, range: [0, Math.PI / 2] });
+  const coedges: Coedge[] = [{ edge: side(o, a, [1, 0, 0]), orientation: 'forward' },
+    { edge: arc, orientation: 'forward' }, { edge: side(o, c, [0, 1, 0]), orientation: 'reversed' }];
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
  * A patch of the cylinder of radius 5 about z (u from 0 to 1, z from 0 to 10) whose bottom edge is a cubic B-spline
  * along the arc at radius 5 + `off` (the Bezier arc's poles), z wiggling by +/-0.5 at its inner poles, its tolerance
  * 0.01; the top the circle's arc at z = 10, the sides lines down to the bottom's ends. No p-curves. coarseProjection:
@@ -3344,6 +3647,98 @@ function cut(file: string): BrepBuilder {
  * mends into one turned triangle collapseTurned can't, where after it none is left.
  */
 export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
+/**
+ * bug24383 #11's B-spline faces #11252 and #11253, smaller than its uncertainty of 0.0508 (their boundaries crossing
+ * themselves in (u, v)), with every face sharing an edge with them, unhealed.
+ */
+export const underToleranceCut = (): BrepBuilder => cut('bug24383-under-tolerance.cbr');
+/**
+ * bug24383 #11's sphere faces #10152 and #10172, healed, with every face sharing an edge with them: each one loop
+ * winding once round the pole, two of its edges crossing in 3D (#35973 x #36339, #37069 x #36243), the loop between
+ * the crossing's two passes curling 0.6 mm round inside the rest, both counterclockwise in (u, v).
+ */
+export const curlCut = (): BrepBuilder => cut('bug24383-curl.cbr');
+/**
+ * Crossings that aren't curls, with their faces' neighbours: LMP1 #172482's #1046217 (its loop refused for a crossing
+ * its first split mends) and VW #2407's #294281 (refused for one pair of edges round after round, the split at the
+ * crossing leaving a loop that turns clockwise).
+ */
+export const crossingMendedLmp1 = (): BrepBuilder => cut('lmp1-crossing-mended.cbr');
+export const crossingMendedVw = (): BrepBuilder => cut('vw-crossing-mended.cbr');
+/**
+ * LMP1 #172427's slivers #1039657, #1039658 and #1039664 (36 mm and 185 mm long, at most 0.034, 0.039 and 0.18 mm
+ * across under a tolerance of 0.2), their sides crossing in (u, v) where they come within it of each other: no curl.
+ */
+export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
+/**
+ * bug24383 #11's plane #10171 alone: its loop runs out along a slit (#37075 and #37076, an arc from its bottom edge to
+ * 0.27 from a corner) and back.
+ */
+export const slitCut = (): BrepBuilder => cut('bug24383-slit.cbr');
+/**
+ * trj3_s1-al-214 #6704's #1311 and #1312, healed (cad-heal's poleClose: each one B-spline edge arcing about 0.8 mm
+ * round its surface's pole, closed by two lines through a vertex at the pole that the two share), with #1309 and
+ * #1310 beside them; tolerance 1: every sample within it of the pole, the faces 1.63 mm across.
+ */
+export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
+/**
+ * trj7_b1-ec-214 #10's #18168 and #16311, healed: both run the edge #16332, 2.2e-5 mm long, and then #16351 straight
+ * back past it, in 3D and in (u, v); #18168's on its side v = 1, its three points there on one line.
+ */
+export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
+/**
+ * bug24594 #13's cylinder #49 (radius 5), healed, alone: a thread's band between a circle and a loop of V notches
+ * (each one edge down one flank's helix and up the next's, 4.8 radians round), no line along the axis crossing it
+ * once; a line leaning with the helices crosses the band 13.5 radians round. Its area r times its loop's in (u, v),
+ * 5 x 319.190 = 1595.95.
+ */
+export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
+/**
+ * LMP1 #172719's #1057813 (healed) with #1057646 and #1057649 beside it: its loop out along #550156 to the vertex
+ * #678362 and straight back along #550137, the two tangent there and within 1.7e-3 mm of each other (4.8e-4 at their
+ * nearest, 0.55 mm along #550137) under a tolerance of 0.137, their chords crossing in (u, v).
+ */
+export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
+/**
+ * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
+ * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
+ * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
+ * starts at a corner beside its dent (fanned from there, a triangle turned), a square 0.03 across with a square
+ * hole 0.01 across, a kite 0.04 long and 0.004 wide whose loop starts at a tip (fanned along its length, two
+ * needles), and a square 0.03 across with a vertex at its middle; their ids 1 to 7.
+ */
+export function underToleranceTriangles(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.05 });
+  const pts = [[0, 0, 0], [0.03, 0, 0], [10, 0, 0], [0, 10, 0], [0, -0.03, 0], [20, 0, 0], [20.045, 0, 0],
+    [20, 0.045, 0], [30.03, 0, 0], [30.012, 0.012, 0], [30, 0.03, 0], [30, 0, 0], [40, 0, 0], [40.03, 0, 0],
+    [40.03, 0.03, 0], [40, 0.03, 0], [40.01, 0.01, 0], [40.01, 0.02, 0], [40.02, 0.02, 0], [40.02, 0.01, 0],
+    [50, 0, 0], [50.02, -0.002, 0], [50.04, 0, 0], [50.02, 0.002, 0], [60, 0, 0], [60.03, 0, 0], [60.03, 0.03, 0],
+    [60, 0.03, 0], [60.015, 0.015, 0]];
+  const v = pts.map((point) => b.addVertex({ point }));
+  const plane = b.addSurface({ kind: 'plane', position: AXIS });
+  const edge = (i: number, j: number) => {
+    const p = pts[i]!, q = pts[j]!, l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+    const line = b.addCurve({ kind: 'line', point: p, direction: [(q[0]! - p[0]!) / l, (q[1]! - p[1]!) / l, 0],
+      magnitude: 1 });
+    return b.addEdge({ curve: line, start: v[i]!, end: v[j]!, sameSense: true, range: [0, l] });
+  };
+  const shared = edge(0, 1);
+  type Use = { edge: number; orientation: 'forward' | 'reversed' };
+  let id = 0;
+  const face = (coedges: Use[], hole: Use[] = []) => b.addFace({ id: ++id, surface: plane, sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges },
+      ...(hole.length ? [{ kind: 'edge' as const, bound: 'inner' as const, sense: true, coedges: hole }] : [])] });
+  const f = (edge: number) => ({ edge, orientation: 'forward' as const });
+  const ring = (...k: number[]) => k.map((i, j) => f(edge(i, k[(j + 1) % k.length]!)));
+  const faces = [face([f(shared), f(edge(1, 2)), f(edge(2, 3)), f(edge(3, 0))]),
+    face([f(edge(0, 4)), f(edge(4, 1)), { edge: shared, orientation: 'reversed' }]), face(ring(5, 6, 7)),
+    face(ring(8, 9, 10, 11)), face(ring(12, 13, 14, 15), ring(16, 17, 18, 19)), face(ring(20, 21, 22, 23)),
+    b.addFace({ id: ++id, surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+      coedges: ring(24, 25, 26, 27) }, { kind: 'vertex', bound: 'inner', sense: true, vertex: v[28]! }] })];
+  const shell = b.addShell({ kind: 'open', faces: faces.map((face) => ({ face, sense: true })) });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
@@ -3393,7 +3788,24 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
-  planeHoleOnly, cornerFoldTightAgainst, skewPatch, ballWithFlat: () => ballWithFlat(),
+  planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
+  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
+  spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
+  sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
+  threadBand, threadCut, cuspCut, cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane({ cross: false }),
+  cuspPlaneCrossing: () => cuspPlane({ inThreeD: true }), cuspPlaneFar: () => cuspPlane({ far: true }),
+  cuspPlaneGap: () => cuspPlane({ aOff: 0.006, bLift: 0.006, zig: true }),
+  cuspPlaneApart: () => cuspPlane({ aOff: 0.006, aFrom: 0.45, bLift: 0.006, zig: true }),
+  cuspPlaneZig: () => cuspPlane({ zig: true }),
+  cuspPlaneGapLone: () => cuspPlane({ lone: true, dip: 1e-9, rise: 1e-3, aOff: 0.006, bLift: 0.008, kink: -0.002 }),
+  cuspPlaneLone: () => cuspPlane({ lone: true }), cuspPlaneRotated: () => cuspPlane({ rotate: true }),
+  cuspAngle,
+  curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
+  curlPlaneLifted: () => curlPlane(4, 0.5),
+  underToleranceTriangles,
+  poleEdgeLune, ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),
@@ -3407,6 +3819,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   doubledStrip: () => doubledStrip(),
   clampedCorner: () => clampedCorner(),
   clampedCornerTight: () => clampedCorner(0.01), sideWobble: () => sideWobble(), lineWobble: () => sideWobble(0.9),
+  foldedEdgePair: () => foldedEdgePair(), pastEndPair: () => foldedEdgePair(true), foldedEdgeCut,
   bandTwoSlots, poleDip, poleDipFar: () => poleDipFar(), poleDipFarLoose: () => poleDipFar(2e-3, 0.01), lensPlane,
   cylinderVast: () => halfCylinder(0, 'none', 8000, 22600), cylinderLong: () => halfCylinder(0, 'none', 2, 4000),
   cornerFoldTight, pcurveShortHair, pcurveShortFar, pcurveShortStart, bsplineTubeTinyArc, bsplineDome,
