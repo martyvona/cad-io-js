@@ -609,7 +609,9 @@ TEST_CASE("a band between two loops winding round a cylinder that no line along 
 TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cross in (u, v) (cuspPlane, cuspCut): "
   "the crossing uncrossed in this face's (u, v) alone, one point moved or a run laid beside the other edge, the face "
   "meshed and watertight; nothing moved where nothing crosses (cuspPlaneClean), the curves cross in 3D "
-  "(cuspPlaneCrossing) or are farther apart than the tolerance (cuspPlaneFar)") {
+  "(cuspPlaneCrossing), are farther apart than the tolerance (cuspPlaneFar, cuspPlaneGap, cuspPlaneApart) or only one "
+  "is on the other's face side (cuspAngle); a lone point across (cuspPlaneLone), the loop started elsewhere "
+  "(cuspPlaneRotated)") {
   // (Every pair of loop segments of two edges: meeting anywhere but at shared ends.)
   auto crossings = [](const FaceBoundary& fb) {
     int n = 0;
@@ -626,11 +628,14 @@ TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cr
   };
   PartOptions o = options(0.1, 15 * M_PI / 180);
   o.minAngle = 10 * M_PI / 180;
-  for (const char* name : {"cuspPlane", "cuspPlaneClean"}) {
+  for (const char* name : {"cuspPlane", "cuspPlaneClean", "cuspPlaneLone", "cuspPlaneRotated", "cuspPlaneZig"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
     const bool clean = std::strcmp(name, "cuspPlaneClean") == 0;
-    PartMesher pm(m, o);
+    PartOptions ol = o;
+    if (std::strcmp(name, "cuspPlaneLone") == 0) ol.d.linear = 0.001;
+    if (std::strcmp(name, "cuspPlaneZig") == 0) ol.d.linear = 1e-7;
+    PartMesher pm(m, ol);
     const FaceMesh& fm = pm.face(0);
     const FaceBoundary fb = pm.edges().face(0);
     const Stats st = stats(fm, [](Vec3 p) { return std::fabs(p.z); });
@@ -647,17 +652,78 @@ TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cr
     CHECK_EQ(crossings(fb), 0);
     CHECK((fm.foldsRepaired > 0) != clean);
     CHECK(std::fabs(st.area - want) <= 1e-5);
+    // (Every loop point's (u, v) on the plane within the tolerance of its 3D point; B's points (2e-6 above A in 3D)
+    // within 1e-5 of A in (u, v) where their p-curve is, x up to 0.9: none moved farther than the interleaving.)
+    double off = 0, wander = 0;
+    for (const auto& L : fb.loops)
+      for (const BoundaryPoint& q : L) {
+        off = std::max(off, std::hypot(q.uv.x - q.point.x, q.uv.y - q.point.y));
+        if (q.point.y > 1e-7 && q.point.y < 1e-5 && q.point.x <= 0.9) wander = std::max(wander, std::fabs(q.uv.y));
+      }
+    if (off > 0.01 || wander > 1e-5) std::printf("  %s: off its point %g, B off A %g\n", name, off, wander);
+    CHECK(off <= 0.01);
+    CHECK(wander <= 1e-5);
   }
   // (Not a touch: B crossing A in 3D (cuspPlaneCrossing), or 0.02 from it, past the tolerance (cuspPlaneFar): nothing
   // moved, whatever the splits then make of it.)
-  for (const char* name : {"cuspPlaneCrossing", "cuspPlaneFar"}) {
+  // (Nor: A's 3D points 0.02 below its p-curve, the chords' gap at the crossings past the tolerance (cuspPlaneGap);
+  // A's 3D leaving B past the tolerance from x = 0.45, along the run a crossing nearer V would move (cuspPlaneApart);
+  // B on A's face side in 3D but A not on B's (cuspAngle).)
+  // (B 0.02 above A in 3D, its p-curve past the tolerance of it, so placed by projection: nothing crosses. And B
+  // crossing A in 3D at the default deflection, whose splits leave chords meeting A within rounding, a gap of 1e-24
+  // either way: none of them a touch.)
+  for (const char* name : {"cuspPlaneFar", "cuspPlaneCrossing"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
     PartMesher pm(m, o);
-    if (pm.face(0).foldsRepaired != 0)
-      std::printf("  %s: status %d (%s), repaired %d\n", name, static_cast<int>(pm.face(0).status),
-        pm.face(0).cause.c_str(), pm.face(0).foldsRepaired);
+    if (pm.face(0).foldsRepaired != 0) std::printf("  %s: repaired %d\n", name, pm.face(0).foldsRepaired);
     CHECK_EQ(pm.face(0).foldsRepaired, 0);
+  }
+  // (At a deflection of 1e-7, so every sample of B is kept and these crossings are there from the first meshing. B's
+  // points (x from 0.2 to 0.9) each where its p-curve has it: cuspPlane's p-curve, as models.ts lays it out, by x;
+  // cuspAngle's B none but the one at (0.4999, -0.0001); cuspPlaneGapLone's lone point, 1e-9 below A, could move by
+  // 1e-7 but for the curves' gap; in cuspPlaneApart, those from x = 0.45 on, where A has left past the tolerance: the
+  // crossings nearer V are touches, and a run there may move B's points up to 0.45.)
+  auto pcurveY = [](double x, bool lone) -> double {
+    double px[8], py[8];
+    for (int i = 0; i < 8; i++) px[i] = 0.9 - i * 0.1, py[i] = i % 3 == 2 ? 1.3e-6 : -0.9e-6 - 0.1e-6 * i;
+    if (lone)
+      for (int i = 0; i < 8; i++) py[i] = i == 3 ? -1e-9 : 1e-3;
+    for (int i = 0; i + 1 < 8; i++)
+      if (x <= px[i] && x >= px[i + 1]) return py[i] + (py[i + 1] - py[i]) * (px[i] - x) / (px[i] - px[i + 1]);
+    return NAN;
+  };
+  for (const char* name : {"cuspPlaneCrossing", "cuspPlaneGap", "cuspPlaneApart", "cuspAngle", "cuspPlaneGapLone"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartOptions of = o;
+    of.d.linear = 1e-7;
+    PartMesher pm(m, of);
+    const bool angle = std::strcmp(name, "cuspAngle") == 0, apart = std::strcmp(name, "cuspPlaneApart") == 0;
+    const bool threeD = std::strcmp(name, "cuspPlaneCrossing") == 0;
+    const bool gapLone = std::strcmp(name, "cuspPlaneGapLone") == 0;
+    int moved = 0, seen = 0;
+    for (const auto& L : pm.edges().face(0).loops)
+      for (const BoundaryPoint& q : L) {
+        if (angle) {
+          if (q.point.x == 0.5009) seen++, moved += q.uv.x != 0.4999 || q.uv.y != -0.0001;
+          continue;
+        }
+        // (B's: 3D off y = 0 and not at P; in cuspPlaneCrossing B's 3D is its p-curve, so all of them by x.)
+        const bool onB = q.point.x >= 0.2 && q.point.x <= 0.9 && (threeD ? q.point.y != 0 : q.point.y > 1e-7);
+        // (A's are on y = 0 in (u, v) whatever their 3D.)
+        if (!onB && !threeD && q.point.x > 0 && q.point.x < 2 && q.point.y <= 0) {
+          seen++, moved += q.uv.y != 0;
+          continue;
+        }
+        if (!onB || (apart && q.point.x < 0.45)) continue;
+        seen++;
+        moved += std::fabs(q.uv.x - q.point.x) > 1e-12 || std::fabs(q.uv.y - pcurveY(q.point.x, gapLone)) > 1e-12;
+      }
+    if (moved || !seen) std::printf("  %s: status %d (%s), B's points %d, moved %d\n", name,
+      static_cast<int>(pm.face(0).status), pm.face(0).cause.c_str(), seen, moved);
+    CHECK(seen > 0);
+    CHECK_EQ(moved, 0);
   }
   {
     // (#1057813 kept with its cusp's slivers turned: 7, their area 4.4e-4 of its 2.49 mm^2.)

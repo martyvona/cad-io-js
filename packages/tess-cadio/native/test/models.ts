@@ -562,10 +562,36 @@ export function curlPlane(w = 4, lift = 0): BrepBuilder {
  * on the face's side: the two touch at V and nowhere cross. With cross, B's given p-curve (the same points in (u, v))
  * puts them about 1e-6 either side of A instead (not evenly, so no split of B lands on A), two in a row on its far
  * side (v < 0) and one on the face's by turns: in (u, v) B crosses A, and no one point moved past a crossing clears it.
- * inThreeD: B's 3D points where cross puts its p-curve's (the curves cross in 3D), no p-curve; far: B 0.02 above A in
- * 3D, past the tolerance, its p-curve as with cross.
+ * Options (each with cross's p-curve unless said): inThreeD, B's 3D points where cross puts its p-curve's (the curves
+ * cross in 3D), no p-curve; far, B 0.02 above A in 3D, past the tolerance; aOff, A's inner samples' 3D points that far
+ * below its p-curve (y = 0) where aFrom <= x (A's p-curve given); lone, B's p-curve 1.3e-6 above A but at x = 0.6,
+ * 1e-6 below (its 3D point there 0.002 above, a kink a deflection of 0.001 keeps), the crossings' ends 0.04 or more
+ * from them, past the tolerance; rotate, the loop's coedges from the
+ * line (2, 0) to (2, 1) on, so V's point carries B's edge (its first is the loop's start otherwise); zig, B's 3D points
+ * 1e-6 higher where its p-curve's are above A (its turns as the p-curve's), so a deflection under that keeps them all
+ * as samples (a straight B keeps none);
+ * bLift, B's 3D points that far above A where aFrom <= x (each p-curve within the tolerance of its own curve, the two
+ * curves past it apart with aOff); dip and rise, lone's p-curve's point below A and the others above it; kink, lone's
+ * 3D point's step from the others' (0.002).
  */
-export function cuspPlane(cross = true, inThreeD = false, far = false): BrepBuilder {
+export interface CuspOptions {
+  cross?: boolean;
+  inThreeD?: boolean;
+  far?: boolean;
+  aOff?: number;
+  aFrom?: number;
+  lone?: boolean;
+  rotate?: boolean;
+  zig?: boolean;
+  bLift?: number;
+  dip?: number;
+  rise?: number;
+  kink?: number;
+}
+export function cuspPlane(o: CuspOptions = {}): BrepBuilder {
+  const { cross = true, inThreeD = false, far = false, aOff = 0, aFrom = 0, lone = false, rotate = false } = o;
+  const zig = o.zig ?? false, bLift = o.bLift ?? 2e-6, dip = o.dip ?? 1e-6, rise = o.rise ?? 1.3e-6;
+  const kink = o.kink ?? 0.002;
   const b = new BrepBuilder({ uncertainty: 0.01 });
   const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
   const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.002, 0] });
@@ -573,15 +599,49 @@ export function cuspPlane(cross = true, inThreeD = false, far = false): BrepBuil
     points }), start, end, sameSense: true, range: [0, points.length - 1] });
   const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
     [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
-  const a = poly(Array.from({ length: 17 }, (_, i) => [i * 0.125, 0, 0]), vV, vQ);
+  const ax = Array.from({ length: 17 }, (_, i) => i * 0.125);
+  const a = poly(ax.map((x, i) => [x, i > 0 && i < 16 && x >= aFrom ? -aOff : 0, 0]), vV, vQ);
+  const aPcurve = aOff ? b.addCurve({ kind: 'polyline', points: ax.map((x) => [x, 0]) }) : -1;
   const xs = Array.from({ length: 8 }, (_, i) => 0.9 - i * 0.1);
-  const y = (i: number) => (i % 3 === 2 ? 1.3e-6 : -0.9e-6 - 0.1e-6 * i);
-  const bPoints = [[1, 0.002, 0], ...xs.map((x, i) => [x, inThreeD ? y(i) : far ? 0.02 : 2e-6, 0]), [0, 0, 0]];
+  const y = (i: number) => (lone ? (Math.abs(xs[i]! - 0.6) < 1e-9 ? -dip : rise)
+    : i % 3 === 2 ? 1.3e-6 : -0.9e-6 - 0.1e-6 * i);
+  const lift = (x: number) =>
+    (far ? 0.02 : (x >= aFrom ? bLift : 2e-6) + (lone && Math.abs(x - 0.6) < 1e-9 ? kink : 0));
+  const by = (x: number, i: number) => (inThreeD ? y(i) : lift(x) + (zig && i % 3 === 2 ? 1e-6 : 0));
+  const bPoints = [[1, 0.002, 0], ...xs.map((x, i) => [x, by(x, i), 0]), [0, 0, 0]];
   const pcurve = b.addCurve({ kind: 'polyline', points: [[1, 0.002], ...xs.map((x, i) => [x, y(i)]), [0, 0]] });
   const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.002, 0], vR, vP), poly(bPoints, vP, vV)];
+  const pc = [aOff ? aPcurve : -1, -1, -1, cross && !inThreeD ? pcurve : -1];
+  const order = rotate ? [1, 2, 3, 0] : [0, 1, 2, 3];
   sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
-    kind: 'edge', bound: 'outer', sense: true, coedges: e.map((edge, k) => ({ edge, orientation: 'forward' as const,
-      ...(k === 3 && cross && !inThreeD ? { pcurve } : {}) })),
+    kind: 'edge', bound: 'outer', sense: true,
+    coedges: order.map((k) => ({ edge: e[k]!, orientation: 'forward' as const,
+      ...(pc[k]! >= 0 ? { pcurve: pc[k]! } : {}) })),
+  }] }));
+  return b;
+}
+
+/**
+ * A crossing at an angle on z = 0 (tolerance 0.01): the loop from V = (0, 0) along A (y = 0, samples every 0.125) to
+ * (2, 0), up to (2, 1), to P = (1, 0.5), and back to V along B, whose p-curve runs (0.52, 0.02), (0.4999, -0.0001)
+ * across A at 45 degrees, its 3D points 0.001 along A from there and 1e-5 above it: in 3D B is on A's face side,
+ * A not on B's (the chords' gap at the crossing mostly along A). Not a touch.
+ */
+export function cuspAngle(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
+  const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.5, 0] });
+  const poly = (points: number[][], start: number, end: number) => b.addEdge({ curve: b.addCurve({ kind: 'polyline',
+    points }), start, end, sameSense: true, range: [0, points.length - 1] });
+  const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
+    [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
+  const a = poly(Array.from({ length: 17 }, (_, i) => [i * 0.125, 0, 0]), vV, vQ);
+  const pcurve = b.addCurve({ kind: 'polyline', points: [[1, 0.5], [0.52, 0.02], [0.4999, -0.0001], [0, 0]] });
+  const bb = poly([[1, 0.5, 0], [0.521, 0.02, 0], [0.5009, 1e-5, 0], [0, 0, 0]], vP, vV);
+  const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.5, 0], vR, vP), bb];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true,
+    coedges: e.map((edge, k) => ({ edge, orientation: 'forward' as const, ...(k === 3 ? { pcurve } : {}) })),
   }] }));
   return b;
 }
@@ -3734,8 +3794,14 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
-  threadBand, threadCut, cuspCut, cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane(false),
-  cuspPlaneCrossing: () => cuspPlane(true, true), cuspPlaneFar: () => cuspPlane(true, false, true),
+  threadBand, threadCut, cuspCut, cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane({ cross: false }),
+  cuspPlaneCrossing: () => cuspPlane({ inThreeD: true }), cuspPlaneFar: () => cuspPlane({ far: true }),
+  cuspPlaneGap: () => cuspPlane({ aOff: 0.006, bLift: 0.006, zig: true }),
+  cuspPlaneApart: () => cuspPlane({ aOff: 0.006, aFrom: 0.45, bLift: 0.006, zig: true }),
+  cuspPlaneZig: () => cuspPlane({ zig: true }),
+  cuspPlaneGapLone: () => cuspPlane({ lone: true, dip: 1e-9, rise: 1e-3, aOff: 0.006, bLift: 0.008, kink: -0.002 }),
+  cuspPlaneLone: () => cuspPlane({ lone: true }), cuspPlaneRotated: () => cuspPlane({ rotate: true }),
+  cuspAngle,
   curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
