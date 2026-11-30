@@ -3520,6 +3520,11 @@ export const crossingMendedVw = (): BrepBuilder => cut('vw-crossing-mended.cbr')
  */
 export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
 /**
+ * bug24383 #11's plane #10171 alone: its loop runs out along a slit (#37075 and #37076, an arc from its bottom edge to
+ * 0.27 from a corner) and back.
+ */
+export const slitCut = (): BrepBuilder => cut('bug24383-slit.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3610,7 +3615,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
   poleEdgeLune, ballWithFlat: () => ballWithFlat(),

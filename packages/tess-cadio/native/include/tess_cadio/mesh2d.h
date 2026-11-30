@@ -89,7 +89,8 @@ public:
  * clockwise: a face's loops in (u, v)). Boundary points and segments are fixed: never moved, never split. Optional
  * interior points (internal edges' samples, points a face must contain) are kept as vertices. A loop may pass one
  * point twice and loops may share one (a vertex the boundary touches itself at: one index, the caller's points
- * there exactly equal); two indices at one (u, v) are refused, as are segments that cross.
+ * there exactly equal); a segment the loops run out and back (a slit) is inside on both sides; two indices at one
+ * (u, v) are refused, as are segments that cross.
  */
 struct Domain2 {
   std::vector<Vec2> points;

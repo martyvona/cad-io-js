@@ -389,6 +389,21 @@ TEST_CASE("a plane's curl (curlPlane): meshed as its two loops, its area the res
   }
 }
 
+TEST_CASE("a plane with a slit its loop runs out and back (slitCut), under the analysis target's longest edge (0.05 "
+  "x the part's size) and none: every span of its edges a triangle's side, the slit's on both sides") {
+  cadgeom::Model m = load("slitCut");
+  REQUIRE(m.ok());
+  for (double rel : {0.0, 0.05, 0.02}) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    o.d.maxEdge = rel * partSize(m);
+    PartMesher pm(m, o);
+    CHECK(pm.face(0).status == cadgeom::Status::ok);
+    if (sharedEdges(m, pm, "slitCut") != 0) std::printf("  slitCut at %g x the part's size\n", rel);
+    CHECK(sharedEdges(m, pm, "slitCut") == 0);
+  }
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
   // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)
