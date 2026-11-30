@@ -984,8 +984,9 @@ console.log(placed.length, part.name, part.brep?.format, scene.materials[first.m
 // 18 nut step { color: [ 1, 0, 0 ], opacity: 1, sources: [] }
 
 // Tessellation: one request per part with B-rep (its model), up to `concurrency` at once
-// (set it to a worker pool's size), in file order or with `order: 'largest'` the largest model first (the same
-// meshes); here the backend runs on this thread. Each mesh becomes a level of its part.
+// (set it to a worker pool's size), in file order, with `order: 'largest'` the largest model first, or with
+// `order: 'cached'` the parts a caching tessellator `holds` first (the same meshes); here the backend runs on this
+// thread. Each mesh becomes a level of its part.
 const occt = new OcctTessellator();
 await occt.init();
 const { meshes, diagnostics } = await tessellateScene(scene, occt, {

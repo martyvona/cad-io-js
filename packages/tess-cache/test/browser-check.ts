@@ -39,6 +39,20 @@ await check('round trip, and the bytes held', async () => {
   expect((await s.get('a')) === undefined && (await s.size()) === 0, 'delete');
   s.close();
 });
+await check("has: a key held, its data unread and its use unchanged; another page's; not after delete", async () => {
+  const name = fresh(), a = new IndexedDbStore({ name, maxBytes: 8 }), b = new IndexedDbStore({ name, maxBytes: 8 });
+  expect((await a.has('k')) === false, 'phantom');
+  await a.set('k', bytes(4)); await b.set('j', bytes(4));
+  expect((await a.has('k')) && (await a.has('j')) && !(await a.has('x')), 'has');
+  // (has doesn't mark k used: with j read since, a third entry evicts k.)
+  await a.get('j'); await a.has('k');
+  await a.set('m', bytes(4));
+  expect(!(await a.has('k')) && (await a.has('j')), 'has marked k used');
+  await a.delete('j');
+  expect(!(await a.has('j')), 'deleted still held');
+  expect((await new IndexedDbStore({ name, maxBytes: 0 }).has('m')) === false, 'off but held');
+  a.close(); b.close();
+});
 await check('least recently used evicted, values larger than the maximum skipped', async () => {
   const s = new IndexedDbStore({ name: fresh(), maxBytes: 10 });
   await s.set('a', bytes(4)); await s.set('b', bytes(4));

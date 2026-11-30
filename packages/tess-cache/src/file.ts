@@ -53,6 +53,12 @@ export class FileStore implements CacheStore {
     return bytes;
   }
 
+  async has(key: string): Promise<boolean> {
+    if (this.maxBytes <= 0) return false;
+    await this.open();
+    return fs.access(this.file(key)).then(() => true, () => false);
+  }
+
   async set(key: string, value: Uint8Array): Promise<void> {
     if (value.length > this.maxBytes) return;
     await this.open();

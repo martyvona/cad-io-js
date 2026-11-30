@@ -11,9 +11,9 @@ import { openEdgesCount } from './open-edges.ts';
 import { addLod } from './lod.ts';
 import { meshBox, sceneBounds } from './bounds.ts';
 import type { BrepData } from 'cad-brep';
-import type { Diagnostic, FaceMeasures, Measures, Mesh, Part, Scene } from './scene.ts';
+import type { Brep, Diagnostic, FaceMeasures, Measures, Mesh, Part, Scene } from './scene.ts';
 import { meshDeflections, type MeshProfile } from './profiles.ts';
-import type { FaceRecords, TessellationResult, Tessellator } from './tessellator.ts';
+import type { FaceRecords, TessellationRequest, TessellationResult, Tessellator } from './tessellator.ts';
 import { ORACLE_DISAGREE, ORACLE_REPLACE } from './area-oracle.ts';
 import { fillResult } from './fill.ts';
 import { joinResult } from './join.ts';
@@ -44,8 +44,9 @@ export interface TessellateOptions {
   /** Requests in flight at once; set it to a worker pool's size. Default 1. */
   concurrency?: number;
   /**
-   * The order the parts go out in (order.ts): 'file' (the default) or 'largest' (the largest model first, which ends a
-   * run sooner where a large part would start last, and shows the first meshes later). The result is the same.
+   * The order the parts go out in (order.ts): 'file' (the default), 'largest' (the largest model first, which ends a
+   * run sooner where a large part would start last, and shows the first meshes later) or 'cached' (the parts the
+   * tessellator `holds` first, asked before dispatch, then the largest first). The result is the same.
    */
   order?: PartOrder;
   /**
@@ -422,6 +423,17 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const backend = `${tess.info.name} ${tess.info.version}`;
   let done = 0;
   let next = 0;
+  const join = opts.join ?? true, fill = opts.fill ?? true;
+  // A part's request (also what 'cached' asks the tessellator about before dispatch).
+  const requestOf = (part: Part & { brep: Brep }): TessellationRequest => ({
+    format: 'cad-brep', data: new Uint8Array(part.brep.model.buffer), origin: part.origin,
+    linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
+    ...limits,
+    ...(part.brep.analysis ? { analysis: new Uint8Array(part.brep.analysis.buffer) } : {}),
+    edges: join || fill || opts.edges,
+    ...(((opts.measures ?? true) && !part.measures) || records ? { measures: true } : {}),
+    ...(records ? { records: true } : {}),
+  });
   const one = async (k: number) => {
     const i = todo[k]!;
     const part = scene.parts[i]!;
@@ -433,15 +445,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
     let by = backend;
     const measure = (opts.measures ?? true) && !part.measures;
     try {
-      const join = opts.join ?? true, fill = opts.fill ?? true;
-      let r = await tess.tessellate({
-        format: 'cad-brep', data: new Uint8Array(brep.model.buffer), origin: part.origin,
-        linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
-        ...limits,
-        ...(brep.analysis ? { analysis: new Uint8Array(brep.analysis.buffer) } : {}),
-        edges: join || fill || opts.edges, ...(measure || records ? { measures: true } : {}),
-        ...(records ? { records: true } : {}),
-      });
+      let r = await tess.tessellate(requestOf(part as Part & { brep: Brep }));
       // (A tessellator that didn't measure them, run on this thread: measured here, before the join.)
       if (records && !r.records) r = { ...r, records: faceRecords({ linearDeflection,
         ...(minAngle !== undefined ? { minAngle } : {}) }, r, brep.model) };
@@ -543,7 +547,11 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
     madeBy[k] = by;
     opts.onPart?.(i, mesh, ++done, todo.length);
   };
-  const order = dispatchOrder(todo.map((i) => scene.parts[i]!.brep?.model.buffer.byteLength ?? 0), opts.order);
+  const held = opts.order === 'cached' && tess.holds ? await Promise.all(todo.map((i) => {
+    const part = scene.parts[i]!;
+    return part.brep ? tess.holds!(requestOf(part as Part & { brep: Brep })).catch(() => false) : false;
+  })) : undefined;
+  const order = dispatchOrder(todo.map((i) => scene.parts[i]!.brep?.model.buffer.byteLength ?? 0), opts.order, held);
   const lane = async () => { while (next < todo.length) await one(order[next++]!); };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 1, todo.length)) }, lane));
   // Both in part order, whatever order the parts finished in. Each mesh a level of its part; a part that failed loses

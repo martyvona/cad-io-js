@@ -69,6 +69,10 @@ test('dispatchOrder: file order as it is; largest first by size, ties in file or
   assert.deepEqual(dispatchOrder([3, 1, 3, 2], 'largest'), [0, 2, 3, 1]);
   assert.deepEqual(dispatchOrder([1, 2, 3], 'largest'), [2, 1, 0]);
   assert.deepEqual(dispatchOrder([], 'largest'), []);
+  // (Held first in file order, then the rest largest first; nothing held, largest first.)
+  assert.deepEqual(dispatchOrder([3, 1, 3, 2, 5], 'cached', [false, true, false, true, false]), [1, 3, 4, 0, 2]);
+  assert.deepEqual(dispatchOrder([3, 1, 3, 2], 'cached'), [0, 2, 3, 1]);
+  assert.deepEqual(dispatchOrder([3, 1], 'cached', [true, true]), [0, 1]);
 });
 
 for (const concurrency of [1, 3]) {
@@ -89,11 +93,19 @@ for (const concurrency of [1, 3]) {
       }
       return sc;
     };
-    const run = async (order?: 'file' | 'largest') => {
-      const t = fake();
+    const run = async (order?: 'file' | 'largest' | 'cached', more: { records?: boolean } = {}) => {
+      const t = Object.assign(fake(), { asked: [] as TessellationRequest[],
+        // (Parts 0 and 3 held, as a cache would say; asking about part 4 fails, which is not held.)
+        async holds(q: TessellationRequest) {
+          t.asked.push(q);
+          if (tagOf(q.data) === 4) throw new Error('store');
+          return [0, 3].includes(tagOf(q.data));
+        } });
       const r = await tessellateScene(sized(), t, { linearDeflection: 0.254, angularDeflection: 0.5, concurrency,
-        ...(order ? { order } : {}) });
-      return { r, seen: t.seen.map((q) => tagOf(q.data)) };
+        ...(order ? { order } : {}), ...more });
+      return { r, seen: t.seen.map((q) => tagOf(q.data)), asked: t.asked.map((q) => tagOf(q.data)),
+        same: t.asked.every((q) => { const d = t.seen.find((x) => tagOf(x.data) === tagOf(q.data))!;
+          return JSON.stringify({ ...q, data: [...q.data] }) === JSON.stringify({ ...d, data: [...d.data] }); }) };
     };
     const file = await run(), largest = await run('largest');
     assert.deepEqual(file.seen.slice(0, concurrency), [0, 1, 2].slice(0, concurrency));
@@ -102,6 +114,16 @@ for (const concurrency of [1, 3]) {
     if (concurrency === 1) assert.deepEqual(largest.seen, [1, 3, 4, 0, 2]);
     assert.deepEqual(largest.r, file.r);
     assert.deepEqual((await run('file')).r, file.r);
+    // 'cached': every part asked about before any is dispatched (with the request it then gets), the held ones (0, 3)
+    // first in file order, then the rest largest first; not asked for the other orders.
+    const cached = await run('cached');
+    assert.deepEqual([cached.asked, cached.same], [[0, 1, 2, 3, 4], true]);
+    assert.deepEqual(cached.seen.slice(0, concurrency), [0, 3, 1].slice(0, concurrency));
+    if (concurrency === 1) assert.deepEqual(cached.seen, [0, 3, 1, 4, 2]);
+    assert.deepEqual(cached.r, file.r);
+    assert.deepEqual([file.asked, largest.asked], [[], []]);
+    // (With records asked for, the request asked about the same as the one sent.)
+    assert.equal((await run('cached', { records: true })).same, true);
   });
 }
 

@@ -12,6 +12,8 @@ export interface CacheStore {
   /** The most bytes the store holds; 0 disables it. */
   readonly maxBytes: number;
   get(key: string): Promise<Uint8Array | undefined>;
+  /** Whether it holds `key`, without reading the entry or marking it used (another writer's entries included). */
+  has(key: string): Promise<boolean>;
   /** Stores nothing if the value alone is larger than `maxBytes`. */
   set(key: string, value: Uint8Array): Promise<void>;
   delete(key: string): Promise<void>;
@@ -293,6 +295,21 @@ export class CachedTessellator implements Tessellator {
     await this.put(key, { at: Date.now(), result: r, edges: req.edges ?? false, measures: req.measures ?? false,
       ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) });
     return r;
+  }
+
+  /**
+   * Whether the store holds the request's key (its entry may still not answer it: one made for fewer edges or
+   * measures, or a timeout's): tessellateScene's order 'cached' sends such parts first. False where the store is off
+   * or fails.
+   */
+  async holds(req: TessellationRequest): Promise<boolean> {
+    if (this.store.maxBytes <= 0) return false;
+    try {
+      return await this.store.has(await cacheKey(this.inner.info, req));
+    } catch {
+      this.counts.errors++;
+      return false;
+    }
   }
 
   /** Hits, misses and store failures since construction. */

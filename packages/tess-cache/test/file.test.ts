@@ -113,6 +113,20 @@ test('temporary files are left alone while recent, and removed when an hour old'
   assert.deepEqual(files(dir), ['aa/aaa.1-x.tmp', 'ac/aac']);
 });
 
+test('has: an entry\'s file there, another process\'s included; not after delete; false with maxBytes 0',
+  async (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const a = new FileStore({ dir });
+  assert.equal(await a.has('aaa'), false);
+  await a.set('aaa', bytes(3));
+  await new FileStore({ dir }).set('bbb', bytes(3));
+  assert.deepEqual([await a.has('aaa'), await a.has('bbb'), await a.has('ccc')], [true, true, false]);
+  await a.delete('aaa');
+  assert.equal(await a.has('aaa'), false);
+  assert.equal(await new FileStore({ dir, maxBytes: 0 }).has('bbb'), false);
+});
+
 test('a store with maxBytes 0 leaves its directory alone', async (t) => {
   const dir = tmp();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -58,6 +58,13 @@ export class IndexedDbStore implements CacheStore {
     return bytes;
   }
 
+  async has(key: string): Promise<boolean> {
+    if (this.maxBytes <= 0) return false;
+    const db = await this.open();
+    // (The meta record: written with the data in one transaction, and small.)
+    return (await done(db.transaction(META).objectStore(META).getKey(key))) !== undefined;
+  }
+
   async set(key: string, value: Uint8Array): Promise<void> {
     if (value.length > this.maxBytes) return;
     const db = await this.open();

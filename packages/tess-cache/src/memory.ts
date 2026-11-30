@@ -23,6 +23,10 @@ export class MemoryStore implements CacheStore {
     return v;
   }
 
+  async has(key: string): Promise<boolean> {
+    return this.values.has(key);
+  }
+
   async set(key: string, value: Uint8Array): Promise<void> {
     if (value.length > this.maxBytes) return;
     for (const k of this.lru.add(key, value.length)) this.values.delete(k);

@@ -209,6 +209,32 @@ class Fake implements Tessellator {
 
 const r0 = (...extra: number[]) => ({ ...req, data: new Uint8Array([0, ...extra]) });
 
+test('holds: whether the store has the request\'s key (another backend\'s or other options\' not), without reading '
+  + 'or using the entry; a FallbackTessellator asks its primary', async () => {
+  const fake = new Fake(), mem = new MemoryStore();
+  let gets = 0;
+  const store: CacheStore = { maxBytes: mem.maxBytes, get: (k) => { gets++; return mem.get(k); },
+    has: (k) => mem.has(k), set: (k, v) => mem.set(k, v), delete: (k) => mem.delete(k),
+    deleteWhere: (d) => mem.deleteWhere(d), clear: () => mem.clear(), size: () => mem.size() };
+  const t = new CachedTessellator(fake, store);
+  assert.equal(await t.holds(r0()), false);
+  await t.tessellate(r0());
+  const before = gets;
+  assert.deepEqual([await t.holds(r0()), await t.holds(r0(9)), await t.holds({ ...r0(), linearDeflection: 0.5 })],
+    [true, false, false]);
+  assert.equal(gets, before);
+  const other = new Fake();
+  other.info = { ...other.info, name: 'other' };
+  assert.equal(await new CachedTessellator(other, store).holds(r0()), false);
+  // A failure cached is held too (it answers the request).
+  await t.tessellate(r0(3)).catch(() => {});
+  assert.equal(await t.holds(r0(3)), true);
+  assert.deepEqual(t.stats().errors, 0);
+  const fb = new FallbackTessellator(t, new CachedTessellator(other, new MemoryStore()));
+  assert.deepEqual([await fb.holds(r0()), await fb.holds(r0(9))], [true, false]);
+  assert.equal(await new FallbackTessellator(fake, t).holds(r0()), false);
+});
+
 test('a result asked for edges answers a request without them, the edges taken off; not the other way round',
   async () => {
     const fake = new Fake();
@@ -421,7 +447,8 @@ test('a store with maxBytes 0 disables caching: no key computed, nothing stored'
   let touched = 0;
   const store: CacheStore = {
     maxBytes: 0,
-    get: async () => { touched++; return undefined; }, set: async () => { touched++; },
+    get: async () => { touched++; return undefined; }, has: async () => { touched++; return false; },
+    set: async () => { touched++; },
     delete: async () => { touched++; }, deleteWhere: async () => { touched++; }, clear: async () => {},
     size: async () => 0,
   };
@@ -431,6 +458,7 @@ test('a store with maxBytes 0 disables caching: no key computed, nothing stored'
   await t.tessellate(r0());
   await t.tessellate(r0());
   assert.equal(fake.calls, 2);
+  assert.equal(await t.holds(r0()), false);
   assert.equal(touched, 0);
   assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 0, errors: 0 });
 });
@@ -442,11 +470,16 @@ test("the store's failures are answered by the backend, and a corrupt entry is d
   const store: CacheStore = {
     maxBytes: mem.maxBytes,
     get: (k) => (failGet ? Promise.reject(new Error('read')) : mem.get(k)),
+    has: (k) => (failGet ? Promise.reject(new Error('read')) : mem.has(k)),
     set: (k, v) => (failSet ? Promise.reject(new Error('write')) : mem.set(k, v)),
     delete: (k) => mem.delete(k), deleteWhere: (d) => mem.deleteWhere(d), clear: () => mem.clear(),
     size: () => mem.size(),
   };
   const t = new CachedTessellator(fake, store);
+  // (holds failing: not held, counted.)
+  failGet = true;
+  assert.deepEqual([await t.holds(r0()), t.stats().errors], [false, 1]);
+  failGet = false;
   failSet = true;
   await t.tessellate(r0());
   failSet = false;
@@ -462,7 +495,8 @@ test("the store's failures are answered by the backend, and a corrupt entry is d
   assert.equal(r.diagnostics[0]!.message, 'call 4');
   // The corrupt entry was replaced by the backend's result.
   assert.equal(resultOf(decodeEntry((await mem.get(key))!)).diagnostics[0]!.message, 'call 4');
-  assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 4, errors: 3 });
+  // (The holds failure, the set's, the get's, the corrupt entry's.)
+  assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 4, errors: 4 });
   // Deleted, not just overwritten: with writes failing, nothing is left under the key.
   await mem.set(key, new Uint8Array(8));
   failSet = true;
