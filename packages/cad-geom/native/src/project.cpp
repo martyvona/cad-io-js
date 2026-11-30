@@ -161,7 +161,12 @@ double footFrom(const Surface& s, const SurfaceDomain& dom, Vec3 p, Vec2& uv, in
   SurfacePoint sp;
   s.eval(uv.x, uv.y, 2, sp);
   double best = norm(sp.p - p);
+  // (A trial step is judged by its point alone, so evaluated to order 0, the partials only once it's taken and a step
+  // from it is wanted: most trials are the halvings at the foot that come no nearer. The point is the same bits at
+  // either order.)
+  bool partials = true;
   for (int it = 0; it < iters && best > 0; it++) {
+    if (!partials) s.eval(uv.x, uv.y, 2, sp), partials = true;
     const Vec3 d = sp.p - p;
     const double gu = dot(d, sp.du), gv = dot(d, sp.dv);
     double a = dot(sp.du, sp.du) + dot(d, sp.duu), b = dot(sp.du, sp.dv) + dot(d, sp.duv),
@@ -181,11 +186,11 @@ double footFrom(const Surface& s, const SurfaceDomain& dom, Vec3 p, Vec2& uv, in
     for (int h = 0; h < 30 && (h == 0 || std::ldexp(s3, -h) > floor); h++) {
       const Vec2 q = clampIn(uv + step);
       SurfacePoint sq;
-      s.eval(q.x, q.y, 2, sq);
+      s.eval(q.x, q.y, 0, sq);
       const double dq = norm(sq.p - p);
       if (dq < best || (dq == best && h == 0)) {
         moved = q.x != uv.x || q.y != uv.y;
-        uv = q, sp = sq, best = dq;
+        uv = q, sp = sq, best = dq, partials = false;
         break;
       }
       step = 0.5 * step;

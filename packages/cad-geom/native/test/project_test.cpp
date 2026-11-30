@@ -2026,6 +2026,23 @@ TEST_CASE("footFrom on a periodic direction: the foot within half a period of it
   }
 }
 
+TEST_CASE("footFrom is Newton's method on the distance (second derivatives in its steps): a few steps from a guess "
+  "0.2 off reach the foot of a point well inside a sphere, where Gauss-Newton's would not") {
+  // A sphere of radius 10 and points 8 inside it, toward its centre: the distance's Hessian there is far from J^T J
+  // (its curvature term, (S - p) . S'', is large), so steps without it come only linearly near.
+  const double sr[10] = {0, 0, 0, 0, 0, 1, 1, 0, 0, 10};
+  std::unique_ptr<Surface> sph = surfaces::makeSphere(sr);
+  double worst = 0;
+  for (double u0 : {0.3, 1.1, 2.5})
+    for (double v0 : {-0.6, 0.2, 0.9}) {
+      const Vec3 dir{std::cos(v0) * std::cos(u0), std::cos(v0) * std::sin(u0), std::sin(v0)};
+      Vec2 uv{u0 + 0.2, v0 - 0.15};
+      const double d = project::footFrom(*sph, sph->domain(), 2.0 * dir, uv, 6);
+      worst = std::fmax(worst, std::fabs(d - 8));
+    }
+  CHECK(worst <= 1e-9);
+}
+
 TEST_CASE("a parabolic trough: past its symmetry plane the traced foot is the farther one, and said so") {
   // The extrusion along z of y = x^2 over [-2, 2] (a quadratic Bezier: poles (-2, 4), (0, -4), (2, 4)): a point at
   // (x, 2) has two nearest feet, at x = +/- sqrt(3 / 2) where x = 0; the line y = 2 crosses that plane at t = 0.5.
