@@ -253,7 +253,8 @@ test('healingFromQuery: heal=1 or 0, healOn and healOff from the defaults turnin
   assert.deepEqual(q('healOn=nope,pcurveMissing'), { meshing: { heal: true, healFixes: { ...d, ...both } },
     problems: [`healOn: not one of strayPole, pcurveMissingOnPlane, pcurveMissingOnElementary, `
       + 'pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, vertexTolerance, '
-      + 'orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose: nope'] });
+      + 'orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, '
+      + 'shortEdgeCollapse: nope'] });
   assert.deepEqual(q('healOn=strayPole,pcurveMissing&healOff=strayPole'), { meshing: { heal: true, healFixes: { ...d,
     ...both } }, problems: ['healOn and healOff: strayPole in both, left as it is'] });
   assert.deepEqual(q('heal=0&healOff=strayPole'), { meshing: { heal: false, healFixes: d },
@@ -267,7 +268,7 @@ test('healingFromQuery: heal=1 or 0, healOn and healOff from the defaults turnin
   assert.deepEqual(q('healOff=nope'), { problems: ['healOff: not one of strayPole, pcurveMissingOnPlane, '
     + 'pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, '
     + 'vertexTolerance, orientShells, pcurveTight, coincidentEdges, trimOvershoot, vertexOnEdge, '
-    + 'vertexSplit, looseSide, poleClose: nope'] });
+    + 'vertexSplit, looseSide, poleClose, shortEdgeCollapse: nope'] });
 });
 
 test('healingOf: the fixes on, and the fit tolerance where it isn\'t cad-heal\'s default (an older recording\'s none)',
