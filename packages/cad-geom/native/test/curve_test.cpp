@@ -861,6 +861,82 @@ TEST_CASE("a point exactly at a zero-speed end (repeated end poles): the end its
   CHECK_EQ(k.t, 0.5);
 }
 
+TEST_CASE("derivBound on a small range inside a span tends to the derivative itself (a rational circle far from "
+  "the origin), and still holds across a knot") {
+  // From the corpus (sit-stand's helical edges, rational B-splines 60 mm off the origin): the quotient rule's bound
+  // kept its weights' derivatives at every sub-span, 3.6 x the true |C''|, and the edges' samples were 4 x too many.
+  auto c = nurbsCircle(3, {50, -40, 40});
+  for (double h : {1e-2, 1e-3, 1e-4})
+    for (int order : {1, 2}) {
+      const Range r{0.1, 0.1 + h};
+      double b = 0, most = 0;
+      REQUIRE(c->derivBound(r, order, b) == Status::ok);
+      Vec3 d[3];
+      for (int i = 0; i <= 16; i++) {
+        c->derivs(r.lo + h * i / 16, 2, d);
+        most = std::fmax(most, norm(d[order]));
+      }
+      if (!(b >= most && b <= most * (1 + 40 * h)))
+        std::printf("  h %g order %d: bound %.17g, sampled %.17g\n", h, order, b, most);
+      CHECK(b >= most);
+      CHECK(b <= most * (1 + 40 * h));
+    }
+  // Across the knot at 0.25, where C'' jumps: the bound still above every sample either side.
+  double b = 0, most = 0;
+  REQUIRE(c->derivBound({0.24, 0.26}, 2, b) == Status::ok);
+  Vec3 d[3];
+  for (int i = 0; i <= 64; i++) {
+    c->derivs(0.24 + 0.02 * i / 64, 2, d);
+    most = std::fmax(most, norm(d[2]));
+  }
+  CHECK(b >= most);
+}
+
+TEST_CASE("a point far beyond a curve bending away from it: its feet at the ends, in few nodes") {
+  // From the corpus (sit-stand's threads, coincidentEdges' samples of one curve against another 5 mm off): the
+  // distance concave everywhere (the curve's radius of curvature less than the point's distance), never convex, the
+  // ranges by the nearer end split until the budget ran out, and the samples within tol of it said to be other feet.
+  // An arch, a cubic Bezier from (0, 0, 0) to (3, 0, 0) through y up to 0.75, a point 10 below it.
+  auto c = bspline(3, 3, {0, 1}, {4, 4}, {0, 0, 0, 1, 1, 0, 2, 1, 0, 3, 0, 0});
+  for (double tol : {1e-9, 2e-4, 0.01}) {
+    CurveInversion near = invertCurve(*c, {0.5, -10, 0}, {0, 1}, tol);
+    CHECK(near.status == Status::ok);
+    CHECK_EQ(near.t, 0.0);
+    CHECK_EQ(near.distance, std::hypot(0.5, 10.0));
+    CHECK(near.certainty == Certainty::unique);
+    CHECK(near.nodes <= 200);
+    // Over the range [0.25, 0.6] of it, a point off to the side: its upper end the foot (0.5 nearer than the lower),
+    // the end itself.
+    CurveInversion part = invertCurve(*c, {10, -10, 0}, {0.25, 0.6}, tol);
+    CHECK_EQ(part.t, 0.6);
+    CHECK(part.certainty == Certainty::unique);
+    CHECK(part.nodes <= 200);
+    // Below its middle: both ends as far, two feet, the smaller t the best.
+    CurveInversion both = invertCurve(*c, {1.5, -10, 0}, {0, 1}, tol);
+    CHECK_EQ(both.t, 0.0);
+    REQUIRE(both.alternatives.size() == 1);
+    CHECK_EQ(both.alternatives[0], 1.0);
+    CHECK(both.certainty == Certainty::ambiguous);
+    CHECK(both.nodes <= 200);
+  }
+  // Two arches in a composite with a jump of 5 at their joint (t = 1): from below the first's end, its end is the
+  // foot (the piece the range [0, 1] is on, not the second's start at t = 1 itself).
+  std::vector<curves::Segment> segs;
+  segs.push_back({bspline(3, 3, {0, 1}, {4, 4}, {0, 0, 0, 1, 1, 0, 2, 1, 0, 3, 0, 0}), true});
+  segs.push_back({bspline(3, 3, {0, 1}, {4, 4}, {3, 5, 0, 4, 6, 0, 5, 6, 0, 6, 5, 0}), true});
+  Status st;
+  auto jump = curves::makeComposite(std::move(segs), st);
+  CurveInversion j = invertCurve(*jump, {3.2, -10, 0}, {0, 2}, 1e-9);
+  CHECK_NEAR(j.distance, std::hypot(0.2, 10.0), 1e-12, 0);
+  CHECK(j.t < 1 && j.t > 1 - 1e-12);
+  // Close above it, where it's convex: the foot inside, as before.
+  Vec3 q[2];
+  c->derivs(0.3, 1, q);
+  const Vec3 n{-q[1].y, q[1].x, 0};
+  CurveInversion in = invertCurve(*c, q[0] + (0.01 / norm(n)) * n, {0, 1}, 1e-9);
+  CHECK_NEAR(in.t, 0.3, 0, 1e-9);
+}
+
 TEST_CASE("inversion within a coarse tol still finds the foot itself (a rational cubic, a point 1e-7 off it)") {
   // From the corpus (trj7_b1-ec-214.stp, uncertainty 1 mm): ranges narrower than tol aren't one foot, only ranges
   // narrower than their coordinates' rounding; a foot near a range's end isn't the end.

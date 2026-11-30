@@ -52,6 +52,12 @@ export interface HealedPart {
   /** The healed model's analysis (of `model`, by its hash); absent where no fix ran. */
   analysis?: BrepAnalysis;
   diagnostics: Diagnostic[];
+  /**
+   * The part's healing time: the wall time of its healPart call (milliseconds, performance.now) on the thread it ran
+   * on, a pool's worker for poolHealer's (so not the time it waited for one). Outside the model and analysis, which
+   * stay the same bytes for the same input; a host's load, its power state and the worker's warmth change it.
+   */
+  ms: number;
 }
 
 /**
@@ -62,10 +68,16 @@ export interface HealedPart {
  * options gives, but for what healing can't undo: strayPole's moved poles stay moved, said in a warning in its
  * diagnostic's place, whatever these options say of strayPole; healed by these same options and this
  * HEAL_VERSION already, the model and analysis are given back as they are, nothing said. The result's curve rows
- * healing appended and nothing references are dropped (compact.ts).
+ * healing appended and nothing references are dropped (compact.ts). `ms` the call's wall time.
  */
 export async function healPart(model: BrepData, opts: HealOptions = {}, module?: GeomModule, source?: SourceId,
   analysis?: BrepAnalysis): Promise<HealedPart> {
+  const start = performance.now(), r = await healUntimed(model, opts, module, source, analysis);
+  return { ...r, ms: performance.now() - start };
+}
+
+async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModule, source?: SourceId,
+  analysis?: BrepAnalysis): Promise<Omit<HealedPart, 'ms'>> {
   const fixes = new Set(fixesOn(opts));
   if (!fixes.size && !analysis) return { model, changed: false, diagnostics: [] };
   const fit = opts.pcurveFitTolerance ?? PCURVE_FIT_TOLERANCE;
@@ -126,7 +138,12 @@ export async function healPart(model: BrepData, opts: HealOptions = {}, module?:
   }
   const edit = new ModelEdit(fixed);
   const g = new Geometry(geom, new Uint8Array(fixed.buffer));
-  let curves: CurvesRecord;
+  let curves: CurvesRecord, healed: BrepData;
+  // Edges coincident within their tolerance merged, on the curves as fixed (their ranges as the curves' fixes derived
+  // them): rows change from here, so the curves' record is taken onto the merged rows. Where the curves' fixes left
+  // the model's bytes as they were, on the curves step's geometry, its projections of bare uses made (on a free-form
+  // part of bare uses seconds of each step's time: sit-stand #1655's; mergeCoincident compares the bytes).
+  let merge: CoincidentResult | undefined;
   try {
     // pcurveTight's faces first, on the projections the curves' fixes then reuse.
     let tight: Tight | undefined;
@@ -136,21 +153,18 @@ export async function healPart(model: BrepData, opts: HealOptions = {}, module?:
       tightSaid(fixed, tight, fit, diagnostics);
     }
     curves = healCurves(g, fixed, fixes, edit, diagnostics, undefined, progress, fit, tight?.fit);
+    healed = compactCurves(edit.finish(), sourceCurves);
+    if (fixes.has('coincidentEdges')) {
+      progress('coincidentEdges');
+      merge = mergeCoincident(geom, healed, curves.ranges, { geometry: g, model: fixed });
+    }
   } finally {
     g.dispose();
   }
-  let healed = compactCurves(edit.finish(), sourceCurves);
-  // Edges coincident within their tolerance merged, on the curves as fixed (their ranges as the curves' fixes derived
-  // them): rows change from here, so the curves' record is taken onto the merged rows.
-  let merge: CoincidentResult | undefined;
-  if (fixes.has('coincidentEdges')) {
-    progress('coincidentEdges');
-    merge = mergeCoincident(geom, healed, curves.ranges);
-    if (merge) {
-      coincidentSaid(merge, tolerances(healed).part, diagnostics);
-      curves = mergedRecord(curves, healed, merge);
-      healed = merge.model;
-    }
+  if (merge) {
+    coincidentSaid(merge, tolerances(healed).part, diagnostics);
+    curves = mergedRecord(curves, healed, merge);
+    healed = merge.model;
   }
   // Edges overshooting each other's crossing near their vertex trimmed there, on the merged rows (no rows change).
   let trim: TrimResult | undefined;
@@ -837,6 +851,7 @@ export async function healScene(scene: Scene, opts: HealSceneOptions = {}, modul
           (w) => progress?.(`${where}: ${w}`));
       } catch (e) {
         if (!healer) throw e;
+        delete brep.healMs;
         said[k] = [{ severity: 'warning', message: `healing failed (${(e as Error).message ?? e}): the model as `
           + 'imported', ...(source ? { source } : {}) }];
         onPart?.(++done, parts.length);
@@ -847,6 +862,7 @@ export async function healScene(scene: Scene, opts: HealSceneOptions = {}, modul
         if (brep.outline) brep.outline = outlineOf(r.model, part.origin);
       }
       if (r.analysis) brep.analysis = r.analysis;
+      brep.healMs = r.ms;
       said[k] = r.diagnostics;
       onPart?.(++done, parts.length);
     }

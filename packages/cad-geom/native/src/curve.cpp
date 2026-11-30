@@ -37,7 +37,18 @@ Status CurveImpl::eval(double t, int order, CurvePoint& out) const {
 
 Status CurveImpl::derivBound(Range r, int order, double& out) const {
   if (order != 1 && order != 2) return Status::unsupported;
-  return derivBoundN(r, order, out);
+  Status s = derivBoundN(r, order, out);
+  if (s != Status::ok) return s;
+  // And the centred form's magnitude, |C^(k)(m)| + h max |C^(k+1)|, where smaller and r holds no break (across one
+  // C^(k) may jump, which the mean value doesn't see): a rational B-spline's quotient-rule bound keeps its weights'
+  // derivatives however small r is (sit-stand's helical edges: 3.6 x the true |C''| at every sub-span, so their
+  // samples 4 x too many), while this tends to the derivative itself.
+  if (!finite(r) || !(r.hi > r.lo)) return s;
+  std::vector<double> br;
+  breaks(r, br);
+  Box3 cb;
+  if (br.size() == 2 && centredBox(*this, r, order, cb) == Status::ok) out = minNum(out, boxNorm(cb));
+  return s;
 }
 
 Status centredBox(const CurveImpl& c, Range r, int order, Box3& out) {
@@ -338,10 +349,22 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     Box3 b0 = entireBox(), b1, b2;
     bool convex = B.box(g, 0, b0) == Status::ok;
     if (atP && boxNorm(minus(b0, p)) <= tol) continue;
-    convex = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    const bool boxed = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    convex = boxed;
     if (convex) {
       double s = boxMinNorm(b1);
       convex = s * s + dotBox(minus(b0, p), b2).lo > 0;
+    }
+    // Concave on g (g''/2 <= |C'|^2_max + max (C - p) . C'' < 0): no minimum inside, so its ends are its candidates.
+    // (A point farther from a curve than the curve's radius of curvature, the curve bending away: never convex, and
+    // without this its ranges near the nearer end split down to rounding, the budget spent on every point.)
+    if (boxed && !convex) {
+      double s = boxNorm(b1);
+      if (s * s + dotBox(minus(b0, p), b2).hi < 0) {
+        // (At the range's end its own point; at a break inside, the piece g is on.)
+        for (double t : {g.lo, g.hi == r.hi ? g.hi : inside(g, g.hi)}) cands.push_back({t, sample(t), at(t)});
+        continue;
+      }
     }
     // A range whose box is as narrow as its coordinates' rounding is one foot wherever its minimum is (a zero-length
     // segment, a cusp's neighbourhood): the best of its ends and middle. Not a range narrower than tol: tol can be

@@ -332,6 +332,107 @@ TEST_CASE("an edge whose curve folds back on itself in 3D, a Z (foldedEdgePair, 
   }
 }
 
+TEST_CASE("a curl (curlCut: a loop crossing itself in 3D, its curl inside the rest): meshed as its two loops with "
+  "meshCurls, watertight, no side over-used, flagged; refused without") {
+  for (bool on : {true, false})
+    for (int v = 0; v < 4; v++) {
+      const double d = v & 1 ? 0.02 : 0.1;
+      cadgeom::Model m = load("curlCut");
+      REQUIRE(m.ok());
+      PartOptions o = options(d, 15 * M_PI / 180);
+      o.minAngle = 10 * M_PI / 180;
+      o.meshCurls = on;
+      if (v & 2) o.edgeAngle = 7.5 * M_PI / 180, o.flipShape = true;
+      PartMesher pm(m, o);
+      const uint32_t* id = m.u32(CBR_FACE_ID);
+      for (int f = 0; f < m.faces(); f++) {
+        const FaceMesh& fm = pm.face(f);
+        const bool curl = id[f] == 10152 || id[f] == 10172;
+        if (fm.curled != (on && curl) || (fm.status == cadgeom::Status::ok) != (on || !curl))
+          std::printf("  curlCut %s at %d: #%u status %d (%s), curled %d\n", on ? "on" : "off", v, id[f],
+            static_cast<int>(fm.status), fm.cause.c_str(), fm.curled ? 1 : 0);
+        CHECK(fm.curled == (on && curl));
+        CHECK((fm.status == cadgeom::Status::ok) == (on || !curl));
+        if (!on && curl) CHECK(fm.cause.find("crossing itself") != std::string::npos);
+        // (The segment across its two samples, no edge's, frozen: no split asked of it, none dropped.)
+        if (fm.curled) CHECK(fm.splitsDropped == 0);
+      }
+      CHECK(sharedEdges(m, pm, "curlCut") == 0);
+      CHECK(overUsedSides(pm, m.faces()) == 0);
+    }
+}
+
+TEST_CASE("a plane's curl (curlPlane): meshed as its two loops, its area the rest's and the curl's again (86.5 + "
+  "17); a curl narrower than the tolerance (curlPlaneNarrow) or crossing in (u, v) alone (curlPlaneLifted) not one") {
+  for (const char* name : {"curlPlane", "curlPlaneNarrow", "curlPlaneLifted"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 0.26));
+    const FaceMesh& fm = pm.face(0);
+    const bool curl = std::strcmp(name, "curlPlane") == 0;
+    if (fm.curled != curl) std::printf("  %s: status %d (%s), curled %d\n", name, static_cast<int>(fm.status),
+      fm.cause.c_str(), fm.curled ? 1 : 0);
+    CHECK(fm.curled == curl);
+    if (!curl) continue;
+    CHECK(fm.status == cadgeom::Status::ok);
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]], c = fm.points[fm.triangles[t + 2]];
+      const Vec3 g = cadgeom::cross(b - a, c - a);
+      CHECK(g.z > 0);
+      area += 0.5 * norm(g);
+    }
+    if (std::fabs(area - 103.5) > 1e-9) std::printf("  curlPlane: area %.12g\n", area);
+    CHECK(std::fabs(area - 103.5) <= 1e-9);
+    CHECK(sharedEdges(m, pm, name) == 0);
+    CHECK(overUsedSides(pm, 1) == 0);
+  }
+}
+
+TEST_CASE("a plane with a slit its loop runs out and back (slitCut), under the analysis target's longest edge (0.05 "
+  "x the part's size) and none: every span of its edges a triangle's side, the slit's on both sides") {
+  cadgeom::Model m = load("slitCut");
+  REQUIRE(m.ok());
+  for (double rel : {0.0, 0.05, 0.02}) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    o.d.maxEdge = rel * partSize(m);
+    PartMesher pm(m, o);
+    CHECK(pm.face(0).status == cadgeom::Status::ok);
+    if (sharedEdges(m, pm, "slitCut") != 0) std::printf("  slitCut at %g x the part's size\n", rel);
+    CHECK(sharedEdges(m, pm, "slitCut") == 0);
+  }
+}
+
+TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
+  "without meshCurls, none curled") {
+  // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)
+  for (const char* name : {"crossingMendedLmp1", "crossingMendedVw", "lmp1Slivers"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180;
+    o.edgeAngle = 7.5 * M_PI / 180;
+    PartMesher on(m, o);
+    o.meshCurls = false;
+    PartMesher off(m, o);
+    const bool slivers = std::strcmp(name, "lmp1Slivers") == 0;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh &a = on.face(f), &b = off.face(f);
+      if (a.curled || a.status != b.status || a.triangles != b.triangles)
+        std::printf("  %s: #%u status %d / %d, %zu / %zu triangles, curled %d\n", name, m.u32(CBR_FACE_ID)[f],
+          static_cast<int>(a.status), static_cast<int>(b.status), a.triangles.size() / 3, b.triangles.size() / 3,
+          a.curled ? 1 : 0);
+      CHECK(!a.curled);
+      CHECK((a.status == cadgeom::Status::ok) == !slivers);
+      CHECK(a.status == b.status);
+      CHECK(a.triangles == b.triangles);
+    }
+    for (int e = 0; e < m.edges(); e++) CHECK(on.edges().edge(e).t == off.edges().edge(e).t);
+    if (!slivers) CHECK(sharedEdges(m, on, name) == 0);
+  }
+}
+
 TEST_CASE("a pole's limit normal faces as the surface beside it at either end of the B-spline ball's meridian, along "
   "u (bsplineBall) and along v (bsplineBallV)") {
   // (A pole row's normal is a limit, S_uv x S_v where S_u vanishes, S_u x S_uv where S_v does, signed by the side the

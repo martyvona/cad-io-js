@@ -1243,4 +1243,45 @@ std::vector<int> nest2(const std::vector<Loop2>& loops, Periods periods, double 
   return parent;
 }
 
+PolylineSides::PolylineSides(const std::vector<std::vector<Vec2>>& loops, double near) : near_(near) {
+  double hi = -std::numeric_limits<double>::infinity();
+  lo_ = std::numeric_limits<double>::infinity();
+  for (const auto& L : loops)
+    for (size_t k = 0; k < L.size(); k++) {
+      segs_.push_back({L[k], L[(k + 1) % L.size()]});
+      lo_ = std::min(lo_, L[k].y), hi = std::max(hi, L[k].y);
+    }
+  const int nb = static_cast<int>(std::clamp<size_t>(segs_.size() / 4, 1, 4096));
+  height_ = hi > lo_ ? (hi - lo_) / nb : 0;
+  bands_.assign(height_ > 0 ? nb : 1, {});
+  for (size_t i = 0; i < segs_.size(); i++) {
+    const auto& [a, b] = segs_[i];
+    for (int k = bandOf(std::min(a.y, b.y) - near); k <= bandOf(std::max(a.y, b.y) + near); k++)
+      bands_[k].push_back(static_cast<int>(i));
+  }
+}
+
+int PolylineSides::bandOf(double y) const {
+  // (Monotone in y, so a segment meeting y within near is in y's band.)
+  const int nb = static_cast<int>(bands_.size());
+  if (!(height_ > 0)) return 0;
+  const double k = (y - lo_) / height_;
+  return k <= 0 ? 0 : k >= nb - 1 ? nb - 1 : static_cast<int>(k);
+}
+
+int PolylineSides::side(Vec2 x) const {
+  bool in = false, on = false;
+  for (int k : bands_[bandOf(x.y)]) {
+    const auto& [a, b] = segs_[k];
+    const Vec2 e{b.x - a.x, b.y - a.y};
+    const double l2 = e.x * e.x + e.y * e.y;
+    const double w = l2 > 0 ? std::clamp(((x.x - a.x) * e.x + (x.y - a.y) * e.y) / l2, 0.0, 1.0) : 0;
+    const double dx = x.x - a.x - w * e.x, dy = x.y - a.y - w * e.y;
+    // (hypot is at least each coordinate's magnitude: the box test only skips it where it would fail.)
+    on = on || (std::fabs(dx) <= near_ && std::fabs(dy) <= near_ && std::hypot(dx, dy) <= near_);
+    if ((a.y > x.y) != (b.y > x.y) && x.x < a.x + (x.y - a.y) * (b.x - a.x) / (b.y - a.y)) in = !in;
+  }
+  return on ? 2 : in ? 0 : 1;
+}
+
 } // namespace cadgeom

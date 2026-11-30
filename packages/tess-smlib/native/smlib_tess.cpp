@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -128,6 +129,7 @@ struct FaceMesh
 {
   std::vector<double> pos, nrm;
   std::vector<uint32_t> tri;
+  long row = -1; // the face row (one FaceMesh per row in a part's meshes): an order for vertices that isn't by address
 };
 
 // One face's use of a model edge in one meshing: its boundary segments on the edge, as vertex pairs of the face's mesh.
@@ -176,11 +178,26 @@ double offBy(const Judged& j, double lin)
   return d > 0.05 * j.exact ? d : 0;
 }
 
-// A B-rep meshed: its poly B-rep (null where SMLib made none) and each face's judgement.
+// A B-rep meshed: its poly B-rep (null where SMLib made none) and each face's judgement, in SMLib's order of the
+// B-rep's faces (SmApiGetFaces). Whatever is summed or chosen over them goes in that order, never in one set by the
+// faces' addresses: those differ with what the module allocated before (earlier parts), and sums of floating point in
+// another order differ in their last bits.
 struct Meshed
 {
   SmPolyBrep* poly = nullptr;
-  std::unordered_map<SmFace*, Judged> faces;
+  std::vector<std::pair<SmFace*, Judged>> faces;
+  std::unordered_map<SmFace*, size_t> index; // (into faces: lookups only)
+  Judged& of(SmFace* f)
+  {
+    auto [it, added] = index.try_emplace(f, faces.size());
+    if (added) faces.push_back({f, Judged{}});
+    return faces[it->second].second;
+  }
+  Judged* find(SmFace* f)
+  {
+    auto it = index.find(f);
+    return it == index.end() ? nullptr : &faces[it->second].second;
+  }
   ~Meshed() { delete poly; }
 };
 
@@ -203,7 +220,7 @@ void tessellate(BuiltBrep& b, double linDefl, double angDefl, Meshed& out, Stats
   // Exact areas and perimeters (to the measures' accuracy when asked for, else enough to judge by).
   for (ULONG i = 0; i < smFaces.GetSize(); i++)
   {
-    Judged& j = out.faces[smFaces[i]];
+    Judged& j = out.of(smFaces[i]);
     j.row = (long)smFaces[i]->GetUserIndex1() - 1;
     double area = NAN;
     if (SmApiFaceComputeArea(smFaces[i], gMeasures ? 1e-6 : 1e-3, area) == SM_SUCCESS && std::isfinite(area))
@@ -239,9 +256,9 @@ void tessellate(BuiltBrep& b, double linDefl, double angDefl, Meshed& out, Stats
   SmTArray<SmPolyEdge*> pes;
   for (ULONG k = 0; k < pfs.GetSize(); k++)
   {
-    auto it = out.faces.find(pfs[k]->GetOriginalFace());
+    Judged* jf = out.find(pfs[k]->GetOriginalFace());
     SmPolyLoop* loop = pfs[k]->GetOuterPolyLoop();
-    if (it == out.faces.end() || !loop) continue;
+    if (!jf || !loop) continue;
     loop->GetPolyEdges(pes);
     ULONG n = pes.GetSize();
     if (n < 3) continue;
@@ -249,9 +266,9 @@ void tessellate(BuiltBrep& b, double linDefl, double angDefl, Meshed& out, Stats
     for (ULONG j = 1; j + 1 < n; j++)
     {
       SmVector3d u = pes[j]->GetStartPolyVertex()->GetPoint() - o, v = pes[j + 1]->GetStartPolyVertex()->GetPoint() - o;
-      it->second.area += (u * v).Length() / 2 / (S * S);
+      jf->area += (u * v).Length() / 2 / (S * S);
     }
-    it->second.polygons++;
+    jf->polygons++;
   }
 }
 
@@ -281,6 +298,7 @@ void emit(BuiltBrep& b, Meshed& mb, const std::set<SmFace*>& chosen, std::map<lo
     if (n < 3) continue;
     st.polygons++;
     FaceMesh& fm = meshes[row];
+    fm.row = row;
     auto& lv = local[row];
     // Normals turned over with the face (the transform's own handles mirrors); the winding also by a mirror.
     bool rev = b.reverse.count(of) != 0, flip = rev != tr.mirrored;
@@ -513,9 +531,19 @@ struct Splitter
 // points' order isn't the same along both, or that lie over the guard apart, is left as it is (openRows counts it).
 void stitch(Sides& sides, double guard)
 {
-  // The vertices (a mesh's, by index) at a chain's point.
+  // The vertices (a mesh's, by index) at a chain's point, by face row and index (join's merges take the first corner
+  // of the least meshing they meet, so their order mustn't be the meshes' addresses).
+  struct ByRow
+  {
+    bool operator()(const std::pair<FaceMesh*, uint32_t>& a, const std::pair<FaceMesh*, uint32_t>& b) const
+    {
+      if (a.first->row != b.first->row) return a.first->row < b.first->row;
+      if (a.second != b.second) return a.second < b.second;
+      return std::less<FaceMesh*>()(a.first, b.first);
+    }
+  };
   auto vertices = [](const Chain& c, const P3& p) {
-    std::set<std::pair<FaceMesh*, uint32_t>> out;
+    std::set<std::pair<FaceMesh*, uint32_t>, ByRow> out;
     for (Side* s : c.sides)
       for (auto& seg : s->segs)
         for (uint32_t i : seg)
