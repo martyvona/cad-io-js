@@ -506,3 +506,56 @@ test('coincidentEdges: a crossing within AT_VERTEX x the tolerance of the vertex
     else assert.ok(r?.merged.length === 1 && r.merged[0]!.crossed, JSON.stringify(r?.merged));
   }
 });
+
+/**
+ * Two cusps' three faces each, as cusp(0.001, 1e-7) has them, in one sheet: the second 100 along x, its face and edge
+ * ids 10 more. Each its own merge, so two rounds.
+ */
+function twoCusps(): BrepData {
+  const b = new BrepBuilder({ uncertainty: 1e-6 }), k = 0.001, tol = 1e-7, L = 10, h = k * L * L, top = h + 5;
+  const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
+  const faces: { face: number; sense: boolean }[] = [];
+  for (const [dx, n] of [[0, 0], [100, 10]] as const) {
+    const pts = new Map<number, number[]>();
+    const P = (x: number, y: number) => { const v = b.addVertex({ point: [x + dx, y, 0] }); pts.set(v, [x + dx, y, 0]);
+      return v; };
+    const V = P(0, 0), P0 = P(L, 0), Q = P(L, h), a1 = P(L, -5), a2 = P(0, -5), b1 = P(0, top), b2 = P(L, top);
+    const at = (v: number) => pts.get(v)!;
+    const E = (c: ReturnType<typeof line> | ReturnType<typeof quad>, s: number, e: number, id = 0) =>
+      b.addEdge({ curve: b.addCurve(c), start: s, end: e, sameSense: true, tolerance: tol, ...(id ? { id } : {}) });
+    const Ln = (s: number, e: number, id = 0) => E(line(at(s), at(e)), s, e, id);
+    const A = Ln(P0, V, 11 + n);
+    const B = E(quad([[dx, 0, 0], [dx + L / 2, 0, 0], [dx + L, h, 0]]), V, Q, 12 + n), C = Ln(Q, P0, 13 + n);
+    const fwd = (edge: number) => ({ edge, orientation: 'forward' as const });
+    const rev = (edge: number) => ({ edge, orientation: 'reversed' as const });
+    const face = (id: number, coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) =>
+      ({ face: b.addFace({ surface: plane, sameSense: true, id, loops: [{ kind: 'edge', bound: 'outer', coedges }] }),
+        sense: true });
+    faces.push(face(1 + n, [fwd(A), fwd(B), fwd(C)]),
+      face(2 + n, [rev(A), fwd(Ln(P0, a1)), fwd(Ln(a1, a2)), fwd(Ln(a2, V))]),
+      face(3 + n, [rev(B), fwd(Ln(V, b1)), fwd(Ln(b1, b2)), fwd(Ln(b2, Q))]));
+  }
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: b.addShell({ kind: 'open', faces }),
+    sense: true }] }) });
+  return b.finish();
+}
+
+test('coincidentEdges given a geometry: its first round on it where it\'s on the same bytes, its own for the rest '
+  + 'and where it\'s on another model, the result the same; the geometry the caller\'s, left open', () => {
+  const d = twoCusps(), plain = mergeCoincident(module, d)!;
+  assert.deepEqual(errors(d), []);
+  assert.equal(plain.merged.length, 2);
+  const same = new Geometry(module, new Uint8Array(d.buffer));
+  // (A copy of the bytes: the same model, another object.)
+  const copy = { ...d, buffer: d.buffer.slice(0) } as BrepData;
+  const r = mergeCoincident(module, d, undefined, { geometry: same, model: copy })!;
+  assert.deepEqual(new Uint8Array(r.model.buffer), new Uint8Array(plain.model.buffer));
+  assert.deepEqual(r.merged, plain.merged);
+  assert.equal(same.faceInfo(0).status, 'ok', 'still open');
+  same.dispose();
+  // On another model (a cusp's): not used.
+  const other = cusp(0.001, 1e-7), g = new Geometry(module, new Uint8Array(other.buffer));
+  const o = mergeCoincident(module, d, undefined, { geometry: g, model: other })!;
+  assert.deepEqual(new Uint8Array(o.model.buffer), new Uint8Array(plain.model.buffer));
+  g.dispose();
+});
