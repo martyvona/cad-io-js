@@ -332,6 +332,34 @@ TEST_CASE("an edge whose curve folds back on itself in 3D, a Z (foldedEdgePair, 
   }
 }
 
+TEST_CASE("a pole's limit normal faces as the surface beside it at either end of the B-spline ball's meridian, along "
+  "u (bsplineBall) and along v (bsplineBallV)") {
+  // (A pole row's normal is a limit, S_uv x S_v where S_u vanishes, S_u x S_uv where S_v does, signed by the side the
+  // surface lies on: at the range's upper end the plain limit is reversed, the pole fan's apex shading dark.)
+  for (const char* name : {"bsplineBall", "bsplineBallV"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    cadgeom::Status st;
+    auto s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+    REQUIRE(s);
+    const cadgeom::SurfaceDomain d = s->domain();
+    const bool alongU = std::strcmp(name, "bsplineBall") == 0;
+    const cadgeom::Range across = alongU ? d.u : d.v, along = alongU ? d.v : d.u;
+    for (double end : {across.lo, across.hi})
+      for (int k = 0; k < 4; k++) {
+        const double t = along.lo + (along.hi - along.lo) * (k + 0.5) / 4;
+        const double in = end + (end == across.lo ? 1e-4 : -1e-4) * (across.hi - across.lo);
+        Vec3 n, beside;
+        CHECK(s->normal(alongU ? end : t, alongU ? t : end, n) == cadgeom::Status::singular);
+        CHECK(s->normal(alongU ? in : t, alongU ? t : in, beside) == cadgeom::Status::ok);
+        if (!(cadgeom::dot(n, beside) > 0.99))
+          std::printf("  %s: pole at %g: normal (%g, %g, %g), beside it (%g, %g, %g)\n", name, end, n.x, n.y, n.z,
+            beside.x, beside.y, beside.z);
+        CHECK(cadgeom::dot(n, beside) > 0.99);
+      }
+  }
+}
+
 TEST_CASE("a pole's ring inside every edge's approach to the pole (poleDip): its arc, one span with no sample of its "
   "own, its curve nearer the pole than its ends, counted by its nearest point; the face meshed") {
   // (At d = 0.1 with the angle all but off, the arc is one span: its two ends, labelled with the meridians, are all
