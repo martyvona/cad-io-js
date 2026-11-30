@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CachedTessellator, cacheKey, decodeEntry, encodeEntry, FileStore, FORMAT_TAG, keyPrefix, MemoryStore,
+  packEntry, unpackEntry,
   type CacheEntry, type CacheStore } from 'tess-cache';
 
 const result = (full: boolean, diagnostics: Diagnostic[] = []): TessellationResult => {
@@ -106,22 +107,22 @@ test('keys are the same where crypto.subtle is missing (insecure contexts), and 
     assert.equal(await cacheKey(info, req), k);
     assert.deepEqual(await keyPrefix(info), p);
   } finally { Object.defineProperty(globalThis, 'crypto', own); }
-  const prefix = createHash('sha256').update(JSON.stringify([6, 'fake', '1'])).digest('hex').slice(0, 12);
-  assert.equal(p.version, `F6_fake_${prefix}_`);
-  assert.equal(FORMAT_TAG, 'F6_');
+  const prefix = createHash('sha256').update(JSON.stringify([7, 'fake', '1'])).digest('hex').slice(0, 12);
+  assert.equal(p.version, `F7_fake_${prefix}_`);
+  assert.equal(FORMAT_TAG, 'F7_');
 });
 
 test('the key changes with the backend, every request option and the payload, and only with them', async () => {
   const k = await cacheKey(info, req);
-  assert.match(k, /^F6_fake_[0-9a-f]{12}_[0-9a-f]{64}$/);
+  assert.match(k, /^F7_fake_[0-9a-f]{12}_[0-9a-f]{64}$/);
   const p = await keyPrefix(info);
-  assert.equal(p.backend, 'F6_fake_');
+  assert.equal(p.backend, 'F7_fake_');
   assert.ok(k.startsWith(p.version) && p.version.startsWith(p.backend));
-  assert.equal((await keyPrefix({ ...info, version: '2' })).backend, 'F6_fake_');
+  assert.equal((await keyPrefix({ ...info, version: '2' })).backend, 'F7_fake_');
   assert.notEqual((await keyPrefix({ ...info, version: '2' })).version, p.version);
-  assert.equal((await keyPrefix({ ...info, name: 'OCCT 8.1 (x)_y' })).backend, 'F6_occt-8-1-x-y_');
-  assert.equal((await keyPrefix({ ...info, name: '' })).backend, 'F6_-_');
-  assert.equal((await keyPrefix({ ...info, name: 'a'.repeat(40) })).backend, `F6_${'a'.repeat(32)}_`);
+  assert.equal((await keyPrefix({ ...info, name: 'OCCT 8.1 (x)_y' })).backend, 'F7_occt-8-1-x-y_');
+  assert.equal((await keyPrefix({ ...info, name: '' })).backend, 'F7_-_');
+  assert.equal((await keyPrefix({ ...info, name: 'a'.repeat(40) })).backend, `F7_${'a'.repeat(32)}_`);
   assert.equal(await cacheKey({ ...info }, { ...req, data: new Uint8Array([1, 2, 3]) }), k);
   // Nor do edges and measures (an entry records whether its request asked for them).
   assert.equal(await cacheKey(info, { ...req, measures: true }), k);
@@ -260,6 +261,31 @@ test('an entry stored with its cost: the miss\'s time (a failure\'s too), which 
   assert.deepEqual([await m.has('costly'), await m.has('cheap'), await m.has('third')], [true, false, true]);
 });
 
+test('packEntry: encodeEntry\'s bytes deflated, unpackEntry the same entry back; a mesh about half the bytes; bytes '
+  + 'that aren\'t one rejected (the cache then meshes again)', async () => {
+  // A mesh like a real one: a grid of triangles, its normals and edges.
+  const n = 40, positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+    positions.push(i * 0.37, j * 0.37, Math.sin(i / 7) * Math.cos(j / 5));
+    normals.push(0, 0, 1);
+  }
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const a = i * (n + 1) + j;
+    indices.push(a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1);
+  }
+  const r: TessellationResult = { origin: [1, 2, 3], positions: new Float32Array(positions),
+    normals: new Float32Array(normals), indices: new Uint32Array(indices),
+    faces: [{ entityId: 7, start: 0, count: indices.length }], diagnostics: [] };
+  const e: CacheEntry = { at: 3, result: r, edges: false, measures: false };
+  const packed = await packEntry(e);
+  assert.deepEqual(await unpackEntry(packed), decodeEntry(encodeEntry(e)));
+  assert.ok(packed.length < 0.75 * encodeEntry(e).length, `${packed.length} of ${encodeEntry(e).length}`);
+  const failure: CacheEntry = { at: 4, thrown: { message: 'x' } };
+  assert.deepEqual(await unpackEntry(await packEntry(failure)), failure);
+  await assert.rejects(unpackEntry(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])));
+  await assert.rejects(unpackEntry(packed.subarray(0, packed.length >> 1)));
+});
+
 test('a result asked for edges answers a request without them, the edges taken off; not the other way round',
   async () => {
     const fake = new Fake();
@@ -323,15 +349,17 @@ test('a store holding an older format\'s entries is cleared on first use, once; 
     }
   });
 
-test('an entry stored under format 5\'s key (no edges\' angle) is never served: the store is cleared, the backend '
+test('an entry stored under format 6\'s key (not compressed) is never served: the store is cleared, the backend '
   + 'asked', async () => {
     const store = new MemoryStore();
     const fake = new Fake();
     const now = await cacheKey(fake.info, r0());
-    const old = now.replace(/^F6_/, 'F5_');
+    const old = now.replace(/^F7_/, 'F6_');
     assert.notEqual(old, now);
     // (A well-formed entry, so only its key keeps it from being read.)
     await store.set(old, encodeEntry({ at: 1, result: result(true), edges: true, measures: true }));
+    // (Nor would its bytes read as this format's: uncompressed.)
+    await assert.rejects(unpackEntry(encodeEntry({ at: 1, result: result(true), edges: true, measures: true })));
     await new CachedTessellator(fake, store).tessellate(r0());
     assert.equal(fake.calls, 1);
     assert.equal(await store.get(old), undefined);
@@ -437,7 +465,7 @@ test('retryFailures sends cached failures to the backend again, and caches what 
   assert.equal(fake.calls, 5);
   assert.deepEqual(t.stats(), { hits: 1, failureHits: 0, misses: 2, errors: 0 });
   // The new answers replaced the old ones.
-  const at = async (d: number) => decodeEntry((await store.get(await cacheKey(fake.info, data(d))))!).at;
+  const at = async (d: number) => (await unpackEntry((await store.get(await cacheKey(fake.info, data(d))))!)).at;
   const [a1, a3] = [await at(1), await at(3)];
   await new Promise((r) => setTimeout(r, 5));
   await new CachedTessellator(fake, store, { retryFailures: true }).tessellate(data(1));
@@ -459,11 +487,11 @@ test('a timeout is never cached: each request tries again, and an entry of one s
   }
   assert.equal(await store.get(await cacheKey(fake.info, data(5, 5))), undefined);
   // An entry of a timeout (as stored before) answers nothing: the backend's answer replaces it.
-  await store.set(await cacheKey(fake.info, data(0)), encodeEntry({ at: 1, thrown: { message: 'timed out',
+  await store.set(await cacheKey(fake.info, data(0)), await packEntry({ at: 1, thrown: { message: 'timed out',
     timeoutMs: 50 } }));
   await t.tessellate(data(0));
   assert.equal(fake.calls, 4);
-  assert.ok('result' in decodeEntry((await store.get(await cacheKey(fake.info, data(0))))!));
+  assert.ok('result' in (await unpackEntry((await store.get(await cacheKey(fake.info, data(0))))!)));
   assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 4, errors: 0 });
 });
 
@@ -519,7 +547,7 @@ test("the store's failures are answered by the backend, and a corrupt entry is d
   const r = await t.tessellate(r0());
   assert.equal(r.diagnostics[0]!.message, 'call 4');
   // The corrupt entry was replaced by the backend's result.
-  assert.equal(resultOf(decodeEntry((await mem.get(key))!)).diagnostics[0]!.message, 'call 4');
+  assert.equal(resultOf(await unpackEntry((await mem.get(key))!)).diagnostics[0]!.message, 'call 4');
   // (The holds failure, the set's, the get's, the corrupt entry's.)
   assert.deepEqual(t.stats(), { hits: 0, failureHits: 0, misses: 4, errors: 4 });
   // Deleted, not just overwritten: with writes failing, nothing is left under the key.
@@ -653,9 +681,10 @@ test('triage records kept with their measuring\'s version: an entry without them
   assert.equal(fake.calls, 2);
   // An entry of another records version: measured again.
   const key = await cacheKey(fake.info, r0());
-  const entry = decodeEntry((await store.get(key))!) as { records?: number };
+  const entry = (await unpackEntry((await store.get(key))!)) as { records?: number };
   assert.equal(entry.records, RECORDS_VERSION);
-  await store.set(key, encodeEntry({ ...(entry as CacheEntry & object), records: RECORDS_VERSION - 1 } as CacheEntry));
+  await store.set(key, await packEntry({ ...(entry as CacheEntry & object), records: RECORDS_VERSION - 1 } as
+    CacheEntry));
   await t.tessellate({ ...r0(), records: true });
   assert.equal(fake.calls, 3);
 });

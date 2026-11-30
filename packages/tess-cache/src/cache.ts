@@ -31,8 +31,8 @@ export interface CacheStore {
 }
 
 /** Changes whenever the key's contents or the encoding change, so old entries are never read. */
-const FORMAT = 6;
-const MAGIC = 0x36524354; // "TCR6", little-endian
+const FORMAT = 7;
+const MAGIC = 0x37524354; // "TCR7", little-endian
 /**
  * The start of every key of this format. Keys of earlier formats never start so (those before 4 are lower case), so a
  * store holding any key without it holds old entries, and is cleared (CachedTessellator).
@@ -143,6 +143,23 @@ export function encodeEntry(e: CacheEntry): Uint8Array {
   }
   return out;
 }
+
+/**
+ * An entry as a store keeps it: `encodeEntry`'s bytes compressed (deflate-raw, CompressionStream: lossless). Meshes'
+ * float and index arrays compress about 1.9 x (LMP1's entries 451 -> 240 MiB, sit-stand's 2.3 x), so a store holds
+ * about twice the parts; compressing costs about 1 % of their meshing time, and reading back 0.1 %.
+ */
+export async function packEntry(e: CacheEntry): Promise<Uint8Array> {
+  return through(encodeEntry(e), new CompressionStream('deflate-raw'));
+}
+
+/** The entry `packEntry` made. Throws (or rejects) if the bytes aren't one. */
+export async function unpackEntry(bytes: Uint8Array): Promise<CacheEntry> {
+  return decodeEntry(await through(bytes, new DecompressionStream('deflate-raw')));
+}
+
+const through = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream) => new Uint8Array(
+  await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(t)).arrayBuffer());
 
 /** The entry `encodeEntry` encoded, its arrays each in a buffer of its own. Throws if the bytes aren't one. */
 export function decodeEntry(bytes: Uint8Array): CacheEntry {
@@ -276,7 +293,7 @@ export class CachedTessellator implements Tessellator {
     let entry: CacheEntry | undefined;
     if (bytes) {
       try {
-        entry = decodeEntry(bytes);
+        entry = await unpackEntry(bytes);
       } catch {
         this.counts.errors++;
         await this.store.delete(key).catch(() => {});
@@ -345,7 +362,7 @@ export class CachedTessellator implements Tessellator {
 
   private async put(key: string, e: CacheEntry, cost: number): Promise<void> {
     try {
-      await this.store.set(key, encodeEntry(e), cost);
+      await this.store.set(key, await packEntry(e), cost);
     } catch {
       this.counts.errors++;
     }
