@@ -33,6 +33,13 @@ constexpr int kMaxBands = 64;
 constexpr double kOnRow = 1e-7;
 /** Points per segment for the loops' samples (their extent, the inner rule's panels, the floors). */
 constexpr int kSamples = 8;
+/** Points per loop piece for its (u, v) box (freeUpper), and the box rule's panels each way at most. */
+constexpr int kUpperSamples = 64, kUpperPanels = 8;
+/**
+ * freeUpper's margin over its box rule: the rule is a few tenths of a percent short on surfaces with many knots in
+ * the box, and the refusal must not take a face the full measure would trust.
+ */
+constexpr double kRefuseMargin = 1.25;
 
 /** A piece of a loop in (u, v): a piece of the face API's, or a straight gap from A to B (parameter 0 to 1). */
 struct Seg {
@@ -209,8 +216,8 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
     for (int c = 0; c < K; c++) {
       for (size_t k = 0; k + 1 < ends.size(); k++) {
         // The tolerance shared out by length, so the spans' errors sum to it.
-        const Estimate e = integrateSplit([&](double a) { return memo.at(a, g)[c]; }, ends[k], ends[k + 1],
-          absTol[c] * (ends[k + 1] - ends[k]) / (a1 - a0), relTol);
+        const Estimate e = floored(integrateSplit([&](double a) { return memo.at(a, g)[c]; }, ends[k], ends[k + 1],
+          absTol[c] * (ends[k + 1] - ends[k]) / (a1 - a0), relTol));
         out[c].value += e.value, out[c].error += e.error;
         if (e.status != Status::ok && out[c].status == Status::ok) out[c].status = e.status;
       }
@@ -478,33 +485,26 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
       };
       for (size_t i = i0; i < i1; i++) {
         const Seg& g = segs[i];
-        std::vector<double> br, sampled;
+        std::vector<double> br;
         if (g.straight) {
-          br = sampled = {0, 1};
+          br = {0, 1};
         } else {
           const Range span{std::fmin(g.piece.t0, g.piece.t1), std::fmax(g.piece.t0, g.piece.t1)};
-          // Where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and where its
-          // edge's curve kinks (the projection is in that curve's parameter, and kinks where the curve does: kinks).
+          // Where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and its edge's
+          // curve's (the projection is in that curve's parameter, and kinks where the curve does).
           const int32_t nb = cg_coedge_breaks(I.h, g.piece.coedge, span.lo, span.hi);
           if (nb >= 2) br.assign(cg_scratch(), cg_scratch() + nb);
           else br = {span.lo, span.hi};
-          // (Rows crossed are looked for span by span over every break of the edge's curve, as many samples each;
-          // the integral is split only where it kinks.)
-          sampled = br;
           if (model.coedgePcurve(g.piece.coedge) < 0) {
             if (const Curve* own = I.curve(model.edgeCurve(model.coedgeEdge(g.piece.coedge)))) {
-              std::vector<double> more, all;
-              kinks(*own, span, more);
-              own->breaks(span, all);
-              auto add = [&](std::vector<double>& to, const std::vector<double>& xs) {
-                for (double x : xs) to.push_back(std::clamp(x, span.lo, span.hi));
-                std::sort(to.begin(), to.end());
-                to.erase(std::unique(to.begin(), to.end()), to.end());
-              };
-              add(br, more), add(sampled, all);
+              std::vector<double> more;
+              own->breaks(span, more);
+              for (double x : more) br.push_back(std::clamp(x, span.lo, span.hi));
+              std::sort(br.begin(), br.end());
+              br.erase(std::unique(br.begin(), br.end()), br.end());
             }
           }
-          if (g.piece.t1 < g.piece.t0) std::reverse(br.begin(), br.end()), std::reverse(sampled.begin(), sampled.end());
+          if (g.piece.t1 < g.piece.t0) std::reverse(br.begin(), br.end());
         }
         // Split points: the breaks, and where a row of a or t lies between two samples' coordinates (bisected).
         std::vector<double> cuts = br;
@@ -528,12 +528,11 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
             cuts.push_back((p + q) / 2);
           }
         };
-        for (size_t k = 0; k + 1 < sampled.size(); k++) {
-          At prev = at(g, sampled[k]);
-          double xPrev = sampled[k];
+        for (size_t k = 0; k + 1 < br.size(); k++) {
+          At prev = at(g, br[k]);
+          double xPrev = br[k];
           for (int j = 1; j <= kCrossSamples; j++) {
-            const double x = j == kCrossSamples ? sampled[k + 1]
-              : sampled[k] + (sampled[k + 1] - sampled[k]) * j / kCrossSamples;
+            const double x = j == kCrossSamples ? br[k + 1] : br[k] + (br[k + 1] - br[k]) * j / kCrossSamples;
             const At cur = at(g, x);
             rowsBetween(aRows, prev.a, cur.a, [&](double y) { return at(g, y).a; }, xPrev, x);
             rowsBetween(tRows, prev.t, cur.t, [&](double y) { return at(g, y).t; }, xPrev, x);
@@ -558,7 +557,8 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
             for (int c = 0; c < K; c++) o[c] *= p.da;
           };
           for (int c = 0; c < K; c++) {
-            add(c, integrateSplit([&](double x) { return memo.at(x, hda)[c]; }, x0, x1, absTol[c], relTol), 1);
+            add(c, floored(integrateSplit([&](double x) { return memo.at(x, hda)[c]; }, x0, x1, absTol[c], relTol)),
+              1);
           }
         }
       }
@@ -705,6 +705,76 @@ FaceMeasure Oracle::Impl::freeForm(int f, const Integrand* g, std::vector<Estima
   if (a < 0 && !(m.flags & flagSphereSide)) m.flags |= flagOrientation, a = -a;
   m.area = {a, T.error[ai], T.status};
   return m;
+}
+
+double Oracle::Impl::freeUpper(int f) {
+  Status st = Status::ok;
+  std::unique_ptr<cadgeom::Surface> S = cadgeom::makeSurface(model, model.faceSurface(f), st);
+  if (!S) return NAN;
+  double info[16];
+  if (cg_face_info(h, f, NAN, info)) return NAN;
+  const double Pu = info[1], Pv = info[2];
+  const LoopPieces L = loopPieces(*this, f, Pu, Pv);
+  if (*L.why || L.pieces.empty()) return NAN;
+  double uLo = INFINITY, uHi = -INFINITY, vLo = INFINITY, vHi = -INFINITY;
+  for (const SweptPiece& p : L.pieces) {
+    for (int j = 0; j <= kUpperSamples; j++) {
+      Vec2 uv, d;
+      // (The last sample at t1 itself: the step's rounding can put it past the p-curve's range.)
+      const double t = j == kUpperSamples ? p.t1 : p.t0 + (p.t1 - p.t0) * j / kUpperSamples;
+      if (!pieceAt(h, p, t, uv, d)) return NAN;
+      uLo = std::fmin(uLo, uv.x), uHi = std::fmax(uHi, uv.x), vLo = std::fmin(vLo, uv.y), vHi = std::fmax(vHi, uv.y);
+    }
+  }
+  const SurfaceDomain dom = S->domain();
+  auto widen = [](double& lo, double& hi, double period, Range r) {
+    if (period > 0) {
+      hi = lo + period;
+      return;
+    }
+    const double w = hi - lo;
+    lo -= 0.02 * w, hi += 0.02 * w;
+    if (std::isfinite(r.lo)) lo = std::fmax(lo, r.lo);
+    if (std::isfinite(r.hi)) hi = std::fmin(hi, r.hi);
+  };
+  widen(uLo, uHi, Pu, dom.u), widen(vLo, vHi, Pv, dom.v);
+  if (!(uHi > uLo) || !(vHi > vLo)) return 0;
+  std::vector<double> us, vs;
+  S->breaks({uLo, uHi}, {vLo, vHi}, us, vs);
+  // Panels at the surface's breaks in the box, or uniform where there are more than kUpperPanels.
+  auto panels = [](const std::vector<double>& xs, double lo, double hi) {
+    std::vector<double> e{lo, hi};
+    for (double x : xs)
+      if (std::isfinite(x) && x > lo && x < hi) e.push_back(x);
+    std::sort(e.begin(), e.end());
+    e.erase(std::unique(e.begin(), e.end()), e.end());
+    if (e.size() > kUpperPanels + 1) {
+      e.clear();
+      for (int k = 0; k <= kUpperPanels; k++) e.push_back(lo + (hi - lo) * k / kUpperPanels);
+    }
+    return e;
+  };
+  const std::vector<double> eu = panels(us, uLo, uHi), ev = panels(vs, vLo, vHi);
+  auto wrap = [](double x, double period, Range r) {
+    return period > 0 && std::isfinite(r.lo) ? x - period * std::floor((x - r.lo) / period) : x;
+  };
+  double sum = 0;
+  for (size_t i = 0; i + 1 < eu.size(); i++) {
+    for (size_t j = 0; j + 1 < ev.size(); j++) {
+      const double hu = eu[i + 1] - eu[i], hv = ev[j + 1] - ev[j];
+      for (int a = 0; a < 16; a++) {
+        for (int b = 0; b < 16; b++) {
+          SurfacePoint q;
+          // (A periodic direction's point brought into the domain: the box's period starts where the loops do.)
+          const double u = wrap(eu[i] + hu * (1 + kGauss16.x[a]) / 2, Pu, dom.u);
+          const double v = wrap(ev[j] + hv * (1 + kGauss16.x[b]) / 2, Pv, dom.v);
+          if (S->eval(u, v, 1, q) != Status::ok) return NAN;
+          sum += kGauss16.w[a] * kGauss16.w[b] * norm(cross(q.du, q.dv)) * hu * hv / 4;
+        }
+      }
+    }
+  }
+  return kRefuseMargin * sum;
 }
 
 } // namespace cadoracle

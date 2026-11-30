@@ -179,9 +179,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
     const SweptPiece& p = P[i];
     std::vector<double> br;
     // Cut where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and, as the
-    // projection is in its edge's curve's parameter, that curve's breaks, every knot (an extrusion's profile copy: the
-    // profile's knots, which are the surface's, where H's rule needs its spans to end; unlike free.cpp, this engine
-    // doesn't cut at the surface's own breaks, so these stand in for them, smooth or not).
+    // projection is in its edge's curve's parameter, that curve's (an extrusion's profile copy: the profile's knots,
+    // where C' and so H may kink).
     const Range span{std::fmin(p.t0, p.t1), std::fmax(p.t0, p.t1)};
     const int32_t nb = cg_coedge_breaks(I.h, p.coedge, span.lo, span.hi);
     if (nb >= 2) br.assign(cg_scratch(), cg_scratch() + nb);
@@ -206,7 +205,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
     };
     for (int c = 0; c < K; c++) {
       for (size_t k = 0; k + 1 < br.size(); k++) {
-        add(c, integrateSplit([&](double t) { return memo.at(t, hdu)[c]; }, br[k], br[k + 1], absTol[c], relTol));
+        add(c, floored(integrateSplit([&](double t) { return memo.at(t, hdu)[c]; }, br[k], br[k + 1], absTol[c],
+          relTol)));
       }
     }
     // The gap to the next piece of the loop (or back to its first), less whole periods, run straight in (u, v).
@@ -229,7 +229,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
       for (int c = 0; c < K; c++) o[c] *= b.x - a.x;
     };
     for (int c = 0; c < K; c++) {
-      add(c, cadgeom::quadrature::integrate([&](double x) { return gap.at(x, gapHdu)[c]; }, 0, 1, absTol[c], relTol));
+      add(c, floored(cadgeom::quadrature::integrate([&](double x) { return gap.at(x, gapHdu)[c]; }, 0, 1, absTol[c],
+        relTol)));
     }
   }
   T.failed = !ok;

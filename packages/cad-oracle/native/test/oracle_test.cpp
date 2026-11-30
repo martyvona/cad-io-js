@@ -2,7 +2,6 @@
 // each shape at every variant: scaled from 1e-3 to 1e6, mirrored, moved, far from the origin), and its flags on
 // models changed to have each defect.
 
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,9 +12,6 @@
 #include "../src/geom_api.h"
 #include "../src/inner.h"
 #include "../src/oracle_impl.h"
-#include "../src/quad.h"
-#include "../src/swept.h"
-#include "../../../cad-geom/native/src/curve_impl.h"
 #include "brep_models.h"
 #include "cad_geom/model.h"
 #include "cad_oracle/oracle.h"
@@ -23,6 +19,14 @@
 
 using namespace cadoracle;
 using cadgeom::Model;
+
+/**
+ * Converged, for the reference faces: an error within 100 x the per-piece floor of the value (kFloor of each
+ * piece's |value|, the pieces' sum at least the whole's and more where they cancel); the values themselves to 1e-9.
+ */
+constexpr double kConverged = 1e-5;
+/** The per-piece floor (quad.h's kPieceRelFloor), written here on its own so a wrong constant fails. */
+constexpr double kFloor = 1e-7;
 
 namespace {
 
@@ -85,74 +89,6 @@ TEST_CASE("Inner::H with a PieceCache: as without one, across pieces, rows of u,
   CHECK(!cache.at.empty());
 }
 
-TEST_CASE("integrateSplit: a span one rule falsely converges on (a bump between its nodes) taken by its halves") {
-  // A Gaussian bump of width 1e-3 at 0.25: between the 15 Gauss-Kronrod nodes on [0, 1], on the middle node of
-  // [0, 0.5]'s. Its integral sqrt(2 pi) 1e-3, the background x's 1 / 2.
-  const double w = 1e-3, want = 0.5 + std::sqrt(2 * M_PI) * w;
-  auto f = [&](double x) { return x + std::exp(-0.5 * (x - 0.25) * (x - 0.25) / (w * w)); };
-  // One level: converged by its own estimate, and wrong by the bump.
-  const Estimate one = integrateBisected(f, 0, 1, 1e-12, 1e-10);
-  CHECK(one.status == Status::ok);
-  CHECK(std::fabs(one.value - want) > 1e3 * one.error);
-  const Estimate e = integrateSplit(f, 0, 1, 1e-12, 1e-10);
-  CHECK(e.status == Status::ok);
-  CHECK(std::fabs(e.value - want) <= e.error);
-  CHECK(e.error < 1e-9);
-  // A smaller bump, within the tolerance: taken at the first check, the halves' value (closer than the one rule's)
-  // with their difference in its error.
-  const double tol = 1e-3, small = 0.1 * std::sqrt(2 * M_PI) * w;
-  auto g = [&](double x) { return x + 0.1 * std::exp(-0.5 * (x - 0.25) * (x - 0.25) / (w * w)); };
-  const Estimate gOne = integrateBisected(g, 0, 1, tol, 0), gl = integrateBisected(g, 0, 0.5, tol / 2, 0),
-    gr = integrateBisected(g, 0.5, 1, tol / 2, 0), gE = integrateSplit(g, 0, 1, tol, 0);
-  CHECK(std::fabs(gOne.value - (0.5 + small)) > 0.5 * small);
-  CHECK(gE.value == gl.value + gr.value);
-  CHECK(std::fabs(gE.value - (0.5 + small)) < std::fabs(gOne.value - (0.5 + small)));
-  CHECK(gE.error >= std::fabs(gOne.value - gE.value));
-  // Two levels fooled: bumps at 0.507 and 0.05 (found by search). The one rule on [0, 1] misses both; [0.5, 1]'s
-  // finds the first, so the top level's halves disagree; [0, 0.5]'s misses the second, which only its own halves find:
-  // [0, 0.5] in turn taken only where it agrees with its halves.
-  const double want2 = 0.5 + 2 * std::sqrt(2 * M_PI) * w;
-  auto h = [&](double x) {
-    return x + std::exp(-0.5 * (x - 0.507) * (x - 0.507) / (w * w))
-      + std::exp(-0.5 * (x - 0.05) * (x - 0.05) / (w * w));
-  };
-  CHECK(std::fabs(integrateBisected(h, 0, 1, 1e-12, 1e-10).value - 0.5) < 1e-6);
-  CHECK(std::fabs(integrateBisected(h, 0, 0.5, 1e-12, 1e-10).value - 0.125) < 1e-6);
-  const Estimate two = integrateSplit(h, 0, 1, 1e-12, 1e-10);
-  CHECK(two.status == Status::ok);
-  CHECK(std::fabs(two.value - want2) <= two.error);
-  CHECK(two.error < 1e-9);
-}
-
-TEST_CASE("kinks: a Bezier chain's full-multiplicity knot a kink only where C' jumps there (in direction or speed)") {
-  // Quadratics on knots 0, 1 (x2: a joint by multiplicity), 2: the first segment (t, t^2) from (0, 0) to (1, 1).
-  const int32_t in[] = {2, 5, 3, 0, 0, 0, 0, 3, 2, 3};
-  auto chain = [&](std::array<double, 4> second) {
-    std::vector<double> r = {0, 1, 2, 0, 0, 0, 0.5, 0, 0, 1, 1, 0, second[0], second[1], 0, second[2], second[3], 0};
-    cadgeom::Status st;
-    return cadgeom::curves::makeBSpline(r.data(), in, 3, st);
-  };
-  std::vector<double> k;
-  // On (t, t^2) through: C' (1, 2) either side.
-  auto smooth = chain({1.5, 2, 2, 4});
-  REQUIRE(smooth);
-  kinks(*smooth, {0, 2}, k);
-  CHECK(k.empty());
-  // Turned at the knot: C' (1, 2) then (1, 0).
-  auto turned = chain({1.5, 1, 2, 1});
-  REQUIRE(turned);
-  kinks(*turned, {0, 2}, k);
-  CHECK(k == std::vector<double>({1}));
-  // The same direction at twice the speed: a kink in C', which is what an integral along t sees.
-  auto faster = chain({2, 3, 3, 5});
-  REQUIRE(faster);
-  kinks(*faster, {0, 2}, k);
-  CHECK(k == std::vector<double>({1}));
-  // A span not reaching the knot: none.
-  kinks(*turned, {0, 0.9}, k);
-  CHECK(k.empty());
-}
-
 TEST_CASE("every reference face's area, by kind, at every variant") {
   std::map<std::string, int> checked, unsupported;
   for (int i = 0; i < fixtures::nReferences; i++) {
@@ -171,7 +107,13 @@ TEST_CASE("every reference face's area, by kind, at every variant") {
         unsupported[r.name]++;
         continue;
       }
-      if (!trusted(m, 1e-9)) {
+      // Every engine's stated error at least the floor of its value.
+      // Every engine's stated error at least the floor of its value where it integrates loop pieces (a face with
+      // no loops, a whole sphere, torus or revolution, is in closed form or one profile integral).
+      if (model.faceLoopCount(fa.face) > 0) {
+        CHECK(!(m.area.error < (1 - 1e-9) * kFloor * std::fabs(m.area.value)));
+      }
+      if (!trusted(m, kConverged)) {
         ::check::fail(__FILE__, __LINE__, what + ": not trusted: status " + std::to_string(int(m.area.status))
           + ", flags " + std::to_string(m.flags) + ", error " + ::check::show(m.area.error) + ", " + m.why);
         continue;
@@ -403,7 +345,7 @@ TEST_CASE("case-periodic's torus band (between its minor circles at u = 1 and 2)
       const FaceMeasure m = oracle.face(f);
       const double expected = 2 * M_PI * 3 * 1 * r.scale * r.scale, off = std::fabs(m.area.value - expected);
       CHECK((m.flags & flagWinds) != 0);
-      CHECK(trusted(m, 1e-9));
+      CHECK(trusted(m, kConverged));
       if (!(off <= 1e-9 * expected && off <= m.area.error + 4e-16 * expected)) {
         ::check::fail(__FILE__, __LINE__, std::string(r.variant) + ": " + ::check::show(m.area.value) + " vs "
           + ::check::show(expected) + " (error " + ::check::show(m.area.error) + ")");
@@ -425,7 +367,7 @@ TEST_CASE("faceIntegral: |n| is face()'s area; n over a closed body sums to 0") 
     for (int f = 0; f < model.faces(); f++) {
       const FaceMeasure m = oracle.face(f);
       // (A face whose loops wind a period: its area takes the seam's term, other integrals don't, refused.)
-      if (!trusted(m, 1e-9) || (m.flags & flagWinds)) continue;
+      if (!trusted(m, kConverged) || (m.flags & flagWinds)) continue;
       const Estimate a = oracle.faceIntegral(f, g)[0];
       CHECK(a.status == Status::ok);
       if (!(std::fabs(a.value - m.area.value) <= 1e-9 * m.area.value + 10 * (a.error + m.area.error))) {

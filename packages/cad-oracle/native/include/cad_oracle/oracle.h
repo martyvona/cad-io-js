@@ -177,6 +177,15 @@ struct Options {
    */
   const double* projections = nullptr;
   size_t projectionsSize = 0;
+  /**
+   * Above 0: a free-form face whose boundary term (FaceMeasure::boundary) alone is past this fraction of an upper
+   * estimate of its area (freeUpper: kRefuseMargin x the area of the surface over its loops' (u, v) box) isn't
+   * integrated: its area NaN with an infinite error (status ok, why "the boundary's error past the limit"), as
+   * trusted() at that fraction would refuse it anyway, the boundary's error being part of the area's. For judging,
+   * where a face's quadrature can cost seconds (a projection's every knot a cut) and its measure is only wanted
+   * trusted.
+   */
+  double refuseRelative = 0;
 };
 
 /**
