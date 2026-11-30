@@ -11472,7 +11472,13 @@ if (staticServer) {
       await send('Page.reload', {}, sessionId);
       expect(await ready(), 'the page did not come back');
       expect(await evaluate(title) === `cad-io-js ${next}`, `after one reload: ${await evaluate(title)}`);
-      // The new build emptied the mesh cache as it first ran, and remembers itself.
+      // The new build emptied the mesh cache as it first ran, and remembers itself (once emptied: waited for, up to
+      // 10 s, as it runs beside the page's start).
+      await evaluate(`(async () => {
+        for (let t = 0; t < 100 && localStorage.getItem('cad-viewer.cache-build') !== ${JSON.stringify(next)}; t++) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`);
       const after = { held: await evaluate(sentinel(false)),
         build: await evaluate("localStorage.getItem('cad-viewer.cache-build')") };
       expect(after.held === false && after.build === next, `the mesh cache emptied by the new build: ${
