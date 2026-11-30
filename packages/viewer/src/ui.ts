@@ -273,7 +273,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
   // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: a plain one
   // while the file is read, healing's while healing is under way, meshing's while meshing is (its `healing` and
-  // `meshing` classes: Viewer.loadPhase, told by onMeshes; index.html).
+  // `meshing` classes: Viewer.loadPhase, told by onPhase; index.html).
   let opens = 0;
   const phase = () => {
     status.classList.toggle('healing', viewer.loadPhase === 'healing');
@@ -1332,8 +1332,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   // Once a frame while meshes arrive; `refreshed` settles after (for cadViewer.idle).
   let refresh = false;
   let refreshed = Promise.resolve();
+  viewer.onPhase = phase;
   viewer.onMeshes = () => {
-    phase();
     if (refresh) return;
     refresh = true;
     let done!: () => void;

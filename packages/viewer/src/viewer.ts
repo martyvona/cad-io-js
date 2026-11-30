@@ -249,7 +249,7 @@ export class Viewer {
   private healExpected = false;
   private phase: 'loading' | 'healing' | 'meshing' = 'loading';
   /**
-   * What a load or Mesh again is doing, for the status line's spinner (ui.ts, told by onMeshes): `loading` (reading
+   * What a load or Mesh again is doing, for the status line's spinner (ui.ts, told by onPhase): `loading` (reading
    * the file, until healing or meshing begins: a file without B-rep parts throughout), `healing`, `meshing`.
    */
   get loadPhase(): 'loading' | 'healing' | 'meshing' {
@@ -364,6 +364,8 @@ export class Viewer {
   onModel?: (nodes: NodeModel) => void;
   /** Meshes arrived: parts' detail in the node model changed. */
   onMeshes?: () => void;
+  /** `loadPhase` changed (the status line's spinner). Not onMeshes: nothing meshed has changed. */
+  onPhase?: () => void;
   /** A click or tap that didn't move the view: what's under it (or nothing), and the keys held. */
   /** A click or tap on the view (where, in client coordinates), and what's under it. */
   onPick?: (hit: Pick | undefined, keys: { add: boolean; clientX: number; clientY: number }) => void;
@@ -1774,11 +1776,11 @@ export class Viewer {
     if (tell) this.onMeshes?.();
   }
 
-  /** The status line's phase (`loadPhase`), onMeshes told when it changes. */
+  /** The status line's phase (`loadPhase`), onPhase told when it changes. */
   private setPhase(phase: 'loading' | 'healing' | 'meshing'): void {
     if (phase === this.phase) return;
     this.phase = phase;
-    this.onMeshes?.();
+    this.onPhase?.();
   }
 
   /**

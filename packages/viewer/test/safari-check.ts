@@ -90,9 +90,18 @@ const origin = `http://127.0.0.1:${port}`;
 // safaridriver, and a WebDriver session (one Safari window).
 const driverPort = await freePort();
 const sd: ChildProcess = spawn(driver, ['-p', String(driverPort)], { stdio: 'ignore' });
+// (Each request within STALL_MS, under Node's own 300 s: a page that stops drawing, its window minimized or the screen
+// asleep or locked, never goes idle, and is said so.)
+const STALL_MS = 240_000;
 const wd = async (method: string, at: string, body?: unknown): Promise<unknown> => {
-  const r = await fetch(`http://127.0.0.1:${driverPort}${at}`, { method,
-    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+  let r: Response;
+  try {
+    r = await fetch(`http://127.0.0.1:${driverPort}${at}`, { method, signal: AbortSignal.timeout(STALL_MS + 10_000),
+      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+  } catch (e) {
+    throw new Error(`${at}: no answer from Safari in ${STALL_MS / 1000} s (${(e as Error).message}): its page stops `
+      + 'drawing while its window is minimized or hidden, or the screen is asleep or locked; keep it in view');
+  }
   const j = await r.json() as { value: unknown };
   const v = j.value as { error?: string; message?: string } | null;
   if (!r.ok || (v && typeof v === 'object' && v.error)) throw new Error(`${at}: ${v?.error}: ${v?.message}`);
@@ -124,7 +133,7 @@ for (let t = 0; ; t++) {
     await new Promise((r) => setTimeout(r, 200));
   }
 }
-await wd('POST', `/session/${session}/timeouts`, { script: 600_000, pageLoad: 120_000 });
+await wd('POST', `/session/${session}/timeouts`, { script: STALL_MS, pageLoad: 120_000 });
 await wd('POST', `/session/${session}/window/rect`, { width: 1200, height: 800 });
 
 /** Runs `body` (an async function's body, in the page) and returns its value; a throw there fails the check. */
