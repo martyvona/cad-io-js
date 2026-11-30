@@ -225,7 +225,7 @@ ClosedTotals closedIntegral(const ClosedFace& face, const Antiderivative& A, dou
       for (int c = 0; c < K; c++) {
         auto integrand = [&](double t) { return memo.at(t, hdu)[c]; };
         for (size_t k = 0; k + 1 < br.size(); k++) {
-          add(c, floored(integrateSplit(integrand, br[k], br[k + 1], absTol[c], relTol)));
+          add(c, integrateSplit(integrand, br[k], br[k + 1], absTol[c], relTol));
         }
       }
       T.runOff.push_back({r.coedge, runOff});
@@ -266,8 +266,7 @@ ClosedTotals closedIntegral(const ClosedFace& face, const Antiderivative& A, dou
         for (int c = 0; c < K; c++) o[c] *= du;
       };
       for (int c = 0; c < K; c++) {
-        add(c, floored(cadgeom::quadrature::integrate([&](double x) { return memo.at(x, hdu)[c]; }, 0, 1, absTol[c],
-          relTol)));
+        add(c, cadgeom::quadrature::integrate([&](double x) { return memo.at(x, hdu)[c]; }, 0, 1, absTol[c], relTol));
       }
     }
     if (torus && std::fabs(windV) > M_PI) T.flags |= flagWinds;

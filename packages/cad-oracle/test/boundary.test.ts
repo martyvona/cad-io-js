@@ -24,8 +24,7 @@ test('projected circles: flagged projectedBoundary, the bound the projections\' 
   assert.deepEqual(m.flags, ['projectedBoundary']);
   // Each circle within the edge's tolerance (1e-6, the part's) times its length 4 pi: at most about 2.5e-5.
   assert.ok(m.boundary > 0 && m.boundary <= 2 * 1e-6 * 4 * Math.PI * 1.01, `${m.boundary}`);
-  // (The rest the quadrature's, at least its per-piece floor, 1e-7 of each piece: quad.h's kPieceRelFloor.)
-  assert.ok(m.area.error >= m.boundary && m.area.error - m.boundary <= 1e-5 * AREA, 'the bound in the error reported');
+  assert.ok(m.area.error >= m.boundary && m.area.error - m.boundary < 1e-9, 'the bound in the error reported');
   assert.equal(trusted(m, 1e-6), m.area.error <= 1e-6 * m.area.value);
   assert.ok(trusted(m, 1e-6), 'within 1e-6 of 20 pi');
   assert.ok(!trusted(m, 1e-9), 'not within 1e-9');

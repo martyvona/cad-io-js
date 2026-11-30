@@ -216,8 +216,8 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
     for (int c = 0; c < K; c++) {
       for (size_t k = 0; k + 1 < ends.size(); k++) {
         // The tolerance shared out by length, so the spans' errors sum to it.
-        const Estimate e = floored(integrateSplit([&](double a) { return memo.at(a, g)[c]; }, ends[k], ends[k + 1],
-          absTol[c] * (ends[k + 1] - ends[k]) / (a1 - a0), relTol));
+        const Estimate e = integrateSplit([&](double a) { return memo.at(a, g)[c]; }, ends[k], ends[k + 1],
+          absTol[c] * (ends[k + 1] - ends[k]) / (a1 - a0), relTol);
         out[c].value += e.value, out[c].error += e.error;
         if (e.status != Status::ok && out[c].status == Status::ok) out[c].status = e.status;
       }
@@ -557,8 +557,7 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
             for (int c = 0; c < K; c++) o[c] *= p.da;
           };
           for (int c = 0; c < K; c++) {
-            add(c, floored(integrateSplit([&](double x) { return memo.at(x, hda)[c]; }, x0, x1, absTol[c], relTol)),
-              1);
+            add(c, integrateSplit([&](double x) { return memo.at(x, hda)[c]; }, x0, x1, absTol[c], relTol), 1);
           }
         }
       }

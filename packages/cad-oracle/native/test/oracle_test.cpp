@@ -20,14 +20,6 @@
 using namespace cadoracle;
 using cadgeom::Model;
 
-/**
- * Converged, for the reference faces: an error within 100 x the per-piece floor of the value (kFloor of each
- * piece's |value|, the pieces' sum at least the whole's and more where they cancel); the values themselves to 1e-9.
- */
-constexpr double kConverged = 1e-5;
-/** The per-piece floor (quad.h's kPieceRelFloor), written here on its own so a wrong constant fails. */
-constexpr double kFloor = 1e-7;
-
 namespace {
 
 /** A value within the fact's tolerance, or within 10 times the oracle's own error estimate. */
@@ -107,13 +99,7 @@ TEST_CASE("every reference face's area, by kind, at every variant") {
         unsupported[r.name]++;
         continue;
       }
-      // Every engine's stated error at least the floor of its value.
-      // Every engine's stated error at least the floor of its value where it integrates loop pieces (a face with
-      // no loops, a whole sphere, torus or revolution, is in closed form or one profile integral).
-      if (model.faceLoopCount(fa.face) > 0) {
-        CHECK(!(m.area.error < (1 - 1e-9) * kFloor * std::fabs(m.area.value)));
-      }
-      if (!trusted(m, kConverged)) {
+      if (!trusted(m, 1e-9)) {
         ::check::fail(__FILE__, __LINE__, what + ": not trusted: status " + std::to_string(int(m.area.status))
           + ", flags " + std::to_string(m.flags) + ", error " + ::check::show(m.area.error) + ", " + m.why);
         continue;
@@ -345,7 +331,7 @@ TEST_CASE("case-periodic's torus band (between its minor circles at u = 1 and 2)
       const FaceMeasure m = oracle.face(f);
       const double expected = 2 * M_PI * 3 * 1 * r.scale * r.scale, off = std::fabs(m.area.value - expected);
       CHECK((m.flags & flagWinds) != 0);
-      CHECK(trusted(m, kConverged));
+      CHECK(trusted(m, 1e-9));
       if (!(off <= 1e-9 * expected && off <= m.area.error + 4e-16 * expected)) {
         ::check::fail(__FILE__, __LINE__, std::string(r.variant) + ": " + ::check::show(m.area.value) + " vs "
           + ::check::show(expected) + " (error " + ::check::show(m.area.error) + ")");
@@ -367,7 +353,7 @@ TEST_CASE("faceIntegral: |n| is face()'s area; n over a closed body sums to 0") 
     for (int f = 0; f < model.faces(); f++) {
       const FaceMeasure m = oracle.face(f);
       // (A face whose loops wind a period: its area takes the seam's term, other integrals don't, refused.)
-      if (!trusted(m, kConverged) || (m.flags & flagWinds)) continue;
+      if (!trusted(m, 1e-9) || (m.flags & flagWinds)) continue;
       const Estimate a = oracle.faceIntegral(f, g)[0];
       CHECK(a.status == Status::ok);
       if (!(std::fabs(a.value - m.area.value) <= 1e-9 * m.area.value + 10 * (a.error + m.area.error))) {
