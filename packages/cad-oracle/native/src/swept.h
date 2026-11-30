@@ -25,6 +25,36 @@
 
 namespace cadoracle {
 
+/** C' across a joint past this fraction of its size apart: a kink (kinks). */
+inline constexpr double kKinkJump = 1e-4;
+/** Where C' is taken either side of a joint: this fraction of the way to the nearer joint (or span end). */
+inline constexpr double kKinkStep = 1e-7;
+
+/**
+ * The parameters inside `span` where curve c kinks: its joints where it may be no smoother than C0 (Curve::joints: a
+ * B-spline's knots of full multiplicity, a composite's or polyline's joints) at which C' either side, kKinkStep of the
+ * way to the next joint, differs by more than kKinkJump of its size. A projection in the curve's parameter kinks only
+ * there: a chain of Bezier segments joined smoothly has every knot a joint by its multiplicity and none a kink, and
+ * splitting an integral at each (sit-stand #1655's edges: some 270 each over 0.0057 of parameter) costs a rule per
+ * span for nothing. A kink left out (smaller than kKinkJump) the adaptive rule bisects to.
+ */
+inline void kinks(const Curve& c, Range span, std::vector<double>& out) {
+  std::vector<double> js;
+  c.joints(span, 0, js);
+  out.clear();
+  for (size_t i = 0; i < js.size(); i++) {
+    const double k = js[i], lo = i ? js[i - 1] : span.lo, hi = i + 1 < js.size() ? js[i + 1] : span.hi;
+    const double h = kKinkStep * std::fmin(k - lo, hi - k);
+    cadgeom::CurvePoint a, b;
+    if (!(h > 0) || c.eval(k - h, 1, a) != cadgeom::Status::ok || c.eval(k + h, 1, b) != cadgeom::Status::ok) {
+      out.push_back(k);
+      continue;
+    }
+    const double size = std::fmax(cadgeom::norm(a.d1), cadgeom::norm(b.d1));
+    if (!(cadgeom::norm(a.d1 - b.d1) <= kKinkJump * size)) out.push_back(k);
+  }
+}
+
 /** A piece of a loop in (u, v): its coedge between p-curve parameters, the whole periods added to it. */
 struct SweptPiece {
   int coedge, loop;
