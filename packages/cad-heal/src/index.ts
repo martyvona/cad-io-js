@@ -137,29 +137,27 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
     if (collapse) collapseSaid(collapse, diagnostics), fixed = collapse.model;
   }
   const edit = new ModelEdit(fixed);
-  const g = new Geometry(geom, new Uint8Array(fixed.buffer));
+  // (Kept to the end: coincidentEdges and orientShells' face measures take its projections where the model's bytes
+  // are still fixed's.)
+  using g = new Geometry(geom, new Uint8Array(fixed.buffer));
   let curves: CurvesRecord, healed: BrepData;
   // Edges coincident within their tolerance merged, on the curves as fixed (their ranges as the curves' fixes derived
   // them): rows change from here, so the curves' record is taken onto the merged rows. Where the curves' fixes left
   // the model's bytes as they were, on the curves step's geometry, its projections of bare uses made (on a free-form
   // part of bare uses seconds of each step's time: sit-stand #1655's; mergeCoincident compares the bytes).
   let merge: CoincidentResult | undefined;
-  try {
-    // pcurveTight's faces first, on the projections the curves' fixes then reuse.
-    let tight: Tight | undefined;
-    if (fixes.has('pcurveTight')) {
-      progress('pcurveTight');
-      tight = tightFaces(g, fixed, fit);
-      tightSaid(fixed, tight, fit, diagnostics);
-    }
-    curves = healCurves(g, fixed, fixes, edit, diagnostics, undefined, progress, fit, tight?.fit);
-    healed = compactCurves(edit.finish(), sourceCurves);
-    if (fixes.has('coincidentEdges')) {
-      progress('coincidentEdges');
-      merge = mergeCoincident(geom, healed, curves.ranges, { geometry: g, model: fixed });
-    }
-  } finally {
-    g.dispose();
+  // pcurveTight's faces first, on the projections the curves' fixes then reuse.
+  let tight: Tight | undefined;
+  if (fixes.has('pcurveTight')) {
+    progress('pcurveTight');
+    tight = tightFaces(g, fixed, fit);
+    tightSaid(fixed, tight, fit, diagnostics);
+  }
+  curves = healCurves(g, fixed, fixes, edit, diagnostics, undefined, progress, fit, tight?.fit);
+  healed = compactCurves(edit.finish(), sourceCurves);
+  if (fixes.has('coincidentEdges')) {
+    progress('coincidentEdges');
+    merge = mergeCoincident(geom, healed, curves.ranges, { geometry: g, model: fixed });
   }
   if (merge) {
     coincidentSaid(merge, tolerances(healed).part, diagnostics);
@@ -228,7 +226,10 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
     }
     const fluxes = new Map<number, { c: [number, number, number]; flux: [Estimate, Estimate, Estimate] }>();
     const fs = (() => {
-      using o = new Oracle(om, healed.buffer, { relTol: JUDGE_REL_TOL });
+      // (Given the curves step's projections of the bare uses where the model is still its bytes: made there once,
+      // else the oracle makes its own, the same.)
+      using o = new Oracle(om, healed.buffer, { relTol: JUDGE_REL_TOL,
+        ...sameBytes(healed, fixed) ? { projections: bareProjections(g, healed) } : {} });
       using g2 = new Geometry(geom, new Uint8Array(healed.buffer));
       // (Only where the face has area enough for its loops' sign to mean something: more than 4 x its error and
       // than its perimeter times the part's tolerance. A sliver's signed sum is rounding: the bicycle's #2757 has
@@ -330,6 +331,22 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
     split || close || collapse || merge || trim || touch ? given : undefined, loose);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
+}
+
+/** The face API's projection records (Geometry.projectionRecord) of every coedge without a p-curve, concatenated, for
+ * an oracle on the same bytes (OracleOptions.projections); one it can't project left out (the oracle's own then). */
+function bareProjections(g: Geometry, d: BrepData): Float64Array {
+  const parts: Float64Array[] = [];
+  let n = 0;
+  for (let c = 0; c < rowCount(d, 'coedge'); c++) {
+    if (d.coedge.pcurve[c]! >= 0) continue;
+    const r = g.projectionRecord(c);
+    if (r instanceof Float64Array) parts.push(r), n += r.length;
+  }
+  const out = new Float64Array(n);
+  let at = 0;
+  for (const r of parts) out.set(r, at), at += r.length;
+  return out;
 }
 
 /** pcurveTight's faces said: those caught (a warning, the fits they take), those it couldn't keep (an info). */
