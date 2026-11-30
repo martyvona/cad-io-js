@@ -3,14 +3,15 @@
 // loaders dropped): STEP (step-import), glTF and GLB (gltf-import), three.js JSON (threejs-import), 3MF (3mf-import).
 // The scene comes first, without its parts' B-rep models and outlines (an outline is a function, which can't cross
 // to another thread), its mesh parts' levels with it; then, with Heal B-reps, the models healed (cad-heal) in the
-// tessellation pool's workers, several at once, its progress as the import's healing phase; then each placed brep
+// tessellation pool's workers, several at once, its progress as the import's healing phase, and which parts are still
+// to heal (the healing and healed events: the tree's spinners); then each placed brep
 // part's mesh as tessellation delivers it, with its B-rep model and analysis handed over to the page (the buffers
 // transferred: handOver below); then the end, with healing's and the tessellation's diagnostics and what meshed it.
 
 import { faceOutlines, openAnalysis, openBrep } from 'cad-brep';
 import { chooseLod, partInstances, tessellateScene, type Diagnostic, type LodWanted,
   type Measures, type Mesh, type Scene, type SceneBounds, TARGETS, type TargetName } from 'cad-scene';
-import { healScene, poolHealer } from 'cad-heal';
+import { healScene, type PartHealer, poolHealer } from 'cad-heal';
 import type { PoolTessellator } from 'tess-workers/browser';
 import { import3mf } from '3mf-import';
 import { importGltf, type GltfImportOptions } from 'gltf-import';
@@ -97,6 +98,13 @@ function importTaken(source: ModelSource, gltf: GltfImportOptions, step: Pick<Im
 export type ModelEvent =
   /** What the import is doing, before the scene (STEP's phases, step-import's ImportProgress). */
   | { type: 'importing'; progress: ImportProgress }
+  /**
+   * Healing's parts (by index) still to heal: every one it heals as it begins (healed events follow, one each), none
+   * once it has ended.
+   */
+  | { type: 'healing'; parts: number[] }
+  /** A part healed (or its healing failed: its model as it was). */
+  | { type: 'healed'; part: number }
   /** The scene, and how many of its parts' edges are to be found (edges events follow, one each). */
   | { type: 'scene'; scene: Scene; edgeParts: number }
   /**
@@ -403,15 +411,27 @@ export async function healIn(scene: Scene, settings: Partial<TessellationSetting
     let told = -Infinity;
     // (Marked before the first part changes: a cancel or a throw leaves its models part healed.)
     healings.set(scene, { key: PART_HEALED, diagnostics: [] });
-    await healScene(scene, { heal: !!key, fixes: settings.healFixes, ...(settings.healFit === undefined ? {}
-      : { pcurveFitTolerance: settings.healFit }), concurrency: workers,
-      healer: poolHealer(pool, HEAL_MODULE),
-      onPart: (done, total) => {
-        const t = performance.now();
-        if (cancelled() || (done < total && t - told < PROGRESS_MS)) return;
-        told = t;
-        emit({ type: 'importing', progress: { phase: 'healing', done, total } });
-      } });
+    // The parts healScene heals (healing off: those healed before, put back), each told as it's done.
+    const index = new Map<unknown, number>(scene.parts.flatMap((p, i) => (p.brep && (key || p.brep.analysis)
+      ? [[p.brep.model, i] as const] : [])));
+    emit({ type: 'healing', parts: [...index.values()] });
+    const healer = poolHealer(pool, HEAL_MODULE);
+    const tellHealed: PartHealer = (req, progress) => healer(req, progress).finally(() => {
+      const part = index.get(req.model);
+      if (part !== undefined && !cancelled()) emit({ type: 'healed', part });
+    });
+    try {
+      await healScene(scene, { heal: !!key, fixes: settings.healFixes, ...(settings.healFit === undefined ? {}
+        : { pcurveFitTolerance: settings.healFit }), concurrency: workers, healer: tellHealed,
+        onPart: (done, total) => {
+          const t = performance.now();
+          if (cancelled() || (done < total && t - told < PROGRESS_MS)) return;
+          told = t;
+          emit({ type: 'importing', progress: { phase: 'healing', done, total } });
+        } });
+    } finally {
+      if (!cancelled()) emit({ type: 'healing', parts: [] });
+    }
     // (Kept apart from the scene's own, as healing's.)
     const diagnostics = scene.diagnostics.splice(before);
     if (cancelled()) return [];

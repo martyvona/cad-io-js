@@ -145,8 +145,11 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     const events: ModelEvent[] = [];
     const transfers: ArrayBuffer[][] = [];
     const told: string[] = [];
+    const order: string[] = [], healing: Extract<ModelEvent, { type: 'healing' | 'healed' }>[] = [];
     await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, tessellation, (e, t) => {
+      if (e.type !== 'importing') order.push(e.type);
       if (e.type === 'importing') told.push(e.progress.phase);
+      else if (e.type === 'healing' || e.type === 'healed') healing.push(e);
       else {
         events.push(e);
         transfers.push(t ?? []);
@@ -158,6 +161,14 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     assert.deepEqual(events.map((e) => e.type), ['scene', ...requests.map(() => 'mesh'), 'done']);
     assert.equal(requests.length, 5);
     const scene = (events[0] as { scene: Scene }).scene;
+    // Healing's parts, every part with a model, as it begins; each healed (once); none left as it ends; before any
+    // mesh.
+    const brep = scene.parts.flatMap((p, i) => (p.brep ? [i] : []));
+    assert.deepEqual(order, ['scene', 'healing', ...brep.map(() => 'healed'), 'healing', ...requests.map(() => 'mesh'),
+      'done']);
+    assert.deepEqual(healing[0], { type: 'healing', parts: brep });
+    assert.deepEqual(healing.slice(1, -1).map((e) => (e as { part: number }).part).sort((a, b) => a - b), brep);
+    assert.deepEqual(healing.at(-1), { type: 'healing', parts: [] });
     assert.doesNotThrow(() => structuredClone(scene));
     // Meshes with their buffers to transfer: positions, indices, and the faces' outlines (the fake's one face is the
     // representation's id, not one of the file's faces, so every face of the file counts as failed: outlined from
@@ -212,7 +223,7 @@ test('loadModelIn: cancelled, it stops: after the scene, or before meshing', { s
   const events: ModelEvent[] = [];
   let stop = false;
   const run = loadModelIn({ input: bytes }, DEFAULT_SETTINGS, 2, tessellation, (e) => {
-    if (e.type !== 'importing') events.push(e);
+    if (e.type !== 'importing' && e.type !== 'healing' && e.type !== 'healed') events.push(e);
     if (e.type === 'mesh') stop = true;
   }, () => stop);
   await run;
@@ -524,9 +535,13 @@ test('meshModelIn (Mesh again) with other healing: as imported, healed as asked;
     takeBack(kept!, handed(events));
     return kept!;
   };
+  // (Healing's events, the last run's: the parts still to heal as it begins, each healed, none as it ends.)
+  let heals: string[] = [];
   const again = async (scene: Scene, settings: typeof off, cancelled = () => false) => {
     const f = fake(), events: ModelEvent[] = [];
     await meshModelIn(scene, settings, 3, f.tessellation, (e) => events.push(e), cancelled);
+    heals = events.flatMap((e) => e.type === 'healing' ? [`healing ${e.parts.length}`]
+      : e.type === 'healed' ? ['healed'] : []);
     takeBack(scene, handed(events));
     const done = events.find((e) => e.type === 'done') as Extract<ModelEvent, { type: 'done' }> | undefined;
     return { runs: f.runs.length, said: done ? healingSaid(done.diagnostics) : undefined };
@@ -537,13 +552,16 @@ test('meshModelIn (Mesh again) with other healing: as imported, healed as asked;
   const imported = kept.parts.map((p) => bytes(p.brep!.model));
   // As imported again: nothing healed, nothing run.
   assert.deepEqual(await again(kept, off), { runs: 0, said: [] });
+  assert.deepEqual(heals, [], 'nothing healed, nothing said');
   const a = await again(kept, on);
   assert.equal(a.runs, 4);
+  assert.deepEqual(heals, ['healing 4', 'healed', 'healed', 'healed', 'healed', 'healing 0']);
   assert.ok(a.said!.includes('strayPole'));
   const stray = kept.parts.findIndex((p) => p.name === 'stray'), healed = bytes(kept.parts[stray]!.brep!.model);
   assert.notEqual(healed, imported[stray]);
   // The same healing again: kept, the same diagnostics, nothing run.
   assert.deepEqual(await again(kept, on), { runs: 0, said: a.said });
+  assert.deepEqual(heals, []);
   assert.equal(bytes(kept.parts[stray]!.brep!.model), healed);
   const healedBytes = kept.parts.map((p) => bytes(p.brep!.model));
   // Off: each healed part put back as its source in place, but the moved pole, which stays, said.

@@ -432,19 +432,29 @@ for (const extra of process.env.EXTRA?.split(',') ?? []) {
     return undefined;
   });
 }
-// The tree's spinners: while the bicycle loads (without the cache), and while it's meshed again, a part's row has
-// one (its `loading` class, its tooltip saying still meshing) exactly while its part is still to be meshed (judged
-// apart from the viewer's own record: its mesh not yet in the scene graph, or for Mesh again not yet replaced), and
-// an assembly's while it holds such a part (compared once the rows have caught up: two frames with no part done);
-// none once it's done.
+// The tree's spinners: while the bicycle loads (without the cache, healed), and while it's meshed again, a part's row
+// has one (its `loading` class, its tooltip saying still healing or meshing) exactly while its part is still to be
+// healed or meshed (meshing judged apart from the viewer's own record: its mesh not yet in the scene graph, or for Mesh
+// again not yet replaced; healing by the parts the model worker says are still to heal), healing's (a ring's mask,
+// its `healing` class) while it's still to heal, meshing's (a triangle's) after; an assembly's while it holds such a
+// part, healing's while any is still to heal; never the top node's (compared once the rows have caught up: two frames
+// with nothing done); none once it's done. The status line's spinner healing's while it says healing, meshing's while
+// it says meshing.
 await check('tree spinners', async () => {
   const r = await page('?check', `(async () => {
     const v = globalThis.viewer;
     v.settings.cache = false;
+    v.settings.heal = true;
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const status = document.getElementById('status');
+    const mask = (el, pseudo) => {
+      const st = getComputedStyle(el, pseudo);
+      return st.maskImage || st.webkitMaskImage;
+    };
     const watch = async (run, again) => {
-      const out = { compared: 0, busy: 0, wrong: [], titled: 0 };
-      let done = false;
+      const out = { compared: 0, busy: 0, healingRows: 0, meshingRows: 0, mixed: 0, wrong: [], titled: 0, icons: [],
+        statusWrong: [], statusHealing: 0, statusMeshing: 0 };
+      let done = false, healEnded = false;
       // (Each part's mesh as Mesh again starts: replaced once it's meshed again.)
       const before = again ? new Map([...v.graph.meshed].map(([i, m]) => [i, m.mesh])) : undefined;
       const waiting = (i) => before ? v.graph?.meshed.get(i)?.mesh === before.get(i) : !v.graph?.meshed.has(i);
@@ -453,24 +463,46 @@ await check('tree spinners', async () => {
         const at = v.pendingVersion;
         await frame();
         await frame();
+        // (Healing's spinner until healing has ended: from the start of a load that heals, through "meshed 0 of"
+        // as its scene comes, until every part is healed.)
+        const text = status.textContent, healingStatus = status.classList.contains('healing');
+        const healed = /: healed (\\d+) of (\\d+)/.exec(text), meshed = /: meshed (\\d+) of/.exec(text);
+        if (healed && healed[1] === healed[2] || meshed && +meshed[1] > 0) healEnded = true;
+        const want = /: (healed \\d+ of|healing)/.test(text) || meshed ? !again && !healEnded : undefined;
+        if (want !== undefined) {
+          out[want ? 'statusHealing' : 'statusMeshing']++;
+          if (healingStatus !== want) out.statusWrong.push(text);
+        }
         const panel = ui.panel();
         if (done || !panel || v.pendingVersion !== at) continue;
         panel.expandAll?.();
         const m = panel.model;
         out.compared++;
-        if ([...m.nodes].some((x) => x.kind === 'part' && x.object?.userData.cad === 'part'
-          && waiting(x.object.userData.part))) out.busy++;
+        const isPart = (x) => x.kind === 'part' && x.object?.userData.cad === 'part';
+        if ([...m.nodes].some((x) => isPart(x) && waiting(x.object.userData.part))) out.busy++;
+        const holds = (k, f) => { const x = m.nodes[k]; return isPart(x) ? f(x.object.userData.part)
+          : (x.children ?? []).some((c) => holds(c, f)); };
+        // (Parts' rows healing and meshing at once while healing: each switched as it's healed.)
+        const partRows = [...document.querySelectorAll('.tree-row.loading')]
+          .filter((row) => isPart(m.nodes[+row.dataset.id]));
+        if (healingStatus && partRows.some((row) => row.classList.contains('healing'))
+          && partRows.some((row) => !row.classList.contains('healing'))) out.mixed++;
         for (const row of document.querySelectorAll('.tree-row')) {
           if (row.style.display === 'none' || row.dataset.id === undefined) continue;
           const n = m.nodes[+row.dataset.id];
-          let want = false;
-          const isPart = (x) => x.kind === 'part' && x.object?.userData.cad === 'part';
-          const holds = (k) => { const x = m.nodes[k]; return isPart(x) ? waiting(x.object.userData.part)
-            : (x.children ?? []).some(holds); };
-          if (n.kind === 'part' || n.kind === 'assembly') want = holds(n.id);
-          const has = row.classList.contains('loading');
+          const shown = (n.kind === 'part' || n.kind === 'assembly') && (n.parent >= 0 || isPart(n));
+          const heals = shown && holds(n.id, (i) => v.unhealed.has(i));
+          const want = heals ? 'healing' : shown && holds(n.id, waiting) ? 'meshing' : null;
+          const has = row.classList.contains('loading') ? row.classList.contains('healing') ? 'healing' : 'meshing'
+            : null;
           if (has !== want) out.wrong.push([n.kind, n.name, has, want]);
-          if (has && row.title.endsWith('(still meshing)')) out.titled++;
+          if (has && row.title.endsWith('(still ' + has + ')')) out.titled++;
+          if (has === 'healing') out.healingRows++;
+          if (has === 'meshing') out.meshingRows++;
+          if (has && out.icons.length < 40) {
+            const icon = mask(row.querySelector('.tree-name'), '::after');
+            out.icons.push([has, icon.includes('circle'), icon.includes('13.63')]);
+          }
         }
       }
       await p;
@@ -483,15 +515,23 @@ await check('tree spinners', async () => {
     const again = ui.gui.controllersRecursive().find((c) => c._name === 'Mesh again');
     const remesh = await watch(() => again.getValue().call(again.object), true);
     return { load, remesh };
-  })()`) as { after: Record<string, { compared: number; busy: number; wrong: unknown[]; titled: number;
-    after: number }> };
+  })()`) as { after: Record<string, { compared: number; busy: number; healingRows: number; meshingRows: number;
+    mixed: number; wrong: unknown[]; titled: number; icons: [string, boolean, boolean][]; statusWrong: string[];
+    statusHealing: number; statusMeshing: number; after: number }> };
   const j = JSON.stringify(r.after);
   for (const k of ['load', 'remesh']) {
     const a = r.after[k]!;
-    expect(a.busy >= 3 && a.wrong.length === 0 && a.titled > 0, `${k}: spinners on the parts still to mesh and `
-      + `what holds them, only: ${j}`);
+    expect(a.busy >= 3 && a.wrong.length === 0 && a.titled > 0 && a.meshingRows > 0, `${k}: spinners on the parts `
+      + `still to heal or mesh and what holds them, only: ${j}`);
+    expect(a.icons.every(([has, ring, triangle]) => has === 'healing' ? ring && !triangle : triangle && !ring),
+      `${k}: healing's ring, meshing's triangle: ${j}`);
+    expect(a.statusWrong.length === 0 && a.statusMeshing > 0, `${k}: the status line's spinner: ${j}`);
     expect(a.after === 0, `${k}: none once done: ${j}`);
   }
+  // (The load heals; Mesh again, with the same healing, doesn't.)
+  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.remesh!.healingRows === 0,
+    `healing's spinners while the load heals: ${j}`);
+  expect(r.after.load!.mixed > 0, `each part's healing spinner gone as it's healed, meshing's in its place: ${j}`);
   return undefined;
 });
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
