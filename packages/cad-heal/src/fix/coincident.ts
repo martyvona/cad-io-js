@@ -343,6 +343,11 @@ export class Topo {
   }
 }
 
+const sameBytes = (x: BrepData, y: BrepData) => {
+  const a = new Uint8Array(x.buffer), b = new Uint8Array(y.buffer);
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+};
+
 /** A pair to merge: coedge a runs into vertex v, b out of it, in one loop of face f. */
 export interface Pair {
   f: number;
@@ -1042,9 +1047,12 @@ function crossesMore(module: GeomModule, g: Geometry, d: BrepData, w: ReturnType
  * coincidentEdges on a model: every pair merged (one at a time, the model written and measured again after each), or
  * undefined where there's none. `ranges` the given model's edges' parameters at start and end where known (the curves
  * step's, which the face API takes a while to derive for an edge whose range the source leaves out; NaN: not known).
+ * `shared`: a geometry on `model`, used for the first round where `model`'s bytes are `given`'s (its projections of
+ * bare uses, which a free-form part can take seconds to make, reused); the caller's to dispose.
  */
-export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Float64Array):
-  CoincidentResult | undefined {
+export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Float64Array,
+  shared?: { geometry: Geometry; model: BrepData }): CoincidentResult | undefined {
+  const reuse = shared && sameBytes(shared.model, given) ? shared.geometry : undefined;
   let d = given;
   const merged: Merged[] = [], removed: number[] = [];
   let dropped = 0;
@@ -1054,7 +1062,8 @@ export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Fl
   // Each given edge's parameters as derived once (rows of the given model).
   const known = new Map<number, [number, number] | undefined>();
   for (let round = 0; round < MAX_MERGES; round++) {
-    const tol = tolerances(d), g = new Geometry(module, new Uint8Array(d.buffer));
+    const tol = tolerances(d), mine = !(round === 0 && reuse);
+    const g = mine ? new Geometry(module, new Uint8Array(d.buffer)) : reuse!;
     let done: ReturnType<typeof apply>, w: ReturnType<Topo['write']> | undefined;
     const params: Params = (e) => {
       const r0 = d.edge.range[2 * e]!, r1 = d.edge.range[2 * e + 1]!;
@@ -1122,7 +1131,7 @@ export function mergeCoincident(module: GeomModule, given: BrepData, ranges?: Fl
         tried.add(key);
       }
     } finally {
-      g.dispose();
+      if (mine) g.dispose();
     }
     if (!done) break;
     const removedIds = [...done.t.removedFaces].map((f) => d.face.id[f]!);
