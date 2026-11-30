@@ -453,7 +453,7 @@ await check('tree spinners', async () => {
     };
     const watch = async (run, again) => {
       const out = { compared: 0, busy: 0, healingRows: 0, meshingRows: 0, mixed: 0, wrong: [], titled: 0, icons: [],
-        statusWrong: [], statusHealing: 0, statusMeshing: 0 };
+        statusWrong: [], statusLoading: 0, statusHealing: 0, statusMeshing: 0 };
       let done = false, healEnded = false;
       // (Each part's mesh as Mesh again starts: replaced once it's meshed again.)
       const before = again ? new Map([...v.graph.meshed].map(([i, m]) => [i, m.mesh])) : undefined;
@@ -463,15 +463,18 @@ await check('tree spinners', async () => {
         const at = v.pendingVersion;
         await frame();
         await frame();
-        // (Healing's spinner until healing has ended: from the start of a load that heals, through "meshed 0 of"
-        // as its scene comes, until every part is healed.)
-        const text = status.textContent, healingStatus = status.classList.contains('healing');
+        // (The plain spinner while the file is read, through "meshed 0 of" as its scene comes, until healing
+        // begins; healing's until every part is healed; meshing's after, and throughout Mesh again.)
+        const text = status.textContent;
+        const has = status.classList.contains('healing') ? 'healing' : status.classList.contains('meshing')
+          ? 'meshing' : 'loading';
         const healed = /: healed (\\d+) of (\\d+)/.exec(text), meshed = /: meshed (\\d+) of/.exec(text);
         if (healed && healed[1] === healed[2] || meshed && +meshed[1] > 0) healEnded = true;
-        const want = /: (healed \\d+ of|healing)/.test(text) || meshed ? !again && !healEnded : undefined;
+        const want = /: (healed \\d+ of|healing)/.test(text) ? healEnded ? 'meshing' : 'healing'
+          : meshed ? again || healEnded ? 'meshing' : 'loading' : /: importing/.test(text) ? 'loading' : undefined;
         if (want !== undefined) {
-          out[want ? 'statusHealing' : 'statusMeshing']++;
-          if (healingStatus !== want) out.statusWrong.push(text);
+          out[want === 'healing' ? 'statusHealing' : want === 'meshing' ? 'statusMeshing' : 'statusLoading']++;
+          if (has !== want) out.statusWrong.push(text + ': ' + has);
         }
         const panel = ui.panel();
         if (done || !panel || v.pendingVersion !== at) continue;
@@ -485,7 +488,7 @@ await check('tree spinners', async () => {
         // (Parts' rows healing and meshing at once while healing: each switched as it's healed.)
         const partRows = [...document.querySelectorAll('.tree-row.loading')]
           .filter((row) => isPart(m.nodes[+row.dataset.id]));
-        if (healingStatus && partRows.some((row) => row.classList.contains('healing'))
+        if (has === 'healing' && partRows.some((row) => row.classList.contains('healing'))
           && partRows.some((row) => !row.classList.contains('healing'))) out.mixed++;
         for (const row of document.querySelectorAll('.tree-row')) {
           if (row.style.display === 'none' || row.dataset.id === undefined) continue;
@@ -517,7 +520,7 @@ await check('tree spinners', async () => {
     return { load, remesh };
   })()`) as { after: Record<string, { compared: number; busy: number; healingRows: number; meshingRows: number;
     mixed: number; wrong: unknown[]; titled: number; icons: [string, boolean, boolean][]; statusWrong: string[];
-    statusHealing: number; statusMeshing: number; after: number }> };
+    statusLoading: number; statusHealing: number; statusMeshing: number; after: number }> };
   const j = JSON.stringify(r.after);
   for (const k of ['load', 'remesh']) {
     const a = r.after[k]!;
@@ -529,7 +532,8 @@ await check('tree spinners', async () => {
     expect(a.after === 0, `${k}: none once done: ${j}`);
   }
   // (The load heals; Mesh again, with the same healing, doesn't.)
-  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.remesh!.healingRows === 0,
+  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.load!.statusLoading > 0
+    && r.after.remesh!.healingRows === 0,
     `healing's spinners while the load heals: ${j}`);
   expect(r.after.load!.mixed > 0, `each part's healing spinner gone as it's healed, meshing's in its place: ${j}`);
   return undefined;
@@ -6778,7 +6782,9 @@ await check('tree scrolls sideways', async () => {
   return undefined;
 });
 // The status line stays while a load is under way, however long it says nothing new (a file held back here; a slow
-// part's meshing alike), a spinner before its text, and fades 5 s after the load ends, the spinner gone.
+// part's meshing alike), a spinner before its text, and fades 5 s after the load ends, the spinner gone. The plain
+// spinner while the file is read (after another load's meshing too), meshing's from its scene (no healing in check
+// pages), told with each status.
 await check('status kept while loading', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -6789,13 +6795,38 @@ await check('status kept while loading', async () => {
     const fetch0 = window.fetch;
     window.fetch = async (...a) => (await wait(6500), fetch0(...a));
     const t = performance.now();
+    // (An icon's spinner without the plain ring's border.)
+    const kind = () => (['healing', 'meshing'].filter((c) => status.classList.contains(c)).join() || 'plain') + ' '
+      + getComputedStyle(status, '::before').borderTopWidth;
+    const told = [], onStatus = viewer.onStatus;
+    viewer.onStatus = (text) => {
+      onStatus?.(text);
+      told.push(text.replace(/^as1\\.stp: /, '').replace(/\\d+/g, 'N') + ': ' + kind());
+    };
     const loaded = cadViewer.load('/content/as1.stp');
     await wait(6000);
     const spinner = () => getComputedStyle(status, '::before').animationName;
     const out = { during: faded(), text: status.textContent, busy: status.classList.contains('busy'),
-      spinning: spinner() };
+      spinning: spinner(), kindDuring: kind() };
     await loaded;
+    viewer.onStatus = onStatus;
+    out.told = [...new Set(told)];
     window.fetch = fetch0;
+    // A load started while Mesh again meshes (which it stops): the plain spinner while reading all the same.
+    const bytes = await (await fetch('/content/as1.stp')).arrayBuffer();
+    viewer.settings.cache = false;
+    const reading = [];
+    viewer.onStatus = (text) => {
+      onStatus?.(text);
+      // (Its classes alone: a load not through the controls has no busy spinner once Mesh again's ends.)
+      if (/importing/.test(text)) reading.push(kind().split(' ')[0]);
+    };
+    ui.gui.controllersRecursive().find((c) => c._name === 'Mesh again').$button.click();
+    await wait(30);
+    out.meshingThen = viewer.loading;
+    await viewer.load({ name: 'as1.stp', bytes });
+    viewer.onStatus = onStatus;
+    out.reading = [...new Set(reading)];
     out.ended = faded();
     out.busyAfter = status.classList.contains('busy');
     out.spinningAfter = spinner();
@@ -6806,11 +6837,17 @@ await check('status kept while loading', async () => {
   })()`);
   const j = JSON.stringify(r.after);
   const o = r.after as { during: boolean; text: string; busy: boolean; spinning: string; ended: boolean;
-    busyAfter: boolean; spinningAfter: string; after: boolean };
+    busyAfter: boolean; spinningAfter: string; after: boolean; kindDuring: string; told: string[];
+    meshingThen: boolean; reading: string[] };
   expect(!o.during && /loading/.test(o.text), `shown while the file is held back: ${j}`);
   expect(!o.ended && o.after, `faded 5 s after the load: ${j}`);
   expect(o.busy && o.spinning === 'status-spin' && !o.busyAfter && o.spinningAfter === 'none',
     `a spinner while loading, none after: ${j}`);
+  expect(o.kindDuring === 'plain 2px' && o.told.length > 2 && o.told.every((x) => x.startsWith('importing')
+    ? x.endsWith(': plain 2px') : /^(meshed|showing)/.test(x) ? x.endsWith(': meshing 0px') : true)
+    && o.told.some((x) => x.startsWith('importing')) && o.told.some((x) => x.startsWith('meshed')),
+  `the plain spinner while reading, meshing's after: ${j}`);
+  expect(o.meshingThen && JSON.stringify(o.reading) === '["plain"]', `a load started while meshing: ${j}`);
   return undefined;
 });
 // The status line fades 5 s after it last changed, and comes back when it changes; the details too, but only while

@@ -245,13 +245,15 @@ export class Viewer {
   private pendingVersion = 0;
   /** The scene's parts healing is still to heal (the tree's healing spinners: NodeModel.loadingPhase), by index. */
   private readonly unhealed = new Set<number>();
-  private healPhase = false;
+  /** A load's settings heal: its parts' rows healing's from the scene, before healing names them. */
+  private healExpected = false;
+  private phase: 'loading' | 'healing' | 'meshing' = 'loading';
   /**
-   * Whether healing is under way, or still to come in a load that heals (before its parts are known): the status
-   * line's healing spinner (ui.ts); meshing's after.
+   * What a load or Mesh again is doing, for the status line's spinner (ui.ts, told by onMeshes): `loading` (reading
+   * the file, until healing or meshing begins: a file without B-rep parts throughout), `healing`, `meshing`.
    */
-  get healing(): boolean {
-    return this.healPhase;
+  get loadPhase(): 'loading' | 'healing' | 'meshing' {
+    return this.phase;
   }
   /** The load whose scene is shown whole (every part added): what Mesh again meshes in place. */
   private shown = 0;
@@ -1495,7 +1497,9 @@ export class Viewer {
     const mb = src.size / 1e6;
     const importing = `${src.name}: importing${mb >= 1 ? ` ${Math.round(mb)} MB` : ''}`;
     // (Healing first, where the settings heal: its parts known once the scene comes.)
-    this.setUnhealed([], !!this.settings.heal);
+    this.healExpected = !!this.settings.heal;
+    this.setUnhealed([]);
+    this.setPhase('loading');
     this.onStatus?.(`${importing}...`);
     // Let the page show that first.
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -1536,6 +1540,10 @@ export class Viewer {
         if (gen !== this.generation) return;
         if (ev.type === 'healing' || ev.type === 'healed') {
           this.healed(ev);
+          // (Said as healing begins: its progress comes only as parts are healed.)
+          if (ev.type === 'healing' && ev.parts.length) {
+            this.onStatus?.(`${src.name}: ${importPhase({ phase: 'healing', done: 0, total: ev.parts.length })}...`);
+          }
           continue;
         }
         if (ev.type === 'importing') {
@@ -1555,7 +1563,8 @@ export class Viewer {
             diagnostics: [...scene.diagnostics], meshedWith };
           // (Not told: the tree is new, drawn after, and nothing meshed has changed.)
           this.setPending(brep, false);
-          if (this.healPhase) this.setUnhealed(brep, brep.length > 0, false);
+          if (this.healExpected) this.setUnhealed(brep, false);
+          else if (brep.length) this.setPhase('meshing');
           this.show(graph.root, model, graph, keep);
           this.graph = graph;
           this.display.updateWorldMatrix(true, false);
@@ -1620,7 +1629,8 @@ export class Viewer {
     } finally {
       if (gen === this.generation) {
         this.meshing = false;
-        this.setUnhealed([], false);
+        this.setUnhealed([]);
+        this.setPhase('loading');
         this.setPending([]);
       }
     }
@@ -1667,7 +1677,9 @@ export class Viewer {
     const brep = graph.scene.parts.flatMap((p, i) => (p.brep && graph.placements.has(i) ? [i] : []));
     const parts = model.parts = { total: brep.length, done: 0, failed: 0 };
     // (Healing again only where the healing asked differs: told by the model worker if so.)
-    this.setUnhealed([], false, false);
+    this.healExpected = false;
+    this.setUnhealed([], false);
+    this.setPhase('meshing');
     this.setPending(brep);
     model.diagnostics = [...graph.scene.diagnostics];
     delete model.meshing;
@@ -1688,6 +1700,10 @@ export class Viewer {
         if (gen !== this.generation) return true;
         if (ev.type === 'healing' || ev.type === 'healed') {
           this.healed(ev);
+          if (ev.type === 'healing' && ev.parts.length) {
+            this.onStatus?.(`${model.name}: meshing again: ${importPhase({ phase: 'healing', done: 0,
+              total: ev.parts.length })}...`);
+          }
         } else if (ev.type === 'importing') {
           // Healing again, with other settings.
           this.onStatus?.(`${model.name}: meshing again: ${importPhase(ev.progress)}...`);
@@ -1728,7 +1744,8 @@ export class Viewer {
     } finally {
       if (gen === this.generation) {
         this.meshing = false;
-        this.setUnhealed([], false);
+        this.setUnhealed([]);
+        this.setPhase('loading');
         this.setPending([]);
       }
     }
@@ -1747,23 +1764,30 @@ export class Viewer {
     if (tell) this.onMeshes?.();
   }
 
-  /**
-   * The parts still to heal are these, healing under way or not (`phase`), the tree told by onMeshes unless not
-   * `tell`.
-   */
-  private setUnhealed(parts: readonly number[], phase: boolean, tell = true): void {
-    if (!parts.length && !this.unhealed.size && phase === this.healPhase) return;
+  /** The parts still to heal are these, the tree told by onMeshes unless not `tell`. */
+  private setUnhealed(parts: readonly number[], tell = true): void {
+    if (!parts.length && !this.unhealed.size) return;
     this.unhealed.clear();
     for (const p of parts) this.unhealed.add(p);
-    this.healPhase = phase;
     this.pendingVersion++;
     if (tell) this.onMeshes?.();
   }
 
-  /** Healing's news (model-load.ts): the parts still to heal as it begins, none as it ends; a part healed. */
+  /** The status line's phase (`loadPhase`), onMeshes told when it changes. */
+  private setPhase(phase: 'loading' | 'healing' | 'meshing'): void {
+    if (phase === this.phase) return;
+    this.phase = phase;
+    this.onMeshes?.();
+  }
+
+  /**
+   * Healing's news (model-load.ts): the parts still to heal as it begins (healing), none as it ends (meshing next); a
+   * part healed.
+   */
   private healed(ev: Extract<ModelEvent, { type: 'healing' | 'healed' }>): void {
     if (ev.type === 'healing') {
-      this.setUnhealed(ev.parts, ev.parts.length > 0);
+      this.setUnhealed(ev.parts);
+      this.setPhase(ev.parts.length ? 'healing' : 'meshing');
     } else if (this.unhealed.delete(ev.part)) {
       this.pendingVersion++;
       this.onMeshes?.();

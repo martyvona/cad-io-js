@@ -271,11 +271,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
   const statusShown = autoHide(status);
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
-  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: healing's
-  // while healing is under way or still to come (its `healing` class: Viewer.healing, told by onMeshes), else meshing's
-  // (index.html).
+  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: a plain one
+  // while the file is read, healing's while healing is under way, meshing's while meshing is (its `healing` and
+  // `meshing` classes: Viewer.loadPhase, told by onMeshes; index.html).
   let opens = 0;
-  const phase = () => status.classList.toggle('healing', viewer.healing);
+  const phase = () => {
+    status.classList.toggle('healing', viewer.loadPhase === 'healing');
+    status.classList.toggle('meshing', viewer.loadPhase === 'meshing');
+  };
   const say = (text: string, error = false) => {
     if (text !== status.textContent) statusShown(opens > 0);
     status.textContent = text;
