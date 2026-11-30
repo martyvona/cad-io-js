@@ -177,6 +177,16 @@ struct PartOptions {
    */
   bool fanUnderTolerance = true;
   /**
+   * A face of one loop that crosses itself in 3D, two of its edges' curves meeting within the part's tolerance, its
+   * loop split there into two that each run counterclockwise in (u, v), one inside the other, wider than the
+   * tolerance: a curl, the region inside the inner loop covered twice as the model gives it (bug24383 #10152 and
+   * #10172, a 0.6 mm curl on a sphere). Both edges split exactly at their meeting (their neighbours get the samples),
+   * and each loop meshed on its own, the segment between the two samples frozen: every span a triangle's side once,
+   * so the part stays watertight and oriented, the face overlapping itself over the curl. FaceMesh::curled, a
+   * warning. False: such a face fails, its boundary crossing itself in (u, v).
+   */
+  bool meshCurls = true;
+  /**
    * A face at its point cap at two meshings in a row, the second refusing no fewer triangles than the first, is
    * frozen (FaceMesh::frozen): not meshed again in the split rounds, its split requests dropped, as failCapped or
    * keepDefects then has it. Meshed once more after the rounds where its neighbours' splits changed its edges since,
@@ -433,6 +443,8 @@ struct FaceMesh {
   bool seamUnsettled = false;
   /** Fanned from its boundary, smaller than the part's tolerance (PartOptions::fanUnderTolerance). */
   bool fannedUnderTolerance = false;
+  /** Meshed as two loops overlapping, its boundary crossing itself in 3D (PartOptions::meshCurls). */
+  bool curled = false;
   /** Its point cap in triangles (PartOptions::capFloor and the rest) and the expected count it came from. */
   double cap = 0, capExpected = 0;
   /** Whether refinement stopped at the point cap (maxPointsPerFace): the face failed, or kept (failCapped false). */

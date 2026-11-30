@@ -251,6 +251,18 @@ struct PartMesher::Impl {
    */
   std::vector<size_t> crossingsBefore;
   std::vector<int> crossingRuns;
+  /**
+   * Per face, its curl (PartOptions::meshCurls): the two edges whose curves meet within the part's tolerance where its
+   * loop crosses itself, and the parameters each was split at exactly there (ea -1: none).
+   */
+  struct Curl {
+    int ea = -1, eb = -1;
+    double ta = 0, tb = 0;
+    int splits = 0;
+  };
+  /** A curl's splits at most: each where its two loops still cross, its two edges' spans there the finer. */
+  static constexpr int kCurlSplits = 8;
+  std::vector<Curl> curls;
   static constexpr double kCrossingGrowth = 1.5;
   static constexpr int kCrossingRuns = 3;
   std::vector<double> capKeep, patchRatio;
@@ -859,6 +871,51 @@ struct PartMesher::Impl {
         {sideV[0] ? rv.lo : -INFINITY, sideV[1] ? rv.hi : INFINITY}};
     }
     if (!exact.empty()) em->split(exact);
+  }
+
+  /**
+   * Where edges ea and eb's curves come nearest each other over their spans sa - 1 to sa + 1 and sb - 1 to sb + 1: a
+   * grid of each's parameters, halved about the nearest pair 40 times: their parameters there.
+   */
+  void nearestPair(int ea, int sa, int eb, int sb, double& ta, double& tb) const {
+    auto window = [&](int e, int s) {
+      const std::vector<double>& t = em->edge(e).t;
+      const int n = static_cast<int>(t.size());
+      const double x = t[std::max(0, s - 1)], y = t[std::min(n - 1, s + 2)];
+      return Range{std::min(x, y), std::max(x, y)};
+    };
+    Range A = window(ea, sa), B = window(eb, sb);
+    double best = INFINITY;
+    ta = A.lo, tb = B.lo;
+    constexpr int k = 16;
+    for (int it = 0; it < 40; it++) {
+      for (int i = 0; i <= k; i++)
+        for (int j = 0; j <= k; j++) {
+          const double x = A.lo + (A.hi - A.lo) * i / k, y = B.lo + (B.hi - B.lo) * j / k;
+          const double g = norm(em->point(ea, x) - em->point(eb, y));
+          if (g < best) best = g, ta = x, tb = y;
+        }
+      const double wa = (A.hi - A.lo) / 4, wb = (B.hi - B.lo) / 4;
+      A = {std::max(A.lo, ta - wa), std::min(A.hi, ta + wa)};
+      B = {std::max(B.lo, tb - wb), std::min(B.hi, tb + wb)};
+    }
+  }
+
+  /**
+   * Edge e's exact split at parameter t (SplitRequest::exact) into `out`, and the parameter its sample will have (as
+   * EdgeMesh::split computes it); at a sample already (within 1e-9 of its span), none and that sample's.
+   */
+  double exactSplit(int e, double t, std::vector<SplitRequest>& out) const {
+    const std::vector<double>& ts = em->edge(e).t;
+    for (size_t k = 0; k + 1 < ts.size(); k++) {
+      if ((t - ts[k]) * (t - ts[k + 1]) > 0) continue;
+      const double w = (t - ts[k]) / (ts[k + 1] - ts[k]);
+      if (!(w > 1e-9)) return ts[k];
+      if (!(w < 1 - 1e-9)) return ts[k + 1];
+      out.push_back({e, static_cast<int32_t>(k), w, true});
+      return ts[k] + w * (ts[k + 1] - ts[k]);
+    }
+    return t;
   }
 
   bool spanOf(int f, const BoundaryPoint& a, const BoundaryPoint& b, int& edge, int& span, bool& forward) const {
@@ -2502,6 +2559,47 @@ struct PartMesher::Impl {
             {static_cast<int>(k), static_cast<int>(i)};
         }
       }
+    // Its curl (PartOptions::meshCurls), its two edges split where they meet: its loop split at those two samples into
+    // two, each running counterclockwise in (u, v), each meshed on its own (meshDomain); else meshed as one loop,
+    // refused as before.
+    const double partTol = cadgeom::Tolerances(m).part();
+    const std::vector<std::vector<int32_t>> boundaryLoops = d.loops;  // (as the boundary has them: fans' chains)
+    bool curled = false;
+    size_t restSize = 0;
+    if (o.meshCurls && curls[f].ea >= 0 && d.loops.size() == 1 && d.segments.empty()) {
+      BoundaryPoint P, Q;
+      if (boundaryPoint(fb, curls[f].ea, curls[f].ta, P) && boundaryPoint(fb, curls[f].eb, curls[f].tb, Q)) {
+        const std::vector<int32_t> L = d.loops[0];
+        const size_t n = L.size();
+        auto where = [&](const BoundaryPoint& x) {
+          for (size_t i = 0; i < n; i++)
+            if (bp[L[i]].point.x == x.point.x && bp[L[i]].point.y == x.point.y && bp[L[i]].point.z == x.point.z)
+              return i;
+          return n;
+        };
+        const size_t p = where(P), q = where(Q);
+        if (p < n && q < n && p != q) {
+          std::vector<int32_t> curl, rest;
+          for (size_t i = p;; i = (i + 1) % n) {
+            curl.push_back(L[i]);
+            if (i == q) break;
+          }
+          for (size_t i = q;; i = (i + 1) % n) {
+            rest.push_back(L[i]);
+            if (i == p) break;
+          }
+          auto area = [&](const std::vector<int32_t>& R) {
+            double a = 0;
+            for (size_t i = 0; i < R.size(); i++) a += cross(bp[R[i]].uv, bp[R[(i + 1) % R.size()]].uv);
+            return a;
+          };
+          const Vec2 a = bp[L[p]].uv, b = bp[L[q]].uv;
+          if (curl.size() >= 3 && rest.size() >= 3 && area(curl) > 0 && area(rest) > 0 &&
+            (a.x != b.x || a.y != b.y))
+            d.loops = {rest, curl}, curled = true, restSize = rest.size();
+        }
+      }
+    }
     // Its edges: its loops' model edges, and its cuts' pseudo-edges.
     for (int i = 0; i < m.faceLoopCount(f); i++) {
       int l = m.faceFirstLoop(f) + i;
@@ -2525,10 +2623,12 @@ struct PartMesher::Impl {
       for (size_t k = 0; k < l.size(); k++) d.frozen.push_back(frozenSpan(l[k], l[(k + 1) % l.size()]));
     for (size_t k = 0; k + 1 < d.segments.size(); k += 2)
       d.frozen.push_back(frozenSpan(d.segments[k], d.segments[k + 1]));
+    // (A curl's two loops close across its two samples: that segment, no edge's, frozen in both.)
+    if (curled) d.frozen[restSize - 1] = d.frozen[d.frozen.size() - 1] = 1;
     // Each fan's ring as domain points (its chain's positions in its loop, through the loop's indices).
     std::vector<std::vector<int32_t>> ring(fans.size());
     for (size_t k = 0; k < fans.size(); k++)
-      for (int j : fans[k].chain) ring[k].push_back(d.loops[fans[k].loop][j]);
+      for (int j : fans[k].chain) ring[k].push_back(boundaryLoops[fans[k].loop][j]);
     MeshOptions mo;
     // Its cap: max(floor, k x its expected triangles), at most the ceiling (PartOptions::capFloor), in Steiner points
     // half as many; maxPointsPerFace, given, instead.
@@ -2665,6 +2765,46 @@ struct PartMesher::Impl {
       }
       return r;
     };
+    // (A curl's two loops, each meshed on its own, put together: the domain's points, then each's Steiner points; its
+    // segments numbered as the domain's, the first loop's then the second's. Either refused, the whole is, with the
+    // segments it names.)
+    auto meshDomain = [&](const Domain2& dd) {
+      if (!curled) return mesh2In(dd);
+      Mesh2 all;
+      all.status = Status::ok;
+      all.points = dd.points;
+      size_t base = 0;
+      for (const std::vector<int32_t>& L : dd.loops) {
+        const int32_t n = static_cast<int32_t>(L.size());
+        Domain2 sub;
+        sub.loops.push_back({});
+        for (int32_t i = 0; i < n; i++) sub.points.push_back(dd.points[L[i]]), sub.loops[0].push_back(i);
+        sub.frozen.assign(dd.frozen.begin() + base, dd.frozen.begin() + base + n);
+        sub.shippedNear = dd.shippedNear;
+        const Mesh2 r = mesh2In(sub);
+        const int32_t first = static_cast<int32_t>(all.points.size());
+        auto to = [&](int32_t i) { return i < n ? L[i] : first + i - n; };
+        if (r.status != Status::ok && r.status != Status::noConvergence) {
+          Mesh2 bad;
+          bad.status = r.status;
+          bad.points = dd.points;
+          for (int32_t i : r.rejected) bad.rejected.push_back(to(i));
+          return bad;
+        }
+        const int32_t tri0 = static_cast<int32_t>(all.triangles.size() / 3);
+        all.points.insert(all.points.end(), r.points.begin() + n, r.points.end());
+        for (int32_t i : r.triangles) all.triangles.push_back(to(i));
+        for (int32_t t : r.rejected) all.rejected.push_back(tri0 + t);
+        all.rejectedWeld.insert(all.rejectedWeld.end(), r.rejectedWeld.begin(), r.rejectedWeld.end());
+        for (SplitWanted w : r.splitWanted) {
+          w.segment += static_cast<int32_t>(base), w.a = to(w.a), w.b = to(w.b);
+          all.splitWanted.push_back(w);
+        }
+        if (r.status == Status::noConvergence) all.status = Status::noConvergence;
+        base += n;
+      }
+      return all;
+    };
     // (PartOptions::fanUnderTolerance: a face of one loop, every point of its domain on it (no hole, vertex or
     // crease inside), no wider than the part's tolerance, fanned over its own samples in the loop's order, which the
     // output's sense keeps the loop's: at once where it's no wider than the deflection either, else where meshing
@@ -2682,7 +2822,7 @@ struct PartMesher::Impl {
     };
     Mesh2 mesh;
     if (fannable && underTolerance(bp, std::fmin(tol, o.d.linear))) fan(mesh);
-    else mesh = mesh2In(d);
+    else mesh = meshDomain(d);
     // (Meshing from the seeds failed, or left a triangle its criteria refuse, which a kept point can stand in the way
     // of without the triangle asking a split: from the boundary alone, as the first time. Not where each refused one
     // was kept from mending only by a neighbour's vertex shipping where its point would, Mesh2::rejectedWeld: meshed
@@ -2692,7 +2832,7 @@ struct PartMesher::Impl {
     if (!d.seeds.empty() && ((mesh.status != Status::ok && mesh.status != Status::noConvergence) ||
       (!mesh.rejected.empty() && !onlyWelds))) {
       d.seeds.clear();
-      mesh = mesh2In(d);
+      mesh = meshDomain(d);
     }
     if (fannable && !out.fannedUnderTolerance && mesh.status != Status::ok && mesh.status != Status::noConvergence)
       fan(mesh);
@@ -2724,6 +2864,98 @@ struct PartMesher::Impl {
       // tube open at its seam by more than its tolerance, its cut through its edge's samples however fine) each
       // round's splits make more, by about 1.6 to 1.9 x, round after round; the faces they mend grow so at most once
       // in a row (VW #2400's #293030: 10, 12, 14, then mended), slower ones twice.
+      // A curl (PartOptions::meshCurls): one loop, the one crossing it names two model edges' spans, the curves'
+      // nearest approach away from their ends: segments a b and c d in the loop's order crossing at X in (u, v), the
+      // loop split at X into two that both run counterclockwise, each wider than the tolerance in 3D (twoLoops: a
+      // crossing that isn't a curl, two edges' chords across each other that splits mend, leaves one turning the other
+      // way, or a sliver). Both edges split exactly halfway from a and from c to X (their other faces get the samples
+      // too) where those two samples are within the tolerance in 3D (the curves meet there: lines apart in 3D cross in
+      // (u, v) alone), for the next round to mesh its two loops apart, the curl from the first sample to the second and
+      // the rest. Short of X, so neither loop's segments reach it: a sample at X can land a hair off the other's line,
+      // on the side that makes the two loops cross there still (bug24383 #10172's, 1e-6 from it, round after round).
+      // Not where the curves meet in 3D: a face's p-curves stray within the tolerance, and can put that point's two
+      // samples apart in (u, v) (#10152's, 0.056 apart). Asked again where the two loops are refused for those two
+      // edges' spans crossing, up to kCurlSplits times.
+      const bool again = curled && curls[f].splits < kCurlSplits;
+      if (o.meshCurls && ((curls[f].ea < 0 && d.loops.size() == 1) || again) && d.segments.empty() &&
+        mesh.rejected.size() == 4 && mesh.rejected[2] != mesh.rejected[3] &&
+        std::all_of(mesh.rejected.begin(), mesh.rejected.end(),
+          [&](int32_t i) { return i >= 0 && i < static_cast<int32_t>(bp.size()); })) {
+        // (Each named segment in its loop's order: a before b when b follows a in a loop.)
+        auto follows = [&](int32_t x, int32_t y) {
+          for (const auto& L : d.loops)
+            for (size_t k = 0; k < L.size(); k++)
+              if (L[k] == x && L[(k + 1) % L.size()] == y) return true;
+          return false;
+        };
+        int32_t a = mesh.rejected[0], b = mesh.rejected[1], c = mesh.rejected[2], e = mesh.rejected[3];
+        if (!follows(a, b)) std::swap(a, b);
+        if (!follows(c, e)) std::swap(c, e);
+        // (The two curves' nearest approach not at either's end: two edges meeting at their vertex aren't a curl.)
+        auto inside = [&](int edge, double t) {
+          const std::vector<double>& ts = em->edge(edge).t;
+          return std::fabs(t - ts.front()) > 1e-9 * std::fabs(ts.back() - ts.front()) &&
+            std::fabs(t - ts.back()) > 1e-9 * std::fabs(ts.back() - ts.front());
+        };
+        // (X as a fraction of each segment from its start; the parameter at a fraction of its edge's span.)
+        const Vec2 A = bp[a].uv, B = bp[b].uv, C = bp[c].uv, D = bp[e].uv;
+        const double den = cross(B - A, D - C);
+        const double wa = den != 0 ? cross(C - A, D - C) / den : -1, wc = den != 0 ? cross(C - A, B - A) / den : -1;
+        auto param = [&](int edge, int span, bool forward, double w) {
+          const std::vector<double>& ts = em->edge(edge).t;
+          const double t0 = ts[span + (forward ? 0 : 1)], t1 = ts[span + (forward ? 1 : 0)];
+          return t0 + w * (t1 - t0);
+        };
+        int ea, sa, eb, sb;
+        bool fa, fz;
+        double ta, tb;
+        const bool spans = follows(a, b) && follows(c, e) && spanOf(f, bp[a], bp[b], ea, sa, fa) &&
+          spanOf(f, bp[c], bp[e], eb, sb, fz) && ea != eb && !em->isPseudo(ea) && !em->isPseudo(eb);
+        // (Split at X, the loop's two parts, from b to c and from d to a, each closed through X.)
+        auto twoLoops = [&]() {
+          if (d.loops.size() != 1) return true;
+          const std::vector<int32_t>& L = d.loops[0];
+          const size_t n = L.size();
+          size_t pb = n, pe = n;
+          for (size_t k = 0; k < n; k++) pb = L[k] == b ? k : pb, pe = L[k] == e ? k : pe;
+          if (pb == n || pe == n) return false;
+          const Vec2 X = A + wa * (B - A);
+          for (const size_t from : {pb, pe}) {
+            const int32_t to = from == pb ? c : a;
+            double area = 0, w = 0;
+            Vec2 prev = X;
+            for (size_t k = from;; k = (k + 1) % n) {
+              const Vec2 q = bp[L[k]].uv;
+              area += cross(prev, q), prev = q;
+              for (size_t j = from;; j = (j + 1) % n) {
+                w = std::max(w, norm(bp[L[k]].point - bp[L[j]].point));
+                if (L[j] == to) break;
+              }
+              if (L[k] == to) break;
+            }
+            area += cross(prev, X);
+            if (!(area > 0) || !(w > partTol)) return false;
+          }
+          return true;
+        };
+        if (spans && wa > 0 && wa < 1 && wc > 0 && wc < 1 &&
+          twoLoops() &&
+          (!again || std::minmax(ea, eb) == std::minmax(curls[f].ea, curls[f].eb)) &&
+          [&] {
+            nearestPair(ea, sa, eb, sb, ta, tb);
+            return inside(ea, ta) && inside(eb, tb);
+          }()) {
+          const double pa = param(ea, sa, fa, 0.5 * wa), pc = param(eb, sb, fz, 0.5 * wc);
+          if (norm(em->point(ea, pa) - em->point(eb, pc)) <= partTol) {
+            std::vector<SplitRequest> asks;
+            const double ta2 = exactSplit(ea, pa, asks), tb2 = exactSplit(eb, pc, asks);
+            curls[f].ea = ea, curls[f].eb = eb, curls[f].ta = ta2, curls[f].tb = tb2, curls[f].splits++;
+            wanted[f].insert(wanted[f].end(), asks.begin(), asks.end());
+            out.splitsWanted = static_cast<int>(wanted[f].size());
+            return;
+          }
+        }
+      }
       auto sampled = [&](int32_t i) {
         return i >= 0 && i < static_cast<int32_t>(bp.size()) && (bp[i].kind == BoundaryPoint::edgeSample ||
           bp[i].kind == BoundaryPoint::pseudoSample);
@@ -2748,6 +2980,7 @@ struct PartMesher::Impl {
       return;
     }
     out.status = Status::ok;
+    out.curled = curled;
     if (mesh.status == Status::noConvergence) {
       out.note += std::string(out.note.empty() ? "" : "; ") + "refinement stopped at its point cap";
       out.capped = true;
@@ -3031,6 +3264,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.criteria.resize(nf);
   I.creaseLines.assign(nf, {}), I.critBox.assign(nf, {}), I.retried.assign(nf, 0), I.retriedKept.assign(nf, 0);
   I.lantern.assign(nf, 0), I.sliver.assign(nf, 0), I.crossingsBefore.assign(nf, SIZE_MAX), I.crossingRuns.assign(nf, 0);
+  I.curls.assign(nf, {});
   I.capKeep.assign(nf, 0), I.patchRatio.assign(nf, 0);
   I.memos.resize(nf);
   I.meshedAt.assign(nf, 0);

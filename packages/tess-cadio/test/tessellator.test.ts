@@ -1298,6 +1298,21 @@ test('init({fanUnderTolerance}): faces no wider than the part\'s tolerance fanne
       + 'triangles not judged (fanUnderTolerance): #2, #4, #6' }]);
   assert.deepEqual(b.diagnostics.filter((x) => x.message.includes('fanned')), []);
 });
+test('init({meshCurls}): bug24383\'s curls #10152 and #10172 meshed as their two loops and said in a warning; off, '
+  + 'failed, none said', { skip }, async () => {
+  const rq = { format: 'cad-brep' as const, data: new Uint8Array(TESS_MODELS.curlCut().finish().buffer),
+    linearDeflection: 0.1, angularDeflection: 0.26 };
+  const on = new CadioTessellator(), off = new CadioTessellator();
+  await on.init(), await off.init({ meshCurls: false });
+  const a = await on.tessellate(rq), b = await off.tessellate(rq);
+  assert.deepEqual(a.diagnostics.filter((x) => x.message.includes('overlapping themselves')), [{ severity: 'warning',
+    message: '2 faces overlapping themselves, a loop crossing itself in 3D past the part\'s tolerance, meshed as its '
+      + 'two loops, the curl covered twice (meshCurls): #10152, #10172' }]);
+  assert.ok(!a.diagnostics.some((x) => x.severity === 'error'), JSON.stringify(a.diagnostics));
+  assert.deepEqual(b.diagnostics.filter((x) => x.message.includes('overlapping themselves')), []);
+  assert.ok(b.diagnostics.some((x) => x.severity === 'error' && x.message.includes('#10152')),
+    JSON.stringify(b.diagnostics));
+});
 test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needles collapsed: most of its turned '
   + 'triangles gone, no face with more turned than off, the same faces failed, every border unchanged',
   { timeout: 600_000, skip: corpus('OCC8228.stp') }, async () => {
