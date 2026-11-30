@@ -261,7 +261,10 @@ std::vector<Estimate> freeEstimates(const FreeTotals& T, int k) {
 std::vector<Estimate> Oracle::faceIntegral(int face, const Integrand& g) {
   if (!ok()) return std::vector<Estimate>(g.components > 0 ? g.components : 0,
     Estimate{NAN, INFINITY, Status::invalidModel});
-  return impl_->integral(face, g);
+  // (Every engine's components with the quadrature's floor, quad.h's, as face() gives an area.)
+  std::vector<Estimate> v = impl_->integral(face, g);
+  for (Estimate& e : v) e = floored(e);
+  return v;
 }
 
 } // namespace cadoracle

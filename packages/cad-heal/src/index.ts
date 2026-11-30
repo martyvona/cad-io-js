@@ -32,6 +32,7 @@ import { curveTolerances, FAR, SPAN, strayPoles } from './fix/poles.ts';
 import { MIN_FIT, type Tight, tightFaces } from './fix/tight.ts';
 import { type CoincidentResult, mergeCoincident } from './fix/coincident.ts';
 import { type TrimResult, trimOvershoots } from './fix/overshoot.ts';
+import { settleEnds } from './fix/settle.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
 import { looseSides, type SideResult } from './fix/side.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
@@ -185,6 +186,17 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
       touchSaid(touch, diagnostics);
       curves = mergedRecord(curves, healed, touch);
       healed = touch.model;
+    }
+  }
+  // The ends' gaps measured again where those fixes split or moved things (fix/settle.ts): tolerances grown to cover
+  // them, as the curves' fixes would on the result.
+  if (merge || trim || touch) {
+    const s = settleEnds(geom, healed, fixes);
+    if (s) {
+      for (const x of s.growth.diagnostics()) {
+        diagnostics.push({ ...x, message: `after the topology fixes: ${x.message}` });
+      }
+      healed = s.model;
     }
   }
   // Shells facing into their material turned, last: the curves' fixes made on the faces as the source oriented them.
