@@ -11341,7 +11341,9 @@ await check('missing file', async () => {
 // What a build holds (printing nothing as it's made): one Draco decoder (draco3dgltf's, for gltf-import in the import
 // worker: the GLBs above loaded through it) and its encoder (for Export..., export-gltf there); licenses.md with the
 // npm packages' licenses, OCCT's and SMLib's, not precached by its service worker (which precaches the backends'
-// modules), nor are version.json (update-check.ts) and the documents' PDFs.
+// modules), nor are version.json (update-check.ts) and the documents' PDFs. Symbol.dispose set where the engine lacks
+// it (dispose-symbols.ts, WebKit's) first in the page and each of the viewer's workers: before any class's
+// [Symbol.dispose] method and the `using` helper; tess-workers' own worker, which holds both without it, never started.
 if (staticServer) {
   await check('build', async () => {
     expect(buildOutput.trim() === '', `the build printed: ${buildOutput.slice(0, 1000)}`);
@@ -11366,6 +11368,22 @@ if (staticServer) {
       expect(fs.readFileSync(path.join(dist, pdf)).subarray(0, 5).toString() === '%PDF-', `no ${pdf}`);
     }
     expect(fs.existsSync(path.join(dist, 'version.json')), 'no version.json');
+    const code = (f: string) => fs.readFileSync(path.join(dist, 'assets', f), 'utf8');
+    const entries = assets.filter((f) => /^(index|model-worker|tess-worker|edge-worker)-.*\.js$/.test(f));
+    const shimmed = entries.map((f) => {
+      // (Where it's called: its function's declaration, then the call.)
+      const c = code(f), m = /\.dispose\?\?=Symbol\.for\(.Symbol\.dispose.\)[^}]*\}[\w$]+\(Symbol\)/.exec(c);
+      const shim = m ? m.index + m[0].length : -1;
+      const first = Math.min(...['[Symbol.dispose]', 'not disposable'].map((t) => c.indexOf(t)).filter((i) => i >= 0),
+        Infinity);
+      return { f, shim, first, imports: /^import[ {]/m.test(c) };
+    });
+    expect(entries.length === 4 && shimmed.every((x) => x.shim >= 0 && x.shim < x.first && !x.imports),
+      `the dispose symbols first: ${JSON.stringify(shimmed)}`);
+    const unshimmed = assets.filter((f) => f.endsWith('.js') && !entries.includes(f)
+      && code(f).includes('[Symbol.dispose]'));
+    expect(unshimmed.every((f) => /^worker\.browser-/.test(f) && !assets.some((g) => g.endsWith('.js')
+      && code(g).includes(f))), `classes with [Symbol.dispose] elsewhere: ${unshimmed}`);
     return undefined;
   });
 }

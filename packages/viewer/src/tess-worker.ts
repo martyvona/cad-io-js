@@ -3,6 +3,7 @@
 // its healJob (model-load.ts heals parts in these workers), and cad-scene for its tidyJob (the fallback's tidying of a
 // part, tessellation.ts's poolTidier).
 
+import './dispose-symbols.ts';
 import * as occt from 'tess-occt';
 import * as smlib from 'tess-smlib';
 import * as cadio from 'tess-cadio';

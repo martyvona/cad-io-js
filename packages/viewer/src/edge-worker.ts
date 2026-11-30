@@ -2,6 +2,7 @@
 // page's thread, one request at a time. In: an id, the mesh's positions and indices (copies, transferred) and how to
 // find them; out: the id and the edges' segments (transferred).
 
+import './dispose-symbols.ts';
 import { findEdges, type EdgeDetection } from './edges.ts';
 
 export interface EdgeRequest { id: number; positions: Float32Array; indices: Uint32Array; detection: EdgeDetection }
