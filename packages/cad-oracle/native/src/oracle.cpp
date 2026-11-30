@@ -332,8 +332,24 @@ FaceMeasure Oracle::face(int f, const Integrand* g, std::vector<Estimate>* gOut)
     case CBR_SURFACE_BSPLINE:
     case CBR_SURFACE_OFFSET:
     case CBR_SURFACE_RECTANGULAR_TRIMMED:
-      m = I.freeForm(f, g, gOut), m.boundary = m.area.status == Status::ok ? I.boundary(f) : NAN;
+    {
+      // (The boundary taken for the refusal, kept for the measure: it can cost as much as the integral.)
+      double b = NAN;
+      bool have = false;
+      if (I.options.refuseRelative > 0 && !g) {
+        const double U = I.freeUpper(f);
+        if (std::isfinite(U)) b = I.boundary(f), have = true;
+        if (std::isfinite(b) && b > I.options.refuseRelative * U) {
+          m.method = Method::freeForm, m.area = {NAN, INFINITY, Status::ok}, m.boundary = b;
+          m.why = "the boundary's error past the limit";
+          m.perimeter = I.perimeter(f);
+          if (I.loose[f]) m.flags |= flagLoose;
+          return m;
+        }
+      }
+      m = I.freeForm(f, g, gOut), m.boundary = m.area.status != Status::ok ? NAN : have ? b : I.boundary(f);
       break;
+    }
     default:
       m.area = {NAN, INFINITY, Status::unsupported};
       m.why = "a surface kind not supported";
