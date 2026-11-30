@@ -11,7 +11,7 @@ import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from 'cad-scen
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 22;
+const API_VERSION = 23;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
