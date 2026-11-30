@@ -10,6 +10,7 @@
 
 import type { BrepData } from 'cad-brep';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
+import { nearestOnPolyline } from './nearest.ts';
 import { recordSewn } from './records.ts';
 import type { Diagnostic } from './scene.ts';
 import type { TessellationResult } from './tessellator.ts';
@@ -41,15 +42,8 @@ const dist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 /** The parameter (arc length from the start) of q's nearest point on polyline P, its distance, and the point. */
 function project(P: readonly V3[], cum: readonly number[], q: V3): { t: number; d: number; at: V3 } {
   if (P.length === 1) return { t: 0, d: dist(P[0]!, q), at: P[0]! };
-  let best = { t: 0, d: Infinity, at: P[0]! };
-  for (let i = 0; i + 1 < P.length; i++) {
-    const a = P[i]!, ab = sub(P[i + 1]!, a), l2 = dot(ab, ab);
-    const s = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(q, a), ab) / l2)) : 0;
-    const x: V3 = [a[0] + s * ab[0], a[1] + s * ab[1], a[2] + s * ab[2]];
-    const d = dist(q, x);
-    if (d < best.d) best = { t: cum[i]! + s * Math.sqrt(l2), d, at: x };
-  }
-  return best;
+  const x = nearestOnPolyline(P, q);
+  return x ? { t: cum[x.i]! + x.s * x.l, d: x.d, at: x.at } : { t: 0, d: Infinity, at: P[0]! };
 }
 
 /**
@@ -382,13 +376,15 @@ export function joinedMessage(n: number): string {
  * joinEdges on a result whose diagnostics say it's open along edges (openEdgesCount), its diagnostics made to say what
  * is left: the open-edge errors replaced by one for the edges still open, and a note of those joined. Others as they
  * are. Its triage records (TessellationResult.records), where it has them, get each face's edges still open (a.2:
- * recordSewn); their other values stay the backend's mesh's, as shipped.
+ * recordSewn); their other values stay the backend's mesh's, as shipped. `joined`, where the caller has it:
+ * joinEdges of `r` at this deflection (zipJoin's), taken rather than joined again.
  */
-export function joinResult(d: BrepData, r: TessellationResult, deflection: number): TessellationResult {
+export function joinResult(d: BrepData, r: TessellationResult, deflection: number, joined?: Joined):
+  TessellationResult {
   const sewn = (x: TessellationResult, open: readonly number[]): TessellationResult => (x.records
     ? { ...x, records: recordSewn(x.records, d, open, !!(x.edges && x.edgePositions)) } : x);
   if (!openEdgesCount(r.diagnostics)) return sewn(r, []);
-  const j = joinEdges(d, r, deflection);
+  const j = joined ?? joinEdges(d, r, deflection);
   if (!j.joined.length) return sewn(r, j.open);
   const diagnostics: Diagnostic[] = [{ severity: 'info', message: joinedMessage(j.joined.length) },
     ...r.diagnostics.filter((x) => !openEdgesCount([x]))];

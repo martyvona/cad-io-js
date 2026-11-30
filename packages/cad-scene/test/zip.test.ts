@@ -7,7 +7,8 @@ import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { FallbackTessellator, joinEdges, joinResult, oracleMeasures, openEdges, openEdgesMessage, TARGETS,
   type TessellationRequest,
-  type TessellationResult, type Tessellator, ZIP_WIDTH, zipFaces, zippedMessage, zipResult } from '../src/index.ts';
+  type TessellationResult, type Tessellator, tidyJob, type TidyRequest, ZIP_WIDTH, zipFaces, zipJoin, zippedMessage,
+  zipResult } from '../src/index.ts';
 
 const D = 0.1;
 const DATA = path.join(import.meta.dirname, 'data');
@@ -168,6 +169,11 @@ test('zip: a corner off by more than the width not zipped; within its vertex\'s 
   const z = zipFaces(d, r, D, new Set([21]));
   assert.deepEqual([z.zipped, z.skipped.get(21)], [[], 'its boundary off the polylines by more than the width']);
   assert.equal(z.result, r);
+  // (zipJoin: the result as it was, so the join it made to choose the faces, the edges still open.)
+  const ro = { ...r, diagnostics: [{ severity: 'error' as const, message: openEdgesMessage(2) }] };
+  const zj = zipJoin(d, ro, D, new Set([21]));
+  assert.equal(zj.result, ro);
+  assert.deepEqual([zj.joined, zj.joined?.open.length], [joinEdges(d, ro, D), 2]);
   // The corner's vertex given a tolerance of twice the deflection: within it.
   const f = decode.face(d, [...d.face.id].indexOf(21)).loops[0]!;
   const c = f.kind === 'edge' ? f.coedges[0]! : undefined;
@@ -333,6 +339,39 @@ test('the fallback zips its composite: a face the primary failed taken from the 
   assert.equal(openEdges(d, off).open.length, 2);
 });
 
+test('the fallback\'s tidier: results tidied by it (as a worker would, its input and output cloned) the same as '
+  + 'here, the composite with its faces taken, by target and not; one that fails tidied here', async () => {
+  const d = cubeModel();
+  const good = quads(d);
+  const measured = (r: TessellationResult) => ({ ...r, measures: [21, 22, 23, 24, 25, 26].map((entityId) => ({
+    entityId, area: 1, perimeter: 4, valid: true })), oracle: oracleMeasures(d) });
+  const primary = measured({ ...good, faces: good.faces.map((f) => (f.entityId === 21 ? { ...f, count: 0 } : f)) });
+  const fb = measured(cornerOff(d, 0.8));
+  for (const target of [undefined, TARGETS.rendering]) {
+    const req: TessellationRequest = { format: 'cad-brep', data: new Uint8Array(d.buffer), linearDeflection: D,
+      angularDeflection: 0.5, edges: true, ...(target ? { target } : {}) };
+    const here = await new FallbackTessellator(backend(d, primary), backend(d, fb)).tessellate(req);
+    const asked: TidyRequest[] = [];
+    const tidier = async (q: TidyRequest) => { asked.push(q); return structuredClone(tidyJob(structuredClone(q))); };
+    const there = await new FallbackTessellator(backend(d, primary), backend(d, fb), { tidier }).tessellate(req);
+    assert.deepEqual(there, here, `target ${target?.name}`);
+    assert.ok(here.diagnostics.some((x) => x.message === zippedMessage(2, [21])), JSON.stringify(here.diagnostics));
+    // (Each backend's result, then the composite with face 21 from the fallback.)
+    assert.deepEqual(asked.map((q) => q.options.taken ?? []), [[], [], [21]], `target ${target?.name}`);
+    assert.ok(asked.every((q) => q.options.deflection === D && q.model === req.data));
+    // (One that returns what it's given: its output taken as it is.)
+    const as = await new FallbackTessellator(backend(d, primary), backend(d, fb), { tidier: async (q) => q.result })
+      .tessellate(req);
+    assert.ok(!as.diagnostics.some((x) => x.message === zippedMessage(2, [21])));
+    const failing = async () => { throw new Error('worker lost'); };
+    const warned = await new FallbackTessellator(backend(d, primary), backend(d, fb), { tidier: failing })
+      .tessellate(req);
+    const note = 'tidied (joined, filled, oriented) on this thread: its tidier failed (worker lost)';
+    assert.ok(warned.diagnostics.some((x) => x.severity === 'warning' && x.message === note));
+    assert.deepEqual({ ...warned, diagnostics: warned.diagnostics.filter((x) => x.message !== note) }, here);
+  }
+});
+
 /** The cube's quads with its vertex at (0, 0, 0) moved by (0, -0.08, 0) everywhere (a mesh whose faces all meet). */
 function cornerMoved(d: BrepData): TessellationResult {
   const r = quads(d);
@@ -367,6 +406,13 @@ test('zipResult: a face from the fallback whose open edges the exact join closes
   assert.equal(openEdges(d, r).open.length, 2);
   assert.deepEqual(joinEdges(d, r, D).open, []);
   assert.equal(zipResult(d, r, D, new Set([21])), r);
+  // zipJoin: the join it made to see that, for joinResult, which takes it as its own.
+  const z = zipJoin(d, r, D, new Set([21]));
+  assert.equal(z.result, r);
+  assert.deepEqual(z.joined, joinEdges(d, r, D));
+  assert.deepEqual(joinResult(d, r, D, z.joined), joinResult(d, r, D));
+  const stale = { ...z.joined!, joined: [], open: [9] };
+  assert.deepEqual(joinResult(d, r, D, stale).diagnostics, r.diagnostics);
 });
 
 test('zip: an edge its face\'s mesh runs off, the neighbour\'s with it (its polyline in neither: not open by '
@@ -428,6 +474,9 @@ test('zip: LMP1\'s 172427 as the fallback composes it (before the join), its fac
   const mine = new Set(edgesOf(d, face!));
   assert.ok(openEdges(d, r).open.some((e) => mine.has(e)));
   const j = joinResult(d, zipResult(d, r, D, taken), D);
+  // (zipJoin: no join with a result zipped, which isn't the one joined.)
+  const z = zipJoin(d, r, D, taken);
+  assert.deepEqual([z.result.diagnostics, z.joined], [zipResult(d, r, D, taken).diagnostics, undefined]);
   assert.deepEqual(openEdges(d, j).open.filter((e) => mine.has(e)), []);
   assert.ok(j.diagnostics.some((x) => x.severity === 'info' && x.message.startsWith('3 edges zipped')));
   const m = faceMesh(j, face!);

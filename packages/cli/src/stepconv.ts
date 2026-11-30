@@ -4,9 +4,10 @@
 //   import (step-import) -> heal the parts' models (cad-heal, --heal: in the pool's workers, or one without a backend
 //   when nothing is meshed) -> tessellate each part (a backend, in a tess-workers pool unless --workers 0, cached with
 //   tess-cache when --cache names a directory; a fallback backend, its own pool and cache, for the parts the first
-//   fails: cad-scene's FallbackTessellator) -> the export view (cad-scene) -> an exporter, chosen by the output's
-//   extension or --format. STEP output writes the exact geometry, so nothing is meshed unless --step-meshes asks for
-//   B-rep parts' meshes beside it. A summary and the diagnostics go to standard error.
+//   fails: cad-scene's FallbackTessellator, its results tidied in the first's pool) -> the export view (cad-scene)
+//   -> an exporter, chosen by the output's extension or --format. STEP output writes the exact geometry, so nothing
+//   is meshed unless --step-meshes asks for B-rep parts' meshes beside it. A summary and the diagnostics go to
+//   standard error.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,8 @@ import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MESH_PROFILE, describeTarget, edgeAngle, exportView, FallbackTessellator,
-  MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, TARGET_NAMES, TARGETS,
+  MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, poolTidier,
+  TARGET_NAMES, TARGETS,
   tessellateScene, type Deflections, type Diagnostic, type ExportView, type LengthUnitName,
   type Scene, type TargetName, type Tessellator } from 'cad-scene';
 import { threemf } from 'export-3mf';
@@ -517,7 +519,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   let tess: Tessellator | undefined;
   // Each backend's cache, by its name; one store for both.
   const cached = new Map<string, CachedTessellator>();
-  // The first backend's pool, which heals too.
+  // The first backend's pool, which heals too, and tidies FallbackTessellator's results.
   let pool: WorkerTessellator | undefined;
   if (meshing) try {
     const store = o.cache === undefined ? undefined : new FileStore({ dir: o.cache, maxBytes: cacheMb * 2 ** 20 });
@@ -545,7 +547,11 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
       return t;
     };
     tess = await make(o.backend, backend);
-    if (fallback) tess = new FallbackTessellator(tess, await make(fallbackName, fallback));
+    // (Results tidied in the primary's pool, so a large part's tidy doesn't hold up the others' dispatch.)
+    if (fallback) {
+      tess = new FallbackTessellator(tess, await make(fallbackName, fallback),
+        pool ? { tidier: poolTidier(pool, import.meta.resolve('cad-scene')) } : {});
+    }
     await tess.init();
   } catch (e) {
     io.stderr.write(`stepconv: can't start the ${o.backend}${fallback ? ` or ${fallbackName}` : ''} backend: `

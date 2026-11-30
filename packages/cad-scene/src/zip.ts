@@ -12,8 +12,9 @@
 // triangles cover what the face's mesh covered, as close to its points.
 
 import type { BrepData } from 'cad-brep';
-import { joinEdges } from './join.ts';
+import { joinEdges, type Joined } from './join.ts';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
+import { nearestOnPolyline } from './nearest.ts';
 import { recordSewn } from './records.ts';
 import type { Diagnostic } from './scene.ts';
 import type { TessellationResult } from './tessellator.ts';
@@ -42,18 +43,10 @@ const dist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 const kp = (p: V3) => `${p[0] + 0},${p[1] + 0},${p[2] + 0}`;
 const pair = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-/** q's nearest point on polyline P: its arc length from P's start and its distance. */
-function project(P: readonly V3[], q: V3): { t: number; d: number } {
-  if (P.length === 1) return { t: 0, d: dist(P[0]!, q) };
-  let best = { t: 0, d: Infinity }, cum = 0;
-  for (let i = 0; i + 1 < P.length; i++) {
-    const a = P[i]!, ab = sub(P[i + 1]!, a), l2 = dot(ab, ab), l = Math.sqrt(l2);
-    const s = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(q, a), ab) / l2)) : 0;
-    const d = dist(q, [a[0] + s * ab[0], a[1] + s * ab[1], a[2] + s * ab[2]]);
-    if (d < best.d) best = { t: cum + s * l, d };
-    cum += l;
-  }
-  return best;
+/** q's distance from polyline P. */
+function project(P: readonly V3[], q: V3): { d: number } {
+  if (P.length === 1) return { d: dist(P[0]!, q) };
+  return { d: nearestOnPolyline(P, q)?.d ?? Infinity };
 }
 
 /** p's distance from triangle abc. */
@@ -376,7 +369,10 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       }
       if (bad || kp(L[0]!) !== kp(L[L.length - 1]!)) { fail('polylines that don\'t chain'); continue; }
       made = zipLoop(L.slice(0, -1));
-      if (!made) { fail(`neither its band (${band}) nor its loop (no triangle facing the face's way) zipped`); continue; }
+      if (!made) {
+        fail(`neither its band (${band}) nor its loop (no triangle facing the face's way) zipped`);
+        continue;
+      }
       keep = [];
       dropped = [];
       for (let k = 0; k < t.length; k += 3) dropped.push(k);
@@ -457,15 +453,24 @@ export function zippedMessage(n: number, faces: readonly number[]): string {
  */
 export function zipResult(d: BrepData, r: TessellationResult, deflection: number, faces: ReadonlySet<number>):
   TessellationResult {
-  if (!faces.size || !openEdgesCount(r.diagnostics)) return r;
-  const users = edgeUsers(d), need = new Set<number>();
-  for (const e of joinEdges(d, r, deflection).open) for (const f of users.get(e) ?? []) if (faces.has(f)) need.add(f);
-  if (!need.size) return r;
+  return zipJoin(d, r, deflection, faces).result;
+}
+
+/**
+ * zipResult, and where it comes back as `r` itself having joined it to see what the join leaves open, that join
+ * (joinEdges of `r`), for joinResult to take rather than joining `r` again.
+ */
+export function zipJoin(d: BrepData, r: TessellationResult, deflection: number, faces: ReadonlySet<number>):
+  { result: TessellationResult; joined?: Joined } {
+  if (!faces.size || !openEdgesCount(r.diagnostics)) return { result: r };
+  const users = edgeUsers(d), need = new Set<number>(), joined = joinEdges(d, r, deflection);
+  for (const e of joined.open) for (const f of users.get(e) ?? []) if (faces.has(f)) need.add(f);
+  if (!need.size) return { result: r, joined };
   const z = zipFaces(d, r, deflection, need);
-  if (!z.zipped.length) return r;
+  if (!z.zipped.length) return { result: r, joined };
   const diagnostics: Diagnostic[] = [{ severity: 'info', message: zippedMessage(z.zipped.length, z.faces) },
     ...r.diagnostics.filter((x) => !openEdgesCount([x]))];
   if (z.open.length) diagnostics.push({ severity: 'error', message: openEdgesMessage(z.open.length) });
   const out = { ...z.result, diagnostics };
-  return out.records ? { ...out, records: recordSewn(out.records, d, z.open, true) } : out;
+  return { result: out.records ? { ...out, records: recordSewn(out.records, d, z.open, true) } : out };
 }
