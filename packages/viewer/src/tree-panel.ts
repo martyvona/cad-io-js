@@ -116,13 +116,15 @@ export function drawRow(model: NodeModel, id: number, content: HTMLElement): voi
   // (An assembly holding such a part, but the root: red too, its own icon kept.)
   const within = failure === undefined && model.failedWithin(n.id);
   row.classList.toggle('failed', failure !== undefined || within);
-  // Still to be meshed, or holding a part that is: a spinner after the name (index.html).
-  const loading = model.loading(n.id);
-  row.classList.toggle('loading', loading);
+  // Still to be healed or meshed, or holding a part that is: a spinner after the name, healing's or meshing's
+  // (index.html).
+  const phase = model.loadingPhase(n.id);
+  row.classList.toggle('loading', phase !== undefined);
+  row.classList.toggle('healing', phase === 'healing');
   const failed = failure === 'failed' ? ' (failed to mesh: its outline drawn in red)' : failure === 'partly'
     ? ' (some faces failed to mesh)' : within ? ' (a part in it failed to mesh, wholly or partly)' : '';
   row.title = `${n.kind}: ${n.name}${failed}${own ? ` (appearance overridden: ${overrideText(own)})` : ''}${
-    loading ? ' (still meshing)' : ''}`;
+    phase ? ` (still ${phase})` : ''}`;
 }
 
 export class TreePanel {

@@ -30,14 +30,15 @@
       --muted-icon: #666; --expander: #aaa; --icon: #9bb4cc; --row-selected: #2c5d87; --row-focus: #6a9fd0;
       --overlay-fg: #ddd; --status-bg: rgba(0, 0, 0, 0.5); --details-bg: rgba(0, 0, 0, 0.7); --error-fg: #ff8a80;
       --failed-fg: #ff6b6b; --input-fg: #eee; --input-bg: #2a2a2a; --border: #555;
-      --button-bg: #333; --button-hover: #3c3c3c; --link: #8ab4f8;
+      --button-bg: #333; --button-hover: #3c3c3c; --link: #8ab4f8; --healing: #2ecc5f; --meshing: #5aa9ff;
     }
     :root[data-theme="light"] {
       --view-bg: #ffffff; --panel-bg: #f4f4f4; --panel-fg: #222; --panel-border: #c4c4c4; --muted: #999;
       --muted-icon: #aaa; --expander: #666; --icon: #4a7096; --row-selected: #b3d4f0; --row-focus: #4a86c5;
       --overlay-fg: #222; --status-bg: rgba(255, 255, 255, 0.75); --details-bg: rgba(255, 255, 255, 0.85);
       --error-fg: #c62828; --failed-fg: #d32f2f; --input-fg: #111; --input-bg: #fff;
-      --border: #bbb; --button-bg: #e8e8e8; --button-hover: #dcdcdc; --link: #1a5fb4;
+      --border: #bbb; --button-bg: #e8e8e8; --button-hover: #dcdcdc; --link: #1a5fb4; --healing: #12933d;
+      --meshing: #1f6fd1;
     }
     /* lil-gui's own light theme (its documentation's). */
     :root[data-theme="light"] .lil-gui {
@@ -155,21 +156,34 @@
     #status.faded, #details.faded { opacity: 0; }
     #status.error { color: var(--error-fg); }
     /* While a load or Mesh again is under way (ui.ts): a spinner before the text, so a long wait doesn't look
-       stalled. */
-    #status.busy::before {
-      content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: -1px;
-      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
-      animation: status-spin 0.8s linear infinite;
+       stalled; a tree row still healing or meshing, or holding a part that is (tree-panel.ts): one after the name.
+       Healing's a cross in a ring, green (a pharmacy's sign), while healing is under way; meshing's a triangle, blue.
+       Drawn as masks over the colour, so the colour is a token. */
+    #status.busy::before, .tree-row.loading .tree-name::after {
+      content: ''; display: inline-block; width: 12px; height: 12px; vertical-align: -2px;
+      background: var(--meshing); animation: status-spin 1.2s linear infinite;
+      -webkit-mask: var(--meshing-icon) center / contain no-repeat;
+      mask: var(--meshing-icon) center / contain no-repeat;
+    }
+    #status.busy::before { margin-right: 6px; }
+    .tree-row.loading .tree-name::after { width: 11px; height: 11px; margin-left: 6px; }
+    #status.busy.healing::before, .tree-row.loading.healing .tree-name::after {
+      background: var(--healing);
+      -webkit-mask-image: var(--healing-icon); mask-image: var(--healing-icon);
+    }
+    :root {
+      --meshing-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E\
+%3Cpath d='M8 1.5 13.63 11.25H2.37Z' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E\
+%3C/svg%3E");
+      --healing-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E\
+%3Ccircle cx='8' cy='8' r='6.9' fill='none' stroke='black' stroke-width='1.6'/%3E\
+%3Cpath d='M6.6 3.9H9.4V6.6H12.1V9.4H9.4V12.1H6.6V9.4H3.9V6.6H6.6Z' fill='none' stroke='black' \
+stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E");
     }
     @keyframes status-spin { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { #status.busy::before { animation-duration: 3s; } }
-    /* A tree row still meshing, or holding a part that is (tree-panel.ts): the same spinner, after the name. */
-    .tree-row.loading .tree-name::after {
-      content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 6px; vertical-align: -1px;
-      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; opacity: 0.7;
-      animation: status-spin 0.8s linear infinite;
+    @media (prefers-reduced-motion: reduce) {
+      #status.busy::before, .tree-row.loading .tree-name::after { animation-duration: 4s; }
     }
-    @media (prefers-reduced-motion: reduce) { .tree-row.loading .tree-name::after { animation-duration: 3s; } }
     .tree-scroller:focus { outline: none; }
     .tree-row { cursor: default; user-select: none; -webkit-user-select: none; }
     .tree-row.selected { background: var(--row-selected); }

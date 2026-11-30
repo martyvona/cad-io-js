@@ -434,6 +434,13 @@ export class SceneGraph implements Looks {
         outlines.set(source, g);
       }
     }
+    // Mesh edges at a defect in error (Mesh.defectEdgePositions; a warning's are dropped: model-load.ts's
+    // defectsInError): drawn as nothing here, the Viewer's alerts drawing them over everything, as failed faces'.
+    let defectEdges: THREE.BufferGeometry | undefined;
+    if (mesh.defectEdgePositions?.length) {
+      defectEdges = new THREE.BufferGeometry();
+      defectEdges.setAttribute('position', new THREE.BufferAttribute(mesh.defectEdgePositions, 3));
+    }
     const made: THREE.Object3D[] = [];
     for (const { group, instance } of placements) {
       let obj: THREE.Object3D;
@@ -475,6 +482,11 @@ export class SceneGraph implements Looks {
         const l = Object.assign(new THREE.LineSegments(g, OUTLINE), { name: 'outline' });
         l.userData.outlineFace = source;
         l.visible = !faceHidden(this.looks.get(instance), source);
+        obj.add(l);
+      }
+      if (defectEdges) {
+        const l = Object.assign(new THREE.LineSegments(defectEdges, OUTLINE), { name: 'defect edges' });
+        l.userData.defectEdges = true;
         obj.add(l);
       }
       group.add(obj);
