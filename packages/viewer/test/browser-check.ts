@@ -139,6 +139,9 @@ fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-data
   path.join(content, 'broken.stp'));
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/trj7_b1-ec-214.stp'),
   path.join(content, 'face-failed.stp'));
+// One part, a face of it meshed by the fallback (SMLib), whose tidying runs in the pool (fallback tidied in the pool).
+fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug24594_284965.stp'),
+  path.join(content, 'fallback-face.stp'));
 // A part whose B-spline faces' edges have no p-curves, all within tolerance: healing leaves them bare unless
 // pcurveMissingOnFreeForm asks for every one.
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug24595_281390.stp'),
@@ -5035,6 +5038,22 @@ await check('meshing target', async () => {
   })()`) as { after: { target: string; status: string } };
   expect(bad.after.target === 'rendering' && bad.after.status.includes('target: not one of'),
     `a bad target=: ${JSON.stringify(bad)}`);
+  return undefined;
+});
+// The fallback's tidying of a part (FallbackTessellator's tidier: tessellation.ts's poolTidier) runs as cad-scene's
+// tidyJob in the pool's workers (tess-worker.ts): a part with a face from SMLib meshed, nothing saying the tidier
+// failed (which would have tidied it on the model worker instead, the same mesh).
+await check('fallback tidied in the pool', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/fallback-face.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const d = viewer.model.diagnostics;
+    return { parts: viewer.model.parts, fallback: d.filter((x) => /meshed by the fallback backend \\(smlib\\)/
+      .test(x.message)).length,
+      failed: d.filter((x) => x.message.includes('its tidier failed')).map((x) => x.message) };
+  })()`) as { after: { parts: { total: number; failed: number }; fallback: number; failed: string[] } };
+  const a = r.after;
+  expect(a.parts.total === 1 && a.parts.failed === 0 && a.fallback > 0 && a.failed.length === 0,
+    `meshed, a face by SMLib, tidied in the pool: ${JSON.stringify(a)}`);
   return undefined;
 });
 // Mesh edges at a defect (Mesh.defectEdgePositions: the bicycle's part #1948, healed, has edges used more than
