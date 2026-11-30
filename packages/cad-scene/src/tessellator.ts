@@ -277,6 +277,11 @@ export interface Tessellator {
    * that has grown too large. Optional.
    */
   memoryBytes?(): number;
+  /**
+   * Whether it would answer `req` without meshing it (a cache holding it), asked before dispatch so such parts go
+   * first (tessellateScene's order 'cached'). Optional: absent, never.
+   */
+  holds?(req: TessellationRequest): Promise<boolean>;
   /** The time limit per request, in milliseconds, that this tessellator enforces (0: none). Absent if it has none. */
   readonly timeoutMs?: number;
   dispose(): void;
