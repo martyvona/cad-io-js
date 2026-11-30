@@ -474,11 +474,12 @@ TEST_CASE("keepSteiner (the default): a face meshed again from its fourth meshin
   CHECK(wa.rounds() <= wb.rounds());
 }
 
-TEST_CASE("the rounds end once no split changes an edge: clampedCorner's face still asks a split EdgeMesh::split "
-          "drops, the rounds short of the cap") {
-  // (Its loop reversing in (u, v), the crossing segments' spans asked split within the floor. Meshing it again on the
-  // same edges would ask the same, every round to the cap.)
-  cadgeom::Model m = load("clampedCorner");
+TEST_CASE("the rounds end once no split changes an edge: clampedCornerTight's face still asks a split "
+          "EdgeMesh::split drops, the rounds short of the cap") {
+  // (Its loop reversing in (u, v), the crossing segments' spans asked split within the floor; the spike's sample 0.02
+  // from the corner, past the tolerance, so not moved off the side. Meshing it again on the same edges would ask the
+  // same, every round to the cap.)
+  cadgeom::Model m = load("clampedCornerTight");
   PartOptions o = options(0.1, 0.26);
   PartMesher pm(m, o);
   int wanting = 0;

@@ -245,6 +245,8 @@ struct FaceBoundary {
    * turns the other way about the surface's normal there (an ear on it would face against the surface: vertices off
    * their surface past its range's edge, their feet clamped), its (u, v) moved onto their (u, v) chord, at its share
    * of their 3D distance, where the surface there is within the face's tolerance of its 3D point (which is kept).
+   * And spikes: where a loop turns straight back along one line in (u, v), its point lying on its next-but-one
+   * segment moved just off the line to the face's side, within the tolerance, crossing nothing.
    */
   int foldsRepaired = 0;
   /**

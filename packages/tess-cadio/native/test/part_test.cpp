@@ -6,6 +6,7 @@
 // The criteria's own tests are in part_criteria_test.cpp, the rounds', retries', defects' and caps' in
 // part_rounds_test.cpp (three binaries, each well within the test runner's time limit under the sanitizers).
 
+#include <cad_geom/predicates.h>
 #include "part_common.h"
 
 TEST_CASE("the cube: six squares, closed and outward, each edge's samples in both its faces") {
@@ -439,6 +440,85 @@ TEST_CASE("a face whose one loop lies within the part's tolerance of a pole (pol
       CHECK(sharedEdges(m, pm, "poleLoopsCut") == 0);
       CHECK(overUsedSides(pm, m.faces()) == 0);
     }
+  }
+}
+
+TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its point on its next-but-one segment "
+  "moved off the line, the face meshed, watertight with its neighbour") {
+  cadgeom::Model m = load("spikeCut");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.1, 7.5 * M_PI / 180);
+  o.minAngle = 10 * M_PI / 180;
+  PartMesher pm(m, o);
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    // (No loop point left on one line with its neighbours, its segments there running back over each other.)
+    int spikes = 0;
+    for (const auto& L : pm.edges().face(f).loops)
+      for (size_t i = 0; i < L.size(); i++) {
+        const Vec2 a = L[(i + L.size() - 1) % L.size()].uv, v = L[i].uv, c = L[(i + 1) % L.size()].uv;
+        spikes += cadgeom::orient2d(a, v, c) == 0 && cadgeom::dot(v - a, c - v) < 0;
+      }
+    if (fm.status != cadgeom::Status::ok || spikes)
+      std::printf("  spikeCut: #%u status %d (%s), spikes %d, repaired %d, turned %d\n", id[f],
+        static_cast<int>(fm.status), fm.cause.c_str(), spikes, fm.foldsRepaired, fm.defectTurned);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(spikes, 0);
+    // (Each face's sliver between the spike's two runs, its corners the edges' samples, is in 3D the other's
+    // reversed: #18168's faces against its surface, and the side across it is used by both faces twice, the one
+    // side used more than twice and each of its two ways more than once.)
+    CHECK_EQ(fm.defectTurned, id[f] == 18168 ? 1 : 0);
+  }
+  CHECK(sharedEdges(m, pm, "spikeCut") == 0);
+  CHECK_EQ(overUsedSides(pm, m.faces()), 3);
+}
+
+TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
+  "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
+  "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "
+  "only sharp (sharpCornerPlane)") {
+  struct Case {
+    const char* model;
+    bool moved;
+  };
+  for (const Case& c : {Case{"spikePlane", true}, Case{"spikePlaneFar", false}, Case{"spikePlaneLifted", false},
+         Case{"spikePlaneBlocked", false}, Case{"sharpCornerPlane", false}}) {
+    cadgeom::Model m = load(c.model);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    // (Every loop point at its own x, y but the spike's (1, 1), moved just under it.)
+    int spikes = 0, off = 0, down = 0;
+    for (const auto& L : pm.edges().face(0).loops)
+      for (size_t i = 0; i < L.size(); i++) {
+        const Vec2 a = L[(i + L.size() - 1) % L.size()].uv, v = L[i].uv, w = L[(i + 1) % L.size()].uv;
+        spikes += cadgeom::orient2d(a, v, w) == 0 && cadgeom::dot(v - a, w - v) < 0;
+        if (v.x == L[i].point.x && v.y == L[i].point.y) continue;
+        off++;
+        down += L[i].point.x == 1 && L[i].point.y == 1 && v.x == 1 && v.y < 1 && v.y >= 1 - 1.01e-8;
+      }
+    const cadgeom::Status st = pm.face(0).status;
+    if (spikes != (c.moved ? 0 : std::strcmp(c.model, "sharpCornerPlane") ? 1 : 0) || off != (c.moved ? 1 : 0) ||
+        down != off || (c.moved && st != cadgeom::Status::ok))
+      std::printf("  %s: spikes %d, moved %d (down %d), status %d (%s)\n", c.model, spikes, off, down,
+        static_cast<int>(st), pm.face(0).cause.c_str());
+    CHECK_EQ(spikes, c.moved || !std::strcmp(c.model, "sharpCornerPlane") ? 0 : 1);
+    CHECK_EQ(off, c.moved ? 1 : 0);
+    CHECK_EQ(down, off);
+    if (c.moved) CHECK(st == cadgeom::Status::ok);
+  }
+  // (clampedCorner at d = 0.1: its sample 0.02 from the corner kept, both feet clamped onto u = 1, the loop running
+  // down to the corner and back up the side, the sample's foot on the side: moved off it, the face meshed. Under a
+  // tolerance of 0.01, clampedCornerTight, the sample is past it: left, the face refused.)
+  for (const char* name : {"clampedCorner", "clampedCornerTight"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 0.26));
+    const bool tight = std::strcmp(name, "clampedCornerTight") == 0;
+    if ((pm.face(0).status == cadgeom::Status::ok) == tight)
+      std::printf("  %s: status %d (%s), repaired %d\n", name, static_cast<int>(pm.face(0).status),
+        pm.face(0).cause.c_str(), pm.face(0).foldsRepaired);
+    CHECK((pm.face(0).status == cadgeom::Status::ok) != tight);
   }
 }
 

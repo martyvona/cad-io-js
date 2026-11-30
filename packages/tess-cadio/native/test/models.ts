@@ -556,6 +556,35 @@ export function curlPlane(w = 4, lift = 0): BrepBuilder {
   return b;
 }
 
+/** A face on the plane z = 0 bounded by lines through the points c, with a hole through the points h (if any). */
+export function planePolygon(c: number[][], h: number[][] = []): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const polygon = (c: number[][]) => {
+    const v = c.map((point) => b.addVertex({ point }));
+    return c.map((p, i) => {
+      const q = c[(i + 1) % c.length]!;
+      return { edge: b.addEdge({ curve: b.addCurve(line2(p, [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])),
+        start: v[i]!, end: v[(i + 1) % c.length]!, sameSense: true, range: [0, 1] }), orientation: 'forward' as const };
+    });
+  };
+  const loops = [{ kind: 'edge' as const, bound: 'outer' as 'outer' | 'inner', sense: true, coedges: polygon(c) }];
+  if (h.length) loops.push({ kind: 'edge', bound: 'inner', sense: true, coedges: polygon(h) });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops }));
+  return b;
+}
+
+/**
+ * A unit square on z = 0 (tolerance 0.01) whose loop runs from (1, 1) a spike's length e further along y = 1 and then
+ * back along it to (0, 1): the loop turns straight back at (1 + e, 1), (1, 1) on its next segment. The spike's two
+ * vertices lifted to z = lift; with blocker, a hole (left in the way, whether or not the face can be meshed) whose
+ * side x = 1 + e / 5 runs from 0.5 to just under y = 1.
+ */
+export function spikePlane(e = 1e-5, lift = 0, blocker = false): BrepBuilder {
+  const x = 1 + e / 5, y = 1 - 1e-4 * e;
+  return planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, lift], [1 + e, 1, lift], [0, 1, 0]],
+    blocker ? [[x, y, 0], [x, 0.5, 0], [x + e, 0.5, 0]] : []);
+}
+
 /**
  * Two unit squares on z = 0 either side of y = 0, sharing their edge along it: a polyline from (0, 0) that folds back
  * on itself in a Z, (0.6, 0), (0.4, 0.0002), (1, 0), its turns not antiparallel in (u, v). pastEndPair: the shared
@@ -3531,6 +3560,11 @@ export const slitCut = (): BrepBuilder => cut('bug24383-slit.cbr');
  */
 export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
 /**
+ * trj7_b1-ec-214 #10's #18168 and #16311, healed: both run the edge #16332, 2.2e-5 mm long, and then #16351 straight
+ * back past it, in 3D and in (u, v); #18168's on its side v = 1, its three points there on one line.
+ */
+export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3621,7 +3655,11 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
+  spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
+  sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
+  curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
   poleEdgeLune, ballWithFlat: () => ballWithFlat(),

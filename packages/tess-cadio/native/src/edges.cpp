@@ -18,6 +18,7 @@
 #include <string>
 
 #include "cad_geom/curve.h"
+#include "cad_geom/predicates.h"
 #include "cad_geom/project.h"
 #include "cad_geom/surface.h"
 
@@ -661,6 +662,70 @@ struct EdgeMesh::Impl {
             to = step;
         }
         B.uv = to;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Face f's loops' spikes repaired, counted: where a loop turns straight back at a point V along one line in (u, v)
+   * (its two segments there exactly collinear, the second back over the first), the nearer of V's neighbours lies on
+   * V's other segment, the mesher's boundary through its own point (trj7_b1-ec-214 #10's #18168: two vertices 2.2e-5
+   * mm apart on its side v = 1, their (u, v) in reversed order). That neighbour P is moved off the line to the face's
+   * side of that segment (left, the loops counterclockwise), its 3D point kept, by the least step that leaves the
+   * line (1e-3 of its distance from V in (u, v)): where P and V are within the face's tolerance in 3D, the surface at
+   * the new (u, v) is within it of P's point (as repairFolds), and neither of P's new segments crosses or touches any
+   * other of the loops'.
+   */
+  int repairSpikes(int f, std::vector<std::vector<BoundaryPoint>>& loops) const {
+    const Face& F = faces[f];
+    const double within = tols.face(f);
+    int n = 0;
+    // (Segments a b and c d meeting anywhere but at shared ends.)
+    auto meet = [](Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+      const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+      const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+      if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+      auto on = [](Vec2 p, Vec2 q, Vec2 x, double o) {
+        return o == 0 && std::min(p.x, q.x) <= x.x && x.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= x.y &&
+          x.y <= std::max(p.y, q.y);
+      };
+      const bool sameA = (a.x == c.x && a.y == c.y) || (a.x == d.x && a.y == d.y);
+      const bool sameB = (b.x == c.x && b.y == c.y) || (b.x == d.x && b.y == d.y);
+      return (!sameA && !sameB) && (on(a, b, c, o1) || on(a, b, d, o2) || on(c, d, a, o3) || on(c, d, b, o4));
+    };
+    for (auto& L : loops) {
+      const size_t k = L.size();
+      if (k < 4) continue;
+      for (size_t i = 0; i < k; i++) {
+        const size_t ia = (i + k - 1) % k, ic = (i + 1) % k;
+        const Vec2 A = L[ia].uv, V = L[i].uv, C = L[ic].uv;
+        if (cadgeom::orient2d(A, V, C) != 0 || !(dot(V - A, C - V) < 0)) continue;
+        // (P: the neighbour nearer V, on V's segment to the other, Q; that segment runs V to Q or Q to V.)
+        const bool pa = norm(V - A) < norm(C - V);
+        const size_t ip = pa ? ia : ic;
+        const Vec2 Q = pa ? C : A;
+        BoundaryPoint& P = L[ip];
+        if (P.kind == BoundaryPoint::poleLine || !(norm(P.point - L[i].point) <= within)) continue;
+        // (The face's side of the segment through P: left of its direction in the loop's order.)
+        const Vec2 dir = pa ? Q - V : V - Q;
+        const double len = std::hypot(dir.x, dir.y), step = 1e-3 * norm(V - P.uv);
+        if (!(len > 0 && step > 0)) continue;
+        const Vec2 to = P.uv + (step / len) * Vec2{-dir.y, dir.x};
+        SurfacePoint q;
+        if (F.s->eval(to.x, to.y, 0, q) != Status::ok || !(norm(q.p - P.point) <= within)) continue;
+        // (P's two segments as they'd be, against every segment of the loops but themselves.)
+        const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
+        bool clear = true;
+        for (const auto& M : loops)
+          for (size_t j = 0; j < M.size() && clear; j++) {
+            const BoundaryPoint *s0 = &M[j], *s1 = &M[(j + 1) % M.size()];
+            if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
+            clear = !meet(before, to, s0->uv, s1->uv) && !meet(to, after, s0->uv, s1->uv);
+          }
+        if (!clear) continue;
+        P.uv = to;
         n++;
       }
     }
@@ -2967,7 +3032,7 @@ struct EdgeMesh::Impl {
       for (size_t i = 0; i < n; i++)
         if (move[i]) l[i].uv = moved[i];
     }
-    out.foldsRepaired = repairFolds(f, loops);
+    out.foldsRepaired = repairFolds(f, loops) + repairSpikes(f, loops);
     out.loops = std::move(loops);
     return out;
   }
