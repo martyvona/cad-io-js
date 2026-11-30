@@ -14,7 +14,7 @@ import { FIXES_OFF_BY_DEFAULT, HEAL_BY_DEFAULT, HEAL_FIXES, type HealFix, PCURVE
   'cad-heal/options';
 import { DEFAULT_MIN_ANGLE_DEGREES, KEEP_FAILING } from 'tess-cadio/options';
 import type { DeviceClass } from './device.ts';
-import { CachedTessellator, IndexedDbStore, type CacheStats } from 'tess-cache/browser';
+import { CachedTessellator, IndexedDbStore, storageLimit, type CacheStats } from 'tess-cache/browser';
 import { DEFAULT_TIMEOUT_MS, PoolTessellator, webWorkerHandle } from 'tess-workers/browser';
 import { StepTessellator } from 'step-export';
 
@@ -87,6 +87,11 @@ export interface TessellationSettings {
    * this, which is the same for every load in one browser.
    */
   capCeiling?: number;
+  /**
+   * A phone or tablet: the mesh cache's limit a handheld's (tess-cache's storageLimit); set by the page from its device
+   * for each load, as capCeiling, never in the address or a recording.
+   */
+  handheld?: boolean;
 }
 
 /** The fixes as cad-heal has them by default. */
@@ -232,7 +237,7 @@ export function capCeilingOf(device: DeviceClass): number | undefined {
 
 export class Tessellation {
   private current?: { key: string; tess: Tessellator; pool: PoolTessellator; caches: CachedTessellator[];
-    debug: boolean };
+    debug: boolean; limit?: number };
   /** Pools made so far. */
   private pools = 0;
 
@@ -246,10 +251,13 @@ export class Tessellation {
     const timeout = s.timeout ?? DEFAULT_TIMEOUT;
     const fallback = fallbackOf(s);
     const debug = keepsFailing(s);
-    const key = `${s.backend}:${fallback ?? 'none'}:${s.cache}:${workers}:${timeout}:${debug}:${s.capCeiling ?? ''}`;
+    const key = `${s.backend}:${fallback ?? 'none'}:${s.cache}:${workers}:${timeout}:${debug}:${s.capCeiling ?? ''}:`
+      + `${!!s.handheld}`;
     if (this.current?.key !== key) {
       this.dispose();
-      const store = s.cache ? new IndexedDbStore({ name: CACHE_NAME }) : undefined;
+      // (Its limit a share of the browser's storage quota, a handheld's smaller: tess-cache's storageLimit.)
+      const store = s.cache ? new IndexedDbStore({ name: CACHE_NAME, maxBytes: await storageLimit(!!s.handheld) })
+        : undefined;
       const caches: CachedTessellator[] = [];
       const make = (b: Backend) => {
         const kept = debug && b === 'cadio';
@@ -271,7 +279,7 @@ export class Tessellation {
       // worker, which would stop handing out parts meanwhile.)
       const tess = fallback ? new FallbackTessellator(first.tess, make(fallback).tess,
         { tidier: poolTidier(first.pool, TIDY_MODULE) }) : first.tess;
-      this.current = { key, tess, pool: first.pool, caches, debug };
+      this.current = { key, tess, pool: first.pool, caches, debug, ...(store ? { limit: store.maxBytes } : {}) };
       this.pools++;
       try {
         await tess.init();
@@ -284,11 +292,11 @@ export class Tessellation {
   }
 
   /**
-   * The backend's name and version (and the fallback's), the cache's counts (if it's on: both backends' summed) and
-   * the times new pools were made, once a pool exists.
+   * The backend's name and version (and the fallback's), the cache's counts (if it's on: both backends' summed, and
+   * each's) and its limit in bytes, and the times new pools were made, once a pool exists.
    */
   describe(): { backend: string; cache?: CacheStats; caches?: { backend: string; stats: CacheStats }[];
-    pools: number } | undefined {
+    cacheLimit?: number; pools: number } | undefined {
     const c = this.current;
     if (!c) return undefined;
     const backend = `${c.tess.info.name} ${c.tess.info.version}${c.debug ? ` ${KEPT_FAILING}` : ''}`;
@@ -298,7 +306,7 @@ export class Tessellation {
     const sum = (k: keyof CacheStats) => caches.reduce((n, x) => n + x.stats[k], 0);
     const cache: CacheStats = { hits: sum('hits'), failureHits: sum('failureHits'), misses: sum('misses'),
       errors: sum('errors') };
-    return { backend, cache, caches, pools: this.pools };
+    return { backend, cache, caches, ...(c.limit !== undefined ? { cacheLimit: c.limit } : {}), pools: this.pools };
   }
 
   /** Stops the workers; pending requests fail. */

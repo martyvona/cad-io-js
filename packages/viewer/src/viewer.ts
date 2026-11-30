@@ -895,8 +895,8 @@ export class Viewer {
   }
 
   /**
-   * Shows the view cube's tooltip for a face's or a corner's view near a point (client pixels): the view's name and its key, the key
-   * as the controls show theirs (.cv-key); no view, hidden.
+   * Shows the view cube's tooltip for a face's or a corner's view near a point (client pixels): the view's name and its
+   * key, the key as the controls show theirs (.cv-key); no view, hidden.
    */
   private cubeTip(view?: ViewName, x = 0, y = 0): void {
     const i = view === undefined ? -1 : AXIS_VIEWS.findIndex((v) => v.view === view);
@@ -1534,7 +1534,8 @@ export class Viewer {
     this.meshing = true;
     try {
       const msg: ToModelWorker = { type: 'load', load: gen, input, settings: { ...this.settings,
-        capCeiling: capCeilingOf(this.device) }, workers: workerCount(this.device), edges: { ...this.edgeDetection } };
+        capCeiling: capCeilingOf(this.device), handheld: this.device !== 'desktop' }, workers: workerCount(this.device),
+        edges: { ...this.edgeDetection } };
       for await (const ev of this.events(gen, msg, [input.bytes.buffer as ArrayBuffer,
         ...Object.values(input.resources ?? {}).map((r) => r.buffer as ArrayBuffer)])) {
         if (gen !== this.generation) return;
@@ -1694,8 +1695,8 @@ export class Viewer {
       this.modelsFor(gen, graph);
       const models = graph.lendModels();
       const msg: ToModelWorker = { type: 'remesh', load: gen, settings: { ...this.settings,
-        capCeiling: capCeilingOf(this.device) }, workers: workerCount(this.device), models,
-        edges: { ...this.edgeDetection } };
+        capCeiling: capCeilingOf(this.device), handheld: this.device !== 'desktop' }, workers: workerCount(this.device),
+        models, edges: { ...this.edgeDetection } };
       for await (const ev of this.events(gen, msg, models.flatMap(([, b]) => partModelBuffers(b)))) {
         if (gen !== this.generation) return true;
         if (ev.type === 'healing' || ev.type === 'healed') {

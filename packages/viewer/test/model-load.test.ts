@@ -43,9 +43,13 @@ const firstFace = (data: Uint8Array) => {
 function fake(delay = 0, name = 'fake', backends: (string | undefined)[] = []) {
   const requests: TessellationRequest[] = [];
   const runs: string[] = [];
+  // (Each healed model's size, in the order the jobs went out.)
+  const healed: number[] = [];
   const pool = { run: async <T>(job: { export: string }, input: unknown, o: { onProgress?: (m: string) => void } = {}):
     Promise<T> => {
     runs.push(job.export);
+    const model = (input as { model?: { buffer: ArrayBuffer } }).model;
+    if (model) healed.push(model.buffer.byteLength);
     const heal = await import('cad-heal');
     return (heal as unknown as Record<string, (i: unknown, p: (m: string) => void) => Promise<T>>)[job.export]!(
       input, o.onProgress ?? (() => {}));
@@ -64,7 +68,7 @@ function fake(delay = 0, name = 'fake', backends: (string | undefined)[] = []) {
         diagnostics: [], ...(backend ? { backend } : {}) };
     },
   };
-  return { requests, runs, tessellation: { get: async () => ({ tess, workers: 2, pool }),
+  return { requests, runs, healed, tessellation: { get: async () => ({ tess, workers: 2, pool }),
     describe: () => ({ backend: 'fake 1', pools: 1 }) } };
 }
 
@@ -139,6 +143,37 @@ test("defectsInError: a mesh's defects dropped under a target that only warns of
   const none = { ...m, defectFaces: undefined, defectEdgePositions: undefined };
   assert.equal(defectsInError(none, 'rendering'), none);
 });
+
+test('the order parts go out in: healed largest first, meshed largest first after the cached (none held by the fake)',
+  { skip }, async () => {
+    const { importStep } = await import('step-import');
+    const { scene } = await importStep(fs.readFileSync(step));
+    const fileOrder = meshable(scene).map((i) => scene.parts[i]!.brep!.model.buffer.byteLength);
+    const largest = (sizes: number[]) => [...sizes].sort((a, b) => b - a);
+    // (The file's order isn't already the largest first: the check would pass either way.)
+    assert.notDeepEqual(fileOrder, largest(fileOrder));
+    const meshed = fake();
+    await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, heal: false }, 3, meshed.tessellation, () => {},
+      () => false);
+    const sizes = meshed.requests.map((r) => (r.data as { buffer: ArrayBuffer }).buffer.byteLength);
+    assert.deepEqual(sizes, largest(fileOrder));
+    // A part the tessellator holds (the cache would answer it) first, the smallest here, then the rest largest first.
+    const held = fake(), small = Math.min(...fileOrder);
+    const holding = { ...held.tessellation, get: async () => {
+      const g = await held.tessellation.get();
+      return { ...g, tess: { ...g.tess, holds: async (r: TessellationRequest) =>
+        (r.data as { buffer: ArrayBuffer }).buffer.byteLength === small } };
+    } };
+    await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, heal: false }, 3, holding, () => {}, () => false);
+    const heldSizes = held.requests.map((r) => (r.data as { buffer: ArrayBuffer }).buffer.byteLength);
+    const smalls = fileOrder.filter((x) => x === small).length;
+    assert.deepEqual(heldSizes, [...fileOrder.filter((x) => x === small), ...largest(fileOrder).slice(0, -smalls)]);
+    const heals = fake();
+    await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, heal: true }, 3, heals.tessellation, () => {},
+      () => false);
+    assert.deepEqual(heals.healed, largest(heals.healed));
+    assert.equal(heals.healed.length, fileOrder.length);
+  });
 
 test("cacheRunOf: each cache's counts between two readings, by its place and backend; a cache new since, all its own",
   () => {

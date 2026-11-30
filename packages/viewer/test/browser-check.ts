@@ -11469,6 +11469,24 @@ if (staticServer) {
   });
 }
 
+// The mesh cache's limit (tess-cache's storageLimit, tessellation.ts): on a desktop 5% of the browser's storage quota,
+// from 256 MiB to 1 GiB; on a phone 256 MiB (the page's device, sent with each load as `handheld`).
+await check('mesh cache limit', async () => {
+  const MiB = 2 ** 20;
+  const see = async (phone: boolean) => (await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`,
+    `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    return { limit: viewer.model.meshing?.cacheLimit ?? null, quota: (await navigator.storage.estimate()).quota ?? null,
+      device: viewer.device };
+  })()`, { phone }) as { after: { limit: number | null; quota: number | null; device: string } }).after;
+  const desk = await see(false), phone = await see(true);
+  const want = desk.quota ? Math.min(1024 * MiB, Math.max(256 * MiB, Math.floor(0.05 * desk.quota))) : 256 * MiB;
+  // (The quota read in the model worker a moment apart from here: it moves a little as storage is used.)
+  expect(desk.device === 'desktop' && desk.limit !== null && Math.abs(desk.limit - want) <= want * 1e-3,
+    `a desktop's: ${JSON.stringify({ desk, want })}`);
+  expect(phone.device !== 'desktop' && phone.limit === 256 * MiB, `a phone's: ${JSON.stringify(phone)}`);
+  return undefined;
+});
 // Meshing waits for the mesh cache to be emptied for a new build (Viewer.waitBeforeMeshing, main.ts): a load asked
 // for while the wait holds reaches the model worker only once it ends, then meshes; a wait that fails holds nothing
 // back for good.

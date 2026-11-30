@@ -30,7 +30,9 @@ import { deflectionsOf, healingOf, minAngleOf, targetOf, wantedOf, type Tessella
  * parts have, and each backend's cache's counts over this load or Mesh again alone (`cacheRun`, if it was on).
  */
 export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number; meshedBy?: MeshedBy;
-  cacheRun?: CacheRun[] }
+  cacheRun?: CacheRun[];
+  /** The mesh cache's limit in bytes (tess-cache's storageLimit: the browser's quota's share, the device's cap). */
+  cacheLimit?: number }
 
 /**
  * A backend's mesh cache over one load or Mesh again: its requests (a part's, or the fallback's for a part or some of
@@ -370,7 +372,9 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   const made = new Map<number, Mesh>();
   const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
     ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
-    concurrency: n, parts: brep,
+    // (The parts the cache holds first, so they show at once, then the largest first, so a large part doesn't start
+    // last and keep the run going alone.)
+    concurrency: n, parts: brep, order: 'cached',
     onPart: (part, kept) => {
       if (kept) made.set(part, kept);
       const mesh = kept && defectsInError(kept, target);
@@ -447,7 +451,7 @@ export async function healIn(scene: Scene, settings: Partial<TessellationSetting
     });
     try {
       await healScene(scene, { heal: !!key, fixes: settings.healFixes, ...(settings.healFit === undefined ? {}
-        : { pcurveFitTolerance: settings.healFit }), concurrency: workers, healer: tellHealed,
+        : { pcurveFitTolerance: settings.healFit }), concurrency: workers, healer: tellHealed, order: 'largest',
         onPart: (done, total) => {
           const t = performance.now();
           if (cancelled() || (done < total && t - told < PROGRESS_MS)) return;
