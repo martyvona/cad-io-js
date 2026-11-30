@@ -201,10 +201,15 @@ struct Pcurve {
  * crossing a seam leaves the domain by up to a period (geom2d's Periods take that). `withinTolOnly`: the caller
  * wants a p-curve within tol or none (it will try another tolerance): where the trace's feet are farther than 2 tol
  * from the curve, invalidModel at once, offSurface as measured that far and no pieces (no p-curve can be within tol
- * there, and fitting one is most of a failed projection's cost); every other result as without it.
+ * there, and fitting one is most of a failed projection's cost); every other result as without it. `within` (> tol;
+ * 0: tol), how far the curve may lie off the surface and its p-curve still be ok: the trace and the fit as at tol,
+ * so a curve off the surface by more than tol gets a p-curve as near its feet as tol's would be, ok while its error
+ * is within `within` (where it isn't, invalidModel as before); withinTolOnly's test is against 2 within then. (A
+ * mesher fits its p-curves at a fraction of the deflection but may take curves within the edge's tolerance of their
+ * surfaces: asking for both at the edge's tolerance, its p-curves slide along the surface by up to that.)
  */
 Pcurve projectCurve(const Curve& c, Range r, const Surface& s, double tol, const PcurveEnds* ends = nullptr,
-  const PcurveSource* source = nullptr, bool withinTolOnly = false);
+  const PcurveSource* source = nullptr, bool withinTolOnly = false, double within = 0);
 
 /**
  * How far an edge's curve may lie off its face's surface and still be placed on it (its p-curve the feet's, or its
