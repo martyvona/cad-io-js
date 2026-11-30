@@ -9,7 +9,7 @@
 
 import { faceOutlines, openAnalysis, openBrep } from 'cad-brep';
 import { chooseLod, partInstances, tessellateScene, type Diagnostic, type LodWanted,
-  type Measures, type Mesh, type Scene, type SceneBounds } from 'cad-scene';
+  type Measures, type Mesh, type Scene, type SceneBounds, TARGETS, type TargetName } from 'cad-scene';
 import { healScene, poolHealer } from 'cad-heal';
 import type { PoolTessellator } from 'tess-workers/browser';
 import { import3mf } from '3mf-import';
@@ -252,10 +252,22 @@ export function meshBuffers(mesh: Mesh | undefined): ArrayBuffer[] {
   if (!mesh) return [];
   const out = new Set<ArrayBuffer>();
   for (const a of [mesh.positions, mesh.normals, mesh.indices, mesh.edgePositions, mesh.curvePositions, mesh.points,
-    mesh.faceOutlinePositions]) {
+    mesh.faceOutlinePositions, mesh.defectEdgePositions]) {
     if (a && a.buffer instanceof ArrayBuffer) out.add(a.buffer);
   }
   return [...out];
+}
+
+/**
+ * A part's mesh as the page gets it under a target: its defects (Mesh.defectFaces, defectEdgePositions) dropped where
+ * the target only warns of them (its criterion (a) has no error level: rendering's), so that only errors are marked
+ * red and drawn as alerts; kept without a target (an error then: tessellateScene's `manifold`).
+ */
+export function defectsInError(mesh: Mesh, target: TargetName | undefined): Mesh {
+  if (!target || TARGETS[target].levels.a.error !== undefined) return mesh;
+  if (!mesh.defectFaces && !mesh.defectEdgePositions) return mesh;
+  const { defectFaces: _f, defectEdgePositions: _e, ...rest } = mesh;
+  return rest;
 }
 
 /**
@@ -331,8 +343,9 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
     ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
     concurrency: n, parts: brep,
-    onPart: (part, mesh) => {
-      if (mesh) made.set(part, mesh);
+    onPart: (part, kept) => {
+      if (kept) made.set(part, kept);
+      const mesh = kept && defectsInError(kept, target);
       if (cancelled()) return;
       const measures = scene.parts[part]!.measures;
       // (A backend that gives no edges: found here, with the mesh.)

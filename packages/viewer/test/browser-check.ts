@@ -3292,6 +3292,10 @@ await check('problems dialog', async () => {
   expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
     && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
   `a face failed: ${j}`);
+  // (Its faces' rendering target warnings listed apart, not counted in the title or status line: `shown`, `said`.)
+  expect(face.targets > 0 && face.auto?.targets.rows.length === face.targets
+    && !face.status.includes(plural(face.warnings + face.targets, 'warning')),
+  `target warnings listed, not counted: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
   return undefined;
 });
@@ -5031,6 +5035,35 @@ await check('meshing target', async () => {
   })()`) as { after: { target: string; status: string } };
   expect(bad.after.target === 'rendering' && bad.after.status.includes('target: not one of'),
     `a bad target=: ${JSON.stringify(bad)}`);
+  return undefined;
+});
+// Mesh edges at a defect (Mesh.defectEdgePositions: the bicycle's part #1948, healed, has edges used more than
+// twice): under manufacturing, where a mesh not a closed manifold is an error, each part's drawn as alerts, as many as
+// its error counts; under rendering, a warning, nothing drawn and no faces marked.
+await check('defect edges', async () => {
+  const see = (target: string) => page(`?url=${encodeURIComponent('/content/bicycle.stp')}&target=${target}&heal=1`
+    + '&check',
+    `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const objects = [];
+    viewer.root.traverse((o) => { if (o.userData.defectEdges) objects.push(o); });
+    const geometries = new Set(objects.map((o) => o.geometry));
+    const segments = [...geometries].reduce((n, g) => n + g.getAttribute('position').count / 2, 0);
+    const said = viewer.model.diagnostics.filter((d) => d.message.includes('not a closed, oriented manifold'));
+    const counted = said.reduce((n, d) => n + Number(/: (\\d+) mesh edges? \\(/.exec(d.message)?.[1] ?? 0), 0);
+    let marked = 0;
+    viewer.root.traverse((o) => { marked += o.userData.defectFaces?.length ?? 0; });
+    return { objects: objects.length, segments, alerted: objects.every((o) => viewer.alerts.marks
+      .some((m) => m.source === o)), severities: said.map((d) => d.severity), counted, marked,
+      parts: said.map((d) => d.source?.id) };
+  })()`) as Promise<{ after: { objects: number; segments: number; alerted: boolean; severities: string[];
+    counted: number; marked: number; parts: number[] } }>;
+  const m = (await see('manufacturing')).after, r = (await see('rendering')).after;
+  const j = JSON.stringify({ m, r });
+  expect(m.parts.includes(1948) && m.severities.every((x) => x === 'error') && m.objects > 0 && m.alerted
+    && m.segments === m.counted && m.marked > 0, `manufacturing: drawn as alerts, as counted: ${j}`);
+  expect(r.parts.includes(1948) && r.severities.every((x) => x === 'warning') && r.objects === 0 && r.marked === 0,
+    `rendering: a warning, nothing drawn or marked: ${j}`);
   return undefined;
 });
 // File's Link to this view... (link-dialog.ts): a modal with Include device defaults (off by default, remembered in

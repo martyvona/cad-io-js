@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import type { Mesh, Scene, TessellationRequest, TessellationResult, Tessellator } from 'cad-scene';
-import { edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable, meshBuffers, meshModelIn,
-  needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent, type ModelInput }
+import { defectsInError, edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable, meshBuffers,
+  meshModelIn, needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent, type ModelInput }
   from '../src/model-load.ts';
 import type { PartModel } from '../src/part-model.ts';
 import { exportView, leafParts, pruneView, viewDifferences } from 'cad-scene';
@@ -120,9 +120,23 @@ test("meshBuffers: each array's buffer once", () => {
   const shared = new ArrayBuffer(48);
   const m = { origin: [0, 0, 0] as [number, number, number], positions: new Float32Array(shared, 0, 6),
     normals: new Float32Array(shared, 24, 6), indices: Uint32Array.of(0, 1, 2), faces: [],
-    points: Float32Array.of(1, 2, 3) };
-  assert.deepEqual(meshBuffers(m), [shared, m.indices.buffer, m.points.buffer]);
+    points: Float32Array.of(1, 2, 3), defectEdgePositions: Float32Array.of(0, 0, 0, 1, 1, 1) };
+  assert.deepEqual(meshBuffers(m), [shared, m.indices.buffer, m.points.buffer, m.defectEdgePositions.buffer]);
   assert.deepEqual(meshBuffers(undefined), []);
+});
+
+test("defectsInError: a mesh's defects dropped under a target that only warns of them (rendering), kept under the "
+  + 'others and without one', () => {
+  const m = { origin: [0, 0, 0] as [number, number, number], positions: new Float32Array(9),
+    normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), faces: [], defectFaces: [4],
+    defectEdgePositions: Float32Array.of(0, 0, 0, 1, 0, 0) };
+  const warned = defectsInError(m, 'rendering');
+  assert.ok(!('defectFaces' in warned) && !('defectEdgePositions' in warned));
+  assert.equal(warned.positions, m.positions);
+  assert.deepEqual(m.defectFaces, [4], 'the mesh itself as it was');
+  for (const t of ['manufacturing', 'analysis', undefined] as const) assert.equal(defectsInError(m, t), m, String(t));
+  const none = { ...m, defectFaces: undefined, defectEdgePositions: undefined };
+  assert.equal(defectsInError(none, 'rendering'), none);
 });
 
 test('loadModelIn: the scene (postable), a mesh per placed brep part, then the end with what meshed it',

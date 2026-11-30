@@ -270,9 +270,10 @@ export class Viewer {
   /** The highlight (outline.ts): what the pointer is over, at the pick level (ui.ts sets it, from onHover). */
   readonly highlights = new Highlights();
   /**
-   * Alerts: the failed faces' outlines and the nodes `alertNodes` gives, their lines (a vertex's or point's dot) drawn
-   * again in the alert colour over everything, after the model (neither depth test nor write); made again when meshes
-   * or models change, following their sources' visibility and placement each frame.
+   * Alerts: the failed faces' outlines, parts' mesh edges at a defect in error and the nodes `alertNodes` gives,
+   * their lines (a vertex's or point's dot) drawn again in the alert colour over everything, after the model (neither
+   * depth test nor write); made again when meshes or models change, following their sources' visibility and placement
+   * each frame.
    */
   readonly alerts = new Marks('alerts', { grow: 0, onTop: true });
   private alerted: readonly number[] = [];
@@ -1101,12 +1102,17 @@ export class Viewer {
     this.redraw();
   }
 
-  /** The alerts made again: every failed face's outline, and the alerted nodes' pieces (selection.ts). */
+  /**
+   * The alerts made again: every failed face's outline, every part's mesh edges at a defect in error, and the alerted
+   * nodes' pieces (selection.ts).
+   */
   private makeAlerts(): void {
     this.alertsStale = false;
     const pieces: Piece[] = [];
     this.root?.traverse((o) => {
-      if (o.userData.outlineFace !== undefined) pieces.push({ object: o as THREE.LineSegments });
+      if (o.userData.outlineFace !== undefined || o.userData.defectEdges) {
+        pieces.push({ object: o as THREE.LineSegments });
+      }
     });
     const graph = this.graph, nodes = this.nodes;
     const edgesOf = (part: number, face: number) => {
