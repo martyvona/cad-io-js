@@ -218,7 +218,7 @@ export interface CadioInitOptions {
   /**
    * How far over its patch a face's mesh may be (its triangles' 3D area over their (u, v) area times |S_u x S_v|, less
    * 1) before it's meshed again with its triangles thinner than the refinement floor held to the angle too (part.h's
-   * PartOptions::thinTiltLimit: their facets, waived, tilt by up to the angle and add area); default 0, never.
+   * PartOptions::thinTiltLimit: their facets, waived, tilt by up to the angle and add area); default 0.02, 0 for never.
    */
   thinTiltLimit?: number;
   /**

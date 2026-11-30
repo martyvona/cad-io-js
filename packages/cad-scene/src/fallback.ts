@@ -221,6 +221,11 @@ export class FallbackTessellator implements Tessellator {
     return this.primary.timeoutMs;
   }
 
+  /** Whether its primary would answer `req` without meshing (where the fallback's needed isn't known before). */
+  holds(req: TessellationRequest): Promise<boolean> {
+    return this.primary.holds?.(req) ?? Promise.resolve(false);
+  }
+
   /** Starts both: `opts` the primary's (a backend's options are its own; a pool's come with its backend). */
   async init(opts?: Record<string, unknown>): Promise<void> {
     await Promise.all([this.primary.init(opts), this.fallback.init()]);

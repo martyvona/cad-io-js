@@ -326,12 +326,20 @@ export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = fals
  * A loose face (a face item, id 3) on the torus R = 3, r = 1 about z, bounded by the rectangle u, v in [0, 1] of two
  * parallels' and two meridians' arcs. `ccw`: its loop runs counter-clockwise in (u, v), so Part 42 puts the face on
  * the rectangle, r (R + r sin 1) = 3.8415 mm^2; else on the torus less it, 4 pi^2 R r less that. `inShell`: the face
- * also used by a sheet's open shell (a body item), so not loose.
+ * also used by a sheet's open shell (a body item), so not loose. `spline`: the torus as a rational biquadratic B-spline
+ * closed both ways (its parameters not the angles, the rectangle's edges the same curves).
  */
-export function looseTorusPatch(ccw = true, inShell = false): BrepBuilder {
+export function looseTorusPatch(ccw = true, inShell = false, spline = false): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 1e-6 }), R = 3, r = 1;
-  const torus = b.addSurface({ kind: 'torus', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] },
-    majorRadius: R, minorRadius: r });
+  const h = Math.SQRT1_2, unit = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0]];
+  const w = [1, h, 1, h, 1, h, 1, h, 1], knots = [0, 0.25, 0.5, 0.75, 1], mults = [3, 2, 2, 2, 3];
+  const torus = spline ? b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 2, uKnots: knots, vKnots: knots,
+    uMultiplicities: mults, vMultiplicities: mults,
+    poles: unit.map(([cu, su]) => unit.map(([cv, sv]) => [(R + r * cv!) * cu!, (R + r * cv!) * su!, r * sv!])),
+    weights: w.map((x) => w.map((y) => x * y)), uClosed: true, vClosed: true, selfIntersect: false,
+    form: 'toroidal_surf' })
+    : b.addSurface({ kind: 'torus', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] },
+      majorRadius: R, minorRadius: r });
   const at = (u: number, v: number) => b.addVertex({ point: [(R + r * Math.cos(v)) * Math.cos(u),
     (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)] });
   const V = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];

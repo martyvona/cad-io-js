@@ -172,8 +172,10 @@ struct PartOptions {
    * uncertainty of 0.0508, their boundaries crossing themselves in (u, v)). Not at once where only the tolerance
    * holds: a part whose tolerance is far past the deflection (trj7_b1-ec #10's, 1) has faces under it that mesh
    * within the deflection, which a fan of their corners would leave. FaceMesh::fannedUnderTolerance, a warning; its
-   * triangles aren't judged (below the tolerance the model doesn't say where the surface is). False: meshed as any
-   * face.
+   * triangles aren't judged (below the tolerance the model doesn't say where the surface is). A face whose one loop
+   * lies wholly within the part's tolerance of a pole (FaceBoundary::loopAtPole: no domain in (u, v)) is fanned so
+   * too, at once, from its sample nearest the pole, its samples maybe farther apart than the tolerance. False: meshed
+   * as any face, a loop wholly at a pole failed.
    */
   bool fanUnderTolerance = true;
   /**
@@ -327,7 +329,7 @@ struct PartOptions {
    * most half as far over its patch (the triangles it still refuses judged as any face's); else put back as it was.
    * Where any is kept, the rounds once more and areaBalance again (the neighbours whose edges they split). 0: never.
    */
-  double thinTiltLimit = 0;
+  double thinTiltLimit = 0.02;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */

@@ -133,14 +133,16 @@ fs.writeFileSync(path.join(content, 'as1-authored.stp'), fs.readFileSync(step, '
 fs.writeFileSync(path.join(content, 'bare.json'), JSON.stringify({ object: { type: 'Scene', children: [] } }));
 // OCCT's broken-references file: the importer warns of a reference beyond the largest id, and a part fails to mesh
 // (an error; the problems dialog's check). And one with warnings alone (as1 with an instance of its own whose
-// reference is beyond the largest id), and one whose only error is a face that fails to mesh (OCCT's), the rest of its
-// part meshed.
+// reference is beyond the largest id), and one whose only error is a face withheld, the rest of its part meshed:
+// trj7_b1-ec-214, its pages asking for tess-cadio alone (fallback=none), which folds #20019 (an error under
+// rendering, withheld).
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug31292.stp'),
   path.join(content, 'broken.stp'));
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/trj7_b1-ec-214.stp'),
   path.join(content, 'face-failed.stp'));
-// One part, a face of it meshed by the fallback (SMLib), whose tidying runs in the pool (fallback tidied in the pool).
-fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug24594_284965.stp'),
+// One part, a face of it meshed by the fallback (SMLib: trj7_b1-ec-214's #20019, which tess-cadio folds), whose
+// tidying runs in the pool (fallback tidied in the pool).
+fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/trj7_b1-ec-214.stp'),
   path.join(content, 'fallback-face.stp'));
 // A part whose B-spline faces' edges have no p-curves, all within tolerance: healing leaves them bare unless
 // pcurveMissingOnFreeForm asks for every one.
@@ -1844,7 +1846,7 @@ await check('view context menu', async () => {
 // a failed face's outline drawn red over the model (the alerts' material, white until a setting is applied, the
 // viewer's own at its making).
 await check('alerts in the alert colour', async () => {
-  const r = await page(`?url=${encodeURIComponent('/content/face-failed.stp')}&check`, `(async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/face-failed.stp')}&fallback=none&check`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
     viewer.draw();
     const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
@@ -1856,7 +1858,8 @@ await check('alerts in the alert colour', async () => {
       setting: viewer.render.alertColor, red, address: location.search };
   })()`, { asIs: true }) as { after: { alerts: number; line: string; setting: string; red: number } };
   const a = r.after;
-  expect(a.alerts > 0 && `#${a.line}` === a.setting && a.red > 10, `the failed face's outline in red: ${
+  // (#20019 is small in the whole part's view: a few pixels of red.)
+  expect(a.alerts > 0 && `#${a.line}` === a.setting && a.red > 0, `the failed face's outline in red: ${
     JSON.stringify(a)}`);
   return undefined;
 });
@@ -3361,9 +3364,10 @@ await check('problems dialog', async () => {
     closed: boolean;
     link: boolean; fromAbout: Read | null; fromAboutClosed?: boolean; aboutStill: boolean; console: string[] };
   const see = async (file: string, dialogs = true) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
-    + `&check${dialogs ? '=dialogs' : ''}`, look, { first }) as { after: Seen }).after;
+    + `${file === 'face-failed.stp' ? '&fallback=none' : ''}&check${dialogs ? '=dialogs' : ''}`, look, { first }) as {
+      after: Seen }).after;
   const broken = await see('broken.stp'), clean = await see('as1.stp'), warned = await see('warned.stp');
-  // (tess-cadio fails a face of it, #18168, and so does SMLib, the fallback: the face's own error, the target's.)
+  // (tess-cadio alone folds a face of it, #20019: withheld, the face's own error, the target's.)
   const face = await see('face-failed.stp'), quiet = await see('broken.stp', false);
   const j = JSON.stringify({ broken, clean, warned, face, quiet });
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -3381,22 +3385,26 @@ await check('problems dialog', async () => {
     && r.errors.scrolls === 'auto' && r.warnings.scrolls === 'auto'
     && r.copyErrors === !r.errors.rows.some((x) => /#\d/.test(x[0]!))
     && r.copyWarnings === ![...r.warnings.rows, ...r.targets.rows].some((x) => /#\d/.test(x[0]!))
-    && meshedOk(s, r.meshed);
+    && meshedOk(s, r.meshed, name);
   // Whose meshes the parts have: every part meshed, the fallback's and the mixed counted from its warnings.
-  const meshedText = (s: Seen) => {
+  const meshedText = (s: Seen, name: string) => {
     const n = s.meshedParts, f = s.fallbackWhole, m = s.fallbackFaces;
+    // (face-failed.stp's pages ask for no fallback.)
+    if (name === 'face-failed.stp') return `${plural(n, 'part')} meshed, by tess-cadio (no fallback backend).`;
     return `${plural(n, 'part')} meshed: ${n - f - m} by tess-cadio (the primary backend), ${f} by smlib (the `
       + `fallback backend), ${m} by tess-cadio with some of ${m === 1 ? 'its' : 'their'} faces by smlib.`;
   };
   // Then the mesh cache's part in this meshing: its totals the caches' own (the page's only run), tess-cadio's
   // requests one a part, each backend's adding up.
-  const meshedOk = (s: Seen, text: string | null) => {
-    const m = new RegExp(`^${meshedText(s).replace(/[.()]/g, '\\$&')} The last meshing's (\\d+) mesh requests?: `
-      + '(\\d+) answered by the mesh cache \\((\\d+) tess-cadio, (\\d+) smlib\\)(?:, (\\d+) of them cached failures)?, '
-      + '(\\d+) meshed anew \\((\\d+) tess-cadio, (\\d+) smlib\\)\\.$').exec(text ?? '');
+  // (Without the fallback, the primary's alone: `(N tess-cadio)` read as `(tess-cadio)`, its count the total.)
+  const meshedOk = (s: Seen, text: string | null, name: string) => {
+    const each = '\\((?:(\\d+) tess-cadio, (\\d+) smlib|tess-cadio)\\)';
+    const m = new RegExp(`^${meshedText(s, name).replace(/[.()]/g, '\\$&')} The last meshing's (\\d+) mesh `
+      + `requests?: (\\d+) answered by the mesh cache ${each}(?:, (\\d+) of them cached failures)?, (\\d+) meshed `
+      + `anew ${each}\\.$`).exec(text ?? '');
     if (!m || !s.cache) return false;
-    const [all, hits, hitsP, hitsF, failures, misses, newP, newF] = [m[1], m[2], m[3], m[4], m[5] ?? '0', m[6], m[7],
-      m[8]].map(Number) as number[];
+    const [all, hits, hitsP, hitsF, failures, misses, newP, newF] = [m[1], m[2], m[3] ?? m[2], m[4] ?? '0',
+      m[5] ?? '0', m[6], m[7] ?? m[6], m[8] ?? '0'].map(Number) as number[];
     return all === hits! + misses! && hits === s.cache.hits && misses === s.cache.misses
       && failures === s.cache.failureHits && hitsP! + hitsF! === hits && newP! + newF! === misses
       && hitsP! + newP! === s.total;
@@ -3418,7 +3426,7 @@ await check('problems dialog', async () => {
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
   expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
-    && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
+    && rows.some(([w, m]) => w === 'error #20019' && m!.startsWith('face #20019: folded')),
   `a face failed: ${j}`);
   // (Its faces' rendering target warnings listed apart, not counted in the title or status line: `shown`, `said`.)
   expect(face.targets > 0 && face.auto?.targets.rows.length === face.targets
@@ -3650,7 +3658,7 @@ await check('item errors and warnings', async () => {
       rowIcon: string | null;
       name: string; focused: boolean } };
   const see = async (file: string, face: boolean) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
-    + '&check', look(face)) as { after: Seen }).after;
+    + `${file === 'face-failed.stp' ? '&fallback=none' : ''}&check`, look(face)) as { after: Seen }).after;
   for (const [file, face] of [['broken.stp', false], ['face-failed.stp', true], ['as1.stp', false],
     ['warned.stp', false]] as const) {
     const a = await see(file, face), j = JSON.stringify(a);
@@ -3692,9 +3700,9 @@ await check('item errors and warnings', async () => {
         `${file}: the file's own, the top's: ${j}`);
     }
     if (file === 'face-failed.stp') {
-      // (The failed face the error names; others the fallback's warnings name.)
+      // (The withheld face the error names; others the target's warnings name.)
       const f = a.nodes.filter((e) => e.kind === 'face' && /^[1-9]\d* Errors?/.test(e.got ?? ''));
-      expect(f.length === 1 && f[0]!.path.endsWith('/face#18168'), `${file}: the failed face's: ${JSON.stringify(f)}`);
+      expect(f.length === 1 && f[0]!.path.endsWith('/face#20019'), `${file}: the failed face's: ${JSON.stringify(f)}`);
     }
     const v = a.view;
     expect(!!v && !!v.header && v.header.first && v.header.name === v.name && !!v.rowIcon

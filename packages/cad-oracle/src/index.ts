@@ -17,7 +17,7 @@ export const FLAGS = { orientation: 1, sphereSide: 2, loose: 4, winds: 8, noLoop
 export type OracleFlag = keyof typeof FLAGS;
 
 /** The module's C API version this layer speaks (co_api_version). */
-const API_VERSION = 7;
+const API_VERSION = 8;
 
 /** A computed real with an a posteriori estimate of its error (result.h's Estimate). */
 export interface Estimate {
@@ -160,6 +160,12 @@ export interface OracleOptions {
    * result's), which the face API takes in place of its own, whatever projectMissing says.
    */
   projections?: Float64Array;
+  /**
+   * Above 0 (oracle.h's Options::refuseRelative): a free-form face whose boundary's error alone is past this fraction
+   * of an upper estimate of its area isn't integrated (area NaN, error Infinity, why "the boundary's error past the
+   * limit"): trusted() at that fraction would refuse it anyway.
+   */
+  refuseRelative?: number;
 }
 
 /** co_face's out[0..9] and its why as a FaceMeasure. */
@@ -239,7 +245,8 @@ export class Oracle {
     // co_model_new owns p from here on, freed even where it isn't a model; the analysis and the projections are read,
     // then ours to free.
     this.h = this.x._co_model_new!(p, bytes.length, opts.relTol ?? 0, q, a?.length ?? 0,
-      (opts.projectMissing === false ? 1 : 0) | (opts.checkSecondRay ? 2 : 0), r, r ? pr!.length : 0);
+      (opts.projectMissing === false ? 1 : 0) | (opts.checkSecondRay ? 2 : 0), r, r ? pr!.length : 0,
+      opts.refuseRelative ?? 0);
     if (q) this.x._free(q);
     if (r) this.x._free(r);
     if (this.h < 0) throw new Error('cad-oracle: not a B-rep model buffer');
@@ -255,6 +262,15 @@ export class Oracle {
     this.h = -1;
   }
   [Symbol.dispose](): void { this.dispose(); }
+  // WebKit (Safari, every iOS browser) has no Symbol.dispose: bundlers lower `using` to a helper that falls back to
+  // Symbol.for('Symbol.dispose') there, where the method above is keyed "undefined" and every `using` would throw
+  // "Object is not disposable". So the fallback key gets the method too.
+  static {
+    if (Symbol.dispose === undefined) {
+      Object.defineProperty(this.prototype, Symbol.for('Symbol.dispose'), { configurable: true, writable: true,
+        value(this: Oracle) { this.dispose(); } });
+    }
+  }
 
   private live(): number {
     if (this.h < 0) throw new Error('cad-oracle: the Oracle is disposed');

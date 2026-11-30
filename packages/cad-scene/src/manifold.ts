@@ -38,6 +38,8 @@ export interface ShellDefects {
    * none for an edge inside one face).
    */
   edges: DefectEdge[];
+  /** Each mesh edge used once (open), as 6 numbers: its two ends' welded positions, as `mesh.positions` holds them. */
+  openEnds: number[];
 }
 
 /** A mesh edge at a defect (ShellDefects.edges). */
@@ -68,7 +70,7 @@ function sum(...lists: [number, number][][]): [number, number][] {
 export function shellDefects(d: BrepData, mesh: { positions: Float32Array; indices: Uint32Array;
   faces: readonly FaceRange[]; edges?: readonly EdgeRange[]; edgePositions?: Float32Array }): ShellDefects {
   const out: ShellDefects = { shells: 0, open: 0, misoriented: 0, nonManifold: 0, vertices: 0, faces: [],
-    facesBy: { open: [], edges: [], vertices: [] }, edges: [] };
+    facesBy: { open: [], edges: [], vertices: [] }, edges: [], openEnds: [] };
   const uses = new Map<number, number>();
   for (let k = 0; k < d.faceUse.face.length; k++) {
     const id = d.face.id[d.faceUse.face[k]!]!;
@@ -140,7 +142,11 @@ export function shellDefects(d: BrepData, mesh: { positions: Float32Array; indic
       if (bad) {
         out[bad]++;
         for (let k = i; k < j; k++) blame(bad === 'open' ? 'open' : 'edges', faceOf[Math.floor(order[k]! / 3)]!);
-        if (bad !== 'open') {
+        const a0 = Math.floor(edge / nv), b0 = edge % nv;
+        if (bad === 'open') {
+          out.openEnds.push(positions[3 * a0]!, positions[3 * a0 + 1]!, positions[3 * a0 + 2]!, positions[3 * b0]!,
+            positions[3 * b0 + 1]!, positions[3 * b0 + 2]!);
+        } else {
           const by = new Map<number, number>();
           for (let k = i; k < j; k++) {
             const f = faceOf[Math.floor(order[k]! / 3)]!;
