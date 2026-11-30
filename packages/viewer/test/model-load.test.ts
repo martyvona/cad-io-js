@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import type { Mesh, Scene, TessellationRequest, TessellationResult, Tessellator } from 'cad-scene';
-import { defectsInError, edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable, meshBuffers,
-  meshModelIn, needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent, type ModelInput }
+import { cacheRunOf, defectsInError, edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable,
+  meshBuffers, meshModelIn, needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent,
+  type ModelInput }
   from '../src/model-load.ts';
 import type { PartModel } from '../src/part-model.ts';
 import { exportView, leafParts, pruneView, viewDifferences } from 'cad-scene';
@@ -138,6 +139,35 @@ test("defectsInError: a mesh's defects dropped under a target that only warns of
   const none = { ...m, defectFaces: undefined, defectEdgePositions: undefined };
   assert.equal(defectsInError(none, 'rendering'), none);
 });
+
+test("cacheRunOf: each cache's counts between two readings, by its place and backend; a cache new since, all its own",
+  () => {
+    const st = (hits: number, failureHits: number, misses: number) => ({ hits, failureHits, misses, errors: 0 });
+    const run = (backend: string, hits: number, failures: number, misses: number) => ({ backend, hits, failures,
+      misses });
+    assert.deepEqual(cacheRunOf([{ backend: 'tess-cadio', stats: st(3, 0, 1) }, { backend: 'smlib',
+      stats: st(1, 1, 0) }], [{ backend: 'tess-cadio', stats: st(5, 1, 4) }, { backend: 'smlib', stats: st(1, 1, 2) }]),
+    [run('tess-cadio', 2, 1, 3), run('smlib', 0, 0, 2)]);
+    assert.deepEqual(cacheRunOf([{ backend: 'occt', stats: st(3, 0, 1) }], [{ backend: 'tess-cadio',
+      stats: st(2, 0, 7) }, { backend: 'smlib', stats: st(1, 0, 1) }]),
+    [run('tess-cadio', 2, 0, 7), run('smlib', 1, 0, 1)]);
+  });
+
+test("meshModelIn: the end's meshing has the caches' counts over this run alone (none without caches)", { skip },
+  async () => {
+    const st = (hits: number, misses: number) => ({ hits, failureHits: 0, misses, errors: 0 });
+    let readings = 0;
+    const base = fake().tessellation;
+    const tessellation = { ...base, describe: () => ({ backend: 'fake 1', pools: 1, cache: st(0, 0),
+      caches: [{ backend: 'fake', stats: readings++ === 0 ? st(7, 2) : st(9, 5) }] }) };
+    const events: ModelEvent[] = [];
+    await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, tessellation, (e) => { events.push(e); },
+      () => false);
+    const done = events.at(-1) as Extract<ModelEvent, { type: 'done' }>;
+    assert.equal(readings, 2);
+    assert.deepEqual(done.meshing?.cacheRun, [{ backend: 'fake', hits: 2, failures: 0, misses: 3 }]);
+    assert.ok(!('caches' in done.meshing!), 'the readings themselves not sent');
+  });
 
 test('loadModelIn: the scene (postable), a mesh per placed brep part, then the end with what meshed it',
   { skip }, async () => {

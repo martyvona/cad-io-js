@@ -25,10 +25,28 @@ import { deflectionsOf, healingOf, minAngleOf, targetOf, wantedOf, type Tessella
   from './tessellation.ts';
 
 /**
- * What meshed a model: the backend's name and version, the workers, the cache's counts (if it was on), how many
- * pools its tessellation has made (a cancel makes the next load start a new one), and whose meshes its parts have.
+ * What meshed a model: the backend's name and version, the workers, the cache's counts (if it was on: since its pool
+ * was made), how many pools its tessellation has made (a cancel makes the next load start a new one), whose meshes its
+ * parts have, and each backend's cache's counts over this load or Mesh again alone (`cacheRun`, if it was on).
  */
-export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number; meshedBy?: MeshedBy }
+export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number; meshedBy?: MeshedBy;
+  cacheRun?: CacheRun[] }
+
+/**
+ * A backend's mesh cache over one load or Mesh again: its requests (a part's, or the fallback's for a part or some of
+ * its faces) answered from the cache (`hits`, `failures` of them cached failures) and meshed anew (`misses`).
+ */
+export interface CacheRun { backend: string; hits: number; failures: number; misses: number }
+
+/** Each cache's counts between two of `Tessellation.describe`'s readings of the same caches (primary first). */
+export function cacheRunOf(before: readonly { backend: string; stats: CacheStats }[],
+  after: readonly { backend: string; stats: CacheStats }[]): CacheRun[] {
+  return after.map(({ backend, stats }, i) => {
+    const b = before[i]?.backend === backend ? before[i]!.stats : { hits: 0, failureHits: 0, misses: 0, errors: 0 };
+    return { backend, hits: stats.hits - b.hits, failures: stats.failureHits - b.failureHits,
+      misses: stats.misses - b.misses };
+  });
+}
 
 /**
  * How many parts' meshes each backend made (meshedByOf): the primary's whole, the fallback's whole, and the primary's
@@ -342,6 +360,8 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   }
   const { tess, workers: n, pool } = await tessellation.get(settings, workers);
   if (cancelled()) return;
+  // (The caches' counts as this run starts: its own are the change.)
+  const cachesBefore = tessellation.describe()?.caches;
   const healed = await healIn(scene, settings, pool, n, emit, cancelled);
   if (cancelled()) return;
   // Faces that fail to mesh, and parts that do (errors, timeouts), outlined from the file (cad-scene's `outlines`).
@@ -365,11 +385,16 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
     } });
   await before;
   if (cancelled()) return;
-  const d = tessellation.describe();
+  const described = tessellation.describe();
   const meshedBy = meshedByOf(tess.info.name, [...made].map(([i, m]) => scene.parts[i]!.lods.find((l) => l.mesh === m)
     ?.backend));
-  emit({ type: 'done', diagnostics: [...healed, ...diagnostics], ...(d ? { meshing: { ...d, workers: n, meshedBy } }
-    : {}),
+  let meshing: Meshing | undefined;
+  if (described) {
+    const { caches, ...d } = described;
+    const cacheRun = caches?.length && cachesBefore ? cacheRunOf(cachesBefore, caches) : undefined;
+    meshing = { ...d, workers: n, meshedBy, ...(cacheRun ? { cacheRun } : {}) };
+  }
+  emit({ type: 'done', diagnostics: [...healed, ...diagnostics], ...(meshing ? { meshing } : {}),
     ...(scene.bounds ? { bounds: scene.bounds } : {}) });
 }
 

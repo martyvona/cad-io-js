@@ -287,16 +287,18 @@ export class Tessellation {
    * The backend's name and version (and the fallback's), the cache's counts (if it's on: both backends' summed) and
    * the times new pools were made, once a pool exists.
    */
-  describe(): { backend: string; cache?: CacheStats; pools: number } | undefined {
+  describe(): { backend: string; cache?: CacheStats; caches?: { backend: string; stats: CacheStats }[];
+    pools: number } | undefined {
     const c = this.current;
     if (!c) return undefined;
     const backend = `${c.tess.info.name} ${c.tess.info.version}${c.debug ? ` ${KEPT_FAILING}` : ''}`;
     if (!c.caches.length) return { backend, pools: this.pools };
-    const all = c.caches.map((t) => t.stats());
-    const sum = (k: keyof CacheStats) => all.reduce((n, x) => n + x[k], 0);
+    // (Each backend's cache's, the primary's first: counted since the pool was made.)
+    const caches = c.caches.map((t) => ({ backend: t.info.name, stats: t.stats() }));
+    const sum = (k: keyof CacheStats) => caches.reduce((n, x) => n + x.stats[k], 0);
     const cache: CacheStats = { hits: sum('hits'), failureHits: sum('failureHits'), misses: sum('misses'),
       errors: sum('errors') };
-    return { backend, cache, pools: this.pools };
+    return { backend, cache, caches, pools: this.pools };
   }
 
   /** Stops the workers; pending requests fail. */

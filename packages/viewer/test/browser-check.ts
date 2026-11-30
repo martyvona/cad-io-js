@@ -3328,7 +3328,9 @@ await check('problems dialog', async () => {
       status: document.getElementById('status').textContent,
       // (Whose meshes, from the fallback's own warnings: a part's whole, or some of a part's faces (each face's, or
       // the part's count of them under a target), each with its part as the source.)
-      meshedParts: viewer.model.parts.total - viewer.model.parts.failed,
+      meshedParts: viewer.model.parts.total - viewer.model.parts.failed, total: viewer.model.parts.total,
+      // (The caches' counts since the pool was made: this page's one run.)
+      cache: viewer.model.meshing?.cache ?? null,
       fallbackWhole: diagnostics.filter((x) => /^meshed by the fallback backend \\(smlib\\)/.test(x.message)).length,
       fallbackFaces: new Set(diagnostics.filter((x) =>
         /^(face #\\d+|\\d+ faces?) meshed by the fallback backend \\(smlib\\)/.test(x.message)).map((x) => x.source?.id))
@@ -3354,7 +3356,8 @@ await check('problems dialog', async () => {
   type Read = { title: string | null; error: boolean; errors: List; warnings: List; targets: List;
     copyErrors: boolean | null; copyWarnings: boolean | null; meshed: string | null };
   type Seen = { open: boolean; auto: Read | null; warnings: number; targets: number; errors: number; status: string;
-    meshedParts: number; fallbackWhole: number; fallbackFaces: number;
+    meshedParts: number; total: number; cache: { hits: number; failureHits: number; misses: number } | null;
+    fallbackWhole: number; fallbackFaces: number;
     closed: boolean;
     link: boolean; fromAbout: Read | null; fromAboutClosed?: boolean; aboutStill: boolean; console: string[] };
   const see = async (file: string, dialogs = true) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
@@ -3378,12 +3381,25 @@ await check('problems dialog', async () => {
     && r.errors.scrolls === 'auto' && r.warnings.scrolls === 'auto'
     && r.copyErrors === !r.errors.rows.some((x) => /#\d/.test(x[0]!))
     && r.copyWarnings === ![...r.warnings.rows, ...r.targets.rows].some((x) => /#\d/.test(x[0]!))
-    && r.meshed === meshedText(s);
+    && meshedOk(s, r.meshed);
   // Whose meshes the parts have: every part meshed, the fallback's and the mixed counted from its warnings.
   const meshedText = (s: Seen) => {
     const n = s.meshedParts, f = s.fallbackWhole, m = s.fallbackFaces;
     return `${plural(n, 'part')} meshed: ${n - f - m} by tess-cadio (the primary backend), ${f} by smlib (the `
       + `fallback backend), ${m} by tess-cadio with some of ${m === 1 ? 'its' : 'their'} faces by smlib.`;
+  };
+  // Then the mesh cache's part in this meshing: its totals the caches' own (the page's only run), tess-cadio's
+  // requests one a part, each backend's adding up.
+  const meshedOk = (s: Seen, text: string | null) => {
+    const m = new RegExp(`^${meshedText(s).replace(/[.()]/g, '\\$&')} The last meshing's (\\d+) mesh requests?: `
+      + '(\\d+) answered by the mesh cache \\((\\d+) tess-cadio, (\\d+) smlib\\)(?:, (\\d+) of them cached failures)?, '
+      + '(\\d+) meshed anew \\((\\d+) tess-cadio, (\\d+) smlib\\)\\.$').exec(text ?? '');
+    if (!m || !s.cache) return false;
+    const [all, hits, hitsP, hitsF, failures, misses, newP, newF] = [m[1], m[2], m[3], m[4], m[5] ?? '0', m[6], m[7],
+      m[8]].map(Number) as number[];
+    return all === hits! + misses! && hits === s.cache.hits && misses === s.cache.misses
+      && failures === s.cache.failureHits && hitsP! + hitsF! === hits && newP! + newF! === misses
+      && hitsP! + newP! === s.total;
   };
   const said = (s: Seen) => counts(s) ? s.status.endsWith(`; ${counts(s)} (details from the About box)`)
     : !/error|warning|About/.test(s.status);
