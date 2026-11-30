@@ -1343,3 +1343,82 @@ TEST_CASE("nest2: on a periodic surface a loop inside another's copy a period ov
   CHECK_EQ(parent[0], -1);
   CHECK_EQ(parent[1], 0);
 }
+
+namespace {
+
+/** PolylineSides' answer by every segment, written apart: in 0, out 1, on 2. */
+int sideByAll(const std::vector<std::vector<Vec2>>& loops, Vec2 x, double near) {
+  bool in = false, on = false;
+  for (const auto& L : loops)
+    for (size_t k = 0; k < L.size(); k++) {
+      const Vec2 a = L[k], b = L[(k + 1) % L.size()];
+      const double ex = b.x - a.x, ey = b.y - a.y, l2 = ex * ex + ey * ey;
+      const double w = l2 > 0 ? std::clamp(((x.x - a.x) * ex + (x.y - a.y) * ey) / l2, 0.0, 1.0) : 0;
+      on = on || std::hypot(x.x - a.x - w * ex, x.y - a.y - w * ey) <= near;
+      if ((a.y > x.y) != (b.y > x.y) && x.x < a.x + (x.y - a.y) * (b.x - a.x) / (b.y - a.y)) in = !in;
+    }
+  return on ? 2 : in ? 0 : 1;
+}
+
+} // namespace
+
+TEST_CASE("PolylineSides: in, out and on as testing every segment, over stars of 3 to 2000 vertices with holes, "
+  "points anywhere, on the segments, at their ends and just off them") {
+  uint64_t seed = 12345;
+  auto rnd = [&]() { return ((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 11) * 0x1p-53; };
+  int counts[3] = {0, 0, 0}, cases = 0;
+  for (int n : {3, 4, 7, 40, 300, 2000})
+    for (int holes : {0, 1, 3}) {
+      // A star around the origin (radius 0.5 to 1.5), holes as smaller stars around points inside it, run the other
+      // way; every 5th vertex repeated (a zero-length segment) and one side horizontal.
+      std::vector<std::vector<Vec2>> loops(1);
+      for (int i = 0; i < n; i++) {
+        const double t = 2 * M_PI * i / n, r = 0.5 + rnd();
+        loops[0].push_back({r * std::cos(t), r * std::sin(t)});
+        if (i % 5 == 4) loops[0].push_back(loops[0].back());
+      }
+      if (n > 3) loops[0][1].y = loops[0][0].y;
+      for (int h = 0; h < holes; h++) {
+        const Vec2 c{0.4 * (rnd() - 0.5), 0.4 * (rnd() - 0.5)};
+        std::vector<Vec2> L;
+        for (int i = std::max(3, n / 4); i-- > 0;) {
+          const double t = 2 * M_PI * i / std::max(3, n / 4), r = 0.05 + 0.05 * rnd();
+          L.push_back({c.x + r * std::cos(t), c.y + r * std::sin(t)});
+        }
+        loops.push_back(L);
+      }
+      for (double near : {0.0, 1e-7, 1e-3}) {
+        PolylineSides ps(loops, near);
+        std::vector<Vec2> pts;
+        for (int i = 0; i < 400; i++) pts.push_back({4 * rnd() - 2, 4 * rnd() - 2});
+        for (const auto& L : loops)
+          for (size_t k = 0; k < L.size(); k += 1 + L.size() / 50) {
+            const Vec2 a = L[k], b = L[(k + 1) % L.size()];
+            const double w = rnd();
+            const Vec2 m{a.x + w * (b.x - a.x), a.y + w * (b.y - a.y)};
+            pts.push_back(a), pts.push_back(m);
+            for (double f : {0.5, 2.0})
+              pts.push_back({m.x + f * near, m.y}), pts.push_back({m.x, m.y - f * near}),
+                pts.push_back({a.x, a.y + f * near});
+          }
+        for (Vec2 p : pts) {
+          const int want = sideByAll(loops, p, near), got = ps.side(p);
+          if (got != want) std::printf("  n %d holes %d near %g at (%.17g, %.17g): %d, by every segment %d\n", n,
+            holes, near, p.x, p.y, got, want);
+          CHECK_EQ(got, want);
+          counts[want]++, cases++;
+        }
+      }
+    }
+  CHECK(counts[0] > 1000);
+  CHECK(counts[1] > 1000);
+  CHECK(counts[2] > 1000);
+  // Loops flat in y (every point on one line): one band; and none at all.
+  std::vector<std::vector<Vec2>> flat{{{0, 1}, {2, 1}, {3, 1}}};
+  PolylineSides f(flat, 1e-9);
+  CHECK_EQ(f.side({1, 1}), 2);
+  CHECK_EQ(f.side({1, 1.5}), 1);
+  PolylineSides none({}, 1e-9);
+  CHECK_EQ(none.side({0, 0}), 1);
+  CHECK(cases > 10000);
+}

@@ -338,10 +338,22 @@ CurveInversion invertCurve(const Curve& c, Vec3 p, Range r, double tol) {
     Box3 b0 = entireBox(), b1, b2;
     bool convex = B.box(g, 0, b0) == Status::ok;
     if (atP && boxNorm(minus(b0, p)) <= tol) continue;
-    convex = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    const bool boxed = convex && B.box(g, 1, b1) == Status::ok && B.box(g, 2, b2) == Status::ok;
+    convex = boxed;
     if (convex) {
       double s = boxMinNorm(b1);
       convex = s * s + dotBox(minus(b0, p), b2).lo > 0;
+    }
+    // Concave on g (g''/2 <= |C'|^2_max + max (C - p) . C'' < 0): no minimum inside, so its ends are its candidates.
+    // (A point farther from a curve than the curve's radius of curvature, the curve bending away: never convex, and
+    // without this its ranges near the nearer end split down to rounding, the budget spent on every point.)
+    if (boxed && !convex) {
+      double s = boxNorm(b1);
+      if (s * s + dotBox(minus(b0, p), b2).hi < 0) {
+        // (At the range's end its own point; at a break inside, the piece g is on.)
+        for (double t : {g.lo, g.hi == r.hi ? g.hi : inside(g, g.hi)}) cands.push_back({t, sample(t), at(t)});
+        continue;
+      }
     }
     // A range whose box is as narrow as its coordinates' rounding is one foot wherever its minimum is (a zero-length
     // segment, a cusp's neighbourhood): the best of its ends and middle. Not a range narrower than tol: tol can be
