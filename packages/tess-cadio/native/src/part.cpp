@@ -20,6 +20,7 @@
 #include <unordered_map>
 
 #include "cad_geom/creases.h"
+#include "cad_geom/geom2d.h"
 #include "cad_geom/surface.h"
 #include "mesh2d_impl.h"
 #include "develop.h"
@@ -762,23 +763,16 @@ struct PartMesher::Impl {
       // tolerance's 0.5 from its edge) still has a strip beyond it that triangles across it can't mesh.
       const double box = std::max(ru.hi - ru.lo, rv.hi - rv.lo);
       auto uvTol = [&](Vec2) { return 1e-7 * box; };
-      // In (0), out (1) or on (2: within uvTol of a loop's segment) by the loops' even-odd rule.
+      // In (0), out (1) or on (2: within uvTol of a loop's segment) by the loops' even-odd rule (cad-geom's
+      // PolylineSides: the segments indexed once in bands, for the many points findCreases asks about).
+      std::vector<std::vector<Vec2>> polylines;
+      for (const auto& L : fb.loops) {
+        polylines.emplace_back();
+        for (const BoundaryPoint& p : L) polylines.back().push_back(p.uv);
+      }
+      const cadgeom::PolylineSides sidesOf(polylines, uvTol({}));
       auto inside = [&](const Vec2* p, int n, int* sides) {
-        for (int i = 0; i < n; i++) {
-          const Vec2 x = p[i];
-          const double near = uvTol(x);
-          bool in = false, on = false;
-          for (const auto& L : fb.loops)
-            for (size_t k = 0; k < L.size() && !on; k++) {
-              const Vec2 a = L[k].uv, b = L[(k + 1) % L.size()].uv;
-              const Vec2 e{b.x - a.x, b.y - a.y};
-              const double l2 = e.x * e.x + e.y * e.y;
-              const double w = l2 > 0 ? std::clamp(((x.x - a.x) * e.x + (x.y - a.y) * e.y) / l2, 0.0, 1.0) : 0;
-              on = std::hypot(x.x - a.x - w * e.x, x.y - a.y - w * e.y) <= near;
-              if ((a.y > x.y) != (b.y > x.y) && x.x < a.x + (x.y - a.y) * (b.x - a.x) / (b.y - a.y)) in = !in;
-            }
-          sides[i] = on ? 2 : in ? 0 : 1;
-        }
+        for (int i = 0; i < n; i++) sides[i] = sidesOf.side(p[i]);
       };
       // (Past half the angle: a jump just under it leaves a triangle across it no room, refined to the cap.)
       const std::vector<cadgeom::Crease> found = cadgeom::findCreases(s, ru, rv, 0.5 * o.d.angular, inside, uvTol);
@@ -918,17 +912,59 @@ struct PartMesher::Impl {
     return t;
   }
 
-  bool spanOf(int f, const BoundaryPoint& a, const BoundaryPoint& b, int& edge, int& span, bool& forward) const {
-    auto same = [](Vec3 x, Vec3 y) { return x.x == y.x && x.y == y.y && x.z == y.z; };
-    for (int e : edgesOf[f]) {
-      const std::vector<Vec3>& p = em->edge(e).points;
-      for (size_t j = 0; j + 1 < p.size(); j++)
-        if ((same(p[j], a.point) && same(p[j + 1], b.point)) || (same(p[j], b.point) && same(p[j + 1], a.point))) {
-          edge = e, span = static_cast<int>(j), forward = same(p[j], a.point);
-          return true;
+  /**
+   * spanOf's index of face f's edges' spans by their ends (directed), valid while `stamp` (the edge mesh's revision,
+   * then edgesOf[f]) matches.
+   */
+  struct SpanIndex {
+    struct Key {
+      Vec3 a, b;
+      bool operator==(const Key& k) const {
+        return a.x == k.a.x && a.y == k.a.y && a.z == k.a.z && b.x == k.b.x && b.y == k.b.y && b.z == k.b.z;
+      }
+    };
+    struct Hash {
+      size_t operator()(const Key& k) const {
+        // (+ 0.0: -0 hashes as 0, as == has them.)
+        const double v[6] = {k.a.x + 0.0, k.a.y + 0.0, k.a.z + 0.0, k.b.x + 0.0, k.b.y + 0.0, k.b.z + 0.0};
+        uint64_t h = 1469598103934665603ull;
+        for (double x : v) {
+          uint64_t u;
+          std::memcpy(&u, &x, 8);
+          h = (h ^ u) * 1099511628211ull;
         }
+        return static_cast<size_t>(h ^ (h >> 29));
+      }
+    };
+    struct Hit { int edge, span; bool forward; };
+    std::vector<uint64_t> stamp;
+    std::unordered_map<Key, Hit, Hash> at;
+  };
+  mutable std::vector<SpanIndex> spanIndex;
+
+  bool spanOf(int f, const BoundaryPoint& a, const BoundaryPoint& b, int& edge, int& span, bool& forward) const {
+    if (spanIndex.size() <= static_cast<size_t>(f)) spanIndex.resize(f + 1);
+    SpanIndex& I = spanIndex[f];
+    std::vector<uint64_t> stamp{em->revision()};
+    for (int e : edgesOf[f]) stamp.push_back(static_cast<uint64_t>(e));
+    if (stamp != I.stamp) {
+      // The first span in spanOf's order (edges ascending, spans along) wins, as a search would find it.
+      I.at.clear();
+      for (int e : edgesOf[f]) {
+        const std::vector<Vec3>& p = em->edge(e).points;
+        for (size_t j = 0; j + 1 < p.size(); j++) {
+          const int sj = static_cast<int>(j);
+          const bool point = SpanIndex::Key{p[j], p[j]} == SpanIndex::Key{p[j + 1], p[j + 1]};
+          I.at.emplace(SpanIndex::Key{p[j], p[j + 1]}, SpanIndex::Hit{e, sj, true});
+          I.at.emplace(SpanIndex::Key{p[j + 1], p[j]}, SpanIndex::Hit{e, sj, point});
+        }
+      }
+      I.stamp = std::move(stamp);
     }
-    return false;
+    const auto it = I.at.find({a.point, b.point});
+    if (it == I.at.end()) return false;
+    edge = it->second.edge, span = it->second.span, forward = it->second.forward;
+    return true;
   }
 
   /**

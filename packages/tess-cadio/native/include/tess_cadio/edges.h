@@ -389,9 +389,16 @@ public:
    */
   void restore(int e, const EdgeSamples& saved);
 
+  /**
+   * Raised by every call that may change edges' samples or their uses (split, respace, cutRings, restore,
+   * dropPoleUses): what a caller indexing edge(e)'s points keys its index by.
+   */
+  uint64_t revision() const { return revision_; }
+
 private:
   struct Impl;
   Impl* impl_;
+  uint64_t revision_ = 0;
 };
 
 } // namespace tesscadio

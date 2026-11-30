@@ -3096,6 +3096,7 @@ bool EdgeMesh::projection(int c, const Pcurve*& out, bool& twin, double& madeWit
 }
 
 bool EdgeMesh::dropPoleUses(int f) {
+  revision_++;
   if (f < 0 || f >= static_cast<int>(impl_->faces.size()) || !impl_->face(f).keptPoleUses) return false;
   impl_->dropPole.resize(impl_->faces.size(), 0);
   impl_->dropPole[f] = 1;
@@ -3114,6 +3115,7 @@ bool EdgeMesh::endSpanFrozen(int e, int span) const {
 }
 
 Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
+  revision_++;
   Impl& I = *impl_;
   bool bad = false;
   // Per edge, the new parameters (each at its fraction of its span as it was).
@@ -3234,6 +3236,7 @@ Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
 }
 
 Status EdgeMesh::respace(const std::vector<double>& faceSpacing) {
+  revision_++;
   Impl& I = *impl_;
   for (size_t f = 0; f < I.faces.size() && f < faceSpacing.size(); f++) I.faces[f].spacing = faceSpacing[f];
   // Each edge's spacing: the least of its faces' (its uses', a pseudo-edge's own face's), at most maxSpacing.
@@ -3303,6 +3306,7 @@ Status EdgeMesh::respace(const std::vector<double>& faceSpacing) {
 }
 
 Status EdgeMesh::cutRings(const std::vector<RingCut>& cuts) {
+  revision_++;
   Impl& I = *impl_;
   // (A cut's sample within the refinement floor of an existing one in 3D is that one: no two of an edge's samples a
   // hair apart, a needle between them: cnc-box #92's cone #35567, a ring's crossing 2.1e-5 from the edge's middle.)
@@ -3368,6 +3372,7 @@ Status EdgeMesh::cutRings(const std::vector<RingCut>& cuts) {
 }
 
 void EdgeMesh::restore(int e, const EdgeSamples& saved) {
+  revision_++;
   Impl& I = *impl_;
   if (e < 0 || e >= static_cast<int>(I.edges.size())) return;
   I.edges[e].s = saved;
