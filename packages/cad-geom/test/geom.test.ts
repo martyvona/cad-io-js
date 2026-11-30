@@ -1044,6 +1044,14 @@ test('projection: project and projectCoedge through the API (samples, ends, a se
   // At a tolerance the gap is within, it's made.
   const c2 = g.projectCoedge(1, 2e-3);
   assert.ok('pieces' in c2 && c2.status === 'ok');
+  // At a tight one, ok `within` a looser one the gap is within (fitted as at the tight one), not where the gap is past
+  // it; at the edge's own tolerance with such a `within`, made afresh, not the kept one.
+  for (const tol of [1e-5, NaN]) {
+    const c3 = g.projectCoedge(1, tol, [], 3e-3);
+    assert.ok('pieces' in c3 && c3.status === 'ok' && c3.error <= 2e-3 + 1e-5, JSON.stringify(c3).slice(0, 200));
+    const c4 = g.projectCoedge(1, tol, [], 1e-3);
+    assert.ok('pieces' in c4 && c4.status === 'invalidModel');
+  }
   // At its edge's tolerance the kept projection, made once; at another (the part's among them), made each call.
   const made = g.projectionsMade();
   assert.deepEqual(g.projectCoedge(1, 1.5e-5), c1);

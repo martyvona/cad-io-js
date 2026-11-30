@@ -244,6 +244,7 @@ struct PartMesher::Impl {
   std::vector<std::vector<SurfaceCriteria::Crease>> creaseLines;
   std::vector<Box2> critBox;
   std::vector<char> retried, retriedKept, sliver;
+  std::vector<char> loosened;  // per face: its uses fitted again loosely (EdgeMesh::loosen) after the rounds
   /** Per face, whether it is meshed on its LanternField (retryFace). */
   std::vector<char> lantern;
   /**
@@ -2528,6 +2529,7 @@ struct PartMesher::Impl {
       out.seamUnsettled = true;
     }
     out.againstSense = fb.againstSense;
+    out.loosened = f < static_cast<int>(loosened.size()) && loosened[f];
     out.holesOnly = fb.holesOnly;
     out.foldsRepaired = fb.foldsRepaired;
     out.offSurface = fb.offSurface, out.offSurfaceWithin = fb.offSurfaceWithin;
@@ -3327,6 +3329,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.surfaces.resize(nf);
   I.criteria.resize(nf);
   I.creaseLines.assign(nf, {}), I.critBox.assign(nf, {}), I.retried.assign(nf, 0), I.retriedKept.assign(nf, 0);
+  I.loosened.assign(nf, 0);
   I.lantern.assign(nf, 0), I.sliver.assign(nf, 0), I.crossingsBefore.assign(nf, SIZE_MAX), I.crossingRuns.assign(nf, 0);
   I.curls.assign(nf, {});
   I.capKeep.assign(nf, 0), I.patchRatio.assign(nf, 0);
@@ -3488,6 +3491,21 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   }
   };
   runRounds(I.o.maxSplitRounds);
+  // A face still refused for its boundary crossing itself in (u, v), where uses of it were fitted near their feet with
+  // their curve off the surface past the tight tolerance: those fitted again at their edges' tolerance
+  // (EdgeMesh::loosen), their p-curves smoother, the face meshed again, the rounds once more (on a narrow face the near
+  // fits can cross where the looser lay apart: trj7_b1-ec-214 #10's #18168).
+  {
+    bool any = false;
+    for (int f = 0; f < nf; f++) {
+      const FaceMesh& fm = I.faces[f];
+      if (fm.status == Status::ok || I.isFrozen(f) || fm.cause.rfind("its boundary in (u, v)", 0) != 0) continue;
+      if (I.em->loosen(f) == 0) continue;
+      I.loosened[f] = 1;
+      I.meshFace(f), I.capCheck(f), any = true;
+    }
+    if (any) runRounds(I.rounds + kRetryRounds);
+  }
   {
     bool any = false;
     for (int f = 0; f < nf; f++)
