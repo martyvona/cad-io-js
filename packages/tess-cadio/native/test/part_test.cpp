@@ -606,6 +606,83 @@ TEST_CASE("a band between two loops winding round a cylinder that no line along 
   }
 }
 
+TEST_CASE("a cusp, two edges from a vertex within the tolerance whose samples cross in (u, v) (cuspPlane, cuspCut): "
+  "the crossing uncrossed in this face's (u, v) alone, one point moved or a run laid beside the other edge, the face "
+  "meshed and watertight; nothing moved where nothing crosses (cuspPlaneClean), the curves cross in 3D "
+  "(cuspPlaneCrossing) or are farther apart than the tolerance (cuspPlaneFar)") {
+  // (Every pair of loop segments of two edges: meeting anywhere but at shared ends.)
+  auto crossings = [](const FaceBoundary& fb) {
+    int n = 0;
+    for (const auto& L : fb.loops)
+      for (size_t i = 0; i < L.size(); i++)
+        for (size_t j = i + 2; j < L.size(); j++) {
+          if (i == 0 && j + 1 == L.size()) continue;
+          const Vec2 a = L[i].uv, b = L[(i + 1) % L.size()].uv, c = L[j].uv, d = L[(j + 1) % L.size()].uv;
+          const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+          const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+          n += ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+        }
+    return n;
+  };
+  PartOptions o = options(0.1, 15 * M_PI / 180);
+  o.minAngle = 10 * M_PI / 180;
+  for (const char* name : {"cuspPlane", "cuspPlaneClean"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    const bool clean = std::strcmp(name, "cuspPlaneClean") == 0;
+    PartMesher pm(m, o);
+    const FaceMesh& fm = pm.face(0);
+    const FaceBoundary fb = pm.edges().face(0);
+    const Stats st = stats(fm, [](Vec3 p) { return std::fabs(p.z); });
+    // (Its area: the loop's in 3D, by the shoelace, within 1e-5: B's points 1e-6 either side of A in 3D.)
+    double want = 0;
+    for (const auto& L : fb.loops)
+      for (size_t i = 0; i < L.size(); i++)
+        want += 0.5 * (L[i].point.x * L[(i + 1) % L.size()].point.y - L[(i + 1) % L.size()].point.x * L[i].point.y);
+    if (fm.status != cadgeom::Status::ok || crossings(fb) || (fm.foldsRepaired > 0) == clean ||
+      std::fabs(st.area - want) > 1e-5)
+      std::printf("  %s: status %d (%s), crossings %d, repaired %d, area %.12g against %.12g\n", name,
+        static_cast<int>(fm.status), fm.cause.c_str(), crossings(fb), fm.foldsRepaired, st.area, want);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(crossings(fb), 0);
+    CHECK((fm.foldsRepaired > 0) != clean);
+    CHECK(std::fabs(st.area - want) <= 1e-5);
+  }
+  // (Not a touch: B crossing A in 3D (cuspPlaneCrossing), or 0.02 from it, past the tolerance (cuspPlaneFar): nothing
+  // moved, whatever the splits then make of it.)
+  for (const char* name : {"cuspPlaneCrossing", "cuspPlaneFar"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, o);
+    if (pm.face(0).foldsRepaired != 0)
+      std::printf("  %s: status %d (%s), repaired %d\n", name, static_cast<int>(pm.face(0).status),
+        pm.face(0).cause.c_str(), pm.face(0).foldsRepaired);
+    CHECK_EQ(pm.face(0).foldsRepaired, 0);
+  }
+  {
+    // (#1057813 kept with its cusp's slivers turned: 7, their area 4.4e-4 of its 2.49 mm^2.)
+    cadgeom::Model m = load("cuspCut");
+    REQUIRE(m.ok());
+    o.edgeAngle = 7.5 * M_PI / 180;
+    PartMesher pm(m, o);
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      const bool cusp = m.u32(CBR_FACE_ID)[f] == 1057813;
+      if (fm.status != cadgeom::Status::ok || (cusp && (crossings(pm.edges().face(f)) || fm.foldsRepaired == 0)))
+        std::printf("  cuspCut: #%u status %d (%s), crossings %d, repaired %d, turned %d\n", m.u32(CBR_FACE_ID)[f],
+          static_cast<int>(fm.status), fm.cause.c_str(), crossings(pm.edges().face(f)), fm.foldsRepaired,
+          fm.defectTurned);
+      CHECK(fm.status == cadgeom::Status::ok);
+      if (!cusp) continue;
+      CHECK_EQ(crossings(pm.edges().face(f)), 0);
+      CHECK(fm.foldsRepaired > 0);
+      CHECK(fm.defectTurned <= 8);
+    }
+    CHECK(sharedEdges(m, pm, "cuspCut") == 0);
+    CHECK_EQ(overUsedSides(pm, m.faces()), 0);
+  }
+}
+
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
   // (The rounds' splits mend the first two; LMP1's slivers stay refused, their sides crossing within the tolerance.)
@@ -2845,19 +2922,24 @@ TEST_CASE("a face no wider than the part's tolerance is fanned from its boundary
     for (int f = 0; f < m.faces(); f++) {
       const FaceMesh& fm = pm.face(f);
       const bool small = id[f] == 11252 || id[f] == 11253;
-      if (fm.fannedUnderTolerance != (on && small) || (fm.status == cadgeom::Status::ok) != (on || !small))
-        std::printf("  underToleranceCut %s: #%u status %d, %zu triangles, fanned %d\n", on ? "on" : "off", id[f],
-          static_cast<int>(fm.status), fm.triangles.size() / 3, fm.fannedUnderTolerance ? 1 : 0);
+      if (fm.fannedUnderTolerance != (on && small) || fm.status != cadgeom::Status::ok || (small && fm.defectTurned) ||
+        (small && !on && fm.foldsRepaired == 0))
+        std::printf("  underToleranceCut %s: #%u status %d, %zu triangles, fanned %d, repaired %d, turned %d\n",
+          on ? "on" : "off", id[f], static_cast<int>(fm.status), fm.triangles.size() / 3,
+          fm.fannedUnderTolerance ? 1 : 0, fm.foldsRepaired, fm.defectTurned);
       CHECK(fm.fannedUnderTolerance == (on && small));
-      // (Meshed, the two fail: their boundaries cross themselves in (u, v).)
-      CHECK((fm.status == cadgeom::Status::ok) == (on || !small));
+      // (Without the fan the two are meshed from (u, v), their boundaries' crossings within the tolerance uncrossed
+      // there (EdgeMesh's touches, FaceBoundary::foldsRepaired).)
+      CHECK(fm.status == cadgeom::Status::ok);
+      if (small) CHECK_EQ(fm.defectTurned, 0);
+      if (small && !on) CHECK(fm.foldsRepaired > 0);
       fanned += fm.fannedUnderTolerance;
     }
     CHECK(fanned == (on ? 2 : 0));
-    if (on) CHECK(sharedEdges(m, pm, "underToleranceCut") == 0);
+    CHECK(sharedEdges(m, pm, "underToleranceCut") == 0);
   }
-  // At a deflection under their widths: underToleranceTriangles' faces mesh, so aren't fanned; #11252 and #11253 fail
-  // to, so are.
+  // At a deflection under their widths: underToleranceTriangles' faces mesh, so aren't fanned; and so do #11252 and
+  // #11253, their crossings uncrossed.
   {
     cadgeom::Model m = load("underToleranceTriangles");
     REQUIRE(m.ok());
@@ -2874,7 +2956,9 @@ TEST_CASE("a face no wider than the part's tolerance is fanned from its boundary
     const uint32_t* id = m.u32(CBR_FACE_ID);
     for (int f = 0; f < m.faces(); f++) {
       CHECK(pm.face(f).status == cadgeom::Status::ok);
-      CHECK(pm.face(f).fannedUnderTolerance == (id[f] == 11252 || id[f] == 11253));
+      CHECK(!pm.face(f).fannedUnderTolerance);
+      if (id[f] == 11252 || id[f] == 11253) CHECK_EQ(pm.face(f).defectTurned, 0);
+      if (id[f] == 11252 || id[f] == 11253) CHECK(pm.face(f).foldsRepaired > 0);
     }
     CHECK(sharedEdges(m, pm, "underToleranceCut at 0.02") == 0);
   }

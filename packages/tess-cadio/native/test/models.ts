@@ -557,6 +557,36 @@ export function curlPlane(w = 4, lift = 0): BrepBuilder {
 }
 
 /**
+ * A cusp on z = 0 (tolerance 0.01): the loop from V = (0, 0) along A, a polyline on y = 0 sampled every 0.125 to
+ * (2, 0), up to (2, 1), to P = (1, 0.002), and back to V along B, a polyline (x 0.9 down to 0.2) 2e-6 above A in 3D,
+ * on the face's side: the two touch at V and nowhere cross. With cross, B's given p-curve (the same points in (u, v))
+ * puts them about 1e-6 either side of A instead (not evenly, so no split of B lands on A), two in a row on its far
+ * side (v < 0) and one on the face's by turns: in (u, v) B crosses A, and no one point moved past a crossing clears it.
+ * inThreeD: B's 3D points where cross puts its p-curve's (the curves cross in 3D), no p-curve; far: B 0.02 above A in
+ * 3D, past the tolerance, its p-curve as with cross.
+ */
+export function cuspPlane(cross = true, inThreeD = false, far = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
+  const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.002, 0] });
+  const poly = (points: number[][], start: number, end: number) => b.addEdge({ curve: b.addCurve({ kind: 'polyline',
+    points }), start, end, sameSense: true, range: [0, points.length - 1] });
+  const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
+    [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
+  const a = poly(Array.from({ length: 17 }, (_, i) => [i * 0.125, 0, 0]), vV, vQ);
+  const xs = Array.from({ length: 8 }, (_, i) => 0.9 - i * 0.1);
+  const y = (i: number) => (i % 3 === 2 ? 1.3e-6 : -0.9e-6 - 0.1e-6 * i);
+  const bPoints = [[1, 0.002, 0], ...xs.map((x, i) => [x, inThreeD ? y(i) : far ? 0.02 : 2e-6, 0]), [0, 0, 0]];
+  const pcurve = b.addCurve({ kind: 'polyline', points: [[1, 0.002], ...xs.map((x, i) => [x, y(i)]), [0, 0]] });
+  const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.002, 0], vR, vP), poly(bPoints, vP, vV)];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true, coedges: e.map((edge, k) => ({ edge, orientation: 'forward' as const,
+      ...(k === 3 && cross && !inThreeD ? { pcurve } : {}) })),
+  }] }));
+  return b;
+}
+
+/**
  * A thread's band: a cylinder (radius 5) from its circle z = 0 up to a loop at z = 25 of three V notches, each one
  * polyline edge (samples 0.02 apart in u, on the cylinder) down a helix with u falling 0.3047 per unit of z to z = 5
  * and up one rising 0.2 to z = 25 again, each 2 pi / 3 on from the last: every line along the axis crosses the top
@@ -3604,6 +3634,12 @@ export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
  */
 export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
 /**
+ * LMP1 #172719's #1057813 (healed) with #1057646 and #1057649 beside it: its loop out along #550156 to the vertex
+ * #678362 and straight back along #550137, the two tangent there and within 1.7e-3 mm of each other (4.8e-4 at their
+ * nearest, 0.55 mm along #550137) under a tolerance of 0.137, their chords crossing in (u, v).
+ */
+export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3698,7 +3734,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
-  threadBand, threadCut,
+  threadBand, threadCut, cuspCut, cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane(false),
+  cuspPlaneCrossing: () => cuspPlane(true, true), cuspPlaneFar: () => cuspPlane(true, false, true),
   curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
