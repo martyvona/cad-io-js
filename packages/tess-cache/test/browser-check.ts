@@ -15,7 +15,7 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const chrome = process.argv[2] ?? defaultChrome();
 
 const page = `<!doctype html><meta charset="utf-8"><script type="module">
-import { CachedTessellator, FORMAT_TAG, IndexedDbStore } from '/packages/tess-cache/src/browser.ts';
+import { CachedTessellator, FORMAT_TAG, IndexedDbStore, storageLimit } from '/packages/tess-cache/src/browser.ts';
 const results = [];
 const check = async (name, f) => {
   try { results.push([name, (await f()) ?? 'ok']); } catch (e) { results.push([name, 'FAIL ' + e.message]); } };
@@ -26,6 +26,12 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 let n = 0;
 const fresh = () => 'check-' + n++;
 const names = async () => (await indexedDB.databases()).map((d) => d.name);
+await check('storageLimit from the estimate the browser gives: within the floor and the caps', async () => {
+  const { quota } = await navigator.storage.estimate();
+  const d = await storageLimit(false), h = await storageLimit(true);
+  expect(d === Math.min(2 ** 30, Math.max(256 * 2 ** 20, Math.floor(0.05 * quota))), 'desktop ' + d + ' of ' + quota);
+  expect(h === 256 * 2 ** 20, 'handheld ' + h);
+});
 await check('round trip, and the bytes held', async () => {
   const s = new IndexedDbStore({ name: fresh() });
   await s.set('a', bytes(5, 7));
@@ -39,7 +45,40 @@ await check('round trip, and the bytes held', async () => {
   expect((await s.get('a')) === undefined && (await s.size()) === 0, 'delete');
   s.close();
 });
-await check('least recently used evicted, values larger than the maximum skipped', async () => {
+await check("has: a key held, its data unread and its use unchanged; another page's; not after delete", async () => {
+  const name = fresh(), a = new IndexedDbStore({ name, maxBytes: 8 }), b = new IndexedDbStore({ name, maxBytes: 8 });
+  expect((await a.has('k')) === false, 'phantom');
+  await a.set('k', bytes(4)); await b.set('j', bytes(4));
+  expect((await a.has('k')) && (await a.has('j')) && !(await a.has('x')), 'has');
+  // (has doesn't mark k used: with j read since, a third entry evicts k.)
+  await a.get('j'); await a.has('k');
+  await a.set('m', bytes(4));
+  expect(!(await a.has('k')) && (await a.has('j')), 'has marked k used');
+  await a.delete('j');
+  expect(!(await a.has('j')), 'deleted still held');
+  expect((await new IndexedDbStore({ name, maxBytes: 0 }).has('m')) === false, 'off but held');
+  a.close(); b.close();
+});
+await check("standings kept in the meta records: a reopened store ranks by them; another page's read with its own",
+  async () => {
+  const name = fresh(), a = new IndexedDbStore({ name, maxBytes: 12 });
+  await a.set('costly', bytes(4), 400); await a.set('cheap', bytes(4));
+  await new Promise((r) => setTimeout(r, 5));
+  a.close();
+  // Reopened: two more evict cheap and then the newer of the two, never the costly least recently used one.
+  const b = new IndexedDbStore({ name, maxBytes: 12 });
+  await b.set('x', bytes(4)); await b.set('y', bytes(4));
+  expect((await b.has('costly')) && !(await b.has('cheap')), 'costly evicted or cheap kept');
+  // Another page's costly entry, read here, keeps its rank.
+  const c = new IndexedDbStore({ name, maxBytes: 12 });
+  await c.set('other', bytes(4), 4000);
+  await b.get('other');
+  await b.set('z', bytes(4));
+  expect((await b.has('other')) && (await b.has('costly')), "another page's costly entry evicted");
+  b.close(); c.close();
+});
+await check('the entry ranked least evicted (one use, no cost: the least recent), values over the maximum skipped',
+  async () => {
   const s = new IndexedDbStore({ name: fresh(), maxBytes: 10 });
   await s.set('a', bytes(4)); await s.set('b', bytes(4));
   await s.get('a');

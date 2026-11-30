@@ -7,13 +7,21 @@ import { edgeAngle, failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, s
   type TessellationProgress, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
   from 'cad-scene';
 
-/** Where cached results live: bytes by key, the least recently used evicted beyond `maxBytes`. */
+/**
+ * Where cached results live: bytes by key, evicted beyond `maxBytes` by GreedyDual-Size-Frequency (evict.ts): the
+ * entries that cost least per byte and were used least first.
+ */
 export interface CacheStore {
   /** The most bytes the store holds; 0 disables it. */
   readonly maxBytes: number;
   get(key: string): Promise<Uint8Array | undefined>;
-  /** Stores nothing if the value alone is larger than `maxBytes`. */
-  set(key: string, value: Uint8Array): Promise<void>;
+  /** Whether it holds `key`, without reading the entry or marking it used (another writer's entries included). */
+  has(key: string): Promise<boolean>;
+  /**
+   * Stores nothing if the value alone is larger than `maxBytes`. `cost`: what making it took (milliseconds of
+   * meshing), which keeps it the longer; default its size.
+   */
+  set(key: string, value: Uint8Array, cost?: number): Promise<void>;
   delete(key: string): Promise<void>;
   /** Deletes every entry whose key `drop` accepts, including those other processes or pages wrote. */
   deleteWhere(drop: (key: string) => boolean): Promise<void>;
@@ -23,8 +31,8 @@ export interface CacheStore {
 }
 
 /** Changes whenever the key's contents or the encoding change, so old entries are never read. */
-const FORMAT = 6;
-const MAGIC = 0x36524354; // "TCR6", little-endian
+const FORMAT = 7;
+const MAGIC = 0x37524354; // "TCR7", little-endian
 /**
  * The start of every key of this format. Keys of earlier formats never start so (those before 4 are lower case), so a
  * store holding any key without it holds old entries, and is cleared (CachedTessellator).
@@ -135,6 +143,23 @@ export function encodeEntry(e: CacheEntry): Uint8Array {
   }
   return out;
 }
+
+/**
+ * An entry as a store keeps it: `encodeEntry`'s bytes compressed (deflate-raw, CompressionStream: lossless). Meshes'
+ * float and index arrays compress about 1.9 x (LMP1's entries 451 -> 240 MiB, sit-stand's 2.3 x), so a store holds
+ * about twice the parts; compressing costs about 1 % of their meshing time, and reading back 0.1 %.
+ */
+export async function packEntry(e: CacheEntry): Promise<Uint8Array> {
+  return through(encodeEntry(e), new CompressionStream('deflate-raw'));
+}
+
+/** The entry `packEntry` made. Throws (or rejects) if the bytes aren't one. */
+export async function unpackEntry(bytes: Uint8Array): Promise<CacheEntry> {
+  return decodeEntry(await through(bytes, new DecompressionStream('deflate-raw')));
+}
+
+const through = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream) => new Uint8Array(
+  await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(t)).arrayBuffer());
 
 /** The entry `encodeEntry` encoded, its arrays each in a buffer of its own. Throws if the bytes aren't one. */
 export function decodeEntry(bytes: Uint8Array): CacheEntry {
@@ -268,7 +293,7 @@ export class CachedTessellator implements Tessellator {
     let entry: CacheEntry | undefined;
     if (bytes) {
       try {
-        entry = decodeEntry(bytes);
+        entry = await unpackEntry(bytes);
       } catch {
         this.counts.errors++;
         await this.store.delete(key).catch(() => {});
@@ -281,18 +306,35 @@ export class CachedTessellator implements Tessellator {
     }
     this.counts.misses++;
     let r: TessellationResult;
+    // (The entry's cost: the request's time here, what a hit saves.)
+    const t0 = performance.now(), took = () => performance.now() - t0;
     try {
       r = await this.inner.tessellate(req, onProgress);
     } catch (e) {
       if (e instanceof TessellationError && e.timeoutMs === undefined) await this.put(key,
-        { at: Date.now(), thrown: { message: e.message } });
+        { at: Date.now(), thrown: { message: e.message } }, took());
       else if (e instanceof WebAssembly.RuntimeError) await this.put(key,
-        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } });
+        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } }, took());
       throw e;
     }
     await this.put(key, { at: Date.now(), result: r, edges: req.edges ?? false, measures: req.measures ?? false,
-      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) });
+      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) }, took());
     return r;
+  }
+
+  /**
+   * Whether the store holds the request's key (its entry may still not answer it: one made for fewer edges or
+   * measures, or a timeout's): tessellateScene's order 'cached' sends such parts first. False where the store is off
+   * or fails.
+   */
+  async holds(req: TessellationRequest): Promise<boolean> {
+    if (this.store.maxBytes <= 0) return false;
+    try {
+      return await this.store.has(await cacheKey(this.inner.info, req));
+    } catch {
+      this.counts.errors++;
+      return false;
+    }
   }
 
   /** Hits, misses and store failures since construction. */
@@ -318,9 +360,9 @@ export class CachedTessellator implements Tessellator {
     return !('thrown' in e && e.thrown.timeoutMs !== undefined);
   }
 
-  private async put(key: string, e: CacheEntry): Promise<void> {
+  private async put(key: string, e: CacheEntry, cost: number): Promise<void> {
     try {
-      await this.store.set(key, encodeEntry(e));
+      await this.store.set(key, await packEntry(e), cost);
     } catch {
       this.counts.errors++;
     }

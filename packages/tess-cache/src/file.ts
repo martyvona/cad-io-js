@@ -1,13 +1,15 @@
 // A store in a directory (Node): one file per entry, `<dir>/<last two characters of the key>/<key>` (the end, since a
 // backend's keys share their start), written to a temporary file and renamed into place, so a reader never sees a
-// partial entry. Recency is the files' modification time, which a read updates, so it survives across runs. Processes
+// partial entry; beside it `<key>.gd`, its standing for eviction (evict.ts: cost, uses, priority), written the same
+// way when it's stored or used. Recency is the files' modification time, which a read updates; with the standings it
+// survives across runs (an entry without one ranks by its size). Processes
 // can share a directory: each keeps its own count of the bytes held, from a scan of the directory when it starts, so
 // the total can run over while several write at once.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CacheStore } from './cache.ts';
-import { Lru } from './lru.ts';
+import { Gdsf, type Standing } from './evict.ts';
 
 export const DEFAULT_FILE_BYTES = 2 ** 30;
 
@@ -23,13 +25,13 @@ const ENTRY = /^[0-9A-Za-z_-]{3,}$/, SHARD = /^[0-9A-Za-z_-]{2}$/;
 export class FileStore implements CacheStore {
   readonly maxBytes: number;
   private readonly dir: string;
-  private lru: Lru;
+  private lru: Gdsf;
   private ready?: Promise<void>;
 
   constructor(opts: FileStoreOptions) {
     this.dir = opts.dir;
     this.maxBytes = opts.maxBytes ?? DEFAULT_FILE_BYTES;
-    this.lru = new Lru(this.maxBytes);
+    this.lru = new Gdsf(this.maxBytes);
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {
@@ -45,15 +47,22 @@ export class FileStore implements CacheStore {
       this.lru.remove(key);
       return undefined;
     }
-    // Written by another process since the scan.
-    if (!this.lru.has(key)) await this.unlink(this.lru.add(key, bytes.length));
+    // Written by another process since the scan: its standing from its file.
+    if (!this.lru.has(key)) await this.unlink(this.lru.add(key, bytes.length, undefined, await this.readStanding(key)));
     this.lru.touch(key);
     const now = new Date();
     await fs.utimes(file, now, now).catch(() => {});
+    await this.writeStanding(key).catch(() => {});
     return bytes;
   }
 
-  async set(key: string, value: Uint8Array): Promise<void> {
+  async has(key: string): Promise<boolean> {
+    if (this.maxBytes <= 0) return false;
+    await this.open();
+    return fs.access(this.file(key)).then(() => true, () => false);
+  }
+
+  async set(key: string, value: Uint8Array, cost?: number): Promise<void> {
     if (value.length > this.maxBytes) return;
     await this.open();
     const file = this.file(key);
@@ -66,7 +75,8 @@ export class FileStore implements CacheStore {
       await fs.rm(tmp, { force: true });
       throw e;
     }
-    await this.unlink(this.lru.add(key, value.length));
+    await this.unlink(this.lru.add(key, value.length, cost));
+    await this.writeStanding(key);
   }
 
   async delete(key: string): Promise<void> {
@@ -107,7 +117,9 @@ export class FileStore implements CacheStore {
       if (this.maxBytes <= 0) return;
       await fs.mkdir(this.dir, { recursive: true });
       const entries = (await this.scan()).sort((a, b) => a.used - b.used);
-      for (const e of entries) await this.unlink(this.lru.add(e.key, e.size));
+      for (const e of entries) {
+        await this.unlink(this.lru.add(e.key, e.size, undefined, await this.readStanding(e.key)));
+      }
     })().catch((e: unknown) => {
       this.ready = undefined;
       this.lru.clear();
@@ -143,6 +155,34 @@ export class FileStore implements CacheStore {
   }
 
   private async unlink(keys: string[]): Promise<void> {
-    for (const k of keys) await fs.rm(this.file(k), { force: true });
+    for (const k of keys) {
+      await fs.rm(this.file(k), { force: true });
+      await fs.rm(`${this.file(k)}.gd`, { force: true });
+    }
+  }
+
+  /** The entry's standing beside it, where it's held (else nothing written). */
+  private async writeStanding(key: string): Promise<void> {
+    const s = this.lru.standing(key);
+    if (!s) return;
+    const side = `${this.file(key)}.gd`, tmp = `${side}.${process.pid}-${Math.random().toString(36).slice(2)}.tmp`;
+    try {
+      await fs.writeFile(tmp, JSON.stringify({ cost: s.cost, uses: s.uses, h: s.h }));
+      await fs.rename(tmp, side);
+    } catch (e) {
+      await fs.rm(tmp, { force: true });
+      throw e;
+    }
+  }
+
+  /** The standing beside the entry's file, if there's one that reads (its size the file's, given by the caller). */
+  private async readStanding(key: string): Promise<Standing | undefined> {
+    try {
+      const x = JSON.parse(await fs.readFile(`${this.file(key)}.gd`, 'utf8')) as Partial<Standing>;
+      return typeof x.cost === 'number' && typeof x.uses === 'number' && typeof x.h === 'number'
+        ? { size: 0, cost: x.cost, uses: x.uses, h: x.h } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 }
