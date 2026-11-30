@@ -358,6 +358,7 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   assert.equal(req.minAngle, TARGETS.analysis.meshing.minAngle);
   assert.equal(req.maxEdge, 0.05);
   assert.equal(req.elementaryStretchCap, 16);
+  assert.equal(req.flipShape, true);
   assert.equal(req.target, TARGETS.analysis);
   assert.equal(req.records, true);
   const lod = s.parts[0]!.lods[0]!;
@@ -386,6 +387,7 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   assert.equal(c.seen[0]!.minAngle, 0.1);
   assert.equal(c.seen[0]!.maxEdge, undefined);
   assert.equal(c.seen[0]!.elementaryStretchCap, undefined);
+  assert.equal(c.seen[0]!.flipShape, undefined);
   assert.deepEqual(s.parts[0]!.lods.map((l) => l.target), ['analysis', 'rendering']);
   const want = { linearDeflection: 0.01, angularDeflection: 0.5 };
   assert.equal(chooseLod(s.parts[0]!, { ...want, minAngle: 0.1, target: 'rendering' })!.target, 'rendering');

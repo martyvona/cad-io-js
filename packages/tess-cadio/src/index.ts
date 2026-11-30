@@ -121,6 +121,7 @@ interface CadioExports {
   _tc_set_min_angle: Fn;
   _tc_set_max_edge: Fn;
   _tc_set_elementary_stretch_cap: Fn;
+  _tc_set_flip_shape: Fn;
   _tc_set_edge_angle: Fn;
   _tc_part_size: Fn;
   _tc_expected_counts: Fn;
@@ -284,6 +285,11 @@ export interface CadioInitOptions {
    * elementaryStretchCap); 0 or absent: none. A request's elementaryStretchCap takes its place for that request.
    */
   elementaryStretchCap?: number;
+  /**
+   * Each face's interior sides flipped where that lowers its facets' tilt off the surface, then raises their least
+   * angle (part.h's PartOptions::flipShape); default false. A request's flipShape takes its place for that request.
+   */
+  flipShape?: boolean;
 }
 
 async function fetchBytes(url: URL): Promise<Uint8Array> {
@@ -325,6 +331,7 @@ export class CadioTessellator implements Tessellator {
   private minAngle = -1;
   private maxEdge = 0;
   private elementaryStretchCap = 0;
+  private flipShape = false;
   readonly info: TessellatorInfo = {
     name: 'tess-cadio', version: VERSION, license: 'AGPL-3.0-only', formats: ['cad-brep'], supportsFaceIds: true,
     supportsEdges: true, supportsCurves: true, readsAnalysis: true,
@@ -356,6 +363,7 @@ export class CadioTessellator implements Tessellator {
     this.minAngle = opts.minAngle ?? -1;
     this.maxEdge = opts.maxEdge ?? 0;
     this.elementaryStretchCap = opts.elementaryStretchCap ?? 0;
+    this.flipShape = opts.flipShape ?? false;
     if (wasm instanceof WebAssembly.Module && version === undefined) throw new TypeError(
       'tess-cadio: init({wasm}) with a compiled WebAssembly.Module needs a version, since it has no bytes to hash');
     const glueUrl = glue === undefined ? new URL('../dist/tess_cadio.mjs', import.meta.url).href : String(glue);
@@ -631,7 +639,7 @@ export class CadioTessellator implements Tessellator {
    * module's memory (0: none), to free.
    */
   private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'analysis' | 'measures'>):
+    | 'maxEdge' | 'elementaryStretchCap' | 'flipShape' | 'analysis' | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -664,6 +672,7 @@ export class CadioTessellator implements Tessellator {
     m._tc_set_min_angle(req.minAngle ?? this.minAngle);
     m._tc_set_max_edge(req.maxEdge ?? this.maxEdge);
     m._tc_set_elementary_stretch_cap(req.elementaryStretchCap ?? this.elementaryStretchCap);
+    m._tc_set_flip_shape((req.flipShape ?? this.flipShape) ? 1 : 0);
     m._tc_set_edge_angle(edgeAngle(req));
     return an;
   }
