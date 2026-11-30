@@ -229,22 +229,30 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
       if (bad) break;
     }
     if (bad) { fail(bad); continue; }
-    // The neighbours' meshes have each open edge's polyline's segments (else zipping this face can't close it).
-    const segsOf = new Map<number, Set<string>>();
-    const hasAll = (c: Use) => {
-      const g = users.get(c.id)!.find((x) => x !== face)!;
-      if (!segsOf.has(g)) segsOf.set(g, new Set(meshEdges(tris.get(g)!).keys()));
-      const s = segsOf.get(g)!;
-      return c.P!.every((p, i) => i + 1 === c.P!.length || kp(p) === kp(c.P![i + 1]!)
-        || s.has(pair(kp(p), kp(c.P![i + 1]!))));
-    };
-    if (runs.some((run) => run.uses.some((c) => c.kind === 'open' && !hasAll(c)))) {
-      fail('its neighbour\'s mesh not on the polyline'); continue;
-    }
     const vertices = (us: readonly Use[]) => us.flatMap((c) => c.ends);
     // The width at a point: the deflection's, or within a vertex's tolerance of it that tolerance.
     const wAt = (p: V3, vs: readonly { p: V3; tol: number }[]) => vs.reduce((m, v) => (dist(p, v.p) <= v.tol
       ? Math.max(m, v.tol) : m), width);
+    // The neighbours' meshes along each open edge: with its polyline's segments, or, where the two meshes don't meet
+    // (open by openEdges), a boundary within the width of every point of it (a neighbour meshed a hair off the
+    // polyline: the face zipped to the polyline, the join closes the rest; ohmm-ap242 #1201's at 0.003 mm). Else
+    // zipping this face can't close it, or (the meshes meeting off the polyline) would open it.
+    const segsOf = new Map<number, { all: Set<string>; rim: [V3, V3][] }>();
+    const meets = (c: Use) => {
+      const g = users.get(c.id)!.find((x) => x !== face)!;
+      if (!segsOf.has(g)) {
+        const all = meshEdges(tris.get(g)!);
+        segsOf.set(g, { all: new Set(all.keys()), rim: [...all.values()].filter((x) => x.n === 1)
+          .map((x) => [at(x.a), at(x.b)]) });
+      }
+      const s = segsOf.get(g)!;
+      if (c.P!.every((p, i) => i + 1 === c.P!.length || kp(p) === kp(c.P![i + 1]!)
+        || s.all.has(pair(kp(p), kp(c.P![i + 1]!))))) return true;
+      return open.has(c.id) && c.P!.every((p) => s.rim.some(([a, b]) => project([a, b], p).d <= wAt(p, c.ends)));
+    };
+    if (runs.some((run) => run.uses.some((c) => c.kind === 'open' && !meets(c)))) {
+      fail('its neighbour\'s mesh not on the polyline'); continue;
+    }
     // Its boundary segments: along a joined edge (both ends that edge's polyline's points), else a run's (the
     // nearest, within the width).
     const me = meshEdges(t);
@@ -395,6 +403,23 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
     let vs = vertices(runs.flatMap((x) => x.uses));
     if (made) {
       for (let k = 0; k < t.length; k += 3) if (!drop.has(k)) keep.push(t[k]!, t[k + 1]!, t[k + 2]!);
+    }
+    // Else a ring (two loops, each one closed run): the band between the loops' polylines, from their nearest points,
+    // the second the way whose point a quarter round lies nearer the first's (ohmm-ap242 #1201's four bands between
+    // two circles, SMLib's, whose loops' polylines tess-cadio's neighbours have).
+    if (!made && loops.length === 2 && runs.length === 2 && runs.every((x) => x.closed)) {
+      const A = runs[0]!.A, ring = runs[1]!.A.slice(0, -1), A0 = A[0]!;
+      let m = 0;
+      ring.forEach((p, k) => { if (dist(p, A0) < dist(ring[m]!, A0)) m = k; });
+      const fwd = [...ring.slice(m), ...ring.slice(0, m), ring[m]!], back = [...fwd].reverse();
+      const qa = A[Math.floor(A.length / 4)]!, q = Math.floor(fwd.length / 4);
+      made = zip(A, dist(fwd[q]!, qa) <= dist(back[q]!, qa) ? fwd : back);
+      if (made) {
+        keep = [];
+        dropped = [];
+        for (let k = 0; k < t.length; k += 3) dropped.push(k);
+        vs = vertices(loops.flat());
+      } else band = 'a ring whose band faces no way throughout';
     }
     // Else a face of one loop, again from its loop's polylines alone.
     if (!made) {
