@@ -109,7 +109,8 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
   const needs = (e: number, x: number) => {
     if (x > need[e]!) need[e] = x;
   };
-  // Per vertex and per edge: the largest gap from a kept source p-curve's end to its vertex (pcurveEnds').
+  // Per vertex and per edge: the largest gap from a kept source p-curve's end, or one the pass writes, to its vertex
+  // (pcurveEnds').
   const endNeedV = new Float64Array(rowCount(d, 'vertex')), endNeedE = new Float64Array(rowCount(d, 'edge'));
   let worstGiven = 0, worstNew = 0;
   let visited = 0;
@@ -144,11 +145,34 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
       }
       return periods;
     };
+    let surfInfo: ReturnType<Geometry['surfaceInfo']> | undefined;
+    // A p-curve the pass writes (in its edge's parameter, `range` from the start vertex): its ends through the surface
+    // against the edge's vertices go into pcurveEnds' needs, as a kept source p-curve's do, since the healed model
+    // stores it and every consumer (healing again from that model among them) takes its ends as the boundary's.
+    const wrote = (curve: Curve2, e: number, range: [number, number]) => {
+      if (!fixes.has('pcurveEnds')) return;
+      const a = evalCurve2(curve, range[0]), b = evalCurve2(curve, range[1]);
+      if (!a || !b) return;
+      // (A periodic direction's end brought into the domain, as pcurveImage does.)
+      surfInfo ??= g.surfaceInfo(surface);
+      const si = surfInfo, wrap = (x: number, [lo, hi]: [number, number], period: number) =>
+        period > 0 && (x < lo || x > hi) ? x - period * Math.floor((x - lo) / period) : x;
+      const S = g.evalSurface(surface, [a, b].flatMap((q) => [wrap(q[0], [si.u[0], si.u[1]], si.uPeriod),
+        wrap(q[1], [si.v[0], si.v[1]], si.vPeriod)]), 0);
+      if (S.status !== 'ok' || S.statuses.some((x) => x !== 0)) return;
+      [d.edge.start[e]!, d.edge.end[e]!].forEach((v, i) => {
+        if (v < 0) return;
+        const gap = gapTo(d, v, S.values, i);
+        if (gap > endNeedV[v]!) endNeedV[v] = gap;
+        if (gap > endNeedE[e]!) endNeedE[e] = gap;
+      });
+    };
     // A p-curve the pass writes, placed on the surface's domain (fix/domain.ts): poles past a side of a direction that
     // isn't periodic on the face clamped, the 3D move that makes (by the surface's first derivatives over the poles'
-    // box) added to what its edge needs. The face's periods asked only where a pole is past a side.
-    let surfInfo: ReturnType<Geometry['surfaceInfo']> | undefined;
-    const placed = (curve: Curve2, c: number, by: HealFix, range: [number, number]):
+    // box) added to what its edge needs. The face's periods asked only where a pole is past a side. `own`: what the
+    // curve itself needs of its edge (its fit's error, its deviation), which the edge's tolerance grows to cover in
+    // this pass: the move is judged against that too, as healing the healed model again would judge it.
+    const placed = (curve: Curve2, c: number, by: HealFix, range: [number, number], own = 0):
       { curve: Curve2; moved: number } => {
       surfInfo ??= g.surfaceInfo(surface);
       const u: [number, number] = [surfInfo.u[0], surfInfo.u[1]], v: [number, number] = [surfInfo.v[0], surfInfo.v[1]];
@@ -178,8 +202,8 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
         const a = 3 * i, b = 3 * (i + PLACE_SAMPLES);
         moved = Math.max(moved, Math.hypot(S[b]! - S[a]!, S[b + 1]! - S[a + 1]!, S[b + 2]! - S[a + 2]!));
       }
-      // A hair past, not a curve elsewhere: within PLACE_AT_MOST of its edge's tolerance.
-      if (!(moved <= PLACE_AT_MOST * tol.edge(d.coedge.edge[c]!))) return { curve, moved: 0 };
+      // A hair past, not a curve elsewhere: within PLACE_AT_MOST of its edge's tolerance (as this pass leaves it).
+      if (!(moved <= PLACE_AT_MOST * Math.max(tol.edge(d.coedge.edge[c]!), own))) return { curve, moved: 0 };
       const o = onDomain.get(by) ?? onDomain.set(by, { t: new Tally(), past: 0, moved: 0 }).get(by)!;
       o.t.add(coedgeName(c)), o.past = Math.max(o.past, p.du, p.dv), o.moved = Math.max(o.moved, moved);
       return { curve: p.curve, moved };
@@ -263,8 +287,9 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
               : 'its fit short of the tolerance', c);
             return tr.offSurface;
           }
-          const pl = placed(made, c, 'edgeTolerance', range);
-          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve));
+          const pl = placed(made, c, 'edgeTolerance', range,
+            Math.max(fit.error, Number.isNaN(tr.offSurface) ? 0 : tr.offSurface));
+          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
           newRange();
           record.pcurveFrom[c] = PROVENANCE.healed;
           record.deviation[c] = fit.error + pl.moved;
@@ -337,7 +362,7 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
             continue;
           }
           const error = (p as { error: number }).error;
-          edit.set('coedge', 'pcurve', c, edit.addCurve2(image));
+          edit.set('coedge', 'pcurve', c, edit.addCurve2(image)), wrote(image, e, range);
           newRange();
           record.pcurveFrom[c] = PROVENANCE.healed;
           record.deviation[c] = error;
@@ -359,8 +384,8 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
             bare(false);
             continue;
           }
-          const pl = placed(curve, c, by, range), error = p.error + pl.moved;
-          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve));
+          const pl = placed(curve, c, by, range, p.error), error = p.error + pl.moved;
+          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
           newRange();
           record.pcurveFrom[c] = PROVENANCE.healed;
           record.deviation[c] = error;
@@ -386,8 +411,8 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
         if (m.kind === 'affine' && fixes.has('pcurveReparam')) {
           const curve = reparameterized(d, pc, m.a, m.b, range);
           if (curve) {
-            const pl = placed(curve, c, 'pcurveReparam', range);
-            edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve));
+            const pl = placed(curve, c, 'pcurveReparam', range, m.deviation);
+            edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
             newRange();
             record.pcurveFrom[c] = PROVENANCE.healed;
             reparam.add(coedgeName(c));
@@ -404,9 +429,9 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
           if (m.kind === 'same' && fixes.has('pcurveEnds')) {
             const own: Curve2 = { kind: d.curve.kind[pc]!, reals: d.pool.curveReal.subarray(d.curve.real[pc]!),
               ints: d.pool.curveInt.subarray(d.curve.int[pc]!) };
-            const pl = placed(own, c, 'pcurveEnds', range);
+            const pl = placed(own, c, 'pcurveEnds', range, kept);
             if (pl.moved > 0) {
-              edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve));
+              edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
               record.pcurveFrom[c] = PROVENANCE.healed;
               record.deviation[c] = kept + pl.moved;
               needs(e, kept + pl.moved);
@@ -440,8 +465,8 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
             keep();
             continue;
           }
-          const pl = placed(curve, c, 'pcurveReplace', range);
-          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve));
+          const pl = placed(curve, c, 'pcurveReplace', range, r.error);
+          edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
           newRange();
           record.pcurveFrom[c] = PROVENANCE.healed;
           record.deviation[c] = r.error + pl.moved;
