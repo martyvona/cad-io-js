@@ -286,6 +286,8 @@ export class Viewer {
    * each frame.
    */
   readonly alerts = new Marks('alerts', { grow: 0, onTop: true });
+  /** The nodes `alertNodes` gives (Pick...'s cursor's): drawn as the alerts are, in the highlight's colour. */
+  readonly nodeAlerts = new Marks('node alerts', { grow: 0, onTop: true });
   private alerted: readonly number[] = [];
   private alertsStale = true;
   /** Where the mouse is over the view, no button down (client pixels); undefined elsewhere. */
@@ -400,7 +402,7 @@ export class Viewer {
     this.camera.add(this.headlight, this.headlight.target);
     this.scene.add(this.camera, this.display);
     this.scene.add(this.sections.group, this.triangleEdges.group, this.fatEdges.group, this.highlights.group,
-      this.alerts.group);
+      this.alerts.group, this.nodeAlerts.group);
     this.composer.setFinal(this.highlights.pass);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(1, -1, 1);
@@ -809,8 +811,10 @@ export class Viewer {
     this.highlights.update(this.renderer, this.camera, this.idFresh ? this.idPass.target : undefined,
       this.idFresh ? this.idPass.ids.idsOf(this.highlights.outlinePieces) : [], (m) => this.pointPixels(m));
     if (this.alertsStale) this.makeAlerts();
-    this.alerts.setWidth(fat ? this.render.edgeWidth : 1);
-    this.alerts.update();
+    for (const marks of [this.alerts, this.nodeAlerts]) {
+      marks.setWidth(fat ? this.render.edgeWidth : 1);
+      marks.update();
+    }
     // Fat edges drawn instead of the thin ones, which stay shown (to the camera's layers, which picking follows) for
     // picking.
     if (fat) this.camera.layers.disable(EDGES);
@@ -940,6 +944,7 @@ export class Viewer {
     this.highlights.setColor(parseInt(s.highlightColor.slice(1), 16));
     this.gnomon.highlight.setHex(parseInt(s.highlightColor.slice(1), 16));
     this.alerts.setColor(parseInt(s.alertColor.slice(1), 16));
+    this.nodeAlerts.setColor(parseInt(s.highlightColor.slice(1), 16));
     this.display.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if ((o as THREE.Mesh).isMesh) for (const x of Array.isArray(m) ? m : [m]) {
@@ -1028,7 +1033,8 @@ export class Viewer {
   /** Draws the ids of what the camera shows now (pick-ids.ts). */
   private renderIds(): void {
     this.idPass.render(this.renderer, this.scene, this.camera, this.camera.layers.mask, this.root ? this.display
-      : undefined, [this.fatEdges.group, this.triangleEdges.group, this.highlights.group, this.alerts.group],
+      : undefined, [this.fatEdges.group, this.triangleEdges.group, this.highlights.group, this.alerts.group,
+        this.nodeAlerts.group],
       (m) => this.pointPixels(m));
     this.idCamera.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.idFresh = true;
@@ -1105,7 +1111,7 @@ export class Viewer {
   }
 
   /** Highlights these (outline.ts), in place of the last; none: nothing. */
-  /** Alerts these nodes (in place of the last), besides the failed faces (`alerts`). */
+  /** Alerts these nodes (in place of the last), in the highlight's colour (`nodeAlerts`). */
   alertNodes(ids: readonly number[]): void {
     this.alerted = [...ids];
     this.alertsStale = true;
@@ -1113,8 +1119,8 @@ export class Viewer {
   }
 
   /**
-   * The alerts made again: every failed face's outline, every part's mesh edges at a defect in error, and the alerted
-   * nodes' pieces (selection.ts).
+   * The alerts made again: every failed face's outline and every part's mesh edges at a defect in error (`alerts`), and
+   * the alerted nodes' pieces (selection.ts; `nodeAlerts`).
    */
   private makeAlerts(): void {
     this.alertsStale = false;
@@ -1129,8 +1135,8 @@ export class Viewer {
       const d = graph?.modelOf(part);
       return d ? faceEdges(d, face) : [];
     };
-    if (nodes) for (const id of this.alerted) pieces.push(...alertForNode(nodes, id, edgesOf));
     this.alerts.set(pieces);
+    this.nodeAlerts.set(nodes ? this.alerted.flatMap((id) => alertForNode(nodes, id, edgesOf)) : []);
   }
 
   setHighlight(h: Highlight | undefined): void {

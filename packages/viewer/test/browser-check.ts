@@ -1829,7 +1829,8 @@ await check('view context menu', async () => {
 // time (asked for again, the same panel, where it was, the new list in it),
 // listing everything along the line of sight at the point right-clicked, nearest first: as many as hiding the nearest
 // part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
-// The cursor on the first row from the start, outlined and in the alert colour, its node alerted in the view; the
+// The cursor on the first row from the start, outlined and in the highlight's colour, its node alerted in the view
+// (drawn as the alerts are, over everything) in the highlight's colour too, the failed faces' alerts unchanged; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
 // its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
 // drawn selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no
@@ -1899,6 +1900,20 @@ await check('pick list', async () => {
     // The colours the list's rows take: Rendering's (not the page's defaults).
     ui.setRender({ highlightColor: '#1f3fff', alertColor: '#20a040' });
     await frame();
+    // Pixels in the highlight's colour, drawn with nothing highlighted (the view's own blues, before the list).
+    const gl = viewer.renderer.getContext();
+    const bluish = () => {
+      viewer.setHighlight(undefined);
+      viewer.draw();
+      const px = new Uint8Array(4 * canvas.width * canvas.height);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const on = new Uint8Array(canvas.width * canvas.height);
+      for (let i = 0; i < on.length; i++) {
+        on[i] = +(Math.abs(px[4 * i] - 31) < 30 && Math.abs(px[4 * i + 1] - 63) < 40 && px[4 * i + 2] > 215);
+      }
+      return on;
+    };
+    const plain = bluish();
     cadViewer.record(true);
     send('pointerdown', spot.x, spot.y, { button: 2, buttons: 2 });
     send('pointerup', spot.x, spot.y, { button: 2, buttons: 0 });
@@ -1919,7 +1934,8 @@ await check('pick list', async () => {
         alerted: [...viewer.alerted], picked: [...ui.selected()], outline: h.outline.length + h.marks.length,
         treeSelected: [...document.querySelectorAll('#tree .tree-row.selected')].map((x) => +x.dataset.id),
         cursorBg: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
-          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller };
+          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller,
+        marks: [viewer.nodeAlerts.count, viewer.nodeAlerts.line.color.getHexString(), viewer.alerts.count] };
     };
     out.title = dialog.querySelector('h2 span').textContent;
     out.modal = dialog.matches(':modal');
@@ -1935,6 +1951,31 @@ await check('pick list', async () => {
       out.treeIcons.push(document.querySelector('#tree .tree-row[data-id="' + x.id + '"] .tree-icon')?.outerHTML);
     }
     out.start = state();
+    // The cursor's node's lines in the highlight's colour, where the node is on the screen (its box's).
+    {
+      const lit = bluish(), node = m.nodes[out.rows[0].id].object;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      node.updateWorldMatrix(true, true);
+      node.traverse((o) => {
+        if (!o.geometry) return;
+        o.geometry.computeBoundingBox();
+        const { min, max } = o.geometry.boundingBox;
+        for (let k = 0; k < 8; k++) {
+          const v = min.clone().set(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z)
+            .applyMatrix4(o.matrixWorld).project(viewer.camera);
+          const x = (v.x + 1) / 2 * canvas.width, y = (v.y + 1) / 2 * canvas.height;
+          [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+        }
+      });
+      let inside = 0, outside = 0;
+      for (let i = 0; i < lit.length; i++) {
+        if (!lit[i] || plain[i]) continue;
+        const x = i % canvas.width, y = Math.floor(i / canvas.width);
+        if (x >= x0 - 3 && x <= x1 + 3 && y >= y0 - 3 && y <= y1 + 3) inside++;
+        else outside++;
+      }
+      out.drawn = { inside, outside };
+    }
     const key = (k, o = {}) => scroller.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true,
       cancelable: true, ...o }));
     const n = out.rows.length;
@@ -2063,10 +2104,13 @@ await check('pick list', async () => {
   expect(a.peeled.length >= 3 && ids(rows.map((x) => x.id)) === ids(a.peeled), `the rows, nearest first: ${j}`);
   expect(a.title === `Pick: ${n} items` && !a.modal && a.drag &&
     rows.every((x, i) => x.name === a.names[i] && !!x.icon && x.icon === a.treeIcons[i]), `the dialog, the rows as the tree's: ${j}`);
-  const green = 'rgb(32, 160, 64)';
+  const blue = 'rgb(31, 63, 255)';
   const s = (o: any, cursor: number) => ids(o.focused) === ids([cursor]) && ids(o.alert) === ids([cursor]) &&
     ids(o.alerted) === ids([rows[cursor]!.id]);
-  expect(s(a.start, 0) && a.start.cursorBg === green && a.start.active && a.start.selected.length === 0,
+  expect(a.drawn.inside > 20 && a.drawn.outside <= a.drawn.inside * 0.05,
+    `the cursor's node drawn in the highlight's colour, where it is: ${JSON.stringify(a.drawn)}`);
+  expect(s(a.start, 0) && a.start.cursorBg === blue && a.start.marks[0] > 0 && a.start.marks[1] === '1f3fff'
+    && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
     `the cursor at first: ${j}`);
   expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
   expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && a.hoverBg === 'rgb(31, 63, 255)' && s(a.hover, 0),
@@ -4025,10 +4069,10 @@ await check('failed faces', async () => {
     one.object.traverse((o) => { if (o.isLineSegments) lines++; });
     viewer.alertNodes([one.id]);
     viewer.draw();
-    out.alerted = [viewer.alerts.count - outlines.length, lines];
+    out.alerted = [viewer.nodeAlerts.count, lines, viewer.alerts.count - outlines.length];
     viewer.alertNodes([]);
     viewer.draw();
-    out.cleared = viewer.alerts.count === outlines.length;
+    out.cleared = viewer.nodeAlerts.count === 0 && viewer.alerts.count === outlines.length;
     return out;
   })()`) as { after: { failedCount: number; total: number; outlines: number; red: boolean; partsFailed: number;
     parts: number; meshed: number; picked: string[]; row: { failed: boolean; broken: boolean; colour: string } | null;
@@ -4036,8 +4080,8 @@ await check('failed faces', async () => {
     within: { id: number; root: boolean; got: boolean; want: boolean }[] } };
   const a = r.after, j = JSON.stringify(a);
   expect(a.total > 0 && a.failedCount > 0 && a.outlines > 0 && a.red, `the failed parts outlined in red: ${j}`);
-  expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.cleared,
-    `the alert colour; a node alerted, then none: ${j}`);
+  expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.alerted[2] === 0 && a.cleared,
+    `the alert colour; a node alerted (apart from the failed faces' alerts), then none: ${j}`);
   expect(a.partsFailed > 0 && a.partsFailed + a.meshed === a.parts, `every part not meshed marked failed: ${j}`);
   expect(a.picked.length === 1 && a.picked[0] === 'face:failed', `an outline picks its face: ${j}`);
   // (Red in either theme: #d32f2f light, #ff6b6b dark, as the system prefers.)
