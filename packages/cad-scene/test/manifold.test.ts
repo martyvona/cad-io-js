@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
-import { FallbackTessellator, judgeResult, notManifoldCount, notManifoldDiagnostic, notManifoldMessage, reported,
+import { FallbackTessellator, judgeResult, notManifoldCount, openEdgesMessage, notManifoldDiagnostic, notManifoldMessage, reported,
   shellDefects, shellsManifold, tessellateScene, type Scene, type TessellationResult, type Tessellator }
   from '../src/index.ts';
 
 const d = cube().finish();
 /** The cube's faces (cad-brep's test cube): 21 the bottom (z 0), 22 the top, 23 to 26 the sides. */
 const PRISTINE = { shells: 1, open: 0, misoriented: 0, nonManifold: 0, vertices: 0, faces: [],
-  facesBy: { open: [], edges: [], vertices: [] }, edges: [] };
+  facesBy: { open: [], edges: [], vertices: [] }, edges: [], openEnds: [] };
 
 /** The error for the cube with face 21 wound against its neighbours (flipped). */
 const WOUND = 'not a closed, oriented manifold over its closed shells: 4 mesh edges (4 used twice the same way: '
@@ -159,12 +159,12 @@ const scene = (): Scene => ({ unit: 'millimetre', components: [], roots: [], mat
   properties: {}, diagnostics: [], parts: [{ name: 'p', sources: [{ format: 'step', id: 7 }], properties: {},
     origin: [0, 0, 0], lods: [], brep: { format: 'step', model: d } }] });
 /** A backend answering every request with `r`. */
-function backend(r: TessellationResult, name = 'fake'): Tessellator & { asked: number } {
+function backend(r: TessellationResult, name = 'fake', keep = false): Tessellator & { asked: number } {
   const t: Tessellator & { asked: number } = { asked: 0,
     info: { name, version: '1', license: 'x', formats: ['cad-brep'], supportsFaceIds: true, supportsEdges: true,
       supportsCurves: false },
     init: async () => {},
-    tessellate: async () => { t.asked++; return { ...r, diagnostics: [] }; },
+    tessellate: async () => { t.asked++; return { ...r, diagnostics: keep ? r.diagnostics : [] }; },
     dispose: () => {} };
   return t;
 }
@@ -193,6 +193,33 @@ test('tessellateScene: an error where a part\'s mesh, as kept, isn\'t a closed, 
   const off = scene();
   assert.deepEqual((await tessellateScene(off, backend(bad), { ...opts, manifold: false })).diagnostics, []);
   assert.equal(off.parts[0]!.lods[0]!.mesh.defectFaces, undefined);
+});
+
+test('tessellateScene: a mesh open along edges, said by the open-edge error: a warning under a target whose (a) only '
+  + 'warns, else an error; its open mesh edges on the mesh (defectEdgePositions) and their faces (defectFaces)',
+async () => {
+  // Face 24's first corner moved in its own mesh alone: 4 mesh edges used once, the backend saying the edges open.
+  const open = { ...quads(d, { face: 24, corner: 0, by: [0, 0, 1e-3] }), diagnostics: [{ severity: 'error' as const,
+    message: openEdgesMessage(2) }] };
+  const opts = { measures: false, join: false, fill: false, orient: false, linearDeflection: 0.1 };
+  for (const [target, severity] of [[undefined, 'error'], ['rendering', 'warning'], ['manufacturing', 'error']] as
+    const) {
+    const sc = scene();
+    const r = await tessellateScene(sc, backend(open, 'fake', true), { ...opts, ...(target ? { target } : {}) });
+    const said = r.diagnostics.filter((x) => x.message === openEdgesMessage(2));
+    assert.deepEqual(said.map((x) => x.severity), [severity], String(target));
+    // Not told twice: the shell check leaves edges used once to the open-edge diagnostic.
+    assert.ok(!r.diagnostics.some((x) => x.message.startsWith('not a closed')), String(target));
+    const lod = sc.parts[0]!.lods[0]!, mesh = lod.mesh;
+    if (target === 'manufacturing') {
+      // There face 24's (a) is an error: it's withheld, its shell then open by design, so no defects on the mesh.
+      assert.deepEqual(lod.withheld, [24]);
+      assert.equal(mesh.defectFaces, undefined);
+      continue;
+    }
+    assert.deepEqual([...mesh.defectFaces!].sort(), [21, 24, 25], String(target));
+    assert.equal(mesh.defectEdgePositions!.length, 4 * 6, String(target));
+  }
 });
 
 test('fallback: a primary whose mesh isn\'t an oriented manifold falls back, judged so whatever it says', async () => {

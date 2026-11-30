@@ -514,14 +514,25 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
             ...(source ? { source } : {}) });
         }
       }
+      // (Under a target whose (a) only warns, rendering's, the mesh's open edges and its other defects are warnings.)
+      const warnOnly = !!target && target.levels.a.error === undefined;
       if (mesh && (opts.manifold ?? true)) {
-        const x = reported(shellDefects(brep.model, mesh), openEdgesCount(diagnostics) > 0);
+        const all = shellDefects(brep.model, mesh), openSaid = openEdgesCount(diagnostics) > 0;
+        const x = reported(all, openSaid);
         if (!shellsManifold(x)) {
-          // (Under a target, as its (a) is: rendering warns of it.)
-          const severity = target && target.levels.a.error === undefined ? 'warning' : 'error';
-          diagnostics.push({ severity, message: notManifoldMessage(x), ...(source ? { source } : {}) });
-          mesh = { ...mesh, defectFaces: x.faces.map(([f]) => f),
-            ...(x.edges.length ? { defectEdgePositions: Float32Array.from(x.edges.flatMap((e) => e.ends)) } : {}) };
+          diagnostics.push({ severity: warnOnly ? 'warning' : 'error', message: notManifoldMessage(x),
+            ...(source ? { source } : {}) });
+        }
+        // The faces and mesh edges at a defect, the open ones the open-edge diagnostic counts included.
+        const faces = [...x.faces.map(([f]) => f), ...(openSaid ? all.facesBy.open.map(([f]) => f) : [])];
+        const ends = [...x.edges.flatMap((e) => e.ends), ...(openSaid || x.open ? all.openEnds : [])];
+        if (faces.length) mesh = { ...mesh, defectFaces: [...new Set(faces)],
+          ...(ends.length ? { defectEdgePositions: Float32Array.from(ends) } : {}) };
+      }
+      if (warnOnly) {
+        for (let k = 0; k < diagnostics.length; k++) {
+          const d = diagnostics[k]!;
+          if (d.severity === 'error' && openEdgesCount([d])) diagnostics[k] = { ...d, severity: 'warning' };
         }
       }
     } catch (e) {
