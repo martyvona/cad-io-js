@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BrepBuilder } from 'cad-brep';
 import { tagged, tagOf } from './models.ts';
-import { failedPart, tessellateScene, type Scene, type TessellationRequest, type TessellationResult,
+import { dispatchOrder, failedPart, tessellateScene, type Scene, type TessellationRequest, type TessellationResult,
   type Tessellator } from '../src/index.ts';
 
 // Five brep parts and a mesh part; the fake backend takes longer for earlier parts, so they
@@ -60,6 +60,48 @@ for (const concurrency of [1, 3]) {
     assert.deepEqual(r.diagnostics.map((d) => [d.message, d.source?.id]),
       [['part 0', 100], ['part 1', 101], ['tessellation failed: boom', 102], ['part 3', 103], ['part 4', 104]]);
     if (concurrency > 1) assert.notDeepEqual(finished, [0, 1, 2, 4, 5]);
+  });
+}
+
+test('dispatchOrder: file order as it is; largest first by size, ties in file order', () => {
+  assert.deepEqual(dispatchOrder([3, 1, 3, 2]), [0, 1, 2, 3]);
+  assert.deepEqual(dispatchOrder([3, 1, 3, 2], 'file'), [0, 1, 2, 3]);
+  assert.deepEqual(dispatchOrder([3, 1, 3, 2], 'largest'), [0, 2, 3, 1]);
+  assert.deepEqual(dispatchOrder([1, 2, 3], 'largest'), [2, 1, 0]);
+  assert.deepEqual(dispatchOrder([], 'largest'), []);
+});
+
+for (const concurrency of [1, 3]) {
+  test(`tessellateScene, concurrency ${concurrency}, order 'largest': the largest models first (ties in file order), `
+    + 'the result the same as in file order', async () => {
+    // Part k's model its tag and `extra[k]` more points: bigger with more.
+    const extra = [1, 4, 0, 4, 2];
+    const sized = () => {
+      const sc = scene();
+      let k = 0;
+      for (const p of sc.parts) {
+        if (!p.brep) continue;
+        const b = new BrepBuilder();
+        b.addItem({ kind: 'point', point: [k, 0, 0] });
+        for (let j = 0; j < extra[k]!; j++) b.addItem({ kind: 'point', point: [k, j + 1, 0] });
+        p.brep.model = b.finish();
+        k++;
+      }
+      return sc;
+    };
+    const run = async (order?: 'file' | 'largest') => {
+      const t = fake();
+      const r = await tessellateScene(sized(), t, { linearDeflection: 0.254, angularDeflection: 0.5, concurrency,
+        ...(order ? { order } : {}) });
+      return { r, seen: t.seen.map((q) => tagOf(q.data)) };
+    };
+    const file = await run(), largest = await run('largest');
+    assert.deepEqual(file.seen.slice(0, concurrency), [0, 1, 2].slice(0, concurrency));
+    // (Parts 1 and 3 the largest, 1 first; then 4, 0, 2.)
+    assert.deepEqual(largest.seen.slice(0, concurrency), [1, 3, 4].slice(0, concurrency));
+    if (concurrency === 1) assert.deepEqual(largest.seen, [1, 3, 4, 0, 2]);
+    assert.deepEqual(largest.r, file.r);
+    assert.deepEqual((await run('file')).r, file.r);
   });
 }
 
