@@ -1146,7 +1146,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     // (On several: how many, `Hide 5`; Remove's those with an override, which it changes.)
     const many = (label: string, n: number) => (targets.length > 1 ? `${label} ${compact(n)}` : label);
     const overridden = targets.filter((t) => nodes.ownOverride(t)).length;
-    // (Each greyed where it would change nothing: every node already hidden, shown or revealed, itself or inherited.)
+    // (Hide and Show greyed where they'd change nothing: every node already hidden or shown, itself or inherited.
+    // Every node revealed already: Exit reveal in Reveal's place, every reveal gone, as Selection's.)
     const looks = targets.map((t) => nodes.look(t));
     showMenu(x, y, [
       // Hide takes away a reveal first (a node can't be both).
@@ -1156,8 +1157,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       }) },
       { label: many('Show', targets.length), disabled: looks.every((l) => !l.hidden),
         action: () => each((t) => ({ ...nodes.ownOverride(t), hidden: false })) },
-      { label: many('Reveal', targets.length), disabled: looks.every((l) => l.reveal === true),
-        action: () => each((t) => ({ ...nodes.ownOverride(t), reveal: true })) },
+      looks.every((l) => l.reveal === true) ? { label: 'Exit reveal', action: () => press(revealControl) }
+        : { label: many('Reveal', targets.length),
+          action: () => each((t) => ({ ...nodes.ownOverride(t), reveal: true })) },
       { label: 'Hide others', action: () => othersRecorded(true, targets) },
       { label: 'Show others', action: () => othersRecorded(false, targets) },
       { label: 'Show all', action: () => press(showAllControl) },

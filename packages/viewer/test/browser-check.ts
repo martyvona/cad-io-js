@@ -1291,8 +1291,9 @@ await check('tree menu others and selected', async () => {
     [...a.final.hidden].sort(), [...a.final.shown].sort()]), `replayed: ${JSON.stringify(b)}`);
   return undefined;
 });
-// Reveal (model.ts): the tree's and the view's menus' Reveal (after Show), greyed where it would change nothing (Hide
-// on what's hidden, itself or inherited; Show on what's shown; Reveal on what's revealed); Hide taking a reveal away
+// Reveal (model.ts): the tree's and the view's menus' Reveal (after Show), Hide and Show greyed where they'd change
+// nothing (Hide on what's hidden, itself or inherited; Show on what's shown), Exit reveal in Reveal's place on what's
+// revealed (every reveal gone); Hide taking a reveal away
 // first; Hide others, Show others and Show all taking every reveal away. Drawn: what's revealed as it is, the rest
 // (ghosts) blending only their nearest layer at Reveal alpha: at 0.5, each pixel the even mix (in linear colour) of the
 // revealed drawn alone (the rest hidden) and the nearest ghost drawn opaque (Reveal alpha 1), with ambient occlusion
@@ -1329,6 +1330,13 @@ await check('reveal', async () => {
     // Inherited: a part of the rod's assembly (if it is one) revealed through it; a part hidden through its parent.
     const child = m.children(rod).find((c) => m.nodes[c].kind === 'part');
     out.child = child === undefined ? null : await menu(child);
+    // (Several, one revealed and one not: Reveal, on both.)
+    ui.select([rod, others[0]]);
+    out.someRevealed = await menu(rod);
+    ui.select([]);
+    // (Revealed: Exit reveal in Reveal's place, every reveal gone.)
+    out.exitItem = await menu(rod, 'Exit reveal');
+    out.exited = [m.revealing, m.ownOverride(rod)?.reveal ?? null];
     // Drawn: pixels at Reveal alpha 0.5, the revealed alone, and the ghosts opaque.
     const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
     const grab = () => {
@@ -1516,10 +1524,14 @@ await check('reveal', async () => {
   `r: Reveal selected, then Exit reveal; Selection's Exit reveal: ${j}`);
   expect(JSON.stringify(a.faceClicks) === '[true,false,true,false]', `a revealed face picked, again and again: ${j}`);
   expect(JSON.stringify(a.plain) === '["Hide","-Show","Reveal","Hide others"]' &&
-    JSON.stringify(a.again) === '["Hide","-Show","-Reveal","Hide others"]' && a.revealed.revealing &&
-    a.revealed.own?.reveal === true, `the menu's Reveal, greyed once revealed: ${j}`);
-  expect(a.child === null || JSON.stringify(a.child) === '["Hide","-Show","-Reveal","Hide others"]',
+    JSON.stringify(a.again) === '["Hide","-Show","Exit reveal","Hide others"]' && a.revealed.revealing &&
+    a.revealed.own?.reveal === true, `the menu's Reveal, Exit reveal once revealed: ${j}`);
+  expect(a.child === null || JSON.stringify(a.child) === '["Hide","-Show","Exit reveal","Hide others"]',
     `revealed through its parent: ${j}`);
+  expect(JSON.stringify(a.exitItem) === '["Hide","-Show","Exit reveal","Hide others"]'
+    && JSON.stringify(a.exited) === '[false,null]', `the menu's Exit reveal: every reveal gone: ${j}`);
+  expect(JSON.stringify(a.someRevealed) === '["Hide 2","-Show 2","Reveal 2","Hide others"]',
+    `several, not all revealed: Reveal: ${j}`);
   for (const x of a.mix) {
     expect(x.ghosted > 1000 && x.wrong === 0, `one ghost layer blended (ao ${x.ao}): ${JSON.stringify(x)}`);
     expect(x.ao || x.unlike < x.ghosted * 0.1, `ghosts at alpha 1 drawn as usual: ${JSON.stringify(x)}`);
@@ -1534,7 +1546,7 @@ await check('reveal', async () => {
   expect(/[?&#]reveal=/.test(a.link), `in the link: ${a.link}`);
   expect(JSON.stringify(a.pulldown) === '["Inherit","Reveal","None"]' && a.none?.reveal === false &&
     a.revealPulldown?.reveal === true, `Override Appearance's Reveal: ${j}`);
-  expect(JSON.stringify(a.hideMenu) === '["Hide","-Show","-Reveal","Hide others"]' && a.hidden?.hidden === true &&
+  expect(JSON.stringify(a.hideMenu) === '["Hide","-Show","Exit reveal","Hide others"]' && a.hidden?.hidden === true &&
     a.hidden.reveal === undefined && JSON.stringify(a.hiddenMenu) === '["-Hide","Show","Reveal","Hide others"]',
   `Hide takes the reveal away; then greyed, Show not: ${j}`);
   expect(Object.values(a.clears).every((x) => x === false), `every reveal gone: ${j}`);
