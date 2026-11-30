@@ -102,17 +102,24 @@ async function vectorArea(d: BrepData, face = 0): Promise<Estimate[]> {
   return o.faceMoments(face, { center: [0, 0, 0], degree: 0 })[0]!.n;
 }
 
+/**
+ * Converged: a stated error within 100 x the oracle's per-piece floor (quad.h's kPieceRelFloor, 1e-7 of each loop
+ * piece's |value|; the pieces' sum is at least the whole's, more where they cancel). Values are still checked to 1e-9.
+ */
+const CONVERGED = 1e-5;
+
 /** Converged, within `rel` of the area expected, and its flags `flags`. */
 function near(m: FaceMeasure, expected: number, what: string, flags: string[] = [], rel = 1e-9) {
   assert.deepEqual(m.flags, flags, `${what}: ${JSON.stringify(m)}`);
   assert.equal(m.method, 'freeForm', what);
-  assert.ok(m.area.status === 'ok' && m.area.error <= rel * expected, `${what}: not converged: ${JSON.stringify(m)}`);
+  assert.ok(m.area.status === 'ok' && m.area.error <= Math.max(rel, CONVERGED) * expected,
+    `${what}: not converged: ${JSON.stringify(m)}`);
   assert.ok(Math.abs(m.area.value - expected) <= rel * expected, `${what}: ${m.area.value} vs ${expected}`);
 }
 function nearVector(got: Estimate[], expected: V, scale: number, what: string) {
   for (let j = 0; j < 3; j++) {
     assert.equal(got[j]!.status, 'ok', `${what}[${j}]: ${JSON.stringify(got[j])}`);
-    assert.ok(Math.abs(got[j]!.value - expected[j]!) <= 1e-9 * scale && got[j]!.error <= 1e-7 * scale,
+    assert.ok(Math.abs(got[j]!.value - expected[j]!) <= 1e-9 * scale && got[j]!.error <= CONVERGED * scale,
       `${what}[${j}]: ${got[j]!.value} vs ${expected[j]} (+/- ${got[j]!.error})`);
   }
 }

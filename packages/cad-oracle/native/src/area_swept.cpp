@@ -205,7 +205,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
     };
     for (int c = 0; c < K; c++) {
       for (size_t k = 0; k + 1 < br.size(); k++) {
-        add(c, integrateSplit([&](double t) { return memo.at(t, hdu)[c]; }, br[k], br[k + 1], absTol[c], relTol));
+        add(c, floored(integrateSplit([&](double t) { return memo.at(t, hdu)[c]; }, br[k], br[k + 1], absTol[c],
+          relTol)));
       }
     }
     // The gap to the next piece of the loop (or back to its first), less whole periods, run straight in (u, v).
@@ -228,7 +229,8 @@ SweptTotals sweptIntegral(Oracle::Impl& I, const SweptFace& F, int K,
       for (int c = 0; c < K; c++) o[c] *= b.x - a.x;
     };
     for (int c = 0; c < K; c++) {
-      add(c, cadgeom::quadrature::integrate([&](double x) { return gap.at(x, gapHdu)[c]; }, 0, 1, absTol[c], relTol));
+      add(c, floored(cadgeom::quadrature::integrate([&](double x) { return gap.at(x, gapHdu)[c]; }, 0, 1, absTol[c],
+        relTol)));
     }
   }
   T.failed = !ok;

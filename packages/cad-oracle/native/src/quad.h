@@ -62,6 +62,20 @@ Estimate integrateSplit(const F& f, double a, double b, double absTol, double re
 }
 
 /**
+ * The least error a loop piece's integral states, relative to its value: one rule's own estimate (|K15 - G7|) can claim
+ * convergence far tighter than the truth where both rules miss the same structure (H assembled piece by piece at the
+ * surface's inner knot rows; a long piece's undersampled turns), up to 28 x on a 150-part sample against a reference,
+ * at most 1.1e-11 of the values; this floor is about 1e4 above the worst seen there. Not a bound: a margin.
+ */
+constexpr double kPieceRelFloor = 1e-7;
+
+/** e with its error at least kPieceRelFloor x |e.value| (a loop piece's, in every engine). */
+inline Estimate floored(Estimate e) {
+  e.error = std::fmax(e.error, kPieceRelFloor * std::fabs(e.value));
+  return e;
+}
+
+/**
  * K components' values by their parameter, for integrals taken one component at a time over one curve: their
  * adaptive rules share most of their nodes, and each value costs a numeric inner integral.
  */

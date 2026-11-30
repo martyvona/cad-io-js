@@ -27,6 +27,12 @@ async function measure(d: BrepData, face = 0): Promise<FaceMeasure> {
 }
 
 /**
+ * Converged: a stated error within 100 x the oracle's per-piece floor (quad.h's kPieceRelFloor, 1e-7 of each loop
+ * piece's |value|; the pieces' sum is at least the whole's, more where they cancel). Values are still checked to 1e-9.
+ */
+const CONVERGED = 1e-5;
+
+/**
  * The area within 1e-9; an elementary sphere's flagged where it's past a hemisphere (`whole` the sphere's), a
  * revolution's as projected (these faces have no p-curves), else no flags.
  */
@@ -34,7 +40,7 @@ function near(m: FaceMeasure, expected: number, what: string, whole = 0) {
   const flags = [...whole > 0 && expected > whole / 2 ? ['sphereSide'] : [],
     ...m.method === 'revolution' ? ['projectedBoundary'] : []];
   assert.deepEqual(m.flags, flags, `${what}: ${JSON.stringify(m)}`);
-  assert.ok(m.area.status === 'ok' && m.area.error <= 1e-9 * expected, `${what}: not converged: ${JSON.stringify(m)}`);
+  assert.ok(m.area.status === 'ok' && m.area.error <= CONVERGED * expected, `${what}: not converged: ${JSON.stringify(m)}`);
   assert.ok(Math.abs(m.area.value - expected) <= 1e-9 * expected, `${what}: ${m.area.value} vs ${expected}`);
 }
 
@@ -340,7 +346,7 @@ test('a plane face whose edges\' curves miss their vertices: the polygon of the 
   const m = o.face(0), bound = gapBound(d, 0, o);
   assert.ok(m.area.status === 'ok' && Math.abs(m.area.value - area) <= 1e-9 * area, JSON.stringify(m));
   assert.ok(bound > 0 && Math.abs(m.boundary - bound) <= 1e-9 * bound, `${m.boundary} vs ${bound}`);
-  assert.ok(m.area.error >= m.boundary && m.area.error - m.boundary <= 1e-9 * area, JSON.stringify(m));
+  assert.ok(m.area.error >= m.boundary && m.area.error - m.boundary <= CONVERGED * area, JSON.stringify(m));
   assert.equal(trusted(m, 1e-3), m.area.error <= 1e-3 * area);
   assert.ok(!trusted(m, 1e-6));
 });
@@ -374,7 +380,7 @@ async function seamArea(d: BrepData, expected: number, what: string): Promise<vo
   const m = o.face(0);
   assert.ok(m.flags.includes('winds') && m.flags.every((f) => f === 'winds' || f === 'projectedBoundary'),
     `${what}: ${JSON.stringify(m)}`);
-  assert.ok(m.area.status === 'ok' && m.area.error <= 1e-8 * expected, `${what}: ${JSON.stringify(m)}`);
+  assert.ok(m.area.status === 'ok' && m.area.error <= CONVERGED * expected, `${what}: ${JSON.stringify(m)}`);
   const off = Math.abs(m.area.value - expected);
   assert.ok(off <= 1e-9 * expected && off <= m.area.error + 4e-16 * expected,
     `${what}: ${m.area.value} vs ${expected} (+/- ${m.area.error})`);
@@ -618,7 +624,7 @@ async function moments(d: BrepData, center: V, degree: number, face = 0): Promis
 
 /**
  * Each estimate converged and within 1e-9 of scale of the value expected (sign times `expected`), its error estimate
- * within 1e-7 (the inner rule's is its last change, the coarser rule's error, so it overstates).
+ * within CONVERGED.
  */
 function nearAll(got: Map<string, Estimate[]>, expected: Record<string, [number, number, number]>, sign: number,
   scale: number, what: string) {
@@ -626,7 +632,7 @@ function nearAll(got: Map<string, Estimate[]>, expected: Record<string, [number,
     for (let j = 0; j < 3; j++) {
       const g = got.get(k)![j]!;
       assert.equal(g.status, 'ok', `${what} ${k}[${j}]: ${JSON.stringify(g)}`);
-      assert.ok(Math.abs(g.value - sign * e[j]!) <= 1e-9 * scale && g.error <= 1e-7 * scale,
+      assert.ok(Math.abs(g.value - sign * e[j]!) <= 1e-9 * scale && g.error <= CONVERGED * scale,
         `${what} ${k}[${j}]: ${g.value} vs ${sign * e[j]!} (+/- ${g.error})`);
     }
   }
