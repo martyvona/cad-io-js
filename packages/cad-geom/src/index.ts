@@ -24,7 +24,7 @@ export type EndCheck = (typeof END_CHECK)[number];
 export type PcurveMethod = (typeof PCURVE_METHOD)[number];
 
 /** The module's C API version this layer speaks (cg_api_version). */
-const API_VERSION = 2;
+const API_VERSION = 3;
 
 type Fn = (...args: number[]) => number;
 interface GeomExports {
@@ -610,10 +610,13 @@ export class Geometry {
   /**
    * The coedge's edge curve projected onto its face's surface as the face API does (over its edge's parameters, the
    * seam side its use takes), whether or not the model gives it a p-curve: at `tol` where given (> 0), else the
-   * edge's tolerance; at the edge's tolerance the face API's own, made once and kept.
+   * edge's tolerance; at the edge's tolerance the face API's own, made once and kept. `within` (> tol): ok while
+   * within it (project.h's projectCurve), so a curve off its surface by more than `tol` gets a p-curve fitted as
+   * tightly as `tol`'s, not none.
    */
-  projectCoedge(coedge: number, tol = NaN, samples: ArrayLike<number> = []): Pcurve | { status: FaceStatus } {
-    const [s] = this.call('coedge_project', coedge, tol, { f64: samples }, samples.length);
+  projectCoedge(coedge: number, tol = NaN, samples: ArrayLike<number> = [], within = NaN):
+    Pcurve | { status: FaceStatus } {
+    const [s] = this.call('coedge_project_within', coedge, tol, within, { f64: samples }, samples.length);
     return s !== 0 ? { status: faceStatus(s) } : readPcurve(this.scratch(), samples.length);
   }
 
