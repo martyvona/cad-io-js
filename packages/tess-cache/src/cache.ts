@@ -7,15 +7,21 @@ import { edgeAngle, failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, s
   type TessellationProgress, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
   from 'cad-scene';
 
-/** Where cached results live: bytes by key, the least recently used evicted beyond `maxBytes`. */
+/**
+ * Where cached results live: bytes by key, evicted beyond `maxBytes` by GreedyDual-Size-Frequency (evict.ts): the
+ * entries that cost least per byte and were used least first.
+ */
 export interface CacheStore {
   /** The most bytes the store holds; 0 disables it. */
   readonly maxBytes: number;
   get(key: string): Promise<Uint8Array | undefined>;
   /** Whether it holds `key`, without reading the entry or marking it used (another writer's entries included). */
   has(key: string): Promise<boolean>;
-  /** Stores nothing if the value alone is larger than `maxBytes`. */
-  set(key: string, value: Uint8Array): Promise<void>;
+  /**
+   * Stores nothing if the value alone is larger than `maxBytes`. `cost`: what making it took (milliseconds of
+   * meshing), which keeps it the longer; default its size.
+   */
+  set(key: string, value: Uint8Array, cost?: number): Promise<void>;
   delete(key: string): Promise<void>;
   /** Deletes every entry whose key `drop` accepts, including those other processes or pages wrote. */
   deleteWhere(drop: (key: string) => boolean): Promise<void>;
@@ -283,17 +289,19 @@ export class CachedTessellator implements Tessellator {
     }
     this.counts.misses++;
     let r: TessellationResult;
+    // (The entry's cost: the request's time here, what a hit saves.)
+    const t0 = performance.now(), took = () => performance.now() - t0;
     try {
       r = await this.inner.tessellate(req, onProgress);
     } catch (e) {
       if (e instanceof TessellationError && e.timeoutMs === undefined) await this.put(key,
-        { at: Date.now(), thrown: { message: e.message } });
+        { at: Date.now(), thrown: { message: e.message } }, took());
       else if (e instanceof WebAssembly.RuntimeError) await this.put(key,
-        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } });
+        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } }, took());
       throw e;
     }
     await this.put(key, { at: Date.now(), result: r, edges: req.edges ?? false, measures: req.measures ?? false,
-      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) });
+      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) }, took());
     return r;
   }
 
@@ -335,9 +343,9 @@ export class CachedTessellator implements Tessellator {
     return !('thrown' in e && e.thrown.timeoutMs !== undefined);
   }
 
-  private async put(key: string, e: CacheEntry): Promise<void> {
+  private async put(key: string, e: CacheEntry, cost: number): Promise<void> {
     try {
-      await this.store.set(key, encodeEntry(e));
+      await this.store.set(key, encodeEntry(e), cost);
     } catch {
       this.counts.errors++;
     }

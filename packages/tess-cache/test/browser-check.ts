@@ -53,7 +53,26 @@ await check("has: a key held, its data unread and its use unchanged; another pag
   expect((await new IndexedDbStore({ name, maxBytes: 0 }).has('m')) === false, 'off but held');
   a.close(); b.close();
 });
-await check('least recently used evicted, values larger than the maximum skipped', async () => {
+await check("standings kept in the meta records: a reopened store ranks by them; another page's read with its own",
+  async () => {
+  const name = fresh(), a = new IndexedDbStore({ name, maxBytes: 12 });
+  await a.set('costly', bytes(4), 400); await a.set('cheap', bytes(4));
+  await new Promise((r) => setTimeout(r, 5));
+  a.close();
+  // Reopened: two more evict cheap and then the newer of the two, never the costly least recently used one.
+  const b = new IndexedDbStore({ name, maxBytes: 12 });
+  await b.set('x', bytes(4)); await b.set('y', bytes(4));
+  expect((await b.has('costly')) && !(await b.has('cheap')), 'costly evicted or cheap kept');
+  // Another page's costly entry, read here, keeps its rank.
+  const c = new IndexedDbStore({ name, maxBytes: 12 });
+  await c.set('other', bytes(4), 4000);
+  await b.get('other');
+  await b.set('z', bytes(4));
+  expect((await b.has('other')) && (await b.has('costly')), "another page's costly entry evicted");
+  b.close(); c.close();
+});
+await check('the entry ranked least evicted (one use, no cost: the least recent), values over the maximum skipped',
+  async () => {
   const s = new IndexedDbStore({ name: fresh(), maxBytes: 10 });
   await s.set('a', bytes(4)); await s.set('b', bytes(4));
   await s.get('a');

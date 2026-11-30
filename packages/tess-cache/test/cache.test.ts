@@ -235,6 +235,31 @@ test('holds: whether the store has the request\'s key (another backend\'s or oth
   assert.equal(await new FallbackTessellator(fake, t).holds(r0()), false);
 });
 
+test('an entry stored with its cost: the miss\'s time (a failure\'s too), which the store ranks it by', async () => {
+  const fake = new Fake(), mem = new MemoryStore();
+  const costs: [string, number | undefined][] = [];
+  const store: CacheStore = { maxBytes: mem.maxBytes, get: (k) => mem.get(k), has: (k) => mem.has(k),
+    set: (k, v, c) => { costs.push([k, c]); return mem.set(k, v, c); }, delete: (k) => mem.delete(k),
+    deleteWhere: (d) => mem.deleteWhere(d), clear: () => mem.clear(), size: () => mem.size() };
+  const slow: Tessellator = Object.assign(Object.create(fake) as Fake, { async tessellate(r: TessellationRequest) {
+    await new Promise((res) => setTimeout(res, 40));
+    return fake.tessellate(r);
+  } });
+  const t = new CachedTessellator(slow, store);
+  await t.tessellate(r0());
+  // (Mode 3: a part that fails, its failure cached.)
+  await t.tessellate({ ...req, data: new Uint8Array([3]) }).catch(() => {});
+  await t.tessellate(r0());
+  assert.equal(costs.length, 2);
+  for (const [, c] of costs) assert.ok(c !== undefined && c >= 35 && c < 2000, `${c}`);
+  // A memory store ranks by it too: of three entries the same size, the cheapest goes, not the least recent.
+  const m = new MemoryStore(8);
+  await m.set('costly', new Uint8Array(4), 400);
+  await m.set('cheap', new Uint8Array(4), 4);
+  await m.set('third', new Uint8Array(4), 40);
+  assert.deepEqual([await m.has('costly'), await m.has('cheap'), await m.has('third')], [true, false, true]);
+});
+
 test('a result asked for edges answers a request without them, the edges taken off; not the other way round',
   async () => {
     const fake = new Fake();

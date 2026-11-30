@@ -7,9 +7,11 @@ import { FileStore } from 'tess-cache';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tess-cache-'));
 const bytes = (n: number, fill = 0) => new Uint8Array(n).fill(fill);
-/** Files under `dir`, relative, sorted. */
-const files = (dir: string) => (fs.readdirSync(dir, { recursive: true }) as string[]).filter(
-  (f) => fs.statSync(path.join(dir, f)).isFile()).sort();
+/** Files under `dir`, relative, sorted; the entries' standings (`.gd`) with `standings`. */
+const files = (dir: string, standings = false) => (fs.readdirSync(dir, { recursive: true }) as string[]).filter(
+  (f) => fs.statSync(path.join(dir, f)).isFile() && (standings || !f.endsWith('.gd'))).sort();
+const standing = (dir: string, key: string) => JSON.parse(fs.readFileSync(path.join(dir, key.slice(-2), `${key}.gd`),
+  'utf8')) as { cost: number; uses: number; h: number };
 /** Sets a file's times to `s` seconds after the epoch. */
 const age = (dir: string, key: string, s: number) => fs.utimesSync(path.join(dir, key.slice(-2), key), s, s);
 
@@ -34,7 +36,7 @@ test('entries persist in the directory, one file per entry, and survive a new st
   assert.throws(() => (b as unknown as { file(k: string): string }).file('../x'), /bad key/);
 });
 
-test('recency is the files\' times, which reads update: a new store evicts the least recently used first',
+test('a new store ranks the entries by their standings, ties by recency (the files\' times, which reads update)',
   async (t) => {
   const dir = tmp();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -45,20 +47,21 @@ test('recency is the files\' times, which reads update: a new store evicts the l
   age(dir, 'ccc', 3000);
   await new FileStore({ dir }).get('aaa');
   assert.ok(fs.statSync(path.join(dir, 'aa/aaa')).mtimeMs > 3_000_000);
-  // Lowered to 8 bytes: bbb, now the oldest, goes.
+  // Lowered to 8 bytes: bbb and ccc rank alike (one use each, no cost), aaa above (read again); bbb, the older, goes.
   const b = new FileStore({ dir, maxBytes: 8 });
   assert.equal(await b.size(), 8);
   assert.deepEqual(files(dir), ['aa/aaa', 'cc/ccc']);
   await b.get('ccc');
+  // ddd, stored once, ranks below both, which were used twice: it goes, not the least recently used aaa.
   await b.set('ddd', bytes(4));
-  assert.deepEqual(files(dir), ['cc/ccc', 'dd/ddd']);
+  assert.deepEqual(files(dir), ['aa/aaa', 'cc/ccc']);
   // An entry larger than the new maximum goes too.
   await new FileStore({ dir, maxBytes: 100 }).set('eee', bytes(10));
   const c = new FileStore({ dir, maxBytes: 9 });
   assert.equal(await c.size(), 8);
-  assert.deepEqual(files(dir), ['cc/ccc', 'dd/ddd']);
+  assert.deepEqual(files(dir), ['aa/aaa', 'cc/ccc']);
   await c.set('fff', bytes(10));
-  assert.deepEqual(files(dir), ['cc/ccc', 'dd/ddd']);
+  assert.deepEqual(files(dir), ['aa/aaa', 'cc/ccc']);
 });
 
 test("an entry another process wrote is read and counted; clear removes only entries' files", async (t) => {
@@ -111,6 +114,39 @@ test('temporary files are left alone while recent, and removed when an hour old'
   assert.deepEqual(files(dir), ['aa/aaa.1-x.tmp']);
   await s.set('aac', bytes(3));
   assert.deepEqual(files(dir), ['aa/aaa.1-x.tmp', 'ac/aac']);
+});
+
+test('each entry\'s standing beside it (cost, uses, priority), written as it\'s stored and used, read by a new store '
+  + 'and another process\'s; gone with its entry; the costly kept over the recent', async (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const a = new FileStore({ dir, maxBytes: 12 });
+  await a.set('aaa', bytes(4), 400);
+  await a.set('bbb', bytes(4));
+  assert.deepEqual(files(dir, true), ['aa/aaa', 'aa/aaa.gd', 'bb/bbb', 'bb/bbb.gd']);
+  assert.deepEqual([standing(dir, 'aaa'), standing(dir, 'bbb')], [{ cost: 400, uses: 1, h: 100 },
+    { cost: 4, uses: 1, h: 1 }]);
+  await a.get('bbb');
+  assert.deepEqual(standing(dir, 'bbb'), { cost: 4, uses: 2, h: 2 });
+  // A new store (the costly aaa the least recent) ranks by the standings: ccc evicts bbb, not aaa.
+  age(dir, 'aaa', 1000);
+  const b = new FileStore({ dir, maxBytes: 12 });
+  await b.set('ccc', bytes(4));
+  await b.set('ddd', bytes(4));
+  assert.deepEqual(files(dir, true), ['aa/aaa', 'aa/aaa.gd', 'cc/ccc', 'cc/ccc.gd', 'dd/ddd', 'dd/ddd.gd']);
+  // Another process's entry read with its standing.
+  await new FileStore({ dir }).set('eee', bytes(4), 4000);
+  const c = new FileStore({ dir, maxBytes: 12 });
+  await c.get('aaa');
+  await new FileStore({ dir }).set('fff', bytes(4), 8000);
+  await c.get('fff');
+  assert.equal(standing(dir, 'fff').uses, 2);
+  // fff, another process's, ranked by its own cost when read: two cheap entries evict others before it.
+  await c.set('ggg', bytes(4));
+  await c.set('hhh', bytes(4));
+  assert.ok(await c.has('fff'));
+  await c.delete('aaa');
+  assert.deepEqual(files(dir, true).filter((f) => f.startsWith('aa/')), []);
 });
 
 test('has: an entry\'s file there, another process\'s included; not after delete; false with maxBytes 0',

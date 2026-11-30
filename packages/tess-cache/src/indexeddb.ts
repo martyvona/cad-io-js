@@ -3,7 +3,7 @@
 // bytes held, from the records when it opens, so the total can run over while several write at once.
 
 import type { CacheStore } from './cache.ts';
-import { Lru } from './lru.ts';
+import { Gdsf, type Standing } from './evict.ts';
 
 export const DEFAULT_INDEXEDDB_BYTES = 256 * 2 ** 20;
 
@@ -17,9 +17,16 @@ export interface IndexedDbStoreOptions {
 interface Meta {
   size: number;
   used: number;
+  /** The entry's standing for eviction (evict.ts); absent in records written before it, ranked by size then. */
+  cost?: number;
+  uses?: number;
+  h?: number;
 }
 
 const DATA = 'data', META = 'meta';
+/** A meta record's standing, where it has one. */
+const standingOf = (m: Meta | undefined): Standing | undefined => (m && m.h !== undefined && m.cost !== undefined
+  && m.uses !== undefined ? { size: m.size, cost: m.cost, uses: m.uses, h: m.h } : undefined);
 
 const done = <T>(r: IDBRequest<T>) => new Promise<T>(
   (resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
@@ -30,13 +37,13 @@ const finished = (tx: IDBTransaction) => new Promise<void>(
 export class IndexedDbStore implements CacheStore {
   readonly maxBytes: number;
   readonly name: string;
-  private lru: Lru;
+  private lru: Gdsf;
   private db?: Promise<IDBDatabase>;
 
   constructor(opts: IndexedDbStoreOptions = {}) {
     this.name = opts.name ?? 'cad-io-js-tess-cache';
     this.maxBytes = opts.maxBytes ?? DEFAULT_INDEXEDDB_BYTES;
-    this.lru = new Lru(this.maxBytes);
+    this.lru = new Gdsf(this.maxBytes);
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {
@@ -48,11 +55,14 @@ export class IndexedDbStore implements CacheStore {
       return undefined;
     }
     const tx = db.transaction([DATA, META], 'readwrite');
-    // Written by another page since this one opened.
-    if (!this.lru.has(key)) this.evict(tx, this.lru.add(key, bytes.length));
+    // Written by another page since this one opened: its standing from its meta record.
+    if (!this.lru.has(key)) {
+      const m = (await done(tx.objectStore(META).get(key))) as Meta | undefined;
+      this.evict(tx, this.lru.add(key, bytes.length, undefined, standingOf(m)));
+    }
     if (this.lru.has(key)) {
       this.lru.touch(key);
-      tx.objectStore(META).put({ size: bytes.length, used: Date.now() } satisfies Meta, key);
+      tx.objectStore(META).put(this.meta(key), key);
     }
     await finished(tx);
     return bytes;
@@ -65,13 +75,13 @@ export class IndexedDbStore implements CacheStore {
     return (await done(db.transaction(META).objectStore(META).getKey(key))) !== undefined;
   }
 
-  async set(key: string, value: Uint8Array): Promise<void> {
+  async set(key: string, value: Uint8Array, cost?: number): Promise<void> {
     if (value.length > this.maxBytes) return;
     const db = await this.open();
     const tx = db.transaction([DATA, META], 'readwrite');
     tx.objectStore(DATA).put(value, key);
-    tx.objectStore(META).put({ size: value.length, used: Date.now() } satisfies Meta, key);
-    const evicted = this.lru.add(key, value.length);
+    const evicted = this.lru.add(key, value.length, cost);
+    tx.objectStore(META).put(this.meta(key), key);
     this.evict(tx, evicted);
     try {
       await finished(tx);
@@ -121,6 +131,12 @@ export class IndexedDbStore implements CacheStore {
     void db?.then((d) => d.close(), () => {});
   }
 
+  /** The key's meta record: its size, now, and its standing. */
+  private meta(key: string): Meta {
+    const s = this.lru.standing(key)!;
+    return { size: s.size, used: Date.now(), cost: s.cost, uses: s.uses, h: s.h };
+  }
+
   private evict(tx: IDBTransaction, keys: string[]): void {
     for (const k of keys) {
       tx.objectStore(DATA).delete(k);
@@ -140,7 +156,7 @@ export class IndexedDbStore implements CacheStore {
       const meta = tx.objectStore(META);
       const [keys, records] = await Promise.all([done(meta.getAllKeys()), done(meta.getAll())]);
       const entries = keys.map((k, i) => ({ key: String(k), ...(records[i] as Meta) })).sort((a, b) => a.used - b.used);
-      for (const e of entries) this.evict(tx, this.lru.add(e.key, e.size));
+      for (const e of entries) this.evict(tx, this.lru.add(e.key, e.size, undefined, standingOf(e)));
       await finished(tx);
       return db;
     })().catch((e: unknown) => {
