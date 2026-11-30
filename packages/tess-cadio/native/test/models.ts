@@ -532,10 +532,35 @@ export function sideWobble(y = 1.001): BrepBuilder {
 }
 
 /**
+ * A plane face on z = 0 under an uncertainty of 0.01 whose one loop of lines crosses itself once: (0, 0), (10, 0),
+ * (10, 10), (2, 10), (2, 2 - w / 8), (2 + w, 2), (2 + w, 2 + w), (1, 2 + w), (1, 1); the lines from (2, 10) down
+ * and from (2 + w, 2 + w) back to (1, 2 + w) cross at (2, 2 + w), no sample of either there. Split there, the curl
+ * and the rest both run counterclockwise, the curl inside the rest: as given, the face covers the curl twice (at w =
+ * 4, rest 86.5 and curl 17, the loop's signed area 103.5; at 0.005, the curl within 0.0075 of itself, under the
+ * tolerance). `lift`: the two vertices (2 + w, 2 + w) and (1, 2 + w) that far
+ * above the plane, the crossing then in (u, v) alone, its two lines `lift` apart in 3D.
+ */
+export function curlPlane(w = 4, lift = 0): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const c = [[0, 0, 0], [10, 0, 0], [10, 10, 0], [2, 10, 0], [2, 2 - w / 8, 0], [2 + w, 2, 0], [2 + w, 2 + w, lift],
+    [1, 2 + w, lift], [1, 1, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const edges = c.map((p, i) => {
+    const q = c[(i + 1) % c.length]!;
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!, q[1]! - p[1]!,
+      q[2]! - p[2]!], magnitude: 1 }), start: v[i]!, end: v[(i + 1) % c.length]!, sameSense: true, range: [0, 1] });
+  });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true, coedges: edges.map((edge) => ({ edge, orientation: 'forward' as const }))
+  }] }));
+  return b;
+}
+
+/**
  * Two unit squares on z = 0 either side of y = 0, sharing their edge along it: a polyline from (0, 0) that folds back
  * on itself in a Z, (0.6, 0), (0.4, 0.0002), (1, 0), its turns not antiparallel in (u, v). pastEndPair: the shared
- * edge's curve instead runs on past its end vertex (1, 0), (0.5, 0), (1.003, 0.0005), (1.006, 0.001), its last sample but one
- * past the vertex beyond the tolerance (a single turn back, a V).
+ * edge's curve instead runs on past its end vertex (1, 0), (0.5, 0), (1.003, 0.0005), (1.006, 0.001), its last sample
+ * but one past the vertex beyond the tolerance (a single turn back, a V).
  */
 export function foldedEdgePair(past = false): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 0.001 });
@@ -3477,6 +3502,24 @@ export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
  */
 export const underToleranceCut = (): BrepBuilder => cut('bug24383-under-tolerance.cbr');
 /**
+ * bug24383 #11's sphere faces #10152 and #10172, healed, with every face sharing an edge with them: each one loop
+ * winding once round the pole, two of its edges crossing in 3D (#35973 x #36339, #37069 x #36243), the loop between
+ * the crossing's two passes curling 0.6 mm round inside the rest, both counterclockwise in (u, v).
+ */
+export const curlCut = (): BrepBuilder => cut('bug24383-curl.cbr');
+/**
+ * Crossings that aren't curls, with their faces' neighbours: LMP1 #172482's #1046217 (its loop refused for a crossing
+ * its first split mends) and VW #2407's #294281 (refused for one pair of edges round after round, the split at the
+ * crossing leaving a loop that turns clockwise).
+ */
+export const crossingMendedLmp1 = (): BrepBuilder => cut('lmp1-crossing-mended.cbr');
+export const crossingMendedVw = (): BrepBuilder => cut('vw-crossing-mended.cbr');
+/**
+ * LMP1 #172427's slivers #1039657, #1039658 and #1039664 (36 mm and 185 mm long, at most 0.034, 0.039 and 0.18 mm
+ * across under a tolerance of 0.2), their sides crossing in (u, v) where they come within it of each other: no curl.
+ */
+export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
+/**
  * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
  * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
  * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
@@ -3567,6 +3610,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
+  curlPlaneLifted: () => curlPlane(4, 0.5),
   underToleranceTriangles,
   poleEdgeLune, ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
