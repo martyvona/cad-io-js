@@ -15,7 +15,7 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const chrome = process.argv[2] ?? defaultChrome();
 
 const page = `<!doctype html><meta charset="utf-8"><script type="module">
-import { CachedTessellator, FORMAT_TAG, IndexedDbStore } from '/packages/tess-cache/src/browser.ts';
+import { CachedTessellator, FORMAT_TAG, IndexedDbStore, storageLimit } from '/packages/tess-cache/src/browser.ts';
 const results = [];
 const check = async (name, f) => {
   try { results.push([name, (await f()) ?? 'ok']); } catch (e) { results.push([name, 'FAIL ' + e.message]); } };
@@ -26,6 +26,12 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 let n = 0;
 const fresh = () => 'check-' + n++;
 const names = async () => (await indexedDB.databases()).map((d) => d.name);
+await check('storageLimit from the estimate the browser gives: within the floor and the caps', async () => {
+  const { quota } = await navigator.storage.estimate();
+  const d = await storageLimit(false), h = await storageLimit(true);
+  expect(d === Math.min(2 ** 30, Math.max(256 * 2 ** 20, Math.floor(0.05 * quota))), 'desktop ' + d + ' of ' + quota);
+  expect(h === 256 * 2 ** 20, 'handheld ' + h);
+});
 await check('round trip, and the bytes held', async () => {
   const s = new IndexedDbStore({ name: fresh() });
   await s.set('a', bytes(5, 7));

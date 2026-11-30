@@ -6,3 +6,5 @@ export {
 } from './cache.ts';
 export { DEFAULT_MEMORY_BYTES, MemoryStore } from './memory.ts';
 export { DEFAULT_INDEXEDDB_BYTES, IndexedDbStore, type IndexedDbStoreOptions } from './indexeddb.ts';
+export { STORAGE_CAP, STORAGE_CAP_HANDHELD, STORAGE_FLOOR, STORAGE_FRACTION, storageLimit, type StorageEstimator }
+  from './limit.ts';
