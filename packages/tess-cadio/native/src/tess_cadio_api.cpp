@@ -71,6 +71,8 @@ double minAngle = PartOptions{}.minAngle;
 double maxEdgeFraction = 0;
 // PartOptions::elementaryStretchCap for the next calls (0: none).
 double elementaryStretchCap = 0;
+// PartOptions::flipShape for the next calls.
+bool flipShape = PartOptions{}.flipShape;
 // PartOptions::edgeAngle for the next calls (radians; negative: the faces' angle).
 double edgeAngle = -1;
 // x in JSON, round-tripping.
@@ -174,6 +176,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.capFloor = capFloor, opts.capMultiple = capMultiple, opts.capCeiling = capCeiling;
   opts.minAngle = minAngle;
   opts.elementaryStretchCap = elementaryStretchCap;
+  opts.flipShape = flipShape;
   opts.edgeAngle = edgeAngle;
   opts.countInsertions = countInsertions;
   opts.countAngles = countAngles;
@@ -247,6 +250,9 @@ void tc_set_max_edge(double fraction) { maxEdgeFraction = std::isfinite(fraction
  * meshing; 0 (or under 1, or not finite): none.
  */
 void tc_set_elementary_stretch_cap(double cap) { elementaryStretchCap = std::isfinite(cap) && cap >= 1 ? cap : 0; }
+
+/** The next calls' PartOptions::flipShape: each face's interior sides flipped for its facets' shape (off: 0). */
+void tc_set_flip_shape(int on) { flipShape = on != 0; }
 
 /** The next calls' PartOptions::edgeAngle, radians (0: none; negative or not finite: the faces' angle). */
 void tc_set_edge_angle(double radians) { edgeAngle = std::isfinite(radians) && radians >= 0 ? radians : -1; }

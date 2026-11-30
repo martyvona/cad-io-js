@@ -641,6 +641,26 @@ test('elementaryStretchCap: elementary faces\' stretch capped from their first m
   assert.equal(sum(off.expectedCounts({ ...swept, elementaryStretchCap: 16 })), sum(off.expectedCounts(swept)));
 });
 
+test('flipShape: off by default, on by init({flipShape}) (lanternBand5\'s facets across its thin band flipped along '
+  + 'it: other triangles, as many, none of its boundary\'s points moved); a request\'s in place of init\'s', { skip },
+  async () => {
+  const d = TESS_MODELS.lanternBand5().finish();
+  d.face.id.forEach((_, k) => { d.face.id[k] = 100 + k; });
+  const band = { format: 'cad-brep' as const, data: new Uint8Array(d.buffer), linearDeflection: 0.03,
+    angularDeflection: 0.26 };
+  const off = new CadioTessellator(), on = new CadioTessellator();
+  await off.init();
+  await on.init({ flipShape: true });
+  const [a, b] = [await off.tessellate(band), await on.tessellate(band)];
+  assert.equal(a.indices.length, b.indices.length);
+  assert.notDeepEqual(a.indices, b.indices);
+  assert.deepEqual(a.positions, b.positions);
+  // The request's: on over init's off, off over init's on; absent, init's.
+  assert.deepEqual((await off.tessellate({ ...band, flipShape: true })).indices, b.indices);
+  assert.deepEqual((await on.tessellate({ ...band, flipShape: false })).indices, a.indices);
+  assert.deepEqual((await on.tessellate(band)).indices, b.indices);
+});
+
 test('elementaryStretchCap with the developed plane: the cap holds there as in (u, v), and the developed frame is '
   + 'used (longBand at 0.01)', { skip }, async () => {
   const data = new Uint8Array(TESS_MODELS.longBand().finish().buffer);
