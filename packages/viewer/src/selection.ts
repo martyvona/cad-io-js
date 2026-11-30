@@ -65,7 +65,12 @@ export function piecesOf(model: NodeModel, ids: Iterable<number>): Piece[] {
         if (isDrawable(o) && face && !o.userData.highlight) whole.add(o);
       });
     } else if (n.members) for (const m of n.members) whole.add(m as Drawable);
-    else n.object?.traverse((o) => { if (isDrawable(o) && !o.userData.highlight) whole.add(o); });
+    // (Not a part's defect edges: alerts, not its look.)
+    else {
+      n.object?.traverse((o) => {
+        if (isDrawable(o) && !o.userData.highlight && !o.userData.defectEdges) whole.add(o);
+      });
+    }
   }
   const out: Piece[] = [...whole].map((object) => ({ object }));
   for (const [object, ranges] of partial) if (!whole.has(object)) out.push({ object, ranges });

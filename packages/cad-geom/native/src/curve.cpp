@@ -37,7 +37,18 @@ Status CurveImpl::eval(double t, int order, CurvePoint& out) const {
 
 Status CurveImpl::derivBound(Range r, int order, double& out) const {
   if (order != 1 && order != 2) return Status::unsupported;
-  return derivBoundN(r, order, out);
+  Status s = derivBoundN(r, order, out);
+  if (s != Status::ok) return s;
+  // And the centred form's magnitude, |C^(k)(m)| + h max |C^(k+1)|, where smaller and r holds no break (across one
+  // C^(k) may jump, which the mean value doesn't see): a rational B-spline's quotient-rule bound keeps its weights'
+  // derivatives however small r is (sit-stand's helical edges: 3.6 x the true |C''| at every sub-span, so their
+  // samples 4 x too many), while this tends to the derivative itself.
+  if (!finite(r) || !(r.hi > r.lo)) return s;
+  std::vector<double> br;
+  breaks(r, br);
+  Box3 cb;
+  if (br.size() == 2 && centredBox(*this, r, order, cb) == Status::ok) out = minNum(out, boxNorm(cb));
+  return s;
 }
 
 Status centredBox(const CurveImpl& c, Range r, int order, Box3& out) {

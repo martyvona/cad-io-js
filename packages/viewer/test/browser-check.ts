@@ -133,12 +133,17 @@ fs.writeFileSync(path.join(content, 'as1-authored.stp'), fs.readFileSync(step, '
 fs.writeFileSync(path.join(content, 'bare.json'), JSON.stringify({ object: { type: 'Scene', children: [] } }));
 // OCCT's broken-references file: the importer warns of a reference beyond the largest id, and a part fails to mesh
 // (an error; the problems dialog's check). And one with warnings alone (as1 with an instance of its own whose
-// reference is beyond the largest id), and one whose only error is a face that fails to mesh (OCCT's), the rest of its
-// part meshed.
+// reference is beyond the largest id), and one whose only error is a face withheld, the rest of its part meshed:
+// trj7_b1-ec-214, its pages asking for tess-cadio alone (fallback=none), which folds #20019 (an error under
+// rendering, withheld).
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug31292.stp'),
   path.join(content, 'broken.stp'));
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/trj7_b1-ec-214.stp'),
   path.join(content, 'face-failed.stp'));
+// One part, a face of it meshed by the fallback (SMLib: trj7_b1-ec-214's #20019, which tess-cadio folds), whose
+// tidying runs in the pool (fallback tidied in the pool).
+fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/trj7_b1-ec-214.stp'),
+  path.join(content, 'fallback-face.stp'));
 // A part whose B-spline faces' edges have no p-curves, all within tolerance: healing leaves them bare unless
 // pcurveMissingOnFreeForm asks for every one.
 fs.copyFileSync(path.join(repo, 'test_corpus/third_party/gkv311-opencascade-dataset/step/bug24595_281390.stp'),
@@ -429,19 +434,29 @@ for (const extra of process.env.EXTRA?.split(',') ?? []) {
     return undefined;
   });
 }
-// The tree's spinners: while the bicycle loads (without the cache), and while it's meshed again, a part's row has
-// one (its `loading` class, its tooltip saying still meshing) exactly while its part is still to be meshed (judged
-// apart from the viewer's own record: its mesh not yet in the scene graph, or for Mesh again not yet replaced), and
-// an assembly's while it holds such a part (compared once the rows have caught up: two frames with no part done);
-// none once it's done.
+// The tree's spinners: while the bicycle loads (without the cache, healed), and while it's meshed again, a part's row
+// has one (its `loading` class, its tooltip saying still healing or meshing) exactly while its part is still to be
+// healed or meshed (meshing judged apart from the viewer's own record: its mesh not yet in the scene graph, or for Mesh
+// again not yet replaced; healing by the parts the model worker says are still to heal), healing's (a ring's mask,
+// its `healing` class) while it's still to heal, meshing's (a triangle's) after; an assembly's while it holds such a
+// part, healing's while any is still to heal; never the top node's (compared once the rows have caught up: two frames
+// with nothing done); none once it's done. The status line's spinner healing's while it says healing, meshing's while
+// it says meshing.
 await check('tree spinners', async () => {
   const r = await page('?check', `(async () => {
     const v = globalThis.viewer;
     v.settings.cache = false;
+    v.settings.heal = true;
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const status = document.getElementById('status');
+    const mask = (el, pseudo) => {
+      const st = getComputedStyle(el, pseudo);
+      return st.maskImage || st.webkitMaskImage;
+    };
     const watch = async (run, again) => {
-      const out = { compared: 0, busy: 0, wrong: [], titled: 0 };
-      let done = false;
+      const out = { compared: 0, busy: 0, healingRows: 0, meshingRows: 0, mixed: 0, wrong: [], titled: 0, icons: [],
+        statusWrong: [], statusHealing: 0, statusMeshing: 0 };
+      let done = false, healEnded = false;
       // (Each part's mesh as Mesh again starts: replaced once it's meshed again.)
       const before = again ? new Map([...v.graph.meshed].map(([i, m]) => [i, m.mesh])) : undefined;
       const waiting = (i) => before ? v.graph?.meshed.get(i)?.mesh === before.get(i) : !v.graph?.meshed.has(i);
@@ -450,24 +465,46 @@ await check('tree spinners', async () => {
         const at = v.pendingVersion;
         await frame();
         await frame();
+        // (Healing's spinner until healing has ended: from the start of a load that heals, through "meshed 0 of"
+        // as its scene comes, until every part is healed.)
+        const text = status.textContent, healingStatus = status.classList.contains('healing');
+        const healed = /: healed (\\d+) of (\\d+)/.exec(text), meshed = /: meshed (\\d+) of/.exec(text);
+        if (healed && healed[1] === healed[2] || meshed && +meshed[1] > 0) healEnded = true;
+        const want = /: (healed \\d+ of|healing)/.test(text) || meshed ? !again && !healEnded : undefined;
+        if (want !== undefined) {
+          out[want ? 'statusHealing' : 'statusMeshing']++;
+          if (healingStatus !== want) out.statusWrong.push(text);
+        }
         const panel = ui.panel();
         if (done || !panel || v.pendingVersion !== at) continue;
         panel.expandAll?.();
         const m = panel.model;
         out.compared++;
-        if ([...m.nodes].some((x) => x.kind === 'part' && x.object?.userData.cad === 'part'
-          && waiting(x.object.userData.part))) out.busy++;
+        const isPart = (x) => x.kind === 'part' && x.object?.userData.cad === 'part';
+        if ([...m.nodes].some((x) => isPart(x) && waiting(x.object.userData.part))) out.busy++;
+        const holds = (k, f) => { const x = m.nodes[k]; return isPart(x) ? f(x.object.userData.part)
+          : (x.children ?? []).some((c) => holds(c, f)); };
+        // (Parts' rows healing and meshing at once while healing: each switched as it's healed.)
+        const partRows = [...document.querySelectorAll('.tree-row.loading')]
+          .filter((row) => isPart(m.nodes[+row.dataset.id]));
+        if (healingStatus && partRows.some((row) => row.classList.contains('healing'))
+          && partRows.some((row) => !row.classList.contains('healing'))) out.mixed++;
         for (const row of document.querySelectorAll('.tree-row')) {
           if (row.style.display === 'none' || row.dataset.id === undefined) continue;
           const n = m.nodes[+row.dataset.id];
-          let want = false;
-          const isPart = (x) => x.kind === 'part' && x.object?.userData.cad === 'part';
-          const holds = (k) => { const x = m.nodes[k]; return isPart(x) ? waiting(x.object.userData.part)
-            : (x.children ?? []).some(holds); };
-          if (n.kind === 'part' || n.kind === 'assembly') want = holds(n.id);
-          const has = row.classList.contains('loading');
+          const shown = (n.kind === 'part' || n.kind === 'assembly') && (n.parent >= 0 || isPart(n));
+          const heals = shown && holds(n.id, (i) => v.unhealed.has(i));
+          const want = heals ? 'healing' : shown && holds(n.id, waiting) ? 'meshing' : null;
+          const has = row.classList.contains('loading') ? row.classList.contains('healing') ? 'healing' : 'meshing'
+            : null;
           if (has !== want) out.wrong.push([n.kind, n.name, has, want]);
-          if (has && row.title.endsWith('(still meshing)')) out.titled++;
+          if (has && row.title.endsWith('(still ' + has + ')')) out.titled++;
+          if (has === 'healing') out.healingRows++;
+          if (has === 'meshing') out.meshingRows++;
+          if (has && out.icons.length < 40) {
+            const icon = mask(row.querySelector('.tree-name'), '::after');
+            out.icons.push([has, icon.includes('circle'), icon.includes('13.63')]);
+          }
         }
       }
       await p;
@@ -480,15 +517,23 @@ await check('tree spinners', async () => {
     const again = ui.gui.controllersRecursive().find((c) => c._name === 'Mesh again');
     const remesh = await watch(() => again.getValue().call(again.object), true);
     return { load, remesh };
-  })()`) as { after: Record<string, { compared: number; busy: number; wrong: unknown[]; titled: number;
-    after: number }> };
+  })()`) as { after: Record<string, { compared: number; busy: number; healingRows: number; meshingRows: number;
+    mixed: number; wrong: unknown[]; titled: number; icons: [string, boolean, boolean][]; statusWrong: string[];
+    statusHealing: number; statusMeshing: number; after: number }> };
   const j = JSON.stringify(r.after);
   for (const k of ['load', 'remesh']) {
     const a = r.after[k]!;
-    expect(a.busy >= 3 && a.wrong.length === 0 && a.titled > 0, `${k}: spinners on the parts still to mesh and `
-      + `what holds them, only: ${j}`);
+    expect(a.busy >= 3 && a.wrong.length === 0 && a.titled > 0 && a.meshingRows > 0, `${k}: spinners on the parts `
+      + `still to heal or mesh and what holds them, only: ${j}`);
+    expect(a.icons.every(([has, ring, triangle]) => has === 'healing' ? ring && !triangle : triangle && !ring),
+      `${k}: healing's ring, meshing's triangle: ${j}`);
+    expect(a.statusWrong.length === 0 && a.statusMeshing > 0, `${k}: the status line's spinner: ${j}`);
     expect(a.after === 0, `${k}: none once done: ${j}`);
   }
+  // (The load heals; Mesh again, with the same healing, doesn't.)
+  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.remesh!.healingRows === 0,
+    `healing's spinners while the load heals: ${j}`);
+  expect(r.after.load!.mixed > 0, `each part's healing spinner gone as it's healed, meshing's in its place: ${j}`);
   return undefined;
 });
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
@@ -1288,8 +1333,9 @@ await check('tree menu others and selected', async () => {
     [...a.final.hidden].sort(), [...a.final.shown].sort()]), `replayed: ${JSON.stringify(b)}`);
   return undefined;
 });
-// Reveal (model.ts): the tree's and the view's menus' Reveal (after Show), greyed where it would change nothing (Hide
-// on what's hidden, itself or inherited; Show on what's shown; Reveal on what's revealed); Hide taking a reveal away
+// Reveal (model.ts): the tree's and the view's menus' Reveal (after Show), Hide and Show greyed where they'd change
+// nothing (Hide on what's hidden, itself or inherited; Show on what's shown), Exit reveal in Reveal's place on what's
+// revealed (every reveal gone); Hide taking a reveal away
 // first; Hide others, Show others and Show all taking every reveal away. Drawn: what's revealed as it is, the rest
 // (ghosts) blending only their nearest layer at Reveal alpha: at 0.5, each pixel the even mix (in linear colour) of the
 // revealed drawn alone (the rest hidden) and the nearest ghost drawn opaque (Reveal alpha 1), with ambient occlusion
@@ -1326,6 +1372,13 @@ await check('reveal', async () => {
     // Inherited: a part of the rod's assembly (if it is one) revealed through it; a part hidden through its parent.
     const child = m.children(rod).find((c) => m.nodes[c].kind === 'part');
     out.child = child === undefined ? null : await menu(child);
+    // (Several, one revealed and one not: Reveal, on both.)
+    ui.select([rod, others[0]]);
+    out.someRevealed = await menu(rod);
+    ui.select([]);
+    // (Revealed: Exit reveal in Reveal's place, every reveal gone.)
+    out.exitItem = await menu(rod, 'Exit reveal');
+    out.exited = [m.revealing, m.ownOverride(rod)?.reveal ?? null];
     // Drawn: pixels at Reveal alpha 0.5, the revealed alone, and the ghosts opaque.
     const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
     const grab = () => {
@@ -1513,10 +1566,14 @@ await check('reveal', async () => {
   `r: Reveal selected, then Exit reveal; Selection's Exit reveal: ${j}`);
   expect(JSON.stringify(a.faceClicks) === '[true,false,true,false]', `a revealed face picked, again and again: ${j}`);
   expect(JSON.stringify(a.plain) === '["Hide","-Show","Reveal","Hide others"]' &&
-    JSON.stringify(a.again) === '["Hide","-Show","-Reveal","Hide others"]' && a.revealed.revealing &&
-    a.revealed.own?.reveal === true, `the menu's Reveal, greyed once revealed: ${j}`);
-  expect(a.child === null || JSON.stringify(a.child) === '["Hide","-Show","-Reveal","Hide others"]',
+    JSON.stringify(a.again) === '["Hide","-Show","Exit reveal","Hide others"]' && a.revealed.revealing &&
+    a.revealed.own?.reveal === true, `the menu's Reveal, Exit reveal once revealed: ${j}`);
+  expect(a.child === null || JSON.stringify(a.child) === '["Hide","-Show","Exit reveal","Hide others"]',
     `revealed through its parent: ${j}`);
+  expect(JSON.stringify(a.exitItem) === '["Hide","-Show","Exit reveal","Hide others"]'
+    && JSON.stringify(a.exited) === '[false,null]', `the menu's Exit reveal: every reveal gone: ${j}`);
+  expect(JSON.stringify(a.someRevealed) === '["Hide 2","-Show 2","Reveal 2","Hide others"]',
+    `several, not all revealed: Reveal: ${j}`);
   for (const x of a.mix) {
     expect(x.ghosted > 1000 && x.wrong === 0, `one ghost layer blended (ao ${x.ao}): ${JSON.stringify(x)}`);
     expect(x.ao || x.unlike < x.ghosted * 0.1, `ghosts at alpha 1 drawn as usual: ${JSON.stringify(x)}`);
@@ -1531,7 +1588,7 @@ await check('reveal', async () => {
   expect(/[?&#]reveal=/.test(a.link), `in the link: ${a.link}`);
   expect(JSON.stringify(a.pulldown) === '["Inherit","Reveal","None"]' && a.none?.reveal === false &&
     a.revealPulldown?.reveal === true, `Override Appearance's Reveal: ${j}`);
-  expect(JSON.stringify(a.hideMenu) === '["Hide","-Show","-Reveal","Hide others"]' && a.hidden?.hidden === true &&
+  expect(JSON.stringify(a.hideMenu) === '["Hide","-Show","Exit reveal","Hide others"]' && a.hidden?.hidden === true &&
     a.hidden.reveal === undefined && JSON.stringify(a.hiddenMenu) === '["-Hide","Show","Reveal","Hide others"]',
   `Hide takes the reveal away; then greyed, Show not: ${j}`);
   expect(Object.values(a.clears).every((x) => x === false), `every reveal gone: ${j}`);
@@ -1776,7 +1833,7 @@ await check('view context menu', async () => {
 // a failed face's outline drawn red over the model (the alerts' material, white until a setting is applied, the
 // viewer's own at its making).
 await check('alerts in the alert colour', async () => {
-  const r = await page(`?url=${encodeURIComponent('/content/face-failed.stp')}&check`, `(async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/face-failed.stp')}&fallback=none&check`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
     viewer.draw();
     const canvas = viewer.renderer.domElement, gl = viewer.renderer.getContext();
@@ -1788,7 +1845,8 @@ await check('alerts in the alert colour', async () => {
       setting: viewer.render.alertColor, red, address: location.search };
   })()`, { asIs: true }) as { after: { alerts: number; line: string; setting: string; red: number } };
   const a = r.after;
-  expect(a.alerts > 0 && `#${a.line}` === a.setting && a.red > 10, `the failed face's outline in red: ${
+  // (#20019 is small in the whole part's view: a few pixels of red.)
+  expect(a.alerts > 0 && `#${a.line}` === a.setting && a.red > 0, `the failed face's outline in red: ${
     JSON.stringify(a)}`);
   return undefined;
 });
@@ -3246,9 +3304,10 @@ await check('problems dialog', async () => {
     closed: boolean;
     link: boolean; fromAbout: Read | null; fromAboutClosed?: boolean; aboutStill: boolean; console: string[] };
   const see = async (file: string, dialogs = true) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
-    + `&check${dialogs ? '=dialogs' : ''}`, look, { first }) as { after: Seen }).after;
+    + `${file === 'face-failed.stp' ? '&fallback=none' : ''}&check${dialogs ? '=dialogs' : ''}`, look, { first }) as {
+      after: Seen }).after;
   const broken = await see('broken.stp'), clean = await see('as1.stp'), warned = await see('warned.stp');
-  // (tess-cadio fails a face of it, #18168, and so does SMLib, the fallback: the face's own error, the target's.)
+  // (tess-cadio alone folds a face of it, #20019: withheld, the face's own error, the target's.)
   const face = await see('face-failed.stp'), quiet = await see('broken.stp', false);
   const j = JSON.stringify({ broken, clean, warned, face, quiet });
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -3266,10 +3325,12 @@ await check('problems dialog', async () => {
     && r.errors.scrolls === 'auto' && r.warnings.scrolls === 'auto'
     && r.copyErrors === !r.errors.rows.some((x) => /#\d/.test(x[0]!))
     && r.copyWarnings === ![...r.warnings.rows, ...r.targets.rows].some((x) => /#\d/.test(x[0]!))
-    && r.meshed === meshedText(s);
+    && r.meshed === meshedText(s, name);
   // Whose meshes the parts have: every part meshed, the fallback's and the mixed counted from its warnings.
-  const meshedText = (s: Seen) => {
+  const meshedText = (s: Seen, name: string) => {
     const n = s.meshedParts, f = s.fallbackWhole, m = s.fallbackFaces;
+    // (face-failed.stp's pages ask for no fallback.)
+    if (name === 'face-failed.stp') return `${plural(n, 'part')} meshed, by tess-cadio (no fallback backend).`;
     return `${plural(n, 'part')} meshed: ${n - f - m} by tess-cadio (the primary backend), ${f} by smlib (the `
       + `fallback backend), ${m} by tess-cadio with some of ${m === 1 ? 'its' : 'their'} faces by smlib.`;
   };
@@ -3284,14 +3345,18 @@ await check('problems dialog', async () => {
   }
   expect(broken.errors > 0 && broken.warnings > 0 && broken.open && shown(broken, broken.auto, 'broken.stp')
     && !broken.auto!.copyErrors && broken.closed, `a file with errors: ${j}`);
-  // (Its target's warnings alone: listed, not counted, their ids copied with the warnings'.)
-  expect(clean.errors + clean.warnings === 0 && clean.targets > 0 && !clean.open && !!clean.fromAbout?.copyErrors
-    && clean.fromAbout.copyWarnings === false, `a file without: ${j}`);
+  // (No target's warnings either, the rendering target not judging its thin triangles: no ids to copy.)
+  expect(clean.errors + clean.warnings === 0 && clean.targets === 0 && !clean.open && !!clean.fromAbout?.copyErrors
+    && clean.fromAbout.copyWarnings === true, `a file without: ${j}`);
   expect(warned.warnings > 0 && warned.errors === 0 && !warned.open, `a file with warnings alone: ${j}`);
   const rows = face.auto?.errors.rows ?? [];
   expect(face.errors >= 1 && face.open && !!face.auto?.title?.startsWith(`face-failed.stp: ${face.errors} error${face.errors === 1 ? '' : 's'}`)
-    && rows.some(([w, m]) => w === 'error #18168' && m!.startsWith('face #18168: no triangles')),
+    && rows.some(([w, m]) => w === 'error #20019' && m!.startsWith('face #20019: folded')),
   `a face failed: ${j}`);
+  // (Its faces' rendering target warnings listed apart, not counted in the title or status line: `shown`, `said`.)
+  expect(face.targets > 0 && face.auto?.targets.rows.length === face.targets
+    && !face.status.includes(plural(face.warnings + face.targets, 'warning')),
+  `target warnings listed, not counted: ${j}`);
   expect(quiet.errors > 0 && !quiet.open, `none by itself in plain ?check pages: ${j}`);
   return undefined;
 });
@@ -3518,7 +3583,7 @@ await check('item errors and warnings', async () => {
       rowIcon: string | null;
       name: string; focused: boolean } };
   const see = async (file: string, face: boolean) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
-    + '&check', look(face)) as { after: Seen }).after;
+    + `${file === 'face-failed.stp' ? '&fallback=none' : ''}&check`, look(face)) as { after: Seen }).after;
   for (const [file, face] of [['broken.stp', false], ['face-failed.stp', true], ['as1.stp', false],
     ['warned.stp', false]] as const) {
     const a = await see(file, face), j = JSON.stringify(a);
@@ -3560,9 +3625,9 @@ await check('item errors and warnings', async () => {
         `${file}: the file's own, the top's: ${j}`);
     }
     if (file === 'face-failed.stp') {
-      // (The failed face the error names; others the fallback's warnings name.)
+      // (The withheld face the error names; others the target's warnings name.)
       const f = a.nodes.filter((e) => e.kind === 'face' && /^[1-9]\d* Errors?/.test(e.got ?? ''));
-      expect(f.length === 1 && f[0]!.path.endsWith('/face#18168'), `${file}: the failed face's: ${JSON.stringify(f)}`);
+      expect(f.length === 1 && f[0]!.path.endsWith('/face#20019'), `${file}: the failed face's: ${JSON.stringify(f)}`);
     }
     const v = a.view;
     expect(!!v && !!v.header && v.header.first && v.header.name === v.name && !!v.rowIcon
@@ -4663,7 +4728,8 @@ await check('heal B-reps', async () => {
   expect(a.triangles > 0 && a.parts.total === 4 && a.parts.failed === 0, `meshed: ${j}`);
   expect(a.closed && a.fixes.join() === 'strayPole,pcurveMissingOnPlane,pcurveMissingOnElementary,'
     + 'pcurveMissingOnFreeForm,pcurveReparam,pcurveReplace,pcurveEnds,edgeTolerance,vertexTolerance,orientShells,'
-    + 'pcurveTight,coincidentEdges,trimOvershoot,vertexOnEdge,vertexSplit,looseSide,poleClose,Fit (mm)',
+    + 'pcurveTight,coincidentEdges,trimOvershoot,vertexOnEdge,vertexSplit,looseSide,poleClose,shortEdgeCollapse,'
+    + 'Fit (mm)',
     `the fixes and the fit, closed: ${j}`);
   expect(a.off.said.join() === 'strayPole' && !a.off.heal && a.off.triangles > 0,
     `unticked, meshed again as imported in place (the moved pole said kept): ${j}`);
@@ -5010,7 +5076,8 @@ await check('meshing target', async () => {
     analysis: number }; after: { meshedWith: string; rendering: number; analysis: number };
     events: string[] } };
   const a = r.after, j = JSON.stringify(a);
-  expect(a.first.value === 'rendering' && a.first.meshedWith === 'rendering' && a.first.rendering > 0
+  // (as1 passes rendering, so nothing is said under it; analysis says why its faces fail.)
+  expect(a.first.value === 'rendering' && a.first.meshedWith === 'rendering' && a.first.rendering === 0
     && a.first.analysis === 0 && a.first.options.join() === 'Rendering,Manufacturing,Analysis',
   `rendering by default: ${j}`);
   expect(a.after.meshedWith === 'analysis' && a.after.analysis > 0 && a.after.rendering === 0,
@@ -5029,6 +5096,51 @@ await check('meshing target', async () => {
   })()`) as { after: { target: string; status: string } };
   expect(bad.after.target === 'rendering' && bad.after.status.includes('target: not one of'),
     `a bad target=: ${JSON.stringify(bad)}`);
+  return undefined;
+});
+// The fallback's tidying of a part (FallbackTessellator's tidier: tessellation.ts's poolTidier) runs as cad-scene's
+// tidyJob in the pool's workers (tess-worker.ts): a part with a face from SMLib meshed, nothing saying the tidier
+// failed (which would have tidied it on the model worker instead, the same mesh).
+await check('fallback tidied in the pool', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/fallback-face.stp')}&check`, `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const d = viewer.model.diagnostics;
+    return { parts: viewer.model.parts, fallback: d.filter((x) => /meshed by the fallback backend \\(smlib\\)/
+      .test(x.message)).length,
+      failed: d.filter((x) => x.message.includes('its tidier failed')).map((x) => x.message) };
+  })()`) as { after: { parts: { total: number; failed: number }; fallback: number; failed: string[] } };
+  const a = r.after;
+  expect(a.parts.total === 1 && a.parts.failed === 0 && a.fallback > 0 && a.failed.length === 0,
+    `meshed, a face by SMLib, tidied in the pool: ${JSON.stringify(a)}`);
+  return undefined;
+});
+// Mesh edges at a defect (Mesh.defectEdgePositions: the bicycle's part #1948, healed, has edges used more than
+// twice): under manufacturing, where a mesh not a closed manifold is an error, each part's drawn as alerts, as many as
+// its error counts; under rendering, a warning, nothing drawn and no faces marked.
+await check('defect edges', async () => {
+  const see = (target: string) => page(`?url=${encodeURIComponent('/content/bicycle.stp')}&target=${target}&heal=1`
+    + '&check',
+    `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    const objects = [];
+    viewer.root.traverse((o) => { if (o.userData.defectEdges) objects.push(o); });
+    const geometries = new Set(objects.map((o) => o.geometry));
+    const segments = [...geometries].reduce((n, g) => n + g.getAttribute('position').count / 2, 0);
+    const said = viewer.model.diagnostics.filter((d) => d.message.includes('not a closed, oriented manifold'));
+    const counted = said.reduce((n, d) => n + Number(/: (\\d+) mesh edges? \\(/.exec(d.message)?.[1] ?? 0), 0);
+    let marked = 0;
+    viewer.root.traverse((o) => { marked += o.userData.defectFaces?.length ?? 0; });
+    return { objects: objects.length, segments, alerted: objects.every((o) => viewer.alerts.marks
+      .some((m) => m.source === o)), severities: said.map((d) => d.severity), counted, marked,
+      parts: said.map((d) => d.source?.id) };
+  })()`) as Promise<{ after: { objects: number; segments: number; alerted: boolean; severities: string[];
+    counted: number; marked: number; parts: number[] } }>;
+  const m = (await see('manufacturing')).after, r = (await see('rendering')).after;
+  const j = JSON.stringify({ m, r });
+  expect(m.parts.includes(1948) && m.severities.every((x) => x === 'error') && m.objects > 0 && m.alerted
+    && m.segments === m.counted && m.marked > 0, `manufacturing: drawn as alerts, as counted: ${j}`);
+  expect(r.parts.includes(1948) && r.severities.every((x) => x === 'warning') && r.objects === 0 && r.marked === 0,
+    `rendering: a warning, nothing drawn or marked: ${j}`);
   return undefined;
 });
 // File's Link to this view... (link-dialog.ts): a modal with Include device defaults (off by default, remembered in
@@ -5165,7 +5277,8 @@ await check('go to a face', async () => {
   // (At its point cap there, tess-cadio keeps the face with its mesh, keepDefects, a warning; but its triangles are
   // past the rendering target's ceiling, (h), so the target withholds it: failed, its error the cause.)
   expect(f.details.includes('Failed to mesh: its outline is drawn in red') && f.details.some((x) =>
-    /^Cause: \d+ triangles, past \d+ \(tess-cadio's mesh, withheld, under the rendering target\)$/.test(x)),
+    /^Cause: \d+ triangles, past \d+ \(tess-cadio's mesh; an error under the rendering target's limits, so /
+      .test(x)),
   `its Details: ${j}`);
   expect(f.rows.length === 1 && f.rows[0]![0] === 'error #77' && f.kept.length === 1
     && f.kept[0]!.startsWith('warning: faces kept with defects: 1 ') && f.kept[0]!.includes('#77')
@@ -11230,10 +11343,40 @@ if (staticServer) {
   });
 }
 
+// Meshing waits for the mesh cache to be emptied for a new build (Viewer.waitBeforeMeshing, main.ts): a load asked
+// for while the wait holds reaches the model worker only once it ends, then meshes; a wait that fails holds nothing
+// back for good.
+await check('meshing waits for the cache', async () => {
+  const r = await page('?check', `(async () => {
+    await cadViewer.ready;
+    const w = viewer.modelWorker(), post = w.postMessage.bind(w), posted = [];
+    w.postMessage = (m, t) => { posted.push(m.type); return post(m, t); };
+    const loads = () => posted.filter((t) => t === 'load').length;
+    let release;
+    viewer.waitBeforeMeshing(new Promise((res) => { release = res; }));
+    const loading = cadViewer.load('/content/as1.stp');
+    await new Promise((res) => setTimeout(res, 500));
+    const held = loads();
+    release();
+    await loading;
+    await cadViewer.idle();
+    const out = { held, after: loads(), parts: viewer.model?.parts.total ?? 0 };
+    viewer.waitBeforeMeshing(Promise.reject(new Error('blocked')));
+    await cadViewer.load('/content/as1.stp');
+    await cadViewer.idle();
+    out.failedWait = loads();
+    return out;
+  })()`) as { after: { held: number; after: number; parts: number; failedWait: number } };
+  const a = r.after, j = JSON.stringify(a);
+  expect(a.held === 0 && a.after === 1 && a.parts > 0, `held, then meshed: ${j}`);
+  expect(a.failedWait === 2, `a failed wait: ${j}`);
+  return undefined;
+});
 // A new deployment (a build only): with the page controlled by its service worker, the build on the server becomes
 // another, as a deployment would make it: its main bundle with another version under another name, index.html and
 // the worker's precache list naming it, version.json saying so. The page's check sees it, and is ready once the new
-// worker has taken over; one reload then shows the new version, which the check then finds the same. Before it, a
+// worker has taken over; one reload then shows the new version, which the check then finds the same, the mesh cache
+// emptied by it as it first ran (an entry the old build's put there gone, the new build remembered). Before it, a
 // deployment whose worker can't install (a file missing): the download fails, said, and nothing changes.
 if (staticServer) {
   await check('new deployment', async () => {
@@ -11267,6 +11410,26 @@ if (staticServer) {
       }
       expect(controlled === true, 'no service worker controls the page');
       const old = (JSON.parse(fs.readFileSync(path.join(dist, 'version.json'), 'utf8')) as { version: string }).version;
+      // The mesh cache (tess-cache's IndexedDbStore, named CACHE_NAME) with an entry of this build's in it, put there
+      // by hand; this build remembered as the one that last used it.
+      const sentinel = (put: boolean) => `new Promise((res, rej) => {
+        const r = indexedDB.open('cad-viewer', 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore('data'); r.result.createObjectStore('meta'); };
+        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          const db = r.result, tx = db.transaction(['data', 'meta'], ${put ? "'readwrite'" : "'readonly'"});
+          let got;
+          ${put ? "tx.objectStore('data').put(new Uint8Array([1, 2, 3]), 'sentinel'); tx.objectStore('meta').put({ "
+            + "size: 3, used: Date.now() }, 'sentinel');" : "const q = tx.objectStore('data').get('sentinel'); "
+            + 'q.onsuccess = () => { got = q.result; };'}
+          tx.oncomplete = () => { db.close(); res(got !== undefined); };
+          tx.onerror = () => rej(tx.error);
+        };
+      })`;
+      await evaluate(sentinel(true));
+      const before = { held: await evaluate(sentinel(false)),
+        build: await evaluate("localStorage.getItem('cad-viewer.cache-build')") };
+      expect(before.held === true && before.build === old, `the mesh cache before: ${JSON.stringify(before)}`);
       expect(await evaluate(title) === `cad-io-js ${old}`, `the title before: ${await evaluate(title)}`);
       await evaluate('ui.updates.check(true)');
       expect(await evaluate('ui.updates.state.latest ?? null') === null, 'an update before the deployment');
@@ -11315,6 +11478,17 @@ if (staticServer) {
       await send('Page.reload', {}, sessionId);
       expect(await ready(), 'the page did not come back');
       expect(await evaluate(title) === `cad-io-js ${next}`, `after one reload: ${await evaluate(title)}`);
+      // The new build emptied the mesh cache as it first ran, and remembers itself (once emptied: waited for, up to
+      // 10 s, as it runs beside the page's start).
+      await evaluate(`(async () => {
+        for (let t = 0; t < 100 && localStorage.getItem('cad-viewer.cache-build') !== ${JSON.stringify(next)}; t++) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`);
+      const after = { held: await evaluate(sentinel(false)),
+        build: await evaluate("localStorage.getItem('cad-viewer.cache-build')") };
+      expect(after.held === false && after.build === next, `the mesh cache emptied by the new build: ${
+        JSON.stringify(after)}`);
       await evaluate('ui.updates.check(true)');
       expect(await evaluate('ui.updates.state.latest ?? null') === null, 'still an update after the reload');
       return undefined;

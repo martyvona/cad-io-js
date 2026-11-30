@@ -7,13 +7,21 @@ import { edgeAngle, failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, s
   type TessellationProgress, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
   from 'cad-scene';
 
-/** Where cached results live: bytes by key, the least recently used evicted beyond `maxBytes`. */
+/**
+ * Where cached results live: bytes by key, evicted beyond `maxBytes` by GreedyDual-Size-Frequency (evict.ts): the
+ * entries that cost least per byte and were used least first.
+ */
 export interface CacheStore {
   /** The most bytes the store holds; 0 disables it. */
   readonly maxBytes: number;
   get(key: string): Promise<Uint8Array | undefined>;
-  /** Stores nothing if the value alone is larger than `maxBytes`. */
-  set(key: string, value: Uint8Array): Promise<void>;
+  /** Whether it holds `key`, without reading the entry or marking it used (another writer's entries included). */
+  has(key: string): Promise<boolean>;
+  /**
+   * Stores nothing if the value alone is larger than `maxBytes`. `cost`: what making it took (milliseconds of
+   * meshing), which keeps it the longer; default its size.
+   */
+  set(key: string, value: Uint8Array, cost?: number): Promise<void>;
   delete(key: string): Promise<void>;
   /** Deletes every entry whose key `drop` accepts, including those other processes or pages wrote. */
   deleteWhere(drop: (key: string) => boolean): Promise<void>;
@@ -23,8 +31,8 @@ export interface CacheStore {
 }
 
 /** Changes whenever the key's contents or the encoding change, so old entries are never read. */
-const FORMAT = 6;
-const MAGIC = 0x36524354; // "TCR6", little-endian
+const FORMAT = 7;
+const MAGIC = 0x37524354; // "TCR7", little-endian
 /**
  * The start of every key of this format. Keys of earlier formats never start so (those before 4 are lower case), so a
  * store holding any key without it holds old entries, and is cleared (CachedTessellator).
@@ -77,7 +85,9 @@ export async function cacheKey(info: TessellatorInfo, req: TessellationRequest):
 /**
  * What a cache holds for a request, and when (milliseconds since the epoch): the backend's result, with what the
  * request asked for besides the triangles (`edges`, `measures`: the result has what the backend could give of
- * them; `records`, the version of the triage records' measuring, records.ts's RECORDS_VERSION, 0 where not asked), or the TessellationError (or WebAssembly trap) the request threw, with its time limit if it ran out of time.
+ * them; `records`, the version of the triage records' measuring, records.ts's RECORDS_VERSION, 0 where not asked),
+ * or the TessellationError (or WebAssembly trap) the request threw; `timeoutMs` a timeout's limit, in entries
+ * written before timeouts were left out (they answer nothing).
  */
 export type CacheEntry =
   | { at: number; result: TessellationResult; edges: boolean; measures: boolean; records?: number }
@@ -133,6 +143,23 @@ export function encodeEntry(e: CacheEntry): Uint8Array {
   }
   return out;
 }
+
+/**
+ * An entry as a store keeps it: `encodeEntry`'s bytes compressed (deflate-raw, CompressionStream: lossless). Meshes'
+ * float and index arrays compress about 1.9 x (LMP1's entries 451 -> 240 MiB, sit-stand's 2.3 x), so a store holds
+ * about twice the parts; compressing costs about 1 % of their meshing time, and reading back 0.1 %.
+ */
+export async function packEntry(e: CacheEntry): Promise<Uint8Array> {
+  return through(encodeEntry(e), new CompressionStream('deflate-raw'));
+}
+
+/** The entry `packEntry` made. Throws (or rejects) if the bytes aren't one. */
+export async function unpackEntry(bytes: Uint8Array): Promise<CacheEntry> {
+  return decodeEntry(await through(bytes, new DecompressionStream('deflate-raw')));
+}
+
+const through = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream) => new Uint8Array(
+  await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(t)).arrayBuffer());
 
 /** The entry `encodeEntry` encoded, its arrays each in a buffer of its own. Throws if the bytes aren't one. */
 export function decodeEntry(bytes: Uint8Array): CacheEntry {
@@ -215,11 +242,11 @@ export interface CacheStats {
 
 /**
  * A Tessellator that caches `inner`'s results in `store`, failures included: failed parts' results (isFailure), and
- * requests that throw a TessellationError (`cad-scene`; the worker pool's timeouts and backend traps) or a WebAssembly
- * trap. Other errors (a worker that died, a pool disposed) aren't the part's, and aren't cached. A cached timeout
- * answers only when `inner`'s time limit (`timeoutMs`) is no longer than the one that ran out; a cached failure says
- * so in a diagnostic (a result) or its message (a throw). A store holding entries of an older cache format is cleared
- * on first use. The store's failures never fail a request: the backend
+ * requests that throw a TessellationError (`cad-scene`; backend traps) or a WebAssembly trap. Timeouts aren't cached:
+ * how long a part takes depends on the machine and its load as much as on the part, so the next request tries again
+ * (an entry of one stored before is ignored). Other errors (a worker that died, a pool disposed) aren't the part's,
+ * and aren't cached. A cached failure says so in a diagnostic (a result) or its message (a throw). A store holding
+ * entries of an older cache format is cleared on first use. The store's failures never fail a request: the backend
  * answers instead. A store can be shared by several backends; dispose() doesn't close it.
  */
 export class CachedTessellator implements Tessellator {
@@ -266,7 +293,7 @@ export class CachedTessellator implements Tessellator {
     let entry: CacheEntry | undefined;
     if (bytes) {
       try {
-        entry = decodeEntry(bytes);
+        entry = await unpackEntry(bytes);
       } catch {
         this.counts.errors++;
         await this.store.delete(key).catch(() => {});
@@ -279,19 +306,35 @@ export class CachedTessellator implements Tessellator {
     }
     this.counts.misses++;
     let r: TessellationResult;
+    // (The entry's cost: the request's time here, what a hit saves.)
+    const t0 = performance.now(), took = () => performance.now() - t0;
     try {
       r = await this.inner.tessellate(req, onProgress);
     } catch (e) {
-      if (e instanceof TessellationError) await this.put(key,
-        { at: Date.now(), thrown: e.timeoutMs === undefined ? { message: e.message } : { message: e.message,
-        timeoutMs: e.timeoutMs } });
+      if (e instanceof TessellationError && e.timeoutMs === undefined) await this.put(key,
+        { at: Date.now(), thrown: { message: e.message } }, took());
       else if (e instanceof WebAssembly.RuntimeError) await this.put(key,
-        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } });
+        { at: Date.now(), thrown: { message: `${e.name}: ${e.message}` } }, took());
       throw e;
     }
     await this.put(key, { at: Date.now(), result: r, edges: req.edges ?? false, measures: req.measures ?? false,
-      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) });
+      ...(req.records && r.records ? { records: RECORDS_VERSION } : {}) }, took());
     return r;
+  }
+
+  /**
+   * Whether the store holds the request's key (its entry may still not answer it: one made for fewer edges or
+   * measures, or a timeout's): tessellateScene's order 'cached' sends such parts first. False where the store is off
+   * or fails.
+   */
+  async holds(req: TessellationRequest): Promise<boolean> {
+    if (this.store.maxBytes <= 0) return false;
+    try {
+      return await this.store.has(await cacheKey(this.inner.info, req));
+    } catch {
+      this.counts.errors++;
+      return false;
+    }
   }
 
   /** Hits, misses and store failures since construction. */
@@ -305,23 +348,21 @@ export class CachedTessellator implements Tessellator {
 
   /**
    * Whether an entry answers a request: a result if its request asked for at least the edges and measures this one
-   * does, and for records measured as now (RECORDS_VERSION) where this one asks for them (a backend that gave none when asked had none to give: a part without faces, a backend that can't measure),
-   * else the part is meshed again and the new entry replaces it; a failure, as the options and time limit say (edges
-   * and measures don't change how meshing fails).
+   * does, and for records measured as now (RECORDS_VERSION) where this one asks for them (a backend that gave none
+   * when asked had none to give: a part without faces, a backend that can't measure), else the part is meshed again
+   * and the new entry replaces it; a failure unless retryFailures (edges and measures don't change how meshing
+   * fails), never a timeout.
    */
   private reusable(e: CacheEntry, req: TessellationRequest): boolean {
     if ('result' in e && !isFailure(e)) return (!req.edges || e.edges) && (!req.measures || e.measures)
       && (!req.records || e.records === RECORDS_VERSION);
     if (this.opts.retryFailures) return false;
-    const ran = 'thrown' in e ? e.thrown.timeoutMs : undefined;
-    if (ran === undefined) return true;
-    const limit = this.inner.timeoutMs;
-    return limit !== undefined && limit > 0 && limit <= ran;
+    return !('thrown' in e && e.thrown.timeoutMs !== undefined);
   }
 
-  private async put(key: string, e: CacheEntry): Promise<void> {
+  private async put(key: string, e: CacheEntry, cost: number): Promise<void> {
     try {
-      await this.store.set(key, encodeEntry(e));
+      await this.store.set(key, await packEntry(e), cost);
     } catch {
       this.counts.errors++;
     }

@@ -8,7 +8,7 @@
 // workers, which fails the requests still pending. The meshing settings are a profile of the library's (cad-scene's
 // profiles.ts), or custom deflections.
 
-import { EDGE_ANGLE_RATIO, FallbackTessellator, MESH_PROFILES, meshDeflections, TARGET_NAMES, TARGETS,
+import { EDGE_ANGLE_RATIO, FallbackTessellator, MESH_PROFILES, meshDeflections, poolTidier, TARGET_NAMES, TARGETS,
   type Deflections, type FullDeflections, type MeshProfile, type TargetName, type Tessellator } from 'cad-scene';
 import { FIXES_OFF_BY_DEFAULT, HEAL_BY_DEFAULT, HEAL_FIXES, type HealFix, PCURVE_FIT_TOLERANCE } from
   'cad-heal/options';
@@ -126,6 +126,9 @@ export { TARGET_NAMES };
 
 /** The default target, and an older recording's (from before there was one). */
 export const TARGET: TargetName = 'rendering';
+
+/** cad-scene's module in the pool's workers: the key the viewer's tess-worker.ts gives it (for its tidyJob). */
+export const TIDY_MODULE = 'cad-scene';
 
 /**
  * The target the settings mesh for: TARGET where they have none (an older recording's); none while tess-cadio's
@@ -264,7 +267,10 @@ export class Tessellation {
         return { pool, tess: cached ?? step };
       };
       const first = make(s.backend);
-      const tess = fallback ? new FallbackTessellator(first.tess, make(fallback).tess) : first.tess;
+      // (The fallback's tidying of a part (join, zip, fill, orient: seconds for some) in the primary's pool, not this
+      // worker, which would stop handing out parts meanwhile.)
+      const tess = fallback ? new FallbackTessellator(first.tess, make(fallback).tess,
+        { tidier: poolTidier(first.pool, TIDY_MODULE) }) : first.tess;
       this.current = { key, tess, pool: first.pool, caches, debug };
       this.pools++;
       try {
@@ -303,4 +309,33 @@ export class Tessellation {
 /** Empties the IndexedDB cache. */
 export async function clearCache(): Promise<void> {
   await new IndexedDbStore({ name: CACHE_NAME }).clear();
+}
+
+/** Where the page remembers the build that last used the mesh cache (clearCacheForBuild). */
+export const CACHE_BUILD_KEY = 'cad-viewer.cache-build';
+
+/**
+ * Empties the mesh cache the first time a build runs (`version`, the running one's: a new build has taken over),
+ * before anything is meshed (Viewer.waitBeforeMeshing), as a safety net against entries an older build stored wrongly
+ * (a timeout once kept a part on the fallback in every later load); remembered in `storage` once emptied. Whether it
+ * emptied it. No version (tests, a page without one): nothing. Storage that can't be read or written: emptied each
+ * time; a cache that can't be emptied: left, and tried again next time.
+ */
+export async function clearCacheForBuild(version: string, storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  clear: () => Promise<void> = clearCache): Promise<boolean> {
+  if (!version) return false;
+  let last: string | null = null;
+  try {
+    last = storage?.getItem(CACHE_BUILD_KEY) ?? null;
+  } catch { /* unknown: emptied */ }
+  if (last === version) return false;
+  try {
+    await clear();
+  } catch {
+    return false;
+  }
+  try {
+    storage?.setItem(CACHE_BUILD_KEY, version);
+  } catch { /* not remembered: emptied again next time */ }
+  return true;
 }

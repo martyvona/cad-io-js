@@ -30,7 +30,7 @@ export const JUDGE_PROJECT = false;
  * cache keyed on the version misses when they change: bumped (the number) whenever the module's areas or which faces
  * it trusts change for some model.
  */
-export const AREA_ORACLE_ID = `cad-oracle 3 (${JUDGE_RELATIVE}, relTol ${JUDGE_REL_TOL}${JUDGE_PROJECT ? ''
+export const AREA_ORACLE_ID = `cad-oracle 7 (${JUDGE_RELATIVE}, relTol ${JUDGE_REL_TOL}${JUDGE_PROJECT ? ''
   : ', no projections'})`;
 
 /** A face's area and perimeter (the model's units) and the area's error estimate, as cad-scene's FaceArea. */
@@ -56,15 +56,18 @@ const NO_PCURVE = 'a coedge without a p-curve';
  * faces sharing an id are left out. The faces it doesn't trust so are measured again through `projections`, where
  * given (a backend's own of the coedges without p-curves: OracleOptions.projections); and those still untrusted for a
  * coedge without a p-curve, where `projectBare` (default JUDGE_PROJECT_BARE), with the oracle's own projections.
+ * Unless `refuse` is false, a free-form face whose boundary's error alone rules it out isn't integrated
+ * (OracleOptions.refuseRelative at `relative`): the faces trusted and their areas are the same either way.
  */
 export function areaOracle(module: OracleModule, opts: { relative?: number; relTol?: number; project?: boolean;
-  projectBare?: boolean } = {}): {
+  projectBare?: boolean; refuse?: boolean } = {}): {
   readonly name: string;
   areas(model: ModelLike, analysis?: { buffer: ArrayBuffer } | Uint8Array, projections?: Float64Array):
     Map<number, JudgedArea>;
 } {
   const relative = opts.relative ?? JUDGE_RELATIVE, relTol = opts.relTol ?? JUDGE_REL_TOL;
   const projectMissing = opts.project ?? JUDGE_PROJECT, projectBare = opts.projectBare ?? JUDGE_PROJECT_BARE;
+  const refuseRelative = opts.refuse === false ? 0 : relative;
   return {
     name: 'cad-oracle',
     areas(model, analysis, projections) {
@@ -81,7 +84,7 @@ export function areaOracle(module: OracleModule, opts: { relative?: number; relT
       // The faces not trusted, each with its reason where known (a stored measure gives none).
       const untrusted: { f: number; why?: string }[] = [];
       {
-        using o = stored ? undefined : new Oracle(module, model.buffer, { relTol, projectMissing,
+        using o = stored ? undefined : new Oracle(module, model.buffer, { relTol, refuseRelative, projectMissing,
           ...(a ? { analysis: a } : {}) });
         for (let f = 0; f < model.face.id.length; f++) {
           const id = model.face.id[f]!;
@@ -98,7 +101,8 @@ export function areaOracle(module: OracleModule, opts: { relative?: number; relT
       const own = projectBare && !projectMissing;
       let left = untrusted.filter((x) => projections?.length || (own && (x.why === undefined || x.why === NO_PCURVE)));
       if (left.length && (projections?.length || left.some((x) => x.why === undefined))) {
-        using o = new Oracle(module, model.buffer, { relTol, projectMissing: false, ...(a ? { analysis: a } : {}),
+        using o = new Oracle(module, model.buffer, { relTol, refuseRelative, projectMissing: false,
+          ...(a ? { analysis: a } : {}),
           ...(projections?.length ? { projections } : {}) });
         const next: typeof left = [];
         for (const x of left) {
@@ -109,7 +113,8 @@ export function areaOracle(module: OracleModule, opts: { relative?: number; relT
       }
       left = own ? left.filter((x) => x.why === NO_PCURVE) : [];
       if (left.length) {
-        using o = new Oracle(module, model.buffer, { relTol, projectMissing: true, ...(a ? { analysis: a } : {}),
+        using o = new Oracle(module, model.buffer, { relTol, refuseRelative, projectMissing: true,
+          ...(a ? { analysis: a } : {}),
           ...(projections?.length ? { projections } : {}) });
         for (const x of left) keep(model.face.id[x.f]!, o.face(x.f));
       }

@@ -11,9 +11,9 @@ import { openEdgesCount } from './open-edges.ts';
 import { addLod } from './lod.ts';
 import { meshBox, sceneBounds } from './bounds.ts';
 import type { BrepData } from 'cad-brep';
-import type { Diagnostic, FaceMeasures, Measures, Mesh, Part, Scene } from './scene.ts';
+import type { Brep, Diagnostic, FaceMeasures, Measures, Mesh, Part, Scene } from './scene.ts';
 import { meshDeflections, type MeshProfile } from './profiles.ts';
-import type { FaceRecords, TessellationResult, Tessellator } from './tessellator.ts';
+import type { FaceRecords, TessellationRequest, TessellationResult, Tessellator } from './tessellator.ts';
 import { ORACLE_DISAGREE, ORACLE_REPLACE } from './area-oracle.ts';
 import { fillResult } from './fill.ts';
 import { joinResult } from './join.ts';
@@ -21,6 +21,7 @@ import { faceRecords } from './records.ts';
 import { classifyAll, type Criterion, type CriterionClass, CRITERIA, type FaceClass, resolveTarget, type Target,
   type TargetName } from './targets.ts';
 import { orientResult, shellsOriented } from './orient.ts';
+import { dispatchOrder, type PartOrder } from './order.ts';
 import { describeWires, missingWires, noneMissing } from './wires.ts';
 
 export interface TessellateOptions {
@@ -43,6 +44,12 @@ export interface TessellateOptions {
   /** Requests in flight at once; set it to a worker pool's size. Default 1. */
   concurrency?: number;
   /**
+   * The order the parts go out in (order.ts): 'file' (the default), 'largest' (the largest model first, which ends a
+   * run sooner where a large part would start last, and shows the first meshes later) or 'cached' (the parts the
+   * tessellator `holds` first, asked before dispatch, then the largest first). The result is the same.
+   */
+  order?: PartOrder;
+  /**
    * Turn shells facing into the material over, with a warning per part: by the model, solids' shells whose closed
    * meshes enclose volume of the wrong sign (orientResult: the outer shell's to be positive, a void's negative; the
    * B-rep keeps the source's orientation), then by the mesh alone, inside-out closed pieces no other encloses
@@ -56,7 +63,9 @@ export interface TessellateOptions {
   dropDegenerate?: boolean;
   /**
    * Check each part's mesh, as kept (after dropDegenerate and orient), is a closed, oriented manifold over its model's
-   * closed shells (manifold.ts's shellDefects), with an error diagnostic per part where it isn't. Default true.
+   * closed shells (manifold.ts's shellDefects), with a diagnostic per part where it isn't (an error; a warning under a
+   * target whose (a) only warns, rendering's) and its defects on the mesh (Mesh.defectFaces, defectEdgePositions).
+   * Default true.
    */
   manifold?: boolean;
   /**
@@ -107,6 +116,11 @@ export interface TessellateOptions {
    * for edges (the rims), which the meshes keep only if `edges` asks. Default true; false leaves those faces out.
    */
   fill?: boolean;
+  /**
+   * With `fill`, also fill faces wider than the deflection that are narrower than their own tolerance (fill.ts's
+   * faceTolerance: the largest of the face's, its edges' and their vertices'). Default true.
+   */
+  fillTolerance?: boolean;
   /** Called after each part, in the order parts finish, for progress reporting. */
   onPart?: (part: number, mesh: Mesh | undefined, done: number, total: number) => void;
 }
@@ -217,13 +231,34 @@ export function areaMessage(ids: readonly number[]): string {
 const num = (x: number) => String(+x.toPrecision(3));
 const pct = (x: number) => `${num(100 * x)} %`;
 
-/** Each criterion in a few words, for a mesh of a face the fallback also failed (its values not kept). */
 /** Criteria whose warnings are counted in the part's summary alone: most faces of most meshes have them. */
 const SUMMARY_ONLY: ReadonlySet<Criterion> = new Set(['f', 'g']);
+/** How many faces a summary names for a criterion counted there alone (SUMMARY_ONLY). */
+const SUMMARY_NAMED = 5;
 
-const CRITERION_WORDS: Readonly<Record<Criterion, string>> = { k: 'no triangles', a: 'not manifold', j: 'turned over',
-  b: 'area', c: 'off its surface', d: 'normals off', e: 'turned triangles', m: 'folded', f: 'smallest angle',
-  g: 'longest edge', h: 'too many triangles', l: 'degenerate triangles', i: 'self-intersecting' };
+/**
+ * Each criterion in a few words with its limit under `target`, as a summary counts faces by it and as a withheld face
+ * names what the fallback's mesh of it fails; `cls` the class counted ((k) warned of: only the sliver fill meshed it).
+ */
+function criterionWords(x: Criterion, target: Target, cls: FaceClass = 'error'): string {
+  const deg = (r: number) => num(r * 180 / Math.PI);
+  switch (x) {
+    case 'k': return cls === 'warn' ? 'meshed only by the sliver fill' : 'no triangles';
+    case 'a': return 'not manifold or not sewn into its shell';
+    case 'j': return 'its shell faced in (turned over)';
+    case 'b': return 'its area off the measured area';
+    case 'c': return 'off its surface past the linear deflection';
+    case 'd': return 'normals off past the angular deflection';
+    case 'e': return 'triangles turned against its normals';
+    case 'm': return 'folded';
+    case 'f': return `a triangle angle under ${deg(target.meshing.minAngle)} deg`;
+    case 'g': return target.meshing.maxEdge !== undefined
+      ? `an edge longer than ${num(100 * target.meshing.maxEdge)} % of the part's size` : 'an edge too long';
+    case 'h': return 'too many triangles';
+    case 'l': return 'degenerate triangles';
+    case 'i': return 'self-intersecting';
+  }
+}
 
 /** Why a face's mesh is past criterion `x` (classed `c`), in words; `who` the backend whose mesh it is. */
 function reason(x: Criterion, c: CriterionClass, who: string): string {
@@ -264,8 +299,14 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
   if (!r.records) return { result: r, withheld: [], diagnostics: [] };
   const { faces } = classifyAll(r.records, target, ctx);
   const errors = faces.filter((f) => f.overall === 'error'), warned = faces.filter((f) => f.overall === 'warn');
-  const tally = (list: typeof faces, cls: FaceClass) => CRITERIA.map((x) => [x, list.filter((f) =>
-    f.criteria[x].class === cls).length] as const).filter(([, n]) => n).map(([x, n]) => `${x} ${n}`).join(', ');
+  // Faces past each criterion at `cls`, in words with their count; those counted here alone (SUMMARY_ONLY) named.
+  const tally = (list: typeof faces, cls: FaceClass) => CRITERIA.map((x) => {
+    const ids = list.filter((f) => f.criteria[x].class === cls).map((f) => f.entityId).sort((p, q) => p - q);
+    if (!ids.length) return '';
+    const named = SUMMARY_ONLY.has(x) && cls === 'warn' ? `: ${ids.slice(0, SUMMARY_NAMED).map((i) => `#${i}`)
+      .join(', ')}${ids.length > SUMMARY_NAMED ? `, ... (${ids.length - SUMMARY_NAMED} more)` : ''}` : '';
+    return `${criterionWords(x, target, cls)} ${ids.length}${named}`;
+  }).filter(Boolean).join('; ');
   const by = r.meshedBy, fromFallback = new Set(by?.faces ?? []);
   const who = (id: number) => (by ? (fromFallback.has(id) ? by.fallback : by.primary) : ctx.backend ?? 'the backend');
   const fe = r.fallbackErrors, also = new Map((fe?.faces ?? []).map((x) => [x.entityId, x.criteria]));
@@ -273,21 +314,33 @@ export function judgeByTarget(r: TessellationResult, target: Target, ctx: { line
   const diagnostics: Diagnostic[] = [];
   for (const f of [...errors, ...warned].sort((a, b) => a.entityId - b.entityId)) {
     const err = f.overall === 'error', cls = err ? 'error' : 'warn', w = who(f.entityId);
+    const theirs = err ? also.get(f.entityId) : undefined;
+    // A face without triangles: that alone (its other criteria follow from it), and who didn't mesh it.
+    if (err && f.criteria.k.class === 'error' && !(f.criteria.k.value! > 0)) {
+      const names = fe && theirs?.includes('k') ? [w, fe.by] : w.includes('+') ? w.split('+') : [w];
+      const rest = theirs?.filter((x) => x !== 'k') ?? [];
+      diagnostics.push({ severity: 'error', source: { format, id: f.entityId },
+        message: `face #${f.entityId}: no triangles (${names.length > 1 ? `neither ${names.join(' nor ')} meshed it`
+          : `${names[0]} didn't mesh it`})` + (theirs && !theirs.includes('k') && rest.length
+          ? `; the fallback's (${fe!.by}) mesh of it is in error too (${rest.map((x) => criterionWords(x, target))
+            .join(', ')})` : '') });
+      continue;
+    }
     const why = CRITERIA.filter((x) => f.criteria[x].class === cls && (err || !SUMMARY_ONLY.has(x)))
       .map((x) => reason(x, f.criteria[x], w));
     if (!why.length) continue;
-    const theirs = err ? also.get(f.entityId) : undefined;
     diagnostics.push({ severity: err ? 'error' : 'warning', source: { format, id: f.entityId },
-      message: `face #${f.entityId}: ${why.join('; ')} (${w}'s mesh${err ? ', withheld' : ''}, under the `
-        + `${target.name} target)` + (theirs ? `; the fallback's (${fe!.by}) mesh of it is in error too (`
-        + `${theirs.map((x) => CRITERION_WORDS[x]).join(', ')})` : '') });
+      message: `face #${f.entityId}: ${why.join('; ')} (${w}'s mesh; ${err ? 'an error' : 'a warning'} under the `
+        + `${target.name} target's limits${err ? ', so withheld' : ''})` + (theirs ? `; the fallback's (${fe!.by}) `
+        + `mesh of it is in error too (${theirs.map((x) => criterionWords(x, target)).join(', ')})` : '') });
   }
   const withheld = errors.map((f) => f.entityId).sort((a, b) => a - b);
   if (errors.length || warned.length) {
-    const n = errors.length, m = warned.length;
-    diagnostics.push({ severity: 'warning', message: [n ? `${n} ${n === 1 ? 'face' : 'faces'} withheld, in error `
-      + `(${tally(errors, 'error')})` : '', m ? `${m} ${m === 1 ? 'face' : 'faces'} warned of `
-      + `(${tally(warned, 'warn')})` : ''].filter(Boolean).join(', ') + ` under the ${target.name} target` });
+    const n = errors.length, m = warned.length, under = `under the ${target.name} target's limits`;
+    diagnostics.push({ severity: 'warning', message: [n ? `${n} ${n === 1 ? 'face' : 'faces'} withheld as `
+      + `${n === 1 ? 'an error' : 'errors'} ${under} (${tally(errors, 'error')})` : '', m ? `${m} `
+      + `${m === 1 ? 'face' : 'faces'} warned of ${under} (${tally(warned, 'warn')})` : ''].filter(Boolean)
+      .join('; ') });
   }
   const said = new Set(diagnostics.flatMap((d) => (d.source ? [d.source.id as number] : [])));
   const failed = new Set<number>();
@@ -370,6 +423,17 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const backend = `${tess.info.name} ${tess.info.version}`;
   let done = 0;
   let next = 0;
+  const join = opts.join ?? true, fill = opts.fill ?? true;
+  // A part's request (also what 'cached' asks the tessellator about before dispatch).
+  const requestOf = (part: Part & { brep: Brep }): TessellationRequest => ({
+    format: 'cad-brep', data: new Uint8Array(part.brep.model.buffer), origin: part.origin,
+    linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
+    ...limits,
+    ...(part.brep.analysis ? { analysis: new Uint8Array(part.brep.analysis.buffer) } : {}),
+    edges: join || fill || opts.edges,
+    ...(((opts.measures ?? true) && !part.measures) || records ? { measures: true } : {}),
+    ...(records ? { records: true } : {}),
+  });
   const one = async (k: number) => {
     const i = todo[k]!;
     const part = scene.parts[i]!;
@@ -381,20 +445,12 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
     let by = backend;
     const measure = (opts.measures ?? true) && !part.measures;
     try {
-      const join = opts.join ?? true, fill = opts.fill ?? true;
-      let r = await tess.tessellate({
-        format: 'cad-brep', data: new Uint8Array(brep.model.buffer), origin: part.origin,
-        linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
-        ...limits,
-        ...(brep.analysis ? { analysis: new Uint8Array(brep.analysis.buffer) } : {}),
-        edges: join || fill || opts.edges, ...(measure || records ? { measures: true } : {}),
-        ...(records ? { records: true } : {}),
-      });
+      let r = await tess.tessellate(requestOf(part as Part & { brep: Brep }));
       // (A tessellator that didn't measure them, run on this thread: measured here, before the join.)
       if (records && !r.records) r = { ...r, records: faceRecords({ linearDeflection,
         ...(minAngle !== undefined ? { minAngle } : {}) }, r, brep.model) };
       if (join) r = joinResult(brep.model, r, linearDeflection);
-      if (fill) r = fillResult(brep.model, r, linearDeflection);
+      if (fill) r = fillResult(brep.model, r, linearDeflection, { byTolerance: opts.fillTolerance ?? true });
       if (opts.orient ?? true) r = orientResult(brep.model, r, linearDeflection, shellsOriented(brep.analysis)
         ? { backend: r.backend ?? backend } : undefined);
       if ((join || fill) && !opts.edges) { r = { ...r }; delete r.edges; delete r.edgePositions; }
@@ -462,11 +518,25 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
             ...(source ? { source } : {}) });
         }
       }
+      // (Under a target whose (a) only warns, rendering's, the mesh's open edges and its other defects are warnings.)
+      const warnOnly = !!target && target.levels.a.error === undefined;
       if (mesh && (opts.manifold ?? true)) {
-        const x = reported(shellDefects(brep.model, mesh), openEdgesCount(diagnostics) > 0);
+        const all = shellDefects(brep.model, mesh), openSaid = openEdgesCount(diagnostics) > 0;
+        const x = reported(all, openSaid);
         if (!shellsManifold(x)) {
-          diagnostics.push({ severity: 'error', message: notManifoldMessage(x), ...(source ? { source } : {}) });
-          mesh = { ...mesh, defectFaces: x.faces.map(([f]) => f) };
+          diagnostics.push({ severity: warnOnly ? 'warning' : 'error', message: notManifoldMessage(x),
+            ...(source ? { source } : {}) });
+        }
+        // The faces and mesh edges at a defect, the open ones the open-edge diagnostic counts included.
+        const faces = [...x.faces.map(([f]) => f), ...(openSaid ? all.facesBy.open.map(([f]) => f) : [])];
+        const ends = [...x.edges.flatMap((e) => e.ends), ...(openSaid || x.open ? all.openEnds : [])];
+        if (faces.length) mesh = { ...mesh, defectFaces: [...new Set(faces)],
+          ...(ends.length ? { defectEdgePositions: Float32Array.from(ends) } : {}) };
+      }
+      if (warnOnly) {
+        for (let k = 0; k < diagnostics.length; k++) {
+          const d = diagnostics[k]!;
+          if (d.severity === 'error' && openEdgesCount([d])) diagnostics[k] = { ...d, severity: 'warning' };
         }
       }
     } catch (e) {
@@ -488,7 +558,12 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
     madeBy[k] = by;
     opts.onPart?.(i, mesh, ++done, todo.length);
   };
-  const lane = async () => { while (next < todo.length) await one(next++); };
+  const held = opts.order === 'cached' && tess.holds ? await Promise.all(todo.map((i) => {
+    const part = scene.parts[i]!;
+    return part.brep ? tess.holds!(requestOf(part as Part & { brep: Brep })).catch(() => false) : false;
+  })) : undefined;
+  const order = dispatchOrder(todo.map((i) => scene.parts[i]!.brep?.model.buffer.byteLength ?? 0), opts.order, held);
+  const lane = async () => { while (next < todo.length) await one(order[next++]!); };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 1, todo.length)) }, lane));
   // Both in part order, whatever order the parts finished in. Each mesh a level of its part; a part that failed loses
   // an earlier level of the same backend and settings (it would stand for this run's).

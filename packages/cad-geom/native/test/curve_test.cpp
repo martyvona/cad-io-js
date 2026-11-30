@@ -861,6 +861,37 @@ TEST_CASE("a point exactly at a zero-speed end (repeated end poles): the end its
   CHECK_EQ(k.t, 0.5);
 }
 
+TEST_CASE("derivBound on a small range inside a span tends to the derivative itself (a rational circle far from "
+  "the origin), and still holds across a knot") {
+  // From the corpus (sit-stand's helical edges, rational B-splines 60 mm off the origin): the quotient rule's bound
+  // kept its weights' derivatives at every sub-span, 3.6 x the true |C''|, and the edges' samples were 4 x too many.
+  auto c = nurbsCircle(3, {50, -40, 40});
+  for (double h : {1e-2, 1e-3, 1e-4})
+    for (int order : {1, 2}) {
+      const Range r{0.1, 0.1 + h};
+      double b = 0, most = 0;
+      REQUIRE(c->derivBound(r, order, b) == Status::ok);
+      Vec3 d[3];
+      for (int i = 0; i <= 16; i++) {
+        c->derivs(r.lo + h * i / 16, 2, d);
+        most = std::fmax(most, norm(d[order]));
+      }
+      if (!(b >= most && b <= most * (1 + 40 * h)))
+        std::printf("  h %g order %d: bound %.17g, sampled %.17g\n", h, order, b, most);
+      CHECK(b >= most);
+      CHECK(b <= most * (1 + 40 * h));
+    }
+  // Across the knot at 0.25, where C'' jumps: the bound still above every sample either side.
+  double b = 0, most = 0;
+  REQUIRE(c->derivBound({0.24, 0.26}, 2, b) == Status::ok);
+  Vec3 d[3];
+  for (int i = 0; i <= 64; i++) {
+    c->derivs(0.24 + 0.02 * i / 64, 2, d);
+    most = std::fmax(most, norm(d[2]));
+  }
+  CHECK(b >= most);
+}
+
 TEST_CASE("a point far beyond a curve bending away from it: its feet at the ends, in few nodes") {
   // From the corpus (sit-stand's threads, coincidentEdges' samples of one curve against another 5 mm off): the
   // distance concave everywhere (the curve's radius of curvature less than the point's distance), never convex, the

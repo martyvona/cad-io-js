@@ -1,7 +1,7 @@
 // A store in memory, for one process or page.
 
 import type { CacheStore } from './cache.ts';
-import { Lru } from './lru.ts';
+import { Gdsf } from './evict.ts';
 
 export const DEFAULT_MEMORY_BYTES = 256 * 2 ** 20;
 
@@ -9,12 +9,12 @@ export const DEFAULT_MEMORY_BYTES = 256 * 2 ** 20;
 export class MemoryStore implements CacheStore {
   readonly maxBytes: number;
   private values = new Map<string, Uint8Array>();
-  private lru: Lru;
+  private lru: Gdsf;
 
   /** `maxBytes`: default 256 MiB; 0 disables the store. */
   constructor(maxBytes = DEFAULT_MEMORY_BYTES) {
     this.maxBytes = maxBytes;
-    this.lru = new Lru(maxBytes);
+    this.lru = new Gdsf(maxBytes);
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {
@@ -23,9 +23,13 @@ export class MemoryStore implements CacheStore {
     return v;
   }
 
-  async set(key: string, value: Uint8Array): Promise<void> {
+  async has(key: string): Promise<boolean> {
+    return this.values.has(key);
+  }
+
+  async set(key: string, value: Uint8Array, cost?: number): Promise<void> {
     if (value.length > this.maxBytes) return;
-    for (const k of this.lru.add(key, value.length)) this.values.delete(k);
+    for (const k of this.lru.add(key, value.length, cost)) this.values.delete(k);
     this.values.set(key, value);
   }
 
