@@ -51,40 +51,14 @@ inline const Gauss16 kGauss16;
  * failure at every level, 2^kBisections times: the caller's must be above it.
  */
 template <class F>
-Estimate integrateBisected(const F& f, double a, double b, double absTol, double relTol, int depth = 0) {
+Estimate integrateSplit(const F& f, double a, double b, double absTol, double relTol, int depth = 0) {
   Estimate e = cadgeom::quadrature::integrate(f, a, b, absTol, relTol);
   if (e.status != Status::noConvergence || depth >= kBisections) return e;
   const double m = (a + b) / 2;
-  Estimate l = integrateBisected(f, a, m, absTol / 2, relTol, depth + 1);
-  Estimate r = integrateBisected(f, m, b, absTol / 2, relTol, depth + 1);
+  Estimate l = integrateSplit(f, a, m, absTol / 2, relTol, depth + 1);
+  Estimate r = integrateSplit(f, m, b, absTol / 2, relTol, depth + 1);
   return {l.value + r.value, l.error + r.error,
     l.status != Status::ok ? l.status : r.status};
-}
-
-/**
- * The integral of f over [a, b] (integrateBisected's), taken only where it agrees with the sum of its two halves'
- * within max(absTol, relTol x it): the value the halves', the error at least their difference. Where they don't
- * agree, each half is taken so in turn (up to kBisections deep, then the halves' sum with their difference as its
- * error, noConvergence). One rule's own error estimate can't be trusted over a long span: Gauss-Kronrod's pair agrees
- * by chance where f has structure the rule doesn't resolve (LMP1 #173505's #1093438, a flux 7.9e-5 off with an error
- * of 1.2e-6 over one loop piece at any relTol, while the piece cut 2 or more ways converges). It catches a span one
- * level is fooled on, at every depth it recurses to; a feature a rule and both its halves' all miss (narrower than
- * their nodes' spacing, between all of them) stays unseen. The halves share no nodes with the whole; a caller's memo
- * of f keeps repeated levels cheap.
- */
-template <class F>
-Estimate integrateSplit(const F& f, double a, double b, double absTol, double relTol, int depth = 0) {
-  const Estimate e = integrateBisected(f, a, b, absTol, relTol);
-  const double m = (a + b) / 2;
-  const Estimate l = integrateBisected(f, a, m, absTol / 2, relTol), r = integrateBisected(f, m, b, absTol / 2, relTol);
-  const double v = l.value + r.value, d = std::fabs(e.value - v), tol = std::fmax(absTol, relTol * std::fabs(v));
-  if (d <= tol || depth >= kBisections) {
-    const Status st = d > tol ? Status::noConvergence : l.status != Status::ok ? l.status : r.status;
-    return {v, std::fmax(l.error + r.error, d), st};
-  }
-  const Estimate L = integrateSplit(f, a, m, absTol / 2, relTol, depth + 1);
-  const Estimate R = integrateSplit(f, m, b, absTol / 2, relTol, depth + 1);
-  return {L.value + R.value, L.error + R.error, L.status != Status::ok ? L.status : R.status};
 }
 
 /**

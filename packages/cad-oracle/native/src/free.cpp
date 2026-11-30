@@ -485,33 +485,26 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
       };
       for (size_t i = i0; i < i1; i++) {
         const Seg& g = segs[i];
-        std::vector<double> br, sampled;
+        std::vector<double> br;
         if (g.straight) {
-          br = sampled = {0, 1};
+          br = {0, 1};
         } else {
           const Range span{std::fmin(g.piece.t0, g.piece.t1), std::fmax(g.piece.t0, g.piece.t1)};
-          // Where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and where its
-          // edge's curve kinks (the projection is in that curve's parameter, and kinks where the curve does: kinks).
+          // Where the p-curve is less smooth: its own breaks, or a projection's pieces' (a fit's knots) and its edge's
+          // curve's (the projection is in that curve's parameter, and kinks where the curve does).
           const int32_t nb = cg_coedge_breaks(I.h, g.piece.coedge, span.lo, span.hi);
           if (nb >= 2) br.assign(cg_scratch(), cg_scratch() + nb);
           else br = {span.lo, span.hi};
-          // (Rows crossed are looked for span by span over every break of the edge's curve, as many samples each;
-          // the integral is split only where it kinks.)
-          sampled = br;
           if (model.coedgePcurve(g.piece.coedge) < 0) {
             if (const Curve* own = I.curve(model.edgeCurve(model.coedgeEdge(g.piece.coedge)))) {
-              std::vector<double> more, all;
-              kinks(*own, span, more);
-              own->breaks(span, all);
-              auto add = [&](std::vector<double>& to, const std::vector<double>& xs) {
-                for (double x : xs) to.push_back(std::clamp(x, span.lo, span.hi));
-                std::sort(to.begin(), to.end());
-                to.erase(std::unique(to.begin(), to.end()), to.end());
-              };
-              add(br, more), add(sampled, all);
+              std::vector<double> more;
+              own->breaks(span, more);
+              for (double x : more) br.push_back(std::clamp(x, span.lo, span.hi));
+              std::sort(br.begin(), br.end());
+              br.erase(std::unique(br.begin(), br.end()), br.end());
             }
           }
-          if (g.piece.t1 < g.piece.t0) std::reverse(br.begin(), br.end()), std::reverse(sampled.begin(), sampled.end());
+          if (g.piece.t1 < g.piece.t0) std::reverse(br.begin(), br.end());
         }
         // Split points: the breaks, and where a row of a or t lies between two samples' coordinates (bisected).
         std::vector<double> cuts = br;
@@ -535,12 +528,11 @@ FreeTotals freeIntegral(Oracle::Impl& I, int f, int K, int area,
             cuts.push_back((p + q) / 2);
           }
         };
-        for (size_t k = 0; k + 1 < sampled.size(); k++) {
-          At prev = at(g, sampled[k]);
-          double xPrev = sampled[k];
+        for (size_t k = 0; k + 1 < br.size(); k++) {
+          At prev = at(g, br[k]);
+          double xPrev = br[k];
           for (int j = 1; j <= kCrossSamples; j++) {
-            const double x = j == kCrossSamples ? sampled[k + 1]
-              : sampled[k] + (sampled[k + 1] - sampled[k]) * j / kCrossSamples;
+            const double x = j == kCrossSamples ? br[k + 1] : br[k] + (br[k + 1] - br[k]) * j / kCrossSamples;
             const At cur = at(g, x);
             rowsBetween(aRows, prev.a, cur.a, [&](double y) { return at(g, y).a; }, xPrev, x);
             rowsBetween(tRows, prev.t, cur.t, [&](double y) { return at(g, y).t; }, xPrev, x);
