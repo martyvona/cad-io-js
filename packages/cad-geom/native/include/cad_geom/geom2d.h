@@ -97,4 +97,22 @@ void classify2(const std::vector<Loop2>& loops, const Vec2* p, const double* tol
  */
 std::vector<int> nest2(const std::vector<Loop2>& loops, Periods periods, double tol, Status& status);
 
+/**
+ * Points against closed polylines (each loop its vertices, its last joined back to its first) by the even-odd rule:
+ * in (0), out (1), or on (2: within `near` of a segment, measured from the segment's nearest point). The segments
+ * indexed once in bands of y, each in every band its y range widened by `near` meets, so a point tests its band's
+ * alone; the same answers as testing every segment, for many points against long loops.
+ */
+class PolylineSides {
+public:
+  PolylineSides(const std::vector<std::vector<Vec2>>& loops, double near);
+  int side(Vec2 p) const;
+
+private:
+  int bandOf(double y) const;
+  std::vector<std::pair<Vec2, Vec2>> segs_;
+  std::vector<std::vector<int>> bands_;
+  double near_ = 0, lo_ = 0, height_ = 0;
+};
+
 } // namespace cadgeom
