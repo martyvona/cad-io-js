@@ -3666,8 +3666,9 @@ export const curlCut = (): BrepBuilder => cut('bug24383-curl.cbr');
 export const crossingMendedLmp1 = (): BrepBuilder => cut('lmp1-crossing-mended.cbr');
 export const crossingMendedVw = (): BrepBuilder => cut('vw-crossing-mended.cbr');
 /**
- * LMP1 #172427's slivers #1039657, #1039658 and #1039664 (36 mm and 185 mm long, at most 0.034, 0.039 and 0.18 mm
- * across under a tolerance of 0.2), their sides crossing in (u, v) where they come within it of each other: no curl.
+ * LMP1 #172427's slivers #1039657 and #1039658 (at most 0.034 and 0.039 mm across; SMLib's meshes 7.3 and 7.6 mm^2)
+ * and the larger #1039664 beside them (SMLib's mesh 91.9 mm^2), under a tolerance of 0.2, their sides crossing in
+ * (u, v) where they come within it of each other: no curl.
  */
 export const lmp1Slivers = (): BrepBuilder => cut('lmp1-slivers.cbr');
 /**

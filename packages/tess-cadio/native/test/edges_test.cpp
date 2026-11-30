@@ -1609,9 +1609,9 @@ TEST_CASE("a curve's break at an end's point within rounding is that point: no s
 }
 
 TEST_CASE("a projected use's inside samples at their points' feet, not the p-curve's: at the edge's tolerance or not") {
-  // coarseProjection's bottom edge, 0.004 off its cylinder under a tolerance of 0.01, projected at that (the mesh's,
-  // 5e-4, too tight): its p-curve within 0.01 of the feet, its samples polished to them, (atan2(y, x), z).
-  // fineProjection's, 1e-4 off, projected within the mesh's tolerance: polished the same.
+  // coarseProjection's bottom edge, 0.004 off its cylinder under a tolerance of 0.01: fitted at the mesh's (5e-4),
+  // its p-curve ok within the edge's, its samples polished to the feet, (atan2(y, x), z). fineProjection's, 1e-4 off,
+  // within the mesh's tolerance: polished the same. Neither falls back to a fit at the edge's tolerance.
   for (const char* name : {"coarseProjection", "fineProjection"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
@@ -1630,9 +1630,9 @@ TEST_CASE("a projected use's inside samples at their points' feet, not the p-cur
     if (!(worst <= 1e-9)) std::printf("  %s: a sample %.3g from its foot\n", name, worst);
     CHECK(worst <= 1e-9);
     CHECK(em.face(0).status == cadgeom::Status::ok);
-    // (The bottom's projection at the edge's tolerance for the coarse one, within the mesh's for the fine one.)
     const ProjectionCounts& pc = em.projections();
-    CHECK(std::string(name) == "coarseProjection" ? pc.atEdgeTolerance > 0 : pc.atEdgeTolerance == 0);
+    CHECK(pc.atEdgeTolerance == 0);
+    CHECK(pc.withinMesh > 0);
   }
 }
 
