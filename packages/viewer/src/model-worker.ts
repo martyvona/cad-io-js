@@ -8,6 +8,7 @@
 // operations (model-load.ts's handOver): a remesh and an export bring them back, and they go back to the page, each
 // with its part's mesh, or with the export's answer.
 
+import './dispose-symbols.ts';
 import dracoWasm from 'draco3dgltf/draco_decoder_gltf.wasm?url';
 import dracoEncoderWasm from 'draco3dgltf/draco_encoder.wasm?url';
 import { chooseLod, type Mesh, type Scene } from 'cad-scene';

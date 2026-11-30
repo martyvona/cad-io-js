@@ -455,7 +455,7 @@ await check('tree spinners', async () => {
     };
     const watch = async (run, again) => {
       const out = { compared: 0, busy: 0, healingRows: 0, meshingRows: 0, mixed: 0, wrong: [], titled: 0, icons: [],
-        statusWrong: [], statusHealing: 0, statusMeshing: 0 };
+        statusWrong: [], statusLoading: 0, statusHealing: 0, statusMeshing: 0 };
       let done = false, healEnded = false;
       // (Each part's mesh as Mesh again starts: replaced once it's meshed again.)
       const before = again ? new Map([...v.graph.meshed].map(([i, m]) => [i, m.mesh])) : undefined;
@@ -465,15 +465,18 @@ await check('tree spinners', async () => {
         const at = v.pendingVersion;
         await frame();
         await frame();
-        // (Healing's spinner until healing has ended: from the start of a load that heals, through "meshed 0 of"
-        // as its scene comes, until every part is healed.)
-        const text = status.textContent, healingStatus = status.classList.contains('healing');
+        // (The plain spinner while the file is read, through "meshed 0 of" as its scene comes, until healing
+        // begins; healing's until every part is healed; meshing's after, and throughout Mesh again.)
+        const text = status.textContent;
+        const has = status.classList.contains('healing') ? 'healing' : status.classList.contains('meshing')
+          ? 'meshing' : 'loading';
         const healed = /: healed (\\d+) of (\\d+)/.exec(text), meshed = /: meshed (\\d+) of/.exec(text);
         if (healed && healed[1] === healed[2] || meshed && +meshed[1] > 0) healEnded = true;
-        const want = /: (healed \\d+ of|healing)/.test(text) || meshed ? !again && !healEnded : undefined;
+        const want = /: (healed \\d+ of|healing)/.test(text) ? healEnded ? 'meshing' : 'healing'
+          : meshed ? again || healEnded ? 'meshing' : 'loading' : /: importing/.test(text) ? 'loading' : undefined;
         if (want !== undefined) {
-          out[want ? 'statusHealing' : 'statusMeshing']++;
-          if (healingStatus !== want) out.statusWrong.push(text);
+          out[want === 'healing' ? 'statusHealing' : want === 'meshing' ? 'statusMeshing' : 'statusLoading']++;
+          if (has !== want) out.statusWrong.push(text + ': ' + has);
         }
         const panel = ui.panel();
         if (done || !panel || v.pendingVersion !== at) continue;
@@ -487,7 +490,7 @@ await check('tree spinners', async () => {
         // (Parts' rows healing and meshing at once while healing: each switched as it's healed.)
         const partRows = [...document.querySelectorAll('.tree-row.loading')]
           .filter((row) => isPart(m.nodes[+row.dataset.id]));
-        if (healingStatus && partRows.some((row) => row.classList.contains('healing'))
+        if (has === 'healing' && partRows.some((row) => row.classList.contains('healing'))
           && partRows.some((row) => !row.classList.contains('healing'))) out.mixed++;
         for (const row of document.querySelectorAll('.tree-row')) {
           if (row.style.display === 'none' || row.dataset.id === undefined) continue;
@@ -519,7 +522,7 @@ await check('tree spinners', async () => {
     return { load, remesh };
   })()`) as { after: Record<string, { compared: number; busy: number; healingRows: number; meshingRows: number;
     mixed: number; wrong: unknown[]; titled: number; icons: [string, boolean, boolean][]; statusWrong: string[];
-    statusHealing: number; statusMeshing: number; after: number }> };
+    statusLoading: number; statusHealing: number; statusMeshing: number; after: number }> };
   const j = JSON.stringify(r.after);
   for (const k of ['load', 'remesh']) {
     const a = r.after[k]!;
@@ -531,7 +534,8 @@ await check('tree spinners', async () => {
     expect(a.after === 0, `${k}: none once done: ${j}`);
   }
   // (The load heals; Mesh again, with the same healing, doesn't.)
-  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.remesh!.healingRows === 0,
+  expect(r.after.load!.healingRows > 0 && r.after.load!.statusHealing > 0 && r.after.load!.statusLoading > 0
+    && r.after.remesh!.healingRows === 0,
     `healing's spinners while the load heals: ${j}`);
   expect(r.after.load!.mixed > 0, `each part's healing spinner gone as it's healed, meshing's in its place: ${j}`);
   return undefined;
@@ -1718,9 +1722,9 @@ await check('tree menu hide and show', async () => {
 });
 // The view's context menu and the tree's focus: a right-click on a part (the mouse unmoved) opens the tree's menu for
 // it, the selection unchanged, the tree's focus (outlined) on its row, revealed in a folded tree; its Hide hides that
-// part alone; on nothing, no menu and the focus back on the first root; a right-drag (a pan) no menu; a long press
-// with a finger the menu, its lift no pick; a left click moves the focus to what it picks, or back to the first root
-// on nothing; at the detail level, a face's, edge's or vertex's.
+// part alone; on nothing, no menu and the focus where it was; a right-drag (a pan) no menu; a long press with a finger
+// the menu, its lift no pick; a left click moves the focus to what it picks, and leaves it on nothing; at the detail
+// level, a face's, edge's or vertex's.
 await check('view context menu', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -1739,7 +1743,9 @@ await check('view context menu', async () => {
       await frame();
       const menu = [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
       const f = document.querySelector('#tree .tree-row.focused');
-      return { menu, focused: f ? +f.dataset.id : null, selected: [...ui.selected()] };
+      const h = viewer.highlights.highlight;
+      return { menu, focused: f ? +f.dataset.id : null, selected: [...ui.selected()],
+        lit: h.outline.length + h.marks.length };
     };
     const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     // A point over a part (as a click picks it), and one over nothing.
@@ -1762,6 +1768,10 @@ await check('view context menu', async () => {
     out.hid = { part: !!m.ownOverride(part)?.hidden, other: !!m.ownOverride(other)?.hidden };
     ui.setOverride(part, {});
     await cadViewer.idle();
+    // (The part the cursor's on highlighted, until a right-click on nothing.)
+    ui.panel().setFocus(other);
+    ui.panel().setFocus(part);
+    out.beforeEmpty = await look();
     rightClick(empty.x, empty.y);
     out.rightEmpty = await look();
     // A long press: the menu while the finger is down, no pick when it lifts, even at once (within a tap's time).
@@ -1799,21 +1809,23 @@ await check('view context menu', async () => {
     out.drag = await look();
     escape();
     return out;
-  })()`) as { after: Record<string, unknown> & Record<'right' | 'rightEmpty' | 'drag' | 'press' | 'lifted' | 'turned' |
-    'left' | 'leftEmpty' | 'detail', { menu: string[]; focused: number | null; selected: number[] }> };
+  })()`) as { after: Record<string, unknown> & Record<'right' | 'rightEmpty' | 'beforeEmpty' | 'drag' | 'press' |
+    'lifted' | 'turned' |
+    'left' | 'leftEmpty' | 'detail', { menu: string[]; focused: number | null; selected: number[]; lit: number }> };
   const a = r.after, j = JSON.stringify(a);
   const other = JSON.stringify([a.other]);
   expect(a.right?.menu[0] === 'Hide' && a.right.menu.includes('Select children') && a.right.focused === a.part &&
     JSON.stringify(a.right.selected) === other, `a right-click on a part: ${j}`);
   expect(JSON.stringify(a.hid) === '{"part":true,"other":false}', `its Hide: ${j}`);
-  expect(a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === a.root, `a right-click on nothing: ${j}`);
+  expect(a.beforeEmpty.lit > 0 && a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === a.part
+    && a.rightEmpty.lit === 0, `a right-click on nothing: the cursor where it was, its highlight gone: ${j}`);
   expect(a.drag.menu.length === 0, `a right-drag: ${j}`);
   expect(a.press.menu[0] === 'Hide' && a.press.focused === a.part && JSON.stringify(a.lifted.selected) === other &&
     (a.liftedAfter as number) < 600,
     `a long press: ${j}`);
   expect(a.turned.menu.length === 0, `a finger that moves: ${j}`);
   expect(a.left.focused === a.part && JSON.stringify(a.left.selected) === JSON.stringify([a.part]) &&
-    a.leftEmpty.focused === a.root && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
+    a.leftEmpty.focused === a.part && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
   expect(a.detail.menu[0] === 'Hide' && ['face', 'edge', 'curve', 'vertex', 'point'].includes(a.detailKind as string) &&
     a.detail.selected.length === 0, `at the detail level: ${j}`);
   return undefined;
@@ -1823,7 +1835,8 @@ await check('view context menu', async () => {
 // time (asked for again, the same panel, where it was, the new list in it),
 // listing everything along the line of sight at the point right-clicked, nearest first: as many as hiding the nearest
 // part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
-// The cursor on the first row from the start, outlined and in the alert colour, its node alerted in the view; the
+// The cursor on the first row from the start, outlined and in the highlight's colour, its node alerted in the view
+// (drawn as the alerts are, over everything) in the highlight's colour too, the failed faces' alerts unchanged; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
 // its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
 // drawn selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no
@@ -1894,6 +1907,20 @@ await check('pick list', async () => {
     // The colours the list's rows take: Rendering's (not the page's defaults).
     ui.setRender({ highlightColor: '#1f3fff', alertColor: '#20a040' });
     await frame();
+    // Pixels in the highlight's colour, drawn with nothing highlighted (the view's own blues, before the list).
+    const gl = viewer.renderer.getContext();
+    const bluish = () => {
+      viewer.setHighlight(undefined);
+      viewer.draw();
+      const px = new Uint8Array(4 * canvas.width * canvas.height);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const on = new Uint8Array(canvas.width * canvas.height);
+      for (let i = 0; i < on.length; i++) {
+        on[i] = +(Math.abs(px[4 * i] - 31) < 30 && Math.abs(px[4 * i + 1] - 63) < 40 && px[4 * i + 2] > 215);
+      }
+      return on;
+    };
+    const plain = bluish();
     cadViewer.record(true);
     send('pointerdown', spot.x, spot.y, { button: 2, buttons: 2 });
     send('pointerup', spot.x, spot.y, { button: 2, buttons: 0 });
@@ -1914,7 +1941,8 @@ await check('pick list', async () => {
         alerted: [...viewer.alerted], picked: [...ui.selected()], outline: h.outline.length + h.marks.length,
         treeSelected: [...document.querySelectorAll('#tree .tree-row.selected')].map((x) => +x.dataset.id),
         cursorBg: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
-          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller };
+          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller,
+        marks: [viewer.nodeAlerts.count, viewer.nodeAlerts.line.color.getHexString(), viewer.alerts.count] };
     };
     out.title = dialog.querySelector('h2 span').textContent;
     out.modal = dialog.matches(':modal');
@@ -1930,6 +1958,31 @@ await check('pick list', async () => {
       out.treeIcons.push(document.querySelector('#tree .tree-row[data-id="' + x.id + '"] .tree-icon')?.outerHTML);
     }
     out.start = state();
+    // The cursor's node's lines in the highlight's colour, where the node is on the screen (its box's).
+    {
+      const lit = bluish(), node = m.nodes[out.rows[0].id].object;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      node.updateWorldMatrix(true, true);
+      node.traverse((o) => {
+        if (!o.geometry) return;
+        o.geometry.computeBoundingBox();
+        const { min, max } = o.geometry.boundingBox;
+        for (let k = 0; k < 8; k++) {
+          const v = min.clone().set(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z)
+            .applyMatrix4(o.matrixWorld).project(viewer.camera);
+          const x = (v.x + 1) / 2 * canvas.width, y = (v.y + 1) / 2 * canvas.height;
+          [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+        }
+      });
+      let inside = 0, outside = 0;
+      for (let i = 0; i < lit.length; i++) {
+        if (!lit[i] || plain[i]) continue;
+        const x = i % canvas.width, y = Math.floor(i / canvas.width);
+        if (x >= x0 - 3 && x <= x1 + 3 && y >= y0 - 3 && y <= y1 + 3) inside++;
+        else outside++;
+      }
+      out.drawn = { inside, outside };
+    }
     const key = (k, o = {}) => scroller.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true,
       cancelable: true, ...o }));
     const n = out.rows.length;
@@ -2058,10 +2111,13 @@ await check('pick list', async () => {
   expect(a.peeled.length >= 3 && ids(rows.map((x) => x.id)) === ids(a.peeled), `the rows, nearest first: ${j}`);
   expect(a.title === `Pick: ${n} items` && !a.modal && a.drag &&
     rows.every((x, i) => x.name === a.names[i] && !!x.icon && x.icon === a.treeIcons[i]), `the dialog, the rows as the tree's: ${j}`);
-  const green = 'rgb(32, 160, 64)';
+  const blue = 'rgb(31, 63, 255)';
   const s = (o: any, cursor: number) => ids(o.focused) === ids([cursor]) && ids(o.alert) === ids([cursor]) &&
     ids(o.alerted) === ids([rows[cursor]!.id]);
-  expect(s(a.start, 0) && a.start.cursorBg === green && a.start.active && a.start.selected.length === 0,
+  expect(a.drawn.inside > 20 && a.drawn.outside <= a.drawn.inside * 0.05,
+    `the cursor's node drawn in the highlight's colour, where it is: ${JSON.stringify(a.drawn)}`);
+  expect(s(a.start, 0) && a.start.cursorBg === blue && a.start.marks[0] > 0 && a.start.marks[1] === '1f3fff'
+    && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
     `the cursor at first: ${j}`);
   expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
   expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && a.hoverBg === 'rgb(31, 63, 255)' && s(a.hover, 0),
@@ -2232,7 +2288,7 @@ await check('tree arrow keys', async () => {
 // (the click after the drag swallowed); a press on another row and a move, no drag; a click on the cursor's row
 // without a move selects it as before; dragged past the tree's bottom, the rows scroll, the cursor on the last row in
 // view; the arrows move it, highlighting; the mouse over another row highlights that instead (the latest wins); a
-// click on nothing in the view puts it back on the first root, nothing highlighted; its node folded away, on the
+// click on nothing in the view leaves it where it is, nothing highlighted; its node folded away, on the
 // ancestor drawn. A finger dragging it (the phone): the same, the page not scrolled for it (its row
 // `touch-action: none`, others not). Pick...'s list: a drag of its cursor moves its alert, the selection unchanged.
 await check('tree cursor drag', async () => {
@@ -2323,7 +2379,7 @@ await check('tree cursor drag', async () => {
       return ${look};
     })()`;
     out.arrow = await evaluate(sessionId, arrow('ArrowDown'));
-    // A click on nothing in the view: back on the first root, nothing highlighted (the mouse there).
+    // A click on nothing in the view: the cursor where it was, nothing highlighted (the mouse there).
     const spots = await evaluate(sessionId, `(() => {
       const b = viewer.renderer.domElement.getBoundingClientRect(), m = viewer.nodes;
       let part;
@@ -2338,9 +2394,9 @@ await check('tree cursor drag', async () => {
     await mouse('mousePressed', empty[0], empty[1], { buttons: 1, clickCount: 1 });
     await mouse('mouseReleased', empty[0], empty[1], { clickCount: 1 });
     out.nothing = await evaluate(sessionId, look);
-    // The arrows with the mouse over nothing in the view (right, from the root: its first child): the cursor's node;
-    // then the mouse over a part there: the part instead.
-    out.keysAgain = await evaluate(sessionId, arrow('ArrowRight'));
+    // The arrows with the mouse over nothing in the view (up, from where the cursor stayed): the cursor's node; then
+    // the mouse over a part there: the part instead.
+    out.keysAgain = await evaluate(sessionId, arrow('ArrowUp'));
     if (spots.part) {
       await mouse('mouseMoved', spots.part.x, spots.part.y, { button: 'none' });
       out.viewHover = { ...await evaluate(sessionId, look) as Look, part: spots.part.id,
@@ -2423,10 +2479,11 @@ await check('tree cursor drag', async () => {
   const arrow = a.arrow as Look;
   expect(arrow.cursor !== released.cursor && arrow.lit > 0 && arrow.details.includes(
     `Name: ${arrow.names[arrow.cursor!]} `), `the arrow down, the mouse over another row: ${JSON.stringify(arrow)}`);
-  expect(a.nothing.cursor === a.nothing.root && a.nothing.lit === 0, `a click on nothing: ${
+  expect(a.nothing.cursor === arrow.cursor && a.nothing.lit === 0, `a click on nothing: ${
     JSON.stringify(a.nothing)}`);
   const again = a.keysAgain as Look;
-  expect(again.cursor !== again.root && again.lit > 0 && again.details.includes(`Name: ${again.names[again.cursor!]} `),
+  expect(again.cursor !== a.nothing.cursor && again.lit > 0
+    && again.details.includes(`Name: ${again.names[again.cursor!]} `),
     `the arrows again: ${JSON.stringify(again)}`);
   const vh = a.viewHover as Look & { partName: string };
   expect(!!vh && vh.lit > 0 && vh.cursor === again.cursor && vh.details.includes(`Name: ${vh.partName} `),
@@ -2472,7 +2529,7 @@ await check('tree cursor drag', async () => {
       return null;
     })()`) as { x: number; y: number; id: number } | null;
     const onPart = part ? { ...await tap(part.x, part.y), part } : undefined;
-    // A tap on nothing in the view: the cursor back on the first root, nothing highlighted.
+    // A tap on nothing in the view: the cursor where it was (the part tapped), nothing highlighted.
     const empty = await evaluate(sessionId, `(() => {
       const c = viewer.renderer.domElement, b = c.getBoundingClientRect();
       for (let i = 9; i > 0; i--) for (let k = 9; k > 0; k--) {
@@ -2493,7 +2550,7 @@ await check('tree cursor drag', async () => {
     `[${p.after.cursor}]`, `a finger's drag: ${JSON.stringify(p.after)}`);
   const op = p.onPart;
   expect(!!op && op.cursor === op.part.id && op.lit > 0, `a finger's tap on a part: ${JSON.stringify(op)}`);
-  expect(!!p.tapped && p.tapped.cursor === p.tapped.root && p.tapped.lit === 0,
+  expect(!!p.tapped && !!op && p.tapped.cursor === op.part.id && p.tapped.lit === 0,
     `a finger's tap on nothing: ${JSON.stringify(p.tapped)}`);
   void j;
   return undefined;
@@ -3274,7 +3331,9 @@ await check('problems dialog', async () => {
       status: document.getElementById('status').textContent,
       // (Whose meshes, from the fallback's own warnings: a part's whole, or some of a part's faces (each face's, or
       // the part's count of them under a target), each with its part as the source.)
-      meshedParts: viewer.model.parts.total - viewer.model.parts.failed,
+      meshedParts: viewer.model.parts.total - viewer.model.parts.failed, total: viewer.model.parts.total,
+      // (The caches' counts since the pool was made: this page's one run.)
+      cache: viewer.model.meshing?.cache ?? null,
       fallbackWhole: diagnostics.filter((x) => /^meshed by the fallback backend \\(smlib\\)/.test(x.message)).length,
       fallbackFaces: new Set(diagnostics.filter((x) =>
         /^(face #\\d+|\\d+ faces?) meshed by the fallback backend \\(smlib\\)/.test(x.message)).map((x) => x.source?.id))
@@ -3300,7 +3359,8 @@ await check('problems dialog', async () => {
   type Read = { title: string | null; error: boolean; errors: List; warnings: List; targets: List;
     copyErrors: boolean | null; copyWarnings: boolean | null; meshed: string | null };
   type Seen = { open: boolean; auto: Read | null; warnings: number; targets: number; errors: number; status: string;
-    meshedParts: number; fallbackWhole: number; fallbackFaces: number;
+    meshedParts: number; total: number; cache: { hits: number; failureHits: number; misses: number } | null;
+    fallbackWhole: number; fallbackFaces: number;
     closed: boolean;
     link: boolean; fromAbout: Read | null; fromAboutClosed?: boolean; aboutStill: boolean; console: string[] };
   const see = async (file: string, dialogs = true) => (await page(`?url=${encodeURIComponent(`/content/${file}`)}`
@@ -3325,7 +3385,7 @@ await check('problems dialog', async () => {
     && r.errors.scrolls === 'auto' && r.warnings.scrolls === 'auto'
     && r.copyErrors === !r.errors.rows.some((x) => /#\d/.test(x[0]!))
     && r.copyWarnings === ![...r.warnings.rows, ...r.targets.rows].some((x) => /#\d/.test(x[0]!))
-    && r.meshed === meshedText(s, name);
+    && meshedOk(s, r.meshed, name);
   // Whose meshes the parts have: every part meshed, the fallback's and the mixed counted from its warnings.
   const meshedText = (s: Seen, name: string) => {
     const n = s.meshedParts, f = s.fallbackWhole, m = s.fallbackFaces;
@@ -3333,6 +3393,21 @@ await check('problems dialog', async () => {
     if (name === 'face-failed.stp') return `${plural(n, 'part')} meshed, by tess-cadio (no fallback backend).`;
     return `${plural(n, 'part')} meshed: ${n - f - m} by tess-cadio (the primary backend), ${f} by smlib (the `
       + `fallback backend), ${m} by tess-cadio with some of ${m === 1 ? 'its' : 'their'} faces by smlib.`;
+  };
+  // Then the mesh cache's part in this meshing: its totals the caches' own (the page's only run), tess-cadio's
+  // requests one a part, each backend's adding up.
+  // (Without the fallback, the primary's alone: `(N tess-cadio)` read as `(tess-cadio)`, its count the total.)
+  const meshedOk = (s: Seen, text: string | null, name: string) => {
+    const each = '\\((?:(\\d+) tess-cadio, (\\d+) smlib|tess-cadio)\\)';
+    const m = new RegExp(`^${meshedText(s, name).replace(/[.()]/g, '\\$&')} The last meshing's (\\d+) mesh `
+      + `requests?: (\\d+) answered by the mesh cache ${each}(?:, (\\d+) of them cached failures)?, (\\d+) meshed `
+      + `anew ${each}\\.$`).exec(text ?? '');
+    if (!m || !s.cache) return false;
+    const [all, hits, hitsP, hitsF, failures, misses, newP, newF] = [m[1], m[2], m[3] ?? m[2], m[4] ?? '0',
+      m[5] ?? '0', m[6], m[7] ?? m[6], m[8] ?? '0'].map(Number) as number[];
+    return all === hits! + misses! && hits === s.cache.hits && misses === s.cache.misses
+      && failures === s.cache.failureHits && hitsP! + hitsF! === hits && newP! + newF! === misses
+      && hitsP! + newP! === s.total;
   };
   const said = (s: Seen) => counts(s) ? s.status.endsWith(`; ${counts(s)} (details from the About box)`)
     : !/error|warning|About/.test(s.status);
@@ -4022,10 +4097,10 @@ await check('failed faces', async () => {
     one.object.traverse((o) => { if (o.isLineSegments) lines++; });
     viewer.alertNodes([one.id]);
     viewer.draw();
-    out.alerted = [viewer.alerts.count - outlines.length, lines];
+    out.alerted = [viewer.nodeAlerts.count, lines, viewer.alerts.count - outlines.length];
     viewer.alertNodes([]);
     viewer.draw();
-    out.cleared = viewer.alerts.count === outlines.length;
+    out.cleared = viewer.nodeAlerts.count === 0 && viewer.alerts.count === outlines.length;
     return out;
   })()`) as { after: { failedCount: number; total: number; outlines: number; red: boolean; partsFailed: number;
     parts: number; meshed: number; picked: string[]; row: { failed: boolean; broken: boolean; colour: string } | null;
@@ -4033,8 +4108,8 @@ await check('failed faces', async () => {
     within: { id: number; root: boolean; got: boolean; want: boolean }[] } };
   const a = r.after, j = JSON.stringify(a);
   expect(a.total > 0 && a.failedCount > 0 && a.outlines > 0 && a.red, `the failed parts outlined in red: ${j}`);
-  expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.cleared,
-    `the alert colour; a node alerted, then none: ${j}`);
+  expect(a.green && a.alerted[0]! > 0 && a.alerted[0] === a.alerted[1] && a.alerted[2] === 0 && a.cleared,
+    `the alert colour; a node alerted (apart from the failed faces' alerts), then none: ${j}`);
   expect(a.partsFailed > 0 && a.partsFailed + a.meshed === a.parts, `every part not meshed marked failed: ${j}`);
   expect(a.picked.length === 1 && a.picked[0] === 'face:failed', `an outline picks its face: ${j}`);
   // (Red in either theme: #d32f2f light, #ff6b6b dark, as the system prefers.)
@@ -6731,7 +6806,9 @@ await check('tree scrolls sideways', async () => {
   return undefined;
 });
 // The status line stays while a load is under way, however long it says nothing new (a file held back here; a slow
-// part's meshing alike), a spinner before its text, and fades 5 s after the load ends, the spinner gone.
+// part's meshing alike), a spinner before its text, and fades 5 s after the load ends, the spinner gone. The plain
+// spinner while the file is read (after another load's meshing too), meshing's from its scene (no healing in check
+// pages), told with each status.
 await check('status kept while loading', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -6742,13 +6819,38 @@ await check('status kept while loading', async () => {
     const fetch0 = window.fetch;
     window.fetch = async (...a) => (await wait(6500), fetch0(...a));
     const t = performance.now();
+    // (An icon's spinner without the plain ring's border.)
+    const kind = () => (['healing', 'meshing'].filter((c) => status.classList.contains(c)).join() || 'plain') + ' '
+      + getComputedStyle(status, '::before').borderTopWidth;
+    const told = [], onStatus = viewer.onStatus;
+    viewer.onStatus = (text) => {
+      onStatus?.(text);
+      told.push(text.replace(/^as1\\.stp: /, '').replace(/\\d+/g, 'N') + ': ' + kind());
+    };
     const loaded = cadViewer.load('/content/as1.stp');
     await wait(6000);
     const spinner = () => getComputedStyle(status, '::before').animationName;
     const out = { during: faded(), text: status.textContent, busy: status.classList.contains('busy'),
-      spinning: spinner() };
+      spinning: spinner(), kindDuring: kind() };
     await loaded;
+    viewer.onStatus = onStatus;
+    out.told = [...new Set(told)];
     window.fetch = fetch0;
+    // A load started while Mesh again meshes (which it stops): the plain spinner while reading all the same.
+    const bytes = await (await fetch('/content/as1.stp')).arrayBuffer();
+    viewer.settings.cache = false;
+    const reading = [];
+    viewer.onStatus = (text) => {
+      onStatus?.(text);
+      // (Its classes alone: a load not through the controls has no busy spinner once Mesh again's ends.)
+      if (/importing/.test(text)) reading.push(kind().split(' ')[0]);
+    };
+    ui.gui.controllersRecursive().find((c) => c._name === 'Mesh again').$button.click();
+    await wait(30);
+    out.meshingThen = viewer.loading;
+    await viewer.load({ name: 'as1.stp', bytes });
+    viewer.onStatus = onStatus;
+    out.reading = [...new Set(reading)];
     out.ended = faded();
     out.busyAfter = status.classList.contains('busy');
     out.spinningAfter = spinner();
@@ -6759,11 +6861,17 @@ await check('status kept while loading', async () => {
   })()`);
   const j = JSON.stringify(r.after);
   const o = r.after as { during: boolean; text: string; busy: boolean; spinning: string; ended: boolean;
-    busyAfter: boolean; spinningAfter: string; after: boolean };
+    busyAfter: boolean; spinningAfter: string; after: boolean; kindDuring: string; told: string[];
+    meshingThen: boolean; reading: string[] };
   expect(!o.during && /loading/.test(o.text), `shown while the file is held back: ${j}`);
   expect(!o.ended && o.after, `faded 5 s after the load: ${j}`);
   expect(o.busy && o.spinning === 'status-spin' && !o.busyAfter && o.spinningAfter === 'none',
     `a spinner while loading, none after: ${j}`);
+  expect(o.kindDuring === 'plain 2px' && o.told.length > 2 && o.told.every((x) => x.startsWith('importing')
+    ? x.endsWith(': plain 2px') : /^(meshed|showing)/.test(x) ? x.endsWith(': meshing 0px') : true)
+    && o.told.some((x) => x.startsWith('importing')) && o.told.some((x) => x.startsWith('meshed')),
+  `the plain spinner while reading, meshing's after: ${j}`);
+  expect(o.meshingThen && JSON.stringify(o.reading) === '["plain"]', `a load started while meshing: ${j}`);
   return undefined;
 });
 // The status line fades 5 s after it last changed, and comes back when it changes; the details too, but only while
@@ -11257,7 +11365,9 @@ await check('missing file', async () => {
 // What a build holds (printing nothing as it's made): one Draco decoder (draco3dgltf's, for gltf-import in the import
 // worker: the GLBs above loaded through it) and its encoder (for Export..., export-gltf there); licenses.md with the
 // npm packages' licenses, OCCT's and SMLib's, not precached by its service worker (which precaches the backends'
-// modules), nor are version.json (update-check.ts) and the documents' PDFs.
+// modules), nor are version.json (update-check.ts) and the documents' PDFs. Symbol.dispose set where the engine lacks
+// it (dispose-symbols.ts, WebKit's) first in the page and each of the viewer's workers: before any class's
+// [Symbol.dispose] method and the `using` helper; tess-workers' own worker, which holds both without it, never started.
 if (staticServer) {
   await check('build', async () => {
     expect(buildOutput.trim() === '', `the build printed: ${buildOutput.slice(0, 1000)}`);
@@ -11282,6 +11392,22 @@ if (staticServer) {
       expect(fs.readFileSync(path.join(dist, pdf)).subarray(0, 5).toString() === '%PDF-', `no ${pdf}`);
     }
     expect(fs.existsSync(path.join(dist, 'version.json')), 'no version.json');
+    const code = (f: string) => fs.readFileSync(path.join(dist, 'assets', f), 'utf8');
+    const entries = assets.filter((f) => /^(index|model-worker|tess-worker|edge-worker)-.*\.js$/.test(f));
+    const shimmed = entries.map((f) => {
+      // (Where it's called: its function's declaration, then the call.)
+      const c = code(f), m = /\.dispose\?\?=Symbol\.for\(.Symbol\.dispose.\)[^}]*\}[\w$]+\(Symbol\)/.exec(c);
+      const shim = m ? m.index + m[0].length : -1;
+      const first = Math.min(...['[Symbol.dispose]', 'not disposable'].map((t) => c.indexOf(t)).filter((i) => i >= 0),
+        Infinity);
+      return { f, shim, first, imports: /^import[ {]/m.test(c) };
+    });
+    expect(entries.length === 4 && shimmed.every((x) => x.shim >= 0 && x.shim < x.first && !x.imports),
+      `the dispose symbols first: ${JSON.stringify(shimmed)}`);
+    const unshimmed = assets.filter((f) => f.endsWith('.js') && !entries.includes(f)
+      && code(f).includes('[Symbol.dispose]'));
+    expect(unshimmed.every((f) => /^worker\.browser-/.test(f) && !assets.some((g) => g.endsWith('.js')
+      && code(g).includes(f))), `classes with [Symbol.dispose] elsewhere: ${unshimmed}`);
     return undefined;
   });
 }
@@ -11343,6 +11469,24 @@ if (staticServer) {
   });
 }
 
+// The mesh cache's limit (tess-cache's storageLimit, tessellation.ts): on a desktop 5% of the browser's storage quota,
+// from 256 MiB to 1 GiB; on a phone 256 MiB (the page's device, sent with each load as `handheld`).
+await check('mesh cache limit', async () => {
+  const MiB = 2 ** 20;
+  const see = async (phone: boolean) => (await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`,
+    `(async () => {
+    await cadViewer.ready; await cadViewer.idle();
+    return { limit: viewer.model.meshing?.cacheLimit ?? null, quota: (await navigator.storage.estimate()).quota ?? null,
+      device: viewer.device };
+  })()`, { phone }) as { after: { limit: number | null; quota: number | null; device: string } }).after;
+  const desk = await see(false), phone = await see(true);
+  const want = desk.quota ? Math.min(1024 * MiB, Math.max(256 * MiB, Math.floor(0.05 * desk.quota))) : 256 * MiB;
+  // (The quota read in the model worker a moment apart from here: it moves a little as storage is used.)
+  expect(desk.device === 'desktop' && desk.limit !== null && Math.abs(desk.limit - want) <= want * 1e-3,
+    `a desktop's: ${JSON.stringify({ desk, want })}`);
+  expect(phone.device !== 'desktop' && phone.limit === 256 * MiB, `a phone's: ${JSON.stringify(phone)}`);
+  return undefined;
+});
 // Meshing waits for the mesh cache to be emptied for a new build (Viewer.waitBeforeMeshing, main.ts): a load asked
 // for while the wait holds reaches the model worker only once it ends, then meshes; a wait that fails holds nothing
 // back for good.

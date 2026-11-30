@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Diagnostic } from 'cad-scene';
 import { CAUSES_HEAD } from 'tess-cadio/causes';
 import { meshedByOf } from '../src/model-load.ts';
-import { faceCausesOf, meshedByText, problemCounts, problemIds, problemRows, targetWarning } from
+import { cacheRunText, faceCausesOf, meshedByText, problemCounts, problemIds, problemRows, targetWarning } from
   '../src/problems.ts';
 
 test('problem rows: one kind, in order; the source\'s id', () => {
@@ -106,6 +106,17 @@ test('whose meshes: by each mesh\'s backend, the primary\'s, the fallback\'s, or
     { primary: 2, fallback: 0, mixed: 0 });
   assert.deepEqual(meshedByOf('tess-cadio', ['tess-cadio 1', 'tess-cadio 1']), { primary: 'tess-cadio',
     parts: { primary: 2, fallback: 0, mixed: 0 } });
+});
+
+test("the mesh cache's part in the last meshing in words: each backend's answered and meshed anew, the cached "
+  + 'failures said; one backend; no requests, nothing', () => {
+  assert.equal(cacheRunText([{ backend: 'tess-cadio', hits: 10, failures: 0, misses: 59 },
+    { backend: 'smlib', hits: 2, failures: 1, misses: 3 }]),
+  "The last meshing's 74 mesh requests: 12 answered by the mesh cache (10 tess-cadio, 2 smlib), 1 of them cached "
+    + 'failures, 62 meshed anew (59 tess-cadio, 3 smlib).');
+  assert.equal(cacheRunText([{ backend: 'occt', hits: 0, failures: 0, misses: 1 }]),
+    "The last meshing's 1 mesh request: 0 answered by the mesh cache (occt), 1 meshed anew (occt).");
+  assert.equal(cacheRunText([{ backend: 'tess-cadio', hits: 0, failures: 0, misses: 0 }]), '');
 });
 
 test('whose meshes in words: the counts, each backend named; one part, its; none meshed, nothing', () => {

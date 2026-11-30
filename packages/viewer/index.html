@@ -156,16 +156,21 @@
     #status.faded, #details.faded { opacity: 0; }
     #status.error { color: var(--error-fg); }
     /* While a load or Mesh again is under way (ui.ts): a spinner before the text, so a long wait doesn't look
-       stalled; a tree row still healing or meshing, or holding a part that is (tree-panel.ts): one after the name.
-       Healing's a cross in a ring, green (a pharmacy's sign), while healing is under way; meshing's a triangle, blue.
-       Drawn as masks over the colour, so the colour is a token. */
-    #status.busy::before, .tree-row.loading .tree-name::after {
+       stalled, a plain ring while the file is read; a tree row still healing or meshing, or holding a part that is
+       (tree-panel.ts): one after the name. Healing's a cross in a ring, green (a pharmacy's sign); meshing's a
+       triangle, blue: drawn as masks over the colour, so the colour is a token. */
+    #status.busy::before {
+      content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: -1px;
+      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      animation: status-spin 0.8s linear infinite;
+    }
+    #status.busy.meshing::before, #status.busy.healing::before, .tree-row.loading .tree-name::after {
       content: ''; display: inline-block; width: 12px; height: 12px; vertical-align: -2px;
       background: var(--meshing); animation: status-spin 1.2s linear infinite;
       -webkit-mask: var(--meshing-icon) center / contain no-repeat;
       mask: var(--meshing-icon) center / contain no-repeat;
     }
-    #status.busy::before { margin-right: 6px; }
+    #status.busy.meshing::before, #status.busy.healing::before { margin-right: 6px; border: none; border-radius: 0; }
     .tree-row.loading .tree-name::after { width: 11px; height: 11px; margin-left: 6px; }
     #status.busy.healing::before, .tree-row.loading.healing .tree-name::after {
       background: var(--healing);

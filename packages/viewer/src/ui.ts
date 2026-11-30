@@ -271,11 +271,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
   const statusShown = autoHide(status);
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
-  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: healing's
-  // while healing is under way or still to come (its `healing` class: Viewer.healing, told by onMeshes), else meshing's
-  // (index.html).
+  // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: a plain one
+  // while the file is read, healing's while healing is under way, meshing's while meshing is (its `healing` and
+  // `meshing` classes: Viewer.loadPhase, told by onPhase; index.html).
   let opens = 0;
-  const phase = () => status.classList.toggle('healing', viewer.healing);
+  const phase = () => {
+    status.classList.toggle('healing', viewer.loadPhase === 'healing');
+    status.classList.toggle('meshing', viewer.loadPhase === 'meshing');
+  };
   const say = (text: string, error = false) => {
     if (text !== status.textContent) statusShown(opens > 0);
     status.textContent = text;
@@ -425,7 +428,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     return showAbout(m && s ? { rows: [['File', m.name + author],
       ['Objects', `${s.objects.toLocaleString()} (${s.meshes.toLocaleString()} meshes)`],
       ['Triangles', s.triangles.toLocaleString()]], properties: m.properties, stretched: m.stretched,
-    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy) } : undefined,
+    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing) } : undefined,
     updates, () => void loadDemo(), () => ui.reload ? ui.reload() : location.reload(),
     () => void showClientInfo(clientInfo(viewer.renderer, viewer.device)));
   };
@@ -566,7 +569,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       // here, and listed from About), what Mesh again didn't find again, and why it loaded the file again.
       const modals: (() => Promise<void>)[] = [];
       if (errors && problemsDialog) {
-        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing?.meshedBy));
+        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing));
       }
       if (notRestored) modals.push(() => notice(`${src.name}: not found again`, 'Meshed again, these weren\'t found '
         + 'in the new meshes (such as the faces of a part that failed this time), so they were let go:',
@@ -817,10 +820,10 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const look = viewer.render;
   // (The selection's colour is the Highlighter's, made below.)
   let recolour = () => {};
-  // A row under the mouse (the tree's, Pick...'s list's) in the highlight's colour, the list's cursor's row in the
-  // alert colour, their text dark or light to stand out on it.
+  // A row under the mouse (the tree's, Pick...'s list's) and the list's cursor's row in the highlight's colour (its
+  // node alerted in it too: Viewer.nodeAlerts), their text dark or light to stand out on it.
   const rowColours = (el: HTMLElement) => {
-    for (const [name, colour] of [['hovered', look.highlightColor], ['alert', look.alertColor]] as const) {
+    for (const [name, colour] of [['hovered', look.highlightColor], ['alert', look.highlightColor]] as const) {
       const c = parseInt(colour.slice(1), 16);
       const luma = 0.299 * (c >> 16) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
       el.style.setProperty(`--row-${name}`, colour);
@@ -1263,13 +1266,21 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     hover();
   };
   // A right-click or long press on the view: the node there gets the tree's menu and the tree's focus (outlined), the
-  // selection left as it is; on nothing, no menu and no focus.
+  // selection left as it is; on nothing, no menu, the cursor where it was, its node's highlight gone.
+  const cursorOff = () => {
+    cursorNode = undefined;
+    hover();
+  };
   viewer.onContextPick = (hit, at) => {
     const nodes = viewer.nodes;
     if (!nodes || !panel) return;
     const id = picked(nodes, panel, hit);
+    if (id === undefined) {
+      cursorOff();
+      return;
+    }
     panel.setFocus(id);
-    if (id !== undefined) nodeMenu(id, at.clientX, at.clientY, true, () => pickList(at.clientX, at.clientY));
+    nodeMenu(id, at.clientX, at.clientY, true, () => pickList(at.clientX, at.clientY));
   };
   // Pick...: everything along the line of sight through the point the view's menu was asked for, at the pick level
   // (pick-list.ts), the nodes there selected as the tree's rows are (recorded as the list's selections), the row
@@ -1306,8 +1317,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     const nodes = viewer.nodes;
     if (!nodes || !panel) return;
     const id = picked(nodes, panel, hit);
-    // The tree's focus (outlined) on what was clicked, or none.
-    panel.setFocus(id);
+    // The tree's focus (outlined) on what was clicked; on nothing, where it was, its node's highlight gone.
+    if (id !== undefined) panel.setFocus(id);
+    else cursorOff();
     // What's picked is what the view then turns about, the view as it is.
     if (hit) viewer.orbitAbout(hit.point);
     const add = keys.add || selection.multi;
@@ -1320,8 +1332,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   // Once a frame while meshes arrive; `refreshed` settles after (for cadViewer.idle).
   let refresh = false;
   let refreshed = Promise.resolve();
+  viewer.onPhase = phase;
   viewer.onMeshes = () => {
-    phase();
     if (refresh) return;
     refresh = true;
     let done!: () => void;

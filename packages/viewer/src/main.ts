@@ -1,5 +1,6 @@
 // The viewer's entry point. See README.md and docs/viewer.md.
 
+import './dispose-symbols.ts';
 import { buildAutomation } from './automation.ts';
 import { clearCacheForBuild } from './tessellation.ts';
 import { buildUi } from './ui.ts';

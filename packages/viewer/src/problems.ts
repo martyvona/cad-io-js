@@ -8,7 +8,7 @@
 import { TARGET_NAMES, type Diagnostic } from 'cad-scene';
 import { CAUSES_HEAD, failedCauses } from 'tess-cadio/causes';
 import { showDialog } from './dialog.ts';
-import type { MeshedBy } from './model-load.ts';
+import type { CacheRun, MeshedBy, Meshing } from './model-load.ts';
 import type { NodeModel } from './model.ts';
 import { formatIds, nodeStepIds } from './step-ids.ts';
 
@@ -27,6 +27,20 @@ export function meshedByText(m: MeshedBy): string {
   return `${count(n, 'part')} meshed: ${parts.primary} by ${primary} (the primary backend), ${parts.fallback} by ` +
     `${fallback} (the fallback backend), ${parts.mixed} by ${primary} with some of ${parts.mixed === 1 ? 'its'
       : 'their'} faces by ${fallback}.`;
+}
+
+/**
+ * The mesh cache over the last load or Mesh again in words: its requests answered from the cache and meshed anew, each
+ * backend's (the cached failures among the answers said); '' with no requests.
+ */
+export function cacheRunText(run: readonly CacheRun[]): string {
+  const sum = (k: 'hits' | 'misses' | 'failures') => run.reduce((n, r) => n + r[k], 0);
+  const hits = sum('hits'), misses = sum('misses'), failures = sum('failures');
+  if (!hits && !misses) return '';
+  const each = (k: 'hits' | 'misses') => run.length > 1 ? ` (${run.map((r) => `${r[k]} ${r.backend}`).join(', ')})`
+    : ` (${run[0]!.backend})`;
+  return `The last meshing's ${count(hits + misses, 'mesh request')}: ${hits} answered by the mesh cache${each('hits')}`
+    + `${failures ? `, ${failures} of them cached failures` : ''}, ${misses} meshed anew${each('misses')}.`;
 }
 
 /** What the dialog lists, each kind in a list of its own: `target` the target's warnings, the other warnings apart. */
@@ -177,12 +191,14 @@ export async function copyText(text: string, what: string): Promise<boolean> {
  * Shows a model's errors and warnings in a modal (a load's once meshed, when it has errors; About's link at any time),
  * or with `item` (a node in words, `nut_1 and everything in it`: its context menu) those pertaining to it
  * (itemDiagnostics):
- * a list of each, scrolling on its own, or "None."; a Copy button for each kind's ids; `meshedBy`, whose meshes the
- * model's parts have (meshedByText). Resolves when it's closed.
+ * a list of each, scrolling on its own, or "None."; a Copy button for each kind's ids; from `meshing`, whose meshes
+ * the model's parts have (meshedByText) and the mesh cache's part in the last meshing (cacheRunText). Resolves when
+ * it's closed.
  */
 export async function showProblems(name: string, diagnostics: readonly Diagnostic[], item?: string,
-  meshedBy?: MeshedBy): Promise<void> {
-  const meshed = meshedBy ? meshedByText(meshedBy) : '';
+  meshing?: Pick<Meshing, 'meshedBy' | 'cacheRun'>): Promise<void> {
+  const meshed = [meshing?.meshedBy ? meshedByText(meshing.meshedBy) : '',
+    meshing?.cacheRun ? cacheRunText(meshing.cacheRun) : ''].filter(Boolean).join(' ');
   const section = (kind: Problem, heading: string) => {
     const rows = problemRows(diagnostics, kind);
     const h = document.createElement('h3');
