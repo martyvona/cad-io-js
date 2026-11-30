@@ -2043,6 +2043,81 @@ TEST_CASE("footFrom is Newton's method on the distance (second derivatives in it
   CHECK(worst <= 1e-9);
 }
 
+TEST_CASE("within: a curve off its surface by more than tol but within `within` gets a p-curve fitted as at tol, "
+  "ok; at `within` itself the fit may slide along the surface by up to it") {
+  // A trough, y = x^2 extruded along z, and the curve 0.02 off it: its section at z = 0 (the parabola, a quadratic
+  // Bezier) offset by 0.02 in that plane. Its feet run along the section (u from -1.5 to 1.5, v constant).
+  std::vector<double> r = {0, 1, 0, 1};
+  for (double px : {-2.0, 0.0, 2.0})
+    for (double z : {-1.0, 1.0}) r.insert(r.end(), {px, px == 0 ? -4.0 : 4.0, z});
+  const int32_t in[] = {2, 1, 3, 2, 2, 2, 0, 0, 0, 0, 0, 3, 3, 2, 2};
+  Status st;
+  std::unique_ptr<Surface> trough = surfaces::makeBSpline(r.data(), in, st);
+  REQUIRE(trough);
+  const double cr[] = {0, 1, -1.5, 2.25, 0, 0, -2.25, 0, 1.5, 2.25, 0};
+  const int32_t ci[] = {2, 3, 2, 0, 0, 0, 0, 3, 3};
+  std::unique_ptr<curves::CurveImpl> section = curves::makeBSpline(cr, ci, 3, st);
+  REQUIRE(section);
+  std::unique_ptr<Curve> off = curves::makeOffset(std::move(section), 0.02, {0, 0, 1});
+  const Range range{0.05, 0.95};
+  const double tight = 0.005, edge = 0.13;
+  // The p-curve's slide: its points on the surface against the curve's feet there.
+  auto slide = [&](const Pcurve& p) {
+    double worst = 0;
+    for (int i = 0; i <= 64; i++) {
+      const double t = range.lo + (range.hi - range.lo) * i / 64;
+      const PcurvePiece* q = pieceAt(p.pieces, t);
+      if (!q) return double(INFINITY);
+      CurvePoint c;
+      off->eval(t, 0, c);
+      Vec2 uv = uvAt(*q, t), foot = uv;
+      project::footFrom(*trough, trough->domain(), c.p, foot, 30);
+      SurfacePoint a, b;
+      trough->eval(uv.x, uv.y, 0, a), trough->eval(foot.x, foot.y, 0, b);
+      worst = std::fmax(worst, norm(a.p - b.p));
+    }
+    return worst;
+  };
+  const Pcurve alone = projectCurve(*off, range, *trough, tight);
+  CHECK(alone.status == Status::invalidModel);
+  CHECK_NEAR(alone.offSurface, 0.02, 1e-4, 0);
+  for (bool tolOnly : {false, true}) {
+    const Pcurve p = projectCurve(*off, range, *trough, tight, nullptr, nullptr, tolOnly, edge);
+    REQUIRE(p.status == Status::ok);
+    REQUIRE(!p.pieces.empty());
+    CHECK(p.error <= 0.02 + 0.25 * tight);
+    CHECK(slide(p) <= 0.25 * tight);
+  }
+  // `within` under tol, or 0: as without it.
+  CHECK(projectCurve(*off, range, *trough, tight, nullptr, nullptr, false, 0.001).status == Status::invalidModel);
+  // Within the edge's tolerance alone: ok too, its error up to it (the fit's tolerance is the edge's).
+  const Pcurve loose = projectCurve(*off, range, *trough, edge);
+  CHECK(loose.status == Status::ok);
+  CHECK(loose.error <= edge);
+  // And beyond `within`: invalidModel still.
+  CHECK(projectCurve(*off, range, *trough, tight, nullptr, nullptr, false, 0.015).status == Status::invalidModel);
+  // A curve leaving the surface's box by 0.02 (a line along its extrusion, past its end at z = 1): ok within too.
+  const double lr[7] = {0, 0, 0.5, 0, 0, 1, 1};
+  std::unique_ptr<Curve> past = curves::makeLine(lr, 3);
+  CHECK(projectCurve(*past, {0, 0.52}, *trough, tight).status == Status::invalidModel);
+  const Pcurve q = projectCurve(*past, {0, 0.52}, *trough, tight, nullptr, nullptr, false, edge);
+  CHECK(q.status == Status::ok);
+  CHECK_NEAR(q.offSurface, 0.02, 1e-6, 0);
+  // By the exact table (a line 0.02 over a plane: its feet the plane's affine map): ok within too, not past it.
+  const double pr[9] = {0, 0, 0, 0, 0, 1, 1, 0, 0}, hr[7] = {0, 0, 0.02, 1, 0.5, 0, 1};
+  std::unique_ptr<Surface> plane = surfaces::makePlane(pr);
+  std::unique_ptr<Curve> over = curves::makeLine(hr, 3);
+  const project::Form lineForm{CBR_CURVE_LINE, 3, hr, nullptr}, planeForm{CBR_SURFACE_PLANE, 3, pr, nullptr};
+  const Pcurve e0 = project::projectForms(*over, {0, 1}, *plane, tight, nullptr, lineForm, planeForm);
+  CHECK(e0.method == PcurveMethod::planeAffine);
+  CHECK(e0.status == Status::invalidModel);
+  const Pcurve e1 = project::projectForms(*over, {0, 1}, *plane, tight, nullptr, lineForm, planeForm, false, edge);
+  CHECK(e1.method == PcurveMethod::planeAffine);
+  CHECK(e1.status == Status::ok);
+  CHECK(project::projectForms(*over, {0, 1}, *plane, tight, nullptr, lineForm, planeForm, false, 0.015).status
+    == Status::invalidModel);
+}
+
 TEST_CASE("a parabolic trough: past its symmetry plane the traced foot is the farther one, and said so") {
   // The extrusion along z of y = x^2 over [-2, 2] (a quadratic Bezier: poles (-2, 4), (0, -4), (2, 4)): a point at
   // (x, 2) has two nearest feet, at x = +/- sqrt(3 / 2) where x = 0; the line y = 2 crosses that plane at t = 0.5.

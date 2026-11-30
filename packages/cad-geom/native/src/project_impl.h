@@ -44,8 +44,12 @@ struct Job {
    * may jump: the trace's rate.
    */
   std::vector<double> uBreaks, vBreaks;
-  /** projectCurve's withinTolOnly: the trace stops, invalidModel, once its feet are farther than tol. */
+  /** projectCurve's withinTolOnly: the trace stops, invalidModel, once its feet are farther than 2 within. */
   bool withinTolOnly = false;
+  /** projectCurve's `within`: how far off the surface the curve may lie and its p-curve be ok (validTol()). */
+  double within = 0;
+  /** `within`, at least tol (a job made without one: tol). */
+  double validTol() const { return within > tol ? within : tol; }
 };
 
 /** The piece's `curve` from its form (kind, reals, ints; kind 0 from `affine` over `basis`); false if it can't be. */
@@ -89,7 +93,7 @@ extern int wholeFirstSpans;
 
 /** projectCurve with the table's forms given directly (projectCurve reads them from its PcurveSource). */
 Pcurve projectForms(const Curve& c, Range r, const Surface& s, double tol, const PcurveEnds* ends, Form curve,
-  Form surface, bool withinTolOnly = false);
+  Form surface, bool withinTolOnly = false, double within = 0);
 
 /** Takes the pieces whole periods on so the start is the given one's (or in the domain), and checks the end. */
 void align(const Job& job, Pcurve& out);

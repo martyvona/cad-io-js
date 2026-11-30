@@ -116,7 +116,7 @@ void put(double* out, const Box3& b) {
 extern "C" {
 
 /** The format's version of this API, for the TypeScript layer to check. */
-int32_t cg_api_version() { return 2; }
+int32_t cg_api_version() { return 3; }
 
 /**
  * A model from `size` bytes at `buffer` (from malloc; owned by the model from now on, freed by cg_model_free or
@@ -782,9 +782,10 @@ const Surface* faceSurface(int32_t h, int face, Status& s) {
 
 /**
  * The coedge's edge curve projected onto its face's surface (projectCurve) over its edge's parameters (edgeParams),
- * at tol (the edge's tolerance where not > 0), the seam side its use takes; `out.made` says whether it was made.
+ * at tol (the edge's tolerance where not > 0), ok within `within` (projectCurve's; 0 none), the seam side its use
+ * takes; `out.made` says whether it was made.
  */
-void projectCoedge(int32_t h, int c, double tol, Projection& out) {
+void projectCoedge(int32_t h, int c, double tol, Projection& out, double within = 0) {
   const Model& m = entry(h)->model;
   const int e = m.coedgeEdge(c), ci = m.edgeCurve(e), face = entry(h)->coedgeFace[c];
   out.made = FACE_NO_PCURVE;
@@ -817,7 +818,7 @@ void projectCoedge(int32_t h, int c, double tol, Projection& out) {
   if (vhi >= 0) ends.endKey = key(vhi), ends.endPoint = m.vertexPoint(vhi);
   entry(h)->projections++;
   out.p = projectCurve(*c3, {std::min(t0, t1), std::max(t0, t1)}, *f, tol > 0 ? tol : edgeTolerance(h, e), &ends,
-    &source);
+    &source, false, within);
   out.t0 = t0, out.t1 = t1, out.made = 0;
   // The use runs start to end forward, end to start reversed.
   const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
@@ -1412,20 +1413,29 @@ int32_t cg_face_end_feet(int32_t h, int32_t face, int32_t vertex, double tol) {
 }
 
 /**
+ * cg_coedge_project, its projection ok within `within` (> tol; else none: projectCurve's): for a curve off its
+ * surface by more than a tight tol, a p-curve fitted as tightly, as tess-cadio's meshes take it.
+ */
+int32_t cg_coedge_project_within(int32_t h, int32_t coedge, double tol, double within, const double* t, int32_t n) {
+  Entry* e = entry(h);
+  if (!e || coedge < 0 || coedge >= e->model.coedges()) return static_cast<int32_t>(Status::invalidModel);
+  const double edgeTol = edgeTolerance(h, e->model.coedgeEdge(coedge));
+  const bool kept = (!(tol > 0) || tol == edgeTol) && !(within > edgeTol);
+  Projection fresh;
+  if (!kept) projectCoedge(h, coedge, tol, fresh, within);
+  const Projection& p = kept ? projection(h, coedge) : fresh;
+  if (p.made) return p.made;
+  putProjection(p.p, p.twin, p.t0, p.t1, t, n);
+  return 0;
+}
+
+/**
  * The coedge's edge curve projected as the face API does (the file's comment), at tol (> 0, else the edge's
  * tolerance; at the edge's tolerance the face API's projection, made once and kept), into the scratch with the (u, v)
  * at the n parameters t, whether or not the model gives the coedge a p-curve: 0, or why not (a status, a face status).
  */
 int32_t cg_coedge_project(int32_t h, int32_t coedge, double tol, const double* t, int32_t n) {
-  Entry* e = entry(h);
-  if (!e || coedge < 0 || coedge >= e->model.coedges()) return static_cast<int32_t>(Status::invalidModel);
-  const bool kept = !(tol > 0) || tol == edgeTolerance(h, e->model.coedgeEdge(coedge));
-  Projection fresh;
-  if (!kept) projectCoedge(h, coedge, tol, fresh);
-  const Projection& p = kept ? projection(h, coedge) : fresh;
-  if (p.made) return p.made;
-  putProjection(p.p, p.twin, p.t0, p.t1, t, n);
-  return 0;
+  return cg_coedge_project_within(h, coedge, tol, 0, t, n);
 }
 
 /**
