@@ -23,27 +23,32 @@
  * point classification once built), last, on the healed model. `coincidentEdges` runs after the curves' fixes and
  * before orientShells: two consecutive edges of a loop leaving their vertex together and within their tolerance of each
  * other (or whose images on the face retrace each other) merged up to where they truly part, a face left with no area
- * removed (fix/coincident.ts; healing's one change of topology). `trimOvershoot` runs after coincidentEdges: two
+ * removed (fix/coincident.ts). `trimOvershoot` runs after coincidentEdges: two
  * consecutive edges of a loop in trouble whose curves cross within the part's uncertainty near their vertex and run on
  * past it trimmed at the crossing, the vertex moved there (fix/overshoot.ts). `vertexOnEdge` runs after trimOvershoot:
  * two loops of one face meeting at a point to rounding without a shared vertex there made to share one, the edge split
  * at the other loop's vertex, or two coincident vertices merged (fix/touch.ts). `vertexSplit` runs after strayPole,
  * before the curves' fixes: a vertex whose uses' joints each agree but meet at points apart given a vertex per point
  * (fix/split.ts). `looseSide` runs after orientShells: a loose face on a sphere or torus with one loop is given the
- * side its neighbours' regions say, its loop reversed where Part 42's side is the other (fix/side.ts). (The order is
- * also the healing row's bit order: a fix added goes last.)
+ * side its neighbours' regions say, its loop reversed where Part 42's side is the other (fix/side.ts). `poleClose`
+ * runs after vertexSplit, before the curves' fixes: a face whose one loop is one use of an edge between two vertices
+ * within their tolerance of a pole closed through the pole by two lines (fix/close.ts). `shortEdgeCollapse` (off by
+ * default) runs after poleClose: an edge shorter than its tolerance collapsed, its vertices merged, a face left with no
+ * loop removed (fix/collapse.ts). (The order is also the healing row's bit order: a fix added goes last.)
  */
 export const HEAL_FIXES = ['strayPole', 'pcurveMissingOnPlane', 'pcurveMissingOnElementary', 'pcurveMissingOnFreeForm',
   'pcurveReparam', 'pcurveReplace', 'pcurveEnds', 'edgeTolerance', 'vertexTolerance', 'orientShells', 'pcurveTight',
-  'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide'] as const;
+  'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide', 'poleClose',
+  'shortEdgeCollapse'] as const;
 export type HealFix = (typeof HEAL_FIXES)[number];
 
 /**
  * The fixes off unless asked for: the pcurveMissing fixes, since the face API and the tessellator project a missing
- * p-curve on demand, and the healed model stores one only where healing changes its edge.
+ * p-curve on demand, and the healed model stores one only where healing changes its edge; and shortEdgeCollapse, since
+ * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance.
  */
 export const FIXES_OFF_BY_DEFAULT: readonly HealFix[] = ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-  'pcurveMissingOnFreeForm'];
+  'pcurveMissingOnFreeForm', 'shortEdgeCollapse'];
 
 /**
  * Names a host's settings take for several fixes at once (a viewer's healOn=, stepconv's --heal-on): `pcurveMissing`,
@@ -94,7 +99,7 @@ export const PCURVE_FIT_TOLERANCE = 0.0025;
  * The version of what healing makes: bumped when the same model and options heal to other bytes, so a model healed by
  * another version is healed again from its source's values rather than taken as healed (the analysis's healing row).
  */
-export const HEAL_VERSION = 11;
+export const HEAL_VERSION = 12;
 
 /** The fixes as the analysis's healing row holds them: a bit per fix, in HEAL_FIXES order. */
 export function fixesMask(fixes: Iterable<HealFix>): number {

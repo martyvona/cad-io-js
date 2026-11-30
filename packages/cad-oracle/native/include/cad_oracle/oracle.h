@@ -168,6 +168,15 @@ struct Options {
    * (its loops have no p-curve to follow), the projections' cost spared.
    */
   bool projectMissing = true;
+  /**
+   * Projections for coedges without p-curves made elsewhere (tess-cadio's mesher's, as cad-geom's writePcurve
+   * writes them; records of a coedge's row, the count of numbers that follow, then those), taken by the face API in
+   * place of its own whether or not projectMissing (cad_geom_api.cpp's cg_model_give_projections): a free-form or swept
+   * face's area through them is flagged projectedBoundary, their errors in its boundary term. Viewed, not copied; read
+   * once, with the model.
+   */
+  const double* projections = nullptr;
+  size_t projectionsSize = 0;
 };
 
 /**

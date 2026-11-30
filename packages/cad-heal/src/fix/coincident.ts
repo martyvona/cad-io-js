@@ -26,11 +26,11 @@
 // loop in trouble. Not within the part's uncertainty: images leaving a corner at an angle stay within any distance
 // for about it over the angle, so at a part's 0.008 mm every corner under about 90 degrees would pass MIN_LENGTH.
 //
-// Healing's only fix that changes topology: rows are added, removed and renumbered, so the analysis keeps the source
-// model's buffer whole where this fix changed the model (its `source` table), and healing again starts from that. The
-// split uses keep their p-curves, cut at the split (at the edge's parameter where the p-curve runs at it, else at the
-// p-curve's point nearest the split's, within the tolerance; else they lose them, and the face API projects a bare
-// use); the merged edge's uses from the second edge's faces are bare.
+// A fix that changes topology (as vertexSplit, vertexOnEdge and poleClose do): rows are added, removed and
+// renumbered, so the analysis keeps the source model's buffer whole where this fix changed the model (its `source`
+// table), and healing again starts from that. The split uses keep their p-curves, cut at the split (at the edge's
+// parameter where the p-curve runs at it, else at the p-curve's point nearest the split's, within the tolerance; else
+// they lose them, and the face API projects a bare use); the merged edge's uses from the second edge's faces are bare.
 
 import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from 'cad-brep';
 import { Geometry, type GeomModule } from 'cad-geom';

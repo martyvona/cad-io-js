@@ -49,11 +49,12 @@ const DESKTOP_CEILING = 10_000_000;
 export const H_FLOOR = 200_000;
 export const H_MULTIPLE = 64;
 
+// (Rendering: (f) neither warned of nor an error, as thin triangles draw as well as any; its minAngle still asked.)
 const common = { k: { error: 1 }, j: { warn: 1 }, e: { warn: 1 }, h: { error: 1 }, l: { warn: 1 }, i: {} };
 export const TARGETS: Readonly<Record<TargetName, Target>> = {
   rendering: { name: 'rendering', ceiling: DESKTOP_CEILING, fallbackOn: 'error', meshing: { minAngle: deg(10) },
     levels: { ...common, a: { warn: 1 }, b: { warn: 1, errorFraction: 0.25 }, c: { warn: 1, error: 10 },
-      d: { warn: 1 }, m: { warn: 1, warnFraction: 0.001, errorFraction: 0.05 }, f: { warn: 1 }, g: { warn: 1 } } },
+      d: { warn: 1 }, m: { warn: 1, warnFraction: 0.001, errorFraction: 0.05 }, f: {}, g: { warn: 1 } } },
   manufacturing: { name: 'manufacturing', ceiling: DESKTOP_CEILING, fallbackOn: 'error',
     meshing: { minAngle: deg(10), elementaryStretchCap: 16 }, levels: { ...common, a: { error: 1 },
       b: { warn: 1, errorFraction: 0.15 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 },

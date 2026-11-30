@@ -141,6 +141,7 @@ public:
     s.singularities(sing);
     for (const Singularity& g : sing)
       if (g.kind != Singularity::normalVanishes) poles_.push_back(g.point);
+    vanishing_ = vanishingCorners(s, uv, tolerance);
     {
       const SurfaceDomain D = s.domain();
       if (std::isfinite(D.u.lo) && std::isfinite(D.u.hi) && std::isfinite(D.v.lo) && std::isfinite(D.v.hi)) {
@@ -166,6 +167,13 @@ public:
         if (!(std::fabs(x - g.at) <= 1e-9 * (r.hi - r.lo))) continue;
         for (int l = 0; l <= kGrid; l++) valid_[g.isoU ? at(k, l) : at(l, k)] = false;
       }
+    }
+    // So is the node nearest a corner where a partial vanishes (vanishingCorners): its curvature 1 / that partial.
+    for (const VanishingCorner& c : vanishing_) {
+      auto nearest = [](double x, Interval r) {
+        return std::clamp(static_cast<int>(std::lround((x - r.lo) / (r.hi - r.lo) * kGrid)), 0, kGrid);
+      };
+      valid_[at(nearest(c.uv.x, box_.x), nearest(c.uv.y, box_.y))] = false;
     }
     // Nodes at a degenerate point take a valid neighbour's (the nearest along the row or column).
     for (int pass = 0; pass < 2 * kGrid; pass++) {
@@ -217,6 +225,7 @@ public:
     const Metric2 g = interpolated(p);
     return std::sqrt(std::max(0.0, g.a * g.c - g.b * g.b));
   }
+  Metric2 gridMetric(Vec2 p) const override { return interpolated(p); }
   void setCreases(std::vector<Crease> lines) override { creases_ = std::move(lines); }
   void setHoldThin(bool hold) override { holdThin_ = hold; }
   bool holdThin_ = false;
@@ -233,7 +242,7 @@ public:
     // nodes whose |S_u| differ many times, is far finer across u in 3D than the point's own, and a 3D floor of the two
     // would pull the size along v down with it.)
     Metric2 g = interpolated(p), m, I;
-    if (!own(p, m, &I)) return g;
+    if (nearVanishing(p) || !own(p, m, &I)) return g;
     const Metric2 r = elementary_ ? floored(intersect(g, flooredIn3d(m, I, kFloor)), kUvFloor)
       : floored(intersect(g, m), kFloor);
     // (On a narrow face with Deflections::narrowSize, no size past it every way in 3D. A deviation held to the width
@@ -679,6 +688,17 @@ private:
           const double l2 = dot(e, e), w = l2 > 0 ? std::clamp(dot(p[i] - a, e) / l2, 0.0, 1.0) : 0;
           if (norm(p[i] - (a + w * e)) <= floor_) return true;
         }
+    return false;
+  }
+
+  /**
+   * Whether p is within a grid cell of a corner where a partial vanishes (vanishingCorners), each way: the point's own
+   * metric there has the curvature 1 / that partial too.
+   */
+  bool nearVanishing(Vec2 p) const {
+    const double cu = (box_.x.hi - box_.x.lo) / kGrid, cv = (box_.y.hi - box_.y.lo) / kGrid;
+    for (const VanishingCorner& c : vanishing_)
+      if (std::fabs(p.x - c.uv.x) <= cu && std::fabs(p.y - c.uv.y) <= cv) return true;
     return false;
   }
 
@@ -1408,6 +1428,8 @@ private:
   bool plane_ = false;
   /** The surface's poles' and apexes' points. */
   std::vector<Vec3> poles_;
+  /** The surface's corners where a partial vanishes (vanishingCorners). */
+  std::vector<VanishingCorner> vanishing_;
   double tolerance_;
   /** The part's deviation check's limit for this face (PartMesher's checkDeviation): max(d, the face's tolerance). */
   double within_;
@@ -1420,6 +1442,52 @@ private:
 };
 
 } // namespace
+
+std::vector<VanishingCorner> vanishingCorners(const Surface& s, Box2 uv, double tol) {
+  std::vector<VanishingCorner> out;
+  if (!(uv.x.hi > uv.x.lo) || !(uv.y.hi > uv.y.lo) || !std::isfinite(uv.x.hi - uv.x.lo + uv.y.hi - uv.y.lo))
+    return out;
+  constexpr int kGrid = 5;
+  std::vector<double> su, sv;
+  for (int i = 0; i < kGrid; i++)
+    for (int j = 0; j < kGrid; j++) {
+      SurfacePoint q;
+      if (s.eval(uv.x.lo + (uv.x.hi - uv.x.lo) * (i + 0.5) / kGrid, uv.y.lo + (uv.y.hi - uv.y.lo) * (j + 0.5) / kGrid,
+        1, q) != Status::ok) continue;
+      su.push_back(norm(q.du)), sv.push_back(norm(q.dv));
+    }
+  if (su.empty()) return out;
+  auto median = [](std::vector<double>& x) {
+    std::nth_element(x.begin(), x.begin() + x.size() / 2, x.end());
+    return x[x.size() / 2];
+  };
+  const double mu = median(su), mv = median(sv);
+  std::vector<Singularity> sing;
+  s.singularities(sing);
+  // (The surface's breaks' crossings, its domain's corners among them, within the box widened by 1% each way: a
+  // face reaching a patch's corner has its boundary's box end a sliver short of it, where its vertex's inversion
+  // landed. At most kMost each way.)
+  constexpr size_t kMost = 64;
+  const SurfaceDomain D = s.domain();
+  const double mx = 0.01 * (uv.x.hi - uv.x.lo), my = 0.01 * (uv.y.hi - uv.y.lo);
+  const Range ru{std::max(D.u.lo, uv.x.lo - mx), std::min(D.u.hi, uv.x.hi + mx)};
+  const Range rv{std::max(D.v.lo, uv.y.lo - my), std::min(D.v.hi, uv.y.hi + my)};
+  if (!(ru.hi >= ru.lo) || !(rv.hi >= rv.lo)) return out;
+  std::vector<double> us, vs;
+  s.breaks(ru, rv, us, vs);
+  if (us.size() > kMost || vs.size() > kMost) return out;
+  for (double u : us)
+    for (double v : vs) {
+      SurfacePoint q;
+      if (s.eval(u, v, 1, q) != Status::ok) continue;
+      if (!(norm(q.du) < 1e-3 * mu || norm(q.dv) < 1e-3 * mv)) continue;
+      bool collapsed = false;
+      for (const Singularity& g : sing)
+        collapsed = collapsed || (g.kind != Singularity::normalVanishes && norm(g.point - q.p) <= tol);
+      if (!collapsed) out.push_back({{u, v}, q.p});
+    }
+  return out;
+}
 
 Status foldNormal(const Surface& s, double u, double v, double tol, Vec3& n, bool* folded) {
   if (folded) *folded = false;

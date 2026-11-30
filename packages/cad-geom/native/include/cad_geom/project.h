@@ -217,6 +217,24 @@ inline double offSurfaceLimit(double tol, double deflection) {
 }
 
 /**
+ * A p-curve as numbers, to hand it to another copy of the same model (another module's: tess-cadio's mesher gives its
+ * projections to cad-oracle's face API): its status and how it was made, its seams, offSurface, error and the rest of
+ * Pcurve, then its pieces and its seam twin's (writePiece each). Appended to `out`.
+ */
+void writePcurve(const Pcurve& p, std::vector<double>& out);
+/**
+ * A piece as numbers: t, kind, poleLine, from, to, certainty, error, the counts of reals and ints, affine, reals,
+ * ints. Appended to `out` (cad_geom_api.cpp's projections into the scratch write pieces so too).
+ */
+void writePiece(const PcurvePiece& q, std::vector<double>& out);
+/**
+ * writePcurve's numbers back, from in[0..n): the p-curve, its pieces' curves made again (a kind-0 piece's a view of
+ * `curve`, the 3D curve it was projected from, which must outlive it), and `used` the numbers read. False where the
+ * numbers aren't one (too few, a count or a kind out of range, a piece's curve not made), `out` then unspecified.
+ */
+bool readPcurve(const double* in, size_t n, std::shared_ptr<const Curve> curve, Pcurve& out, size_t& used);
+
+/**
  * For a p-curve on a seam: whether a use of it takes `seamTwin` (the higher copy) rather than `pieces`. The face's
  * material is to the left of its loops in (u, v) where its sense is the surface's (to the right otherwise), so a use
  * whose left side is +u (seamU) or +v (seamV) has the material above it and takes the lower copy. `useForward`: the

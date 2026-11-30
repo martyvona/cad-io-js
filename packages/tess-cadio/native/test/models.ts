@@ -532,6 +532,41 @@ export function sideWobble(y = 1.001): BrepBuilder {
 }
 
 /**
+ * Two unit squares on z = 0 either side of y = 0, sharing their edge along it: a polyline from (0, 0) that folds back
+ * on itself in a Z, (0.6, 0), (0.4, 0.0002), (1, 0), its turns not antiparallel in (u, v). pastEndPair: the shared
+ * edge's curve instead runs on past its end vertex (1, 0), (0.5, 0), (1.003, 0.0005), (1.006, 0.001), its last sample but one
+ * past the vertex beyond the tolerance (a single turn back, a V).
+ */
+export function foldedEdgePair(past = false): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.001 });
+  const s = b.addSurface({ kind: 'plane', position: AXIS });
+  const c = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, -1, 0], [1, -1, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const line = (i: number, j: number) => {
+    const p = c[i]!, q = c[j]!;
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: p, direction: [q[0]! - p[0]!, q[1]! - p[1]!, 0],
+      magnitude: 1 }), start: v[i]!, end: v[j]!, sameSense: true, range: [0, 1] });
+  };
+  const fold = b.addEdge({ curve: b.addCurve({ kind: 'polyline', points: past ? [c[0]!, [0.5, 0, 0],
+    [1.003, 0.0005, 0], [1.006, 0.001, 0]] : [c[0]!, [0.6, 0, 0], [0.4, 0.0002, 0], c[1]!] }), start: v[0]!, end: v[1]!,
+    sameSense: true, range: [0, 3] });
+  const face = (coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) =>
+    b.addFace({ surface: s, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] });
+  const above = face([{ edge: fold, orientation: 'forward' }, { edge: line(1, 2), orientation: 'forward' },
+    { edge: line(2, 3), orientation: 'forward' }, { edge: line(3, 0), orientation: 'forward' }]);
+  const below = face([{ edge: fold, orientation: 'reversed' }, { edge: line(0, 4), orientation: 'forward' },
+    { edge: line(4, 5), orientation: 'forward' }, { edge: line(5, 1), orientation: 'forward' }]);
+  const shell = b.addShell({ kind: 'open', faces: [{ face: above, sense: true }, { face: below, sense: true }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
+/**
+ * rpbp's part #2700's B-spline face #49488 and plane #49523, healed, sharing edge #22464, a B-spline whose curve folds
+ * back on itself in a Z about 0.005 mm long near (-23.69, -16.42, -5.89).
+ */
+export const foldedEdgeCut = (): BrepBuilder => cut('rpbp-folded-edge.cbr');
+
+/**
  * A unit disc on z = 0 bounded by a closed edge with no 3D curve (its p-curve the circle, its use's range 0 to
  * 2 pi), and inside it an internal use of an edge with no curve and no vertices: the p-curve line from (-0.5, 0),
  * its use's range 0.2 to 0.8.
@@ -2125,6 +2160,98 @@ export function skewPatch(): BrepBuilder {
 }
 
 /**
+ * A biquadratic B-spline patch 10 mm square, bulging 2 mm at its middle, whose two poles at its corner (0, 0) along u
+ * are 1.5e-3 mm apart: S_u there 3e-3 against about 10 elsewhere (3e-4 of it, as bug29979_firetherm_12 #14259's), the
+ * surface not collapsed (S_u is not small along u = 0 or v = 0 off the corner). Bounded by its four sides (its
+ * iso-curves, p-curves on the domain's sides), so its vertex sits on the corner exactly (#14259's, healed).
+ */
+export function vanishingCornerPatch(): BrepBuilder {
+  const b = new BrepBuilder();
+  const z = [[0, 0, 0], [0, 4, 0], [0, 0, 0]];
+  const P = [0, 1, 2].map((i) => [0, 1, 2].map((j) => [5 * i, 5 * j, z[i]![j]!]));
+  P[1]![0] = [1.5e-3, 0, 0];
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 2, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [3, 3], poles: P, uClosed: false, vClosed: false, selfIntersect: false,
+    form: 'unspecified' });
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const vs = [P[0]![0]!, P[2]![0]!, P[2]![2]!, P[0]![2]!].map((point) => b.addVertex({ point }));
+  // (Each side's iso-curve from corner k to k + 1: its poles the surface's along it.)
+  const rows = [[0, 1, 2].map((i) => P[i]![0]!), [0, 1, 2].map((j) => P[2]![j]!), [2, 1, 0].map((i) => P[i]![2]!),
+    [2, 1, 0].map((j) => P[0]![j]!)];
+  const coedges: Coedge[] = rows.map((poles, k) => {
+    const a = uv[k]!, c = uv[(k + 1) % 4]!;
+    const curve = b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3], poles, closed: false,
+      selfIntersect: false, form: 'unspecified' });
+    const edge = b.addEdge({ curve, start: vs[k]!, end: vs[(k + 1) % 4]!, sameSense: true, range: [0, 1] });
+    return { edge, orientation: 'forward' as const, pcurve: b.addCurve(line2(a, [c[0]! - a[0]!, c[1]! - a[1]!])) };
+  });
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
+ * The part of a sphere's lower half (radius 5) from u = 0 to `w`, between the meridians there (u = 0 going down,
+ * u = w coming up), joined at the pole by an edge 2e-12 mm long whose p-curve runs along the pole's row from u = 0 to
+ * w, and closed by the equator: every use with its p-curve, the domain the rectangle u 0 to w by v -pi/2 to 0, its
+ * area 25 w. At w = 2 pi (seamPairPoleEdge) the meridians are two edges either side of the seam on one curve
+ * (trj3_s1-al #6704's #52 and #53); at 2 (poleEdgeLune) a lune.
+ */
+function poleEdgeSector(w: number): BrepBuilder {
+  const b = new BrepBuilder();
+  const R = 5, pole = [0, 0, -R], whole = Math.abs(w - 2 * Math.PI) < 1e-12;
+  const dir = (u: number) => [Math.cos(u), Math.sin(u), 0];
+  const e0 = b.addVertex({ point: [R, 0, 0] }), ew = whole ? e0 : b.addVertex({ point: dir(w).map((x) => R * x) });
+  const p0 = b.addVertex({ point: pole });
+  const p1 = b.addVertex({ point: [0, 1, 2].map((k) => pole[k]! + 2e-12 * dir(w)[k]!) });
+  // (The meridian at u: R (cos t dir(u) - sin t z), t 0 at the equator to pi / 2 at the pole.)
+  const meridian = (u: number) => b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0],
+    axis: [-Math.sin(u), Math.cos(u), 0], xDir: dir(u) }, radius: R });
+  const down = b.addEdge({ curve: meridian(0), start: e0, end: p0, sameSense: true, range: [0, Math.PI / 2] });
+  const up = b.addEdge({ curve: meridian(whole ? 0 : w), start: ew, end: p1, sameSense: true,
+    range: [0, Math.PI / 2] });
+  const row = b.addEdge({ curve: b.addCurve(line2(pole, dir(w))), start: p0, end: p1, sameSense: true,
+    range: [0, 2e-12] });
+  const equator = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: R }), start: e0, end: ew,
+    sameSense: true, range: [0, w] });
+  const coedges: Coedge[] = [
+    { edge: down, orientation: 'forward', pcurve: b.addCurve(line2([0, 0], [0, -1])) },
+    { edge: row, orientation: 'forward', pcurve: b.addCurve({ kind: 'line', point: [0, -Math.PI / 2],
+      direction: [1, 0], magnitude: w / 2e-12 }) },
+    { edge: up, orientation: 'reversed', pcurve: b.addCurve(line2([w, 0], [0, -1])) },
+    { edge: equator, orientation: 'reversed', pcurve: b.addCurve(line2([0, 0], [1, 0])) }];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: AXIS, radius: R }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+export const seamPairPoleEdge = (): BrepBuilder => poleEdgeSector(2 * Math.PI);
+export const poleEdgeLune = (): BrepBuilder => poleEdgeSector(2);
+
+/**
+ * A quarter disc of radius 4 in z = 0 (its sides on the x and y axes, its arc from (4, 0, 0) to (0, 4, 0)) on a flat
+ * bilinear B-spline, no p-curves: with `skew`, the rhombus with corners (0, -4), (12, 2), (0, 8), (-12, 2), u and v
+ * along (12, 6) and (-12, 6) (not orthogonal, so its metric in (u, v) has a cross term, the sides running diagonally
+ * in (u, v)); else the rectangle x -12 to 12, y -4 to 8, u and v along x and y. The same face either way.
+ */
+export function quarterDiscPatch(skew: boolean): BrepBuilder {
+  const b = new BrepBuilder();
+  const [O, U, V] = skew ? [[0, -4, 0], [12, 6, 0], [-12, 6, 0]] : [[-12, -4, 0], [24, 0, 0], [0, 12, 0]];
+  const P = (u: number, v: number) => [0, 1, 2].map((k) => O[k]! + u * U[k]! + v * V[k]!);
+  const surface = b.addSurface({ kind: 'bspline', uDegree: 1, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [2, 2], vMultiplicities: [2, 2], poles: [0, 1].map((u) => [0, 1].map((v) => P(u, v))),
+    uClosed: false, vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const o = b.addVertex({ point: [0, 0, 0] }), a = b.addVertex({ point: [4, 0, 0] });
+  const c = b.addVertex({ point: [0, 4, 0] });
+  const side = (start: number, end: number, d: number[]) => b.addEdge({ curve: b.addCurve(line2([0, 0, 0], d)), start,
+    end, sameSense: true, range: [0, 4] });
+  const arc = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: 4 }), start: a, end: c,
+    sameSense: true, range: [0, Math.PI / 2] });
+  const coedges: Coedge[] = [{ edge: side(o, a, [1, 0, 0]), orientation: 'forward' },
+    { edge: arc, orientation: 'forward' }, { edge: side(o, c, [0, 1, 0]), orientation: 'reversed' }];
+  sheet(b, b.addFace({ surface, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
  * A patch of the cylinder of radius 5 about z (u from 0 to 1, z from 0 to 10) whose bottom edge is a cubic B-spline
  * along the arc at radius 5 + `off` (the Bezier arc's poles), z wiggling by +/-0.5 at its inner poles, its tolerance
  * 0.01; the top the circle's arc at z = 10, the sides lines down to the bottom's ends. No p-curves. coarseProjection:
@@ -3344,6 +3471,51 @@ function cut(file: string): BrepBuilder {
  * mends into one turned triangle collapseTurned can't, where after it none is left.
  */
 export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
+/**
+ * bug24383 #11's B-spline faces #11252 and #11253, smaller than its uncertainty of 0.0508 (their boundaries crossing
+ * themselves in (u, v)), with every face sharing an edge with them, unhealed.
+ */
+export const underToleranceCut = (): BrepBuilder => cut('bug24383-under-tolerance.cbr');
+/**
+ * Faces on z = 0 under an uncertainty of 0.05: a 10 mm triangle, its side from (0, 0) to (0.03, 0) shared with one
+ * 0.03 mm across (all its points within the tolerance of each other); apart from them a triangle with legs of 0.045
+ * (its box's diagonal under sqrt 3 x the tolerance, its hypotenuse 0.064 past it), a dart 0.03 across whose loop
+ * starts at a corner beside its dent (fanned from there, a triangle turned), a square 0.03 across with a square
+ * hole 0.01 across, a kite 0.04 long and 0.004 wide whose loop starts at a tip (fanned along its length, two
+ * needles), and a square 0.03 across with a vertex at its middle; their ids 1 to 7.
+ */
+export function underToleranceTriangles(): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.05 });
+  const pts = [[0, 0, 0], [0.03, 0, 0], [10, 0, 0], [0, 10, 0], [0, -0.03, 0], [20, 0, 0], [20.045, 0, 0],
+    [20, 0.045, 0], [30.03, 0, 0], [30.012, 0.012, 0], [30, 0.03, 0], [30, 0, 0], [40, 0, 0], [40.03, 0, 0],
+    [40.03, 0.03, 0], [40, 0.03, 0], [40.01, 0.01, 0], [40.01, 0.02, 0], [40.02, 0.02, 0], [40.02, 0.01, 0],
+    [50, 0, 0], [50.02, -0.002, 0], [50.04, 0, 0], [50.02, 0.002, 0], [60, 0, 0], [60.03, 0, 0], [60.03, 0.03, 0],
+    [60, 0.03, 0], [60.015, 0.015, 0]];
+  const v = pts.map((point) => b.addVertex({ point }));
+  const plane = b.addSurface({ kind: 'plane', position: AXIS });
+  const edge = (i: number, j: number) => {
+    const p = pts[i]!, q = pts[j]!, l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+    const line = b.addCurve({ kind: 'line', point: p, direction: [(q[0]! - p[0]!) / l, (q[1]! - p[1]!) / l, 0],
+      magnitude: 1 });
+    return b.addEdge({ curve: line, start: v[i]!, end: v[j]!, sameSense: true, range: [0, l] });
+  };
+  const shared = edge(0, 1);
+  type Use = { edge: number; orientation: 'forward' | 'reversed' };
+  let id = 0;
+  const face = (coedges: Use[], hole: Use[] = []) => b.addFace({ id: ++id, surface: plane, sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges },
+      ...(hole.length ? [{ kind: 'edge' as const, bound: 'inner' as const, sense: true, coedges: hole }] : [])] });
+  const f = (edge: number) => ({ edge, orientation: 'forward' as const });
+  const ring = (...k: number[]) => k.map((i, j) => f(edge(i, k[(j + 1) % k.length]!)));
+  const faces = [face([f(shared), f(edge(1, 2)), f(edge(2, 3)), f(edge(3, 0))]),
+    face([f(edge(0, 4)), f(edge(4, 1)), { edge: shared, orientation: 'reversed' }]), face(ring(5, 6, 7)),
+    face(ring(8, 9, 10, 11)), face(ring(12, 13, 14, 15), ring(16, 17, 18, 19)), face(ring(20, 21, 22, 23)),
+    b.addFace({ id: ++id, surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+      coedges: ring(24, 25, 26, 27) }, { kind: 'vertex', bound: 'inner', sense: true, vertex: v[28]! }] })];
+  const shell = b.addShell({ kind: 'open', faces: faces.map((face) => ({ face, sense: true })) });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  return b;
+}
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
@@ -3393,7 +3565,10 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
-  planeHoleOnly, cornerFoldTightAgainst, skewPatch, ballWithFlat: () => ballWithFlat(),
+  planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
+  quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
+  underToleranceTriangles,
+  poleEdgeLune, ballWithFlat: () => ballWithFlat(),
   ballWithFlatCap: () => ballWithFlat(true), ballAlone: () => ballWithFlat(false, 'none'),
   ballFlatSameWay: () => ballWithFlat(false, 'same'),
   ballFlippedCap: () => ballWithFlat(false, 'flippedCap'), roof: () => roof(), roofJunction: () => roof(0, 1, true),
@@ -3407,6 +3582,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   doubledStrip: () => doubledStrip(),
   clampedCorner: () => clampedCorner(),
   clampedCornerTight: () => clampedCorner(0.01), sideWobble: () => sideWobble(), lineWobble: () => sideWobble(0.9),
+  foldedEdgePair: () => foldedEdgePair(), pastEndPair: () => foldedEdgePair(true), foldedEdgeCut,
   bandTwoSlots, poleDip, poleDipFar: () => poleDipFar(), poleDipFarLoose: () => poleDipFar(2e-3, 0.01), lensPlane,
   cylinderVast: () => halfCylinder(0, 'none', 8000, 22600), cylinderLong: () => halfCylinder(0, 'none', 2, 4000),
   cornerFoldTight, pcurveShortHair, pcurveShortFar, pcurveShortStart, bsplineTubeTinyArc, bsplineDome,

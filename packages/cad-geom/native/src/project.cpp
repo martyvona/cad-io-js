@@ -646,4 +646,87 @@ bool seamUseTakesTwin(const Pcurve& p, bool useForward, bool faceSameSense) {
   return false;
 }
 
+void writePiece(const PcurvePiece& q, std::vector<double>& out) {
+  out.insert(out.end(), {q.t.lo, q.t.hi, double(q.kind), q.poleLine ? 1.0 : 0.0, q.from.x, q.from.y, q.to.x, q.to.y,
+    double(q.certainty), q.error, double(q.reals.size()), double(q.ints.size())});
+  out.insert(out.end(), q.affine, q.affine + 9);
+  out.insert(out.end(), q.reals.begin(), q.reals.end());
+  out.insert(out.end(), q.ints.begin(), q.ints.end());
+}
+
+void writePcurve(const Pcurve& p, std::vector<double>& out) {
+  out.insert(out.end(), {double(p.status), double(p.method), double(p.certainty), p.seamU ? 1.0 : 0.0,
+    p.seamV ? 1.0 : 0.0, p.offSurface, p.offSpan.lo, p.offSpan.hi, p.stopped ? 1.0 : 0.0, p.stopAt, p.stopDistance,
+    double(p.stopWhy), p.error, double(p.endCheck[0]), double(p.endCheck[1]), double(p.tAmbiguous.size()),
+    double(p.endAlternatives[0].size()), double(p.endAlternatives[1].size()), double(p.pieces.size()),
+    double(p.seamTwin.size())});
+  out.insert(out.end(), p.tAmbiguous.begin(), p.tAmbiguous.end());
+  for (const std::vector<Vec2>& a : p.endAlternatives)
+    for (Vec2 uv : a) out.push_back(uv.x), out.push_back(uv.y);
+  for (const std::vector<PcurvePiece>* v : {&p.pieces, &p.seamTwin})
+    for (const PcurvePiece& q : *v) writePiece(q, out);
+}
+
+namespace {
+
+/** A count read as a double: a whole number in [0, most], else -1. */
+long countOf(double x, long most) {
+  return x >= 0 && x <= static_cast<double>(most) && x == std::floor(x) ? static_cast<long>(x) : -1;
+}
+
+bool readPiece(const double* in, size_t n, size_t& at, const std::shared_ptr<const Curve>& curve, PcurvePiece& q) {
+  if (n - at < 21) return false;
+  const double* h = in + at;
+  const long kind = countOf(h[2], CBR_CURVE_POLYLINE), nr = countOf(h[10], static_cast<long>(n)),
+    ni = countOf(h[11], static_cast<long>(n)), cert = countOf(h[8], static_cast<long>(Certainty::none));
+  if (kind < 0 || nr < 0 || ni < 0 || cert < 0 || static_cast<size_t>(21 + nr + ni) > n - at) return false;
+  q.t = {h[0], h[1]}, q.kind = static_cast<int>(kind), q.poleLine = h[3] != 0, q.from = {h[4], h[5]},
+  q.to = {h[6], h[7]}, q.certainty = static_cast<Certainty>(cert), q.error = h[9];
+  std::copy(h + 12, h + 21, q.affine);
+  q.reals.assign(h + 21, h + 21 + nr);
+  q.ints.clear();
+  for (long i = 0; i < ni; i++) {
+    const double x = h[21 + nr + i];
+    if (!(x == std::floor(x) && std::fabs(x) <= 2147483647.0)) return false;
+    q.ints.push_back(static_cast<int32_t>(x));
+  }
+  at += 21 + nr + ni;
+  return q.poleLine || project::build(q, curve);
+}
+
+} // namespace
+
+bool readPcurve(const double* in, size_t n, std::shared_ptr<const Curve> curve, Pcurve& out, size_t& used) {
+  constexpr size_t kHead = 20;
+  if (n < kHead) return false;
+  const long N = static_cast<long>(n), status = countOf(in[0], static_cast<long>(Status::invalidModel)),
+    method = countOf(in[1], static_cast<long>(PcurveMethod::traced)),
+    cert = countOf(in[2], static_cast<long>(Certainty::none)), why = countOf(in[11], static_cast<long>(StopWhy::fold)),
+    e0 = countOf(in[13], static_cast<long>(EndCheck::vertexOff)),
+    e1 = countOf(in[14], static_cast<long>(EndCheck::vertexOff)), na = countOf(in[15], N),
+    a0 = countOf(in[16], N), a1 = countOf(in[17], N), np = countOf(in[18], N), nt = countOf(in[19], N);
+  if (status < 0 || method < 0 || cert < 0 || why < 0 || e0 < 0 || e1 < 0 || na < 0 || a0 < 0 || a1 < 0 || np < 0 ||
+    nt < 0 || kHead + na + 2 * (a0 + a1) > n)
+    return false;
+  out = Pcurve{};
+  out.status = static_cast<Status>(status), out.method = static_cast<PcurveMethod>(method),
+  out.certainty = static_cast<Certainty>(cert), out.seamU = in[3] != 0, out.seamV = in[4] != 0,
+  out.offSurface = in[5], out.offSpan = {in[6], in[7]}, out.stopped = in[8] != 0, out.stopAt = in[9],
+  out.stopDistance = in[10], out.stopWhy = static_cast<StopWhy>(why), out.error = in[12],
+  out.endCheck[0] = static_cast<EndCheck>(e0), out.endCheck[1] = static_cast<EndCheck>(e1);
+  size_t at = kHead;
+  out.tAmbiguous.assign(in + at, in + at + na);
+  at += na;
+  for (int k = 0; k < 2; k++)
+    for (long i = 0; i < (k ? a1 : a0); i++, at += 2) out.endAlternatives[k].push_back({in[at], in[at + 1]});
+  for (int k = 0; k < 2; k++)
+    for (long i = 0; i < (k ? nt : np); i++) {
+      PcurvePiece q;
+      if (!readPiece(in, n, at, curve, q)) return false;
+      (k ? out.seamTwin : out.pieces).push_back(std::move(q));
+    }
+  used = at;
+  return true;
+}
+
 } // namespace cadgeom

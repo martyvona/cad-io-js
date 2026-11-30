@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "cad_geom/project.h"
 #include "cad_geom/surface.h"
 #include "tess_cadio/expected_counts.h"
 #include "tess_cadio/part.h"
@@ -45,6 +46,11 @@ struct Result {
    * last meshing (FaceMesh::capExpected): 6 numbers each.
    */
   std::vector<double> reported;
+  /**
+   * The uses this mesh projected (EdgeMesh::projection), as the area oracle takes them (cad-geom's
+   * cg_model_give_projections: a coedge's row, the count that follows, writePcurve's numbers), where asked for.
+   */
+  std::vector<double> projections;
   std::string diag;
 };
 Result result;
@@ -79,6 +85,7 @@ bool countInsertions = false;
 bool countAngles = false;
 // Whether the next calls list each face's poles in the diagnostics ("poles").
 bool listPoles = false;
+bool giveProjections = false;
 // PartOptions::countExpected for the next calls.
 bool countExpected = false;
 // PartOptions::failCapped and failTurnedOver for the next calls.
@@ -93,6 +100,8 @@ double areaBalance = PartOptions{}.areaBalance;
 double thinTiltLimit = PartOptions{}.thinTiltLimit;
 // PartOptions::collapseNeedles for the next calls.
 bool collapseNeedles = PartOptions{}.collapseNeedles;
+// PartOptions::fanUnderTolerance for the next calls.
+bool fanUnderTolerance = PartOptions{}.fanUnderTolerance;
 // PartOptions::failFoldedFans for the next calls.
 bool failFoldedFans = PartOptions{}.failFoldedFans;
 // PartOptions::consistentFans and apexCorners for the next calls.
@@ -174,6 +183,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.areaBalance = areaBalance;
   opts.thinTiltLimit = thinTiltLimit;
   opts.collapseNeedles = collapseNeedles;
+  opts.fanUnderTolerance = fanUnderTolerance;
   opts.failFoldedFans = failFoldedFans;
   opts.consistentFans = consistentFans, opts.apexCorners = apexCorners;
   opts.analysis = analysis, opts.analysisSize = analysisSize;
@@ -191,7 +201,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 19; }
+int tc_api_version() { return 21; }
 
 /**
  * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
@@ -254,6 +264,11 @@ void tc_set_count_angles(int on) { countAngles = on != 0; }
  */
 void tc_set_list_poles(int on) { listPoles = on != 0; }
 /**
+ * Whether the next calls give the uses they projected for the area oracle (tc_projections; default 0): the p-curves
+ * the mesh's edges were placed by, so the oracle measures those faces without projecting them again.
+ */
+void tc_set_give_projections(int on) { giveProjections = on != 0; }
+/**
  * Whether the next calls give each meshed face's triangles as its own size metric expects them
  * (PartOptions::countExpected) in the diagnostics ("expected"; default 0).
  */
@@ -277,8 +292,10 @@ void tc_set_area_balance(double limit) { areaBalance = limit >= 0 ? limit : Part
  * the next calls (PartOptions::thinTiltLimit; default 0, never); a negative value the default.
  */
 void tc_set_thin_tilt_limit(double limit) { thinTiltLimit = limit >= 0 ? limit : PartOptions{}.thinTiltLimit; }
-/** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 0. */
+/** Whether the next calls collapse their faces' needles (PartOptions::collapseNeedles); default 1. */
 void tc_set_collapse_needles(int on) { collapseNeedles = on != 0; }
+/** Whether the next calls fan faces smaller than the part's tolerance (PartOptions::fanUnderTolerance); default 1. */
+void tc_set_fan_under_tolerance(int on) { fanUnderTolerance = on != 0; }
 /**
  * Whether the next calls keep a face whose defect is small rather than failing it (PartOptions::keepDefects: a few
  * turned triangles, a little past its deflection, at its point cap; its defect in the diagnostics' "kept"); default 1.
@@ -319,7 +336,7 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
     js_progress(p.phase, p.row >= 0 ? faceId[p.row] : 0, p.row, p.round, p.facesDone, p.facesTotal);
   };
   PartMesher pm(m, opts);
-  std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, sampled, againstSense,
+  std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, fanned, sampled, againstSense,
     holesOnly;
   std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount;
   // (Each face kept with a defect, PartOptions::keepDefects: [id, turned, deviation over max(d, tol), capped 0/1, past
@@ -438,6 +455,7 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       }
       if (fm.sampled) sampled.push_back(faceId[f]);
       if (fm.seamUnsettled) unsettled.push_back(faceId[f]);
+      if (fm.fannedUnderTolerance) fanned.push_back(faceId[f]);
       if (fm.againstSense) againstSense.push_back(faceId[f]);
       if (fm.holesOnly) holesOnly.push_back(faceId[f]);
       if (fm.foldsRepaired) folded.push_back(faceId[f]), folds += static_cast<uint32_t>(fm.foldsRepaired);
@@ -511,6 +529,17 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       result.edgeAngles.push_back(angle);
     }
   }
+  if (giveProjections)
+    for (int c = 0; c < m.coedges(); c++) {
+      const Pcurve* p = nullptr;
+      bool twin = false;
+      double within = 0;
+      if (!pm.edges().projection(c, p, twin, within)) continue;
+      const size_t at = result.projections.size();
+      result.projections.insert(result.projections.end(), {double(c), 0});
+      writePcurve(*p, result.projections);
+      result.projections[at + 1] = double(result.projections.size() - at - 2);
+    }
   // The loose items, as the other backends give them: a curve item's polylines over its whole domain (a composite's
   // segments each one; their id the item's, else the curve's), a wire body's edges each as its samples (the edge's
   // id; one its EdgeMesh didn't sample within the criteria left out), a point item's point. (Surface items are faces:
@@ -570,7 +599,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   fallbacks += "]";
   result.diag = "{\"failed\":" + ids(failed) + ",\"failedRows\":" + ids(failedRows) + ",\"failedStatus\":" +
     ids(failedStatus) + ",\"failedCause\":" + causes + ",\"refused\":" + ids(refused) +
-    ",\"unsplit\":" + ids(unsplit) + ",\"unsettled\":" + ids(unsettled) + ",\"sampled\":" + ids(sampled) +
+    ",\"unsplit\":" + ids(unsplit) + ",\"unsettled\":" + ids(unsettled) + ",\"fanned\":" + ids(fanned) +
+    ",\"sampled\":" + ids(sampled) +
     ",\"againstSense\":" + ids(againstSense) + ",\"holesOnly\":" + ids(holesOnly) + ",\"folded\":" + ids(folded) +
     ",\"ringBlocked\":" + ids(ringBlocked) + ",\"ringBlockedRounds\":" + ids(ringBlockedRounds) +
     ",\"splitsDropped\":" + ids(dropped) + ",\"splitsDroppedCount\":" + ids(droppedCount) + ",\"capped\":" +
@@ -621,6 +651,9 @@ int tc_expected_counts(const uint8_t* data, int size, double linear, double angu
 const double* tc_expected_out() { return expectedOut.data(); }
 
 int tc_num_reported() { return static_cast<int>(result.reported.size() / 6); }
+/** tc_set_give_projections' records: their numbers in all, and where they are. */
+int tc_num_projections() { return static_cast<int>(result.projections.size()); }
+const double* tc_projections() { return result.projections.data(); }
 const double* tc_reported() { return result.reported.data(); }
 
 int tc_num_vertices() { return static_cast<int>(result.positions.size() / 3); }
@@ -650,7 +683,8 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
 /**
  * The last call's diagnostics: {"failed": [face ids], "failedRows", "failedStatus" (each one's result.h Status: an
  * empty triangulation counts as invalidModel), "failedCause" (each one's FaceMesh::cause), "refused", "unsplit",
- * "unsettled", "sampled" (faces whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
+ * "unsettled", "fanned" (faces fanned from their boundary: FaceMesh::fannedUnderTolerance), "sampled" (faces
+ * whose deviation accept() sampled rather than bounded: SurfaceCriteria::bounded),
  * "refusedBy" (the refused triangles by why: criteria.h's Refusal as indices, [0] unused), "inserted" (with
  * tc_set_count_insertions, the meshed faces' Steiner points by what queued them: part.h's FaceMesh::inserted, summed),
  * "thin" and "thinArea" (with tc_set_count_angles, per meshed face with triangles under the minimum angle, 13 numbers
