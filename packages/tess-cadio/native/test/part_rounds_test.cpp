@@ -592,10 +592,13 @@ TEST_CASE("freezeCapped: a face frozen at its cap while its neighbour still spli
 
 TEST_CASE("retryStretch: a sliver, its boundary farther from its surface than it is wide, not retried for its patch "
   "ratio, which then says nothing of it") {
-  // lanternSliver: lanternBand's circles 0.3 outside the tube, the band 0.16 across; at d 0.1 its ratio is past 1.1.
+  // lanternSliver: lanternBand's circles 0.3 outside the tube, the band 0.16 across; at d 0.1 its ratio is past 1.1
+  // (thinTiltLimit off: it would mesh it again holding its thin triangles, the ratio then under 1.1).
   cadgeom::Model m = load("lanternSliver");
   REQUIRE(m.ok());
-  PartMesher pm(m, options(0.1, 0.26));
+  PartOptions o = options(0.1, 0.26);
+  o.thinTiltLimit = 0;
+  PartMesher pm(m, o);
   const FaceMesh& fm = pm.face(0);
   REQUIRE(fm.status == cadgeom::Status::ok);
   CHECK(fm.patchRatio > 1.1);
@@ -771,13 +774,14 @@ bool sameMesh(const FaceMesh& a, const FaceMesh& b) {
 }
 }  // namespace
 
-TEST_CASE("thinTiltLimit (off by default): a face over its patch meshed again holding its thin triangles; one it "
+TEST_CASE("thinTiltLimit (0.02 by default): a face over its patch meshed again holding its thin triangles; one it "
   "can't keep (newly capped) put back bit for bit; faces within the limit untouched") {
   // smallTorusPatch: a small torus's patch (R 2.269, r 0.254), a little over its patch at d 0.1.
   cadgeom::Model m = load("smallTorusPatch");
   REQUIRE(m.ok());
   PartOptions o = options(0.1, 15 * M_PI / 180);
-  REQUIRE(o.thinTiltLimit == 0);
+  CHECK(o.thinTiltLimit == 0.02);
+  o.thinTiltLimit = 0;
   PartMesher off(m, o);
   REQUIRE(off.face(0).status == cadgeom::Status::ok);
   CHECK_EQ(off.thinRemeshed(), 0);
@@ -812,6 +816,7 @@ TEST_CASE("thinTiltLimit (off by default): a face over its patch meshed again ho
     cadgeom::Model n = load(name);
     REQUIRE(n.ok());
     PartOptions p = options(0.1, 15 * M_PI / 180);
+    p.thinTiltLimit = 0;
     PartMesher a(n, p);
     p.thinTiltLimit = 0.01;
     PartMesher b(n, p);

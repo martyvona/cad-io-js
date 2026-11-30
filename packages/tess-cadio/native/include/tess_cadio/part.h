@@ -329,7 +329,7 @@ struct PartOptions {
    * most half as far over its patch (the triangles it still refuses judged as any face's); else put back as it was.
    * Where any is kept, the rounds once more and areaBalance again (the neighbours whose edges they split). 0: never.
    */
-  double thinTiltLimit = 0;
+  double thinTiltLimit = 0.02;
 };
 
 /** FaceMesh::thinByAngle's bins: under 1, 2, 5, 8 and 10 degrees, and the rest. */
