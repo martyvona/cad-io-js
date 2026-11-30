@@ -262,6 +262,15 @@ export class Oracle {
     this.h = -1;
   }
   [Symbol.dispose](): void { this.dispose(); }
+  // WebKit (Safari, every iOS browser) has no Symbol.dispose: bundlers lower `using` to a helper that falls back to
+  // Symbol.for('Symbol.dispose') there, where the method above is keyed "undefined" and every `using` would throw
+  // "Object is not disposable". So the fallback key gets the method too.
+  static {
+    if (Symbol.dispose === undefined) {
+      Object.defineProperty(this.prototype, Symbol.for('Symbol.dispose'), { configurable: true, writable: true,
+        value(this: Oracle) { this.dispose(); } });
+    }
+  }
 
   private live(): number {
     if (this.h < 0) throw new Error('cad-oracle: the Oracle is disposed');
