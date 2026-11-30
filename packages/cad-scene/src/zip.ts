@@ -12,6 +12,7 @@
 // triangles cover what the face's mesh covered, as close to its points.
 
 import type { BrepData } from 'cad-brep';
+import { joinEdges } from './join.ts';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
 import { recordSewn } from './records.ts';
 import type { Diagnostic } from './scene.ts';
@@ -154,8 +155,13 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
   for (const face of [...faces].sort((x, y) => x - y)) {
     const row = d.face.id.indexOf(face), t = tris.get(face);
     if (row < 0 || !t?.length) continue;
-    // Its loops' coedges: open (to be zipped), free (its other faces without triangles: no mesh to meet, only the
-    // polyline), joined.
+    // Its loops' coedges: open (its mesh without the edge's polyline, or open by openEdges: to be zipped against its
+    // neighbour's), free (its mesh without the polyline, its other faces without triangles: no mesh to meet, only the
+    // polyline), joined. (Its own mesh judged, not openEdges alone: an edge whose other face only the sliver fill
+    // meshed can be left unjudged, or joined without its points.)
+    const own = new Set(meshEdges(t).keys());
+    const lacks = (P: readonly V3[]) => P.some((p, i) => i + 1 < P.length && kp(p) !== kp(P[i + 1]!)
+      && !own.has(pair(kp(p), kp(P[i + 1]!))));
     const loops: Use[][] = [];
     let bad = '';
     for (let k = d.face.firstLoop[row]!, end = k + d.face.loopCount[row]!; k < end && !bad; k++) {
@@ -173,11 +179,12 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
         }
         const others = us.filter((x) => x !== face);
         let kind: Use['kind'] = 'joined';
-        if (open.has(id)) {
+        if (P && lacks(P) && others.length && others.every((x) => !meshed(x))) kind = 'free';
+        else if (open.has(id) || (P && lacks(P))) {
           if (others.length !== 1 || faces.has(others[0]!) || !P) { bad = 'an open edge not shared with the other '
             + 'backend\'s face alone'; break; }
           kind = 'open';
-        } else if (P && others.length && others.every((x) => !meshed(x))) kind = 'free';
+        }
         cs.push({ id, P, kind, ends: [from, to].filter((v) => v >= 0).map((v) => ({ p: vpoint(v), tol: vtol(v) })) });
       }
       loops.push(cs);
@@ -300,8 +307,12 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
           const cB = j + 1 < sideB.length ? [sideA[i]!, sideB[j + 1]!, sideB[j]!] : undefined;
           const good = (c: Corner[] | undefined) => !!c && (flat(c) || s * facing(c) > 0);
           const gA = good(cA), gB = good(cB);
-          const takeA = gA && (!gB || dist(pos(sideA[i + 1]!), pos(sideB[j]!)) <= dist(pos(sideA[i]!),
-            pos(sideB[j + 1]!)));
+          // (Neither side on to its last point while the other has more than one to go: the face's end is fanned
+          // from the points before it, not from a corner on its own line.)
+          const lastA = i + 2 === sideA.length && j + 2 < sideB.length, lastB = j + 2 === sideB.length
+            && i + 2 < sideA.length;
+          const takeA = gA && (!gB || (lastB ? true : lastA ? false : dist(pos(sideA[i + 1]!), pos(sideB[j]!))
+            <= dist(pos(sideA[i]!), pos(sideB[j + 1]!))));
           if (takeA) { band.push(cA!); i++; } else if (gB) { band.push(cB!); j++; } else ok = false;
         }
         if (ok) return band.filter((c) => !flat(c)).map((c) => (s > 0 ? c : [c[0]!, c[2]!, c[1]!]));
@@ -438,14 +449,19 @@ export function zippedMessage(n: number, faces: readonly number[]): string {
 }
 
 /**
- * zipFaces on a result whose diagnostics say it's open along edges (openEdgesCount), its diagnostics made to say what
- * is left: the open-edge errors replaced by one for the edges still open, and a note of those zipped. Its triage
- * records get each face's edges still open (recordSewn).
+ * zipFaces on a result whose diagnostics say it's open along edges (openEdgesCount), before it's joined: of `faces`,
+ * those with an edge the exact join would leave open (joinEdges), zipped along every edge of theirs whose polyline
+ * their mesh lacks (so the join never moves their points first). Its diagnostics made to say what is left: the
+ * open-edge errors replaced by one for the edges still open, and a note of those zipped. Its triage records get each
+ * face's edges still open (recordSewn).
  */
 export function zipResult(d: BrepData, r: TessellationResult, deflection: number, faces: ReadonlySet<number>):
   TessellationResult {
   if (!faces.size || !openEdgesCount(r.diagnostics)) return r;
-  const z = zipFaces(d, r, deflection, faces);
+  const users = edgeUsers(d), need = new Set<number>();
+  for (const e of joinEdges(d, r, deflection).open) for (const f of users.get(e) ?? []) if (faces.has(f)) need.add(f);
+  if (!need.size) return r;
+  const z = zipFaces(d, r, deflection, need);
   if (!z.zipped.length) return r;
   const diagnostics: Diagnostic[] = [{ severity: 'info', message: zippedMessage(z.zipped.length, z.faces) },
     ...r.diagnostics.filter((x) => !openEdgesCount([x]))];

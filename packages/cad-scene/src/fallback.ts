@@ -155,8 +155,8 @@ export function pastLimits(r: TessellationResult): number[] {
  * part, whichever is the better (compareVerdicts: kind by kind, a face missing worst; the primary's on a tie), or the
  * primary's with the faces it meshes wrongly the fallback's (the per-face fallback, unless `perFace` is false). The
  * result says which (`backend`), with a warning naming what was wrong with the primary's, or an info diagnostic where
- * the fallback's was no better. Each result is joined (joinResult), a composite's faces from the fallback zipped
- * where the join leaves them open (zipResult), its sliver faces filled (fillResult) and its solids' shells facing into
+ * the fallback's was no better. Each result is joined (joinResult; a composite's faces from the fallback that the join
+ * would leave open zipped first, zipResult), its sliver faces filled (fillResult) and its solids' shells facing into
  * the material turned over (orientResult) before it's judged, unless `join`, `zip`, `fill` or `orient` is false. Both
  * are asked for measures (to judge by) and edges (to join by), which the result keeps only if the request asked. Both
  * start at init (a worker pool starts one worker then, the rest as requests come).
@@ -171,9 +171,11 @@ export class FallbackTessellator implements Tessellator {
   readonly perFace: boolean;
   /** Whether faces no backend meshed are filled where slivers (fillResult) before results are judged. */
   readonly fill: boolean;
+  /** Whether that fill also takes faces narrower than their own tolerance; tessellateScene's `fillTolerance`. */
+  readonly fillTolerance: boolean;
   /**
-   * Whether the per-face fallback's faces taken from the fallback are zipped (zipResult) along the edges the join
-   * leaves open between them and the primary's faces, before the composite is judged.
+   * Whether the per-face fallback's faces taken from the fallback that the join would leave open against the
+   * primary's faces are zipped (zipResult) before the composite is joined and judged.
    */
   readonly zip: boolean;
   /** Whether solids' shells facing into the material are turned over (orientResult) before results are judged. */
@@ -186,13 +188,14 @@ export class FallbackTessellator implements Tessellator {
   readonly judgeDeviation: boolean;
 
   constructor(primary: Tessellator, fallback: Tessellator,
-    opts: { join?: boolean; perFace?: boolean; fill?: boolean; zip?: boolean; orient?: boolean;
-      judgeDeviation?: boolean } = {}) {
+    opts: { join?: boolean; perFace?: boolean; fill?: boolean; fillTolerance?: boolean; zip?: boolean;
+      orient?: boolean; judgeDeviation?: boolean } = {}) {
     this.primary = primary;
     this.fallback = fallback;
     this.join = opts.join ?? true;
     this.perFace = opts.perFace ?? true;
     this.fill = opts.fill ?? true;
+    this.fillTolerance = opts.fillTolerance ?? true;
     this.zip = opts.zip ?? true;
     this.orient = opts.orient ?? true;
     this.judgeDeviation = opts.judgeDeviation ?? false;
@@ -269,12 +272,12 @@ export class FallbackTessellator implements Tessellator {
     const ask = { ...req, measures: true, ...((this.join || this.fill) && model ? { edges: true } : {}),
       ...(req.target ? { records: true } : {}) };
     const healed = shellsOriented(req.analysis);
-    // (`taken`: a composite's faces from the fallback, zipped where the join leaves them open.)
+    // (`taken`: a composite's faces from the fallback, zipped first where the join would leave them open.)
     const tidy = (r: TessellationResult, t: Tessellator | string, taken?: ReadonlySet<number>) => {
       if (!model) return r;
-      const j0 = this.join ? joinResult(model, r, req.linearDeflection) : r;
-      const j = this.zip && taken ? zipResult(model, j0, req.linearDeflection, taken) : j0;
-      const f = this.fill ? fillResult(model, j, req.linearDeflection) : j;
+      const z = this.zip && taken ? zipResult(model, r, req.linearDeflection, taken) : r;
+      const j = this.join ? joinResult(model, z, req.linearDeflection) : z;
+      const f = this.fill ? fillResult(model, j, req.linearDeflection, { byTolerance: this.fillTolerance }) : j;
       return this.orient ? orientResult(model, f, req.linearDeflection, healed
         ? { backend: typeof t === 'string' ? t : `${t.info.name} ${t.info.version}` } : undefined) : f;
     };

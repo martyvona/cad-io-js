@@ -107,6 +107,11 @@ export interface TessellateOptions {
    * for edges (the rims), which the meshes keep only if `edges` asks. Default true; false leaves those faces out.
    */
   fill?: boolean;
+  /**
+   * With `fill`, also fill faces wider than the deflection that are narrower than their own tolerance (fill.ts's
+   * faceTolerance: the largest of the face's, its edges' and their vertices'). Default true.
+   */
+  fillTolerance?: boolean;
   /** Called after each part, in the order parts finish, for progress reporting. */
   onPart?: (part: number, mesh: Mesh | undefined, done: number, total: number) => void;
 }
@@ -394,7 +399,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
       if (records && !r.records) r = { ...r, records: faceRecords({ linearDeflection,
         ...(minAngle !== undefined ? { minAngle } : {}) }, r, brep.model) };
       if (join) r = joinResult(brep.model, r, linearDeflection);
-      if (fill) r = fillResult(brep.model, r, linearDeflection);
+      if (fill) r = fillResult(brep.model, r, linearDeflection, { byTolerance: opts.fillTolerance ?? true });
       if (opts.orient ?? true) r = orientResult(brep.model, r, linearDeflection, shellsOriented(brep.analysis)
         ? { backend: r.backend ?? backend } : undefined);
       if ((join || fill) && !opts.edges) { r = { ...r }; delete r.edges; delete r.edgePositions; }

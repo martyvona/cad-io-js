@@ -15,7 +15,8 @@ export { edgeUsers, openEdges, openEdgesCount, openEdgesDiagnostic, openEdgesMes
 export { notManifoldCount, notManifoldDiagnostic, notManifoldMessage, reported, shellDefects, shellsManifold,
   type ShellDefects } from './manifold.ts';
 export { composeResults } from './compose.ts';
-export { failedMessage, FILL_WIDTH, filledMessage, fillFaces, fillResult, type Filled } from './fill.ts';
+export { failedMessage, faceTolerance, FILL_WIDTH, filledMessage, fillFaces, fillResult, type Filled }
+  from './fill.ts';
 export { AREA, CHECK, RECORDS_VERSION, composeRecords, DEFAULT_MIN_ANGLE, EXPECTED, faceRecords, ORIENTATION, type RecordInputs,
   recordFilled, recordOriented, recordsFromJson, recordSewn, recordsJson, shareExpected } from './records.ts';
 export { chooseFace, type ClassifyContext, classify, classifyAll, compareFaces, CRITERIA, type Criterion,
