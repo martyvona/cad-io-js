@@ -1263,13 +1263,21 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     hover();
   };
   // A right-click or long press on the view: the node there gets the tree's menu and the tree's focus (outlined), the
-  // selection left as it is; on nothing, no menu and no focus.
+  // selection left as it is; on nothing, no menu, the cursor where it was, its node's highlight gone.
+  const cursorOff = () => {
+    cursorNode = undefined;
+    hover();
+  };
   viewer.onContextPick = (hit, at) => {
     const nodes = viewer.nodes;
     if (!nodes || !panel) return;
     const id = picked(nodes, panel, hit);
+    if (id === undefined) {
+      cursorOff();
+      return;
+    }
     panel.setFocus(id);
-    if (id !== undefined) nodeMenu(id, at.clientX, at.clientY, true, () => pickList(at.clientX, at.clientY));
+    nodeMenu(id, at.clientX, at.clientY, true, () => pickList(at.clientX, at.clientY));
   };
   // Pick...: everything along the line of sight through the point the view's menu was asked for, at the pick level
   // (pick-list.ts), the nodes there selected as the tree's rows are (recorded as the list's selections), the row
@@ -1306,8 +1314,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     const nodes = viewer.nodes;
     if (!nodes || !panel) return;
     const id = picked(nodes, panel, hit);
-    // The tree's focus (outlined) on what was clicked, or none.
-    panel.setFocus(id);
+    // The tree's focus (outlined) on what was clicked; on nothing, where it was, its node's highlight gone.
+    if (id !== undefined) panel.setFocus(id);
+    else cursorOff();
     // What's picked is what the view then turns about, the view as it is.
     if (hit) viewer.orbitAbout(hit.point);
     const add = keys.add || selection.multi;

@@ -1716,9 +1716,9 @@ await check('tree menu hide and show', async () => {
 });
 // The view's context menu and the tree's focus: a right-click on a part (the mouse unmoved) opens the tree's menu for
 // it, the selection unchanged, the tree's focus (outlined) on its row, revealed in a folded tree; its Hide hides that
-// part alone; on nothing, no menu and the focus back on the first root; a right-drag (a pan) no menu; a long press
-// with a finger the menu, its lift no pick; a left click moves the focus to what it picks, or back to the first root
-// on nothing; at the detail level, a face's, edge's or vertex's.
+// part alone; on nothing, no menu and the focus where it was; a right-drag (a pan) no menu; a long press with a finger
+// the menu, its lift no pick; a left click moves the focus to what it picks, and leaves it on nothing; at the detail
+// level, a face's, edge's or vertex's.
 await check('view context menu', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -1737,7 +1737,9 @@ await check('view context menu', async () => {
       await frame();
       const menu = [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
       const f = document.querySelector('#tree .tree-row.focused');
-      return { menu, focused: f ? +f.dataset.id : null, selected: [...ui.selected()] };
+      const h = viewer.highlights.highlight;
+      return { menu, focused: f ? +f.dataset.id : null, selected: [...ui.selected()],
+        lit: h.outline.length + h.marks.length };
     };
     const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     // A point over a part (as a click picks it), and one over nothing.
@@ -1760,6 +1762,10 @@ await check('view context menu', async () => {
     out.hid = { part: !!m.ownOverride(part)?.hidden, other: !!m.ownOverride(other)?.hidden };
     ui.setOverride(part, {});
     await cadViewer.idle();
+    // (The part the cursor's on highlighted, until a right-click on nothing.)
+    ui.panel().setFocus(other);
+    ui.panel().setFocus(part);
+    out.beforeEmpty = await look();
     rightClick(empty.x, empty.y);
     out.rightEmpty = await look();
     // A long press: the menu while the finger is down, no pick when it lifts, even at once (within a tap's time).
@@ -1797,21 +1803,23 @@ await check('view context menu', async () => {
     out.drag = await look();
     escape();
     return out;
-  })()`) as { after: Record<string, unknown> & Record<'right' | 'rightEmpty' | 'drag' | 'press' | 'lifted' | 'turned' |
-    'left' | 'leftEmpty' | 'detail', { menu: string[]; focused: number | null; selected: number[] }> };
+  })()`) as { after: Record<string, unknown> & Record<'right' | 'rightEmpty' | 'beforeEmpty' | 'drag' | 'press' |
+    'lifted' | 'turned' |
+    'left' | 'leftEmpty' | 'detail', { menu: string[]; focused: number | null; selected: number[]; lit: number }> };
   const a = r.after, j = JSON.stringify(a);
   const other = JSON.stringify([a.other]);
   expect(a.right?.menu[0] === 'Hide' && a.right.menu.includes('Select children') && a.right.focused === a.part &&
     JSON.stringify(a.right.selected) === other, `a right-click on a part: ${j}`);
   expect(JSON.stringify(a.hid) === '{"part":true,"other":false}', `its Hide: ${j}`);
-  expect(a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === a.root, `a right-click on nothing: ${j}`);
+  expect(a.beforeEmpty.lit > 0 && a.rightEmpty.menu.length === 0 && a.rightEmpty.focused === a.part
+    && a.rightEmpty.lit === 0, `a right-click on nothing: the cursor where it was, its highlight gone: ${j}`);
   expect(a.drag.menu.length === 0, `a right-drag: ${j}`);
   expect(a.press.menu[0] === 'Hide' && a.press.focused === a.part && JSON.stringify(a.lifted.selected) === other &&
     (a.liftedAfter as number) < 600,
     `a long press: ${j}`);
   expect(a.turned.menu.length === 0, `a finger that moves: ${j}`);
   expect(a.left.focused === a.part && JSON.stringify(a.left.selected) === JSON.stringify([a.part]) &&
-    a.leftEmpty.focused === a.root && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
+    a.leftEmpty.focused === a.part && a.leftEmpty.selected.length === 0, `left clicks: ${j}`);
   expect(a.detail.menu[0] === 'Hide' && ['face', 'edge', 'curve', 'vertex', 'point'].includes(a.detailKind as string) &&
     a.detail.selected.length === 0, `at the detail level: ${j}`);
   return undefined;
@@ -2229,7 +2237,7 @@ await check('tree arrow keys', async () => {
 // (the click after the drag swallowed); a press on another row and a move, no drag; a click on the cursor's row
 // without a move selects it as before; dragged past the tree's bottom, the rows scroll, the cursor on the last row in
 // view; the arrows move it, highlighting; the mouse over another row highlights that instead (the latest wins); a
-// click on nothing in the view puts it back on the first root, nothing highlighted; its node folded away, on the
+// click on nothing in the view leaves it where it is, nothing highlighted; its node folded away, on the
 // ancestor drawn. A finger dragging it (the phone): the same, the page not scrolled for it (its row
 // `touch-action: none`, others not). Pick...'s list: a drag of its cursor moves its alert, the selection unchanged.
 await check('tree cursor drag', async () => {
@@ -2320,7 +2328,7 @@ await check('tree cursor drag', async () => {
       return ${look};
     })()`;
     out.arrow = await evaluate(sessionId, arrow('ArrowDown'));
-    // A click on nothing in the view: back on the first root, nothing highlighted (the mouse there).
+    // A click on nothing in the view: the cursor where it was, nothing highlighted (the mouse there).
     const spots = await evaluate(sessionId, `(() => {
       const b = viewer.renderer.domElement.getBoundingClientRect(), m = viewer.nodes;
       let part;
@@ -2335,9 +2343,9 @@ await check('tree cursor drag', async () => {
     await mouse('mousePressed', empty[0], empty[1], { buttons: 1, clickCount: 1 });
     await mouse('mouseReleased', empty[0], empty[1], { clickCount: 1 });
     out.nothing = await evaluate(sessionId, look);
-    // The arrows with the mouse over nothing in the view (right, from the root: its first child): the cursor's node;
-    // then the mouse over a part there: the part instead.
-    out.keysAgain = await evaluate(sessionId, arrow('ArrowRight'));
+    // The arrows with the mouse over nothing in the view (up, from where the cursor stayed): the cursor's node; then
+    // the mouse over a part there: the part instead.
+    out.keysAgain = await evaluate(sessionId, arrow('ArrowUp'));
     if (spots.part) {
       await mouse('mouseMoved', spots.part.x, spots.part.y, { button: 'none' });
       out.viewHover = { ...await evaluate(sessionId, look) as Look, part: spots.part.id,
@@ -2420,10 +2428,11 @@ await check('tree cursor drag', async () => {
   const arrow = a.arrow as Look;
   expect(arrow.cursor !== released.cursor && arrow.lit > 0 && arrow.details.includes(
     `Name: ${arrow.names[arrow.cursor!]} `), `the arrow down, the mouse over another row: ${JSON.stringify(arrow)}`);
-  expect(a.nothing.cursor === a.nothing.root && a.nothing.lit === 0, `a click on nothing: ${
+  expect(a.nothing.cursor === arrow.cursor && a.nothing.lit === 0, `a click on nothing: ${
     JSON.stringify(a.nothing)}`);
   const again = a.keysAgain as Look;
-  expect(again.cursor !== again.root && again.lit > 0 && again.details.includes(`Name: ${again.names[again.cursor!]} `),
+  expect(again.cursor !== a.nothing.cursor && again.lit > 0
+    && again.details.includes(`Name: ${again.names[again.cursor!]} `),
     `the arrows again: ${JSON.stringify(again)}`);
   const vh = a.viewHover as Look & { partName: string };
   expect(!!vh && vh.lit > 0 && vh.cursor === again.cursor && vh.details.includes(`Name: ${vh.partName} `),
@@ -2469,7 +2478,7 @@ await check('tree cursor drag', async () => {
       return null;
     })()`) as { x: number; y: number; id: number } | null;
     const onPart = part ? { ...await tap(part.x, part.y), part } : undefined;
-    // A tap on nothing in the view: the cursor back on the first root, nothing highlighted.
+    // A tap on nothing in the view: the cursor where it was (the part tapped), nothing highlighted.
     const empty = await evaluate(sessionId, `(() => {
       const c = viewer.renderer.domElement, b = c.getBoundingClientRect();
       for (let i = 9; i > 0; i--) for (let k = 9; k > 0; k--) {
@@ -2490,7 +2499,7 @@ await check('tree cursor drag', async () => {
     `[${p.after.cursor}]`, `a finger's drag: ${JSON.stringify(p.after)}`);
   const op = p.onPart;
   expect(!!op && op.cursor === op.part.id && op.lit > 0, `a finger's tap on a part: ${JSON.stringify(op)}`);
-  expect(!!p.tapped && p.tapped.cursor === p.tapped.root && p.tapped.lit === 0,
+  expect(!!p.tapped && !!op && p.tapped.cursor === op.part.id && p.tapped.lit === 0,
     `a finger's tap on nothing: ${JSON.stringify(p.tapped)}`);
   void j;
   return undefined;

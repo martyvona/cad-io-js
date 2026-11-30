@@ -234,8 +234,7 @@ export class TreePanel {
 
   /**
    * Moves the tree's cursor (the focus outline) to a node, its branches unfolded and its row scrolled into view, the
-   * selection left as it is (onCursor told if it moved); undefined: back on the first root (a click in the view on
-   * nothing), not scrolled to.
+   * selection left as it is (onCursor told if it moved); undefined: back on the first root, not scrolled to.
    */
   setFocus(id: number | undefined): void {
     const before = this.view.focused();
