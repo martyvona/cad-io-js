@@ -9,7 +9,7 @@
 // Settings, Advanced, "Show features for web developers", then Developer, "Allow remote automation". On any other
 // host it says it's skipped and exits 0.
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -28,6 +28,19 @@ const driver = [SAFARIDRIVER, '/System/Cryptexes/App/usr/bin/safaridriver'].find
 if (process.platform !== 'darwin' || !driver) {
   console.log(`safari check: skipped (${process.platform !== 'darwin' ? `not macOS: ${process.platform}`
     : 'no safaridriver'}); it needs macOS's Safari`);
+  process.exit(0);
+}
+
+// A locked screen stops Safari's page drawing, and every check would stall: skipped, with a warning that Safari wasn't
+// checked. (The session's root in the I/O registry has CGSSessionScreenIsLocked while it's locked.)
+let locked = false;
+try {
+  locked = /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(execFileSync('ioreg', ['-n', 'Root', '-d1', '-a'],
+    { encoding: 'utf8' }));
+} catch { /* unknown: tried */ }
+if (locked) {
+  console.log('safari check: WARNING: skipped, the screen is locked (Safari stops drawing its page): Safari NOT '
+    + 'checked; unlock the screen and run it again');
   process.exit(0);
 }
 
