@@ -5,8 +5,8 @@
 // (each way: the p-curve's points from the curve, the curve's from the p-curve's points). The tolerance the edge is
 // judged by is tolerance.h's rule, as the face API's.
 
-import type { BrepData } from 'cad-brep';
-import type { Geometry } from 'cad-geom';
+import type { BrepData } from '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
 
 /** Parameters sampled across a range (both ends included). */
 export const SAMPLES = 33;

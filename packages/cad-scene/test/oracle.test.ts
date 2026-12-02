@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder } from 'cad-brep';
+import { BrepBuilder } from '@ncotb/cad-brep';
 import { box, cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { areaMessage } from '../src/tessellate.ts';

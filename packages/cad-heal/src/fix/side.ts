@@ -14,8 +14,8 @@
 // MIN_NEAR mm of a sample counts there. The coedge rows change (no rows are added): the result carries the
 // permutation, its own inverse, as orientShells' turned faces do.
 
-import { type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, SURFACE_KIND } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, SURFACE_KIND } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
 import { turnFaces } from './shells.ts';
 
@@ -127,7 +127,7 @@ export function openPatch(g: Geometry, s: number, tol: number): boolean {
  * Whether face f's region is unambiguous, and which way round: 1 where its one loop's Part 42 side is its inside in
  * (u, v), -1 where it's the rest (the loop backwards), 0 where neither can be told (several loops, a loop round a
  * period, a surface closed). On a plane, cylinder, cone or extrusion the rest is unbounded; on a B-spline patch open
- * both ways it's bounded, but a trimmed patch is its loop's inside to every consumer (tess-cadio, OCCT, SMLib alike).
+ * both ways it's bounded, but a trimmed patch is its loop's inside to every consumer (tess-kerne, OCCT, SMLib alike).
  */
 function regionSign(g: Geometry, d: BrepData, f: number, tol: number): number {
   const s = d.face.surface[f]!, kind = d.surface.kind[s];

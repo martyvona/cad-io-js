@@ -1,7 +1,7 @@
 {
-  "name": "tess-cache",
-  "version": "0.3.0",
-  "description": "Caches cad-io-js tessellation results per part, in memory, in a directory (Node) or in IndexedDB (browsers)",
+  "name": "@ncotb/tess-cache",
+  "version": "0.4.0",
+  "description": "Caches kerne tessellation results per part, in memory, in a directory (Node) or in IndexedDB (browsers)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
@@ -12,12 +12,12 @@
     "./browser": "./src/browser.ts"
   },
   "dependencies": {
-    "cad-scene": "0.3.0"
+    "@ncotb/cad-scene": "0.4.0"
   },
   "devDependencies": {
-    "step-import": "0.3.0",
-    "tess-occt": "0.3.0",
-    "tess-smlib": "0.3.0",
-    "tess-workers": "0.3.0"
+    "@ncotb/step-import": "0.4.0",
+    "@ncotb/kerne-occt": "0.4.0",
+    "@ncotb/kerne-smlib": "0.4.0",
+    "@ncotb/tess-workers": "0.4.0"
   }
 }

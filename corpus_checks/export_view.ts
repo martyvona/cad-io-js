@@ -43,7 +43,7 @@ export const check: FileCheck<undefined, Tallies> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 2) * 1e6;
     workers = meshWorkers;
-    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers });
     await tess.init();
   },

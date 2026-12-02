@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { partInstances, sceneBounds, validate, type Mat4 } from 'cad-scene';
-import { rowCount } from 'cad-brep';
-import { parseStep } from 'step-parser';
+import { partInstances, sceneBounds, validate, type Mat4 } from '@ncotb/cad-scene';
+import { rowCount } from '@ncotb/cad-brep';
+import { parseStep } from '@ncotb/step-parser';
 import { importStep, type ImportProgress } from '../src/index.ts';
 
 const enc = new TextEncoder();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { BrepBuilder, type BrepData, decode, openBrep } from 'cad-brep';
+import { BrepBuilder, type BrepData, decode, openBrep } from '@ncotb/cad-brep';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { edgeUsers, FallbackTessellator, joinEdges, joinResult, manyFacesGap, manyFacesMessage, oracleMeasures,

@@ -14,8 +14,8 @@ import { failedPart, type Scene, type TessellationRequest, type TessellationResu
   from '../packages/cad-scene/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { CachedTessellator, FileStore, MemoryStore } from '../packages/tess-cache/src/node.ts';
-import { OcctTessellator } from '../packages/tess-occt/src/index.ts';
-import { SmlibTessellator } from '../packages/tess-smlib/src/index.ts';
+import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
+import { SmlibTessellator } from '../packages/kerne-smlib/src/index.ts';
 import { corpusFiles, repoDir } from './corpus.ts';
 import { hostLine } from '../scripts/host.ts';
 

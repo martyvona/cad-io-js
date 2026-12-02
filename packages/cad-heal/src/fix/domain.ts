@@ -6,7 +6,7 @@
 // caller measures the move on the surface (curves.ts), which its edge's tolerance then covers. Other kinds (conics)
 // are left.
 
-import { CURVE_KIND } from 'cad-brep';
+import { CURVE_KIND } from '@ncotb/cad-brep';
 import type { Curve2 } from '../edit.ts';
 
 /** A 2D curve placed on [u0, u1] x [v0, v1] (a side left open where its bound isn't finite). */

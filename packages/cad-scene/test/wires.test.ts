@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';
-import { BrepBuilder } from 'cad-brep';
+import { BrepBuilder } from '@ncotb/cad-brep';
 import { quads } from './meshes.ts';
 import { FallbackTessellator, oracleMeasures, tessellateScene, type Scene, type TessellationRequest,
   type TessellationResult, type Tessellator } from '../src/index.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type BrepData, decode } from 'cad-brep';
+import { type BrepData, decode } from '@ncotb/cad-brep';
 import { cube, withoutIds } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { openEdges, openEdgesCount, openEdgesDiagnostic, openEdgesMessage } from '../src/index.ts';

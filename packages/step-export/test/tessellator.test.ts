@@ -2,10 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder } from 'cad-brep';
+import { BrepBuilder } from '@ncotb/cad-brep';
 import { openEdgesMessage, oracleMeasures, type TessellationRequest, type TessellationResult, type Tessellator } from
-  'cad-scene';
-import { parseStep } from 'step-parser';
+  '@ncotb/cad-scene';
+import { parseStep } from '@ncotb/step-parser';
 import { cube, spheres, withoutIds } from '../../cad-brep/test/models.ts';
 import { quads } from '../../cad-scene/test/meshes.ts';
 import { STEP_ADAPTER, STEP_WRITER_VERSION, StepTessellator, stepPartBytes } from '../src/index.ts';

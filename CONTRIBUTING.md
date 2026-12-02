@@ -1,6 +1,6 @@
-# Contributing to cad-io-js
+# Contributing to kerne
 
-Thank you for considering a contribution. cad-io-js is licensed under the GNU Affero General Public License, version 3 only ([`LICENSE.txt`](LICENSE.txt)), except `packages/tess-occt`, which is LGPL-2.1 with the Open CASCADE exception, as OCCT is.
+Thank you for considering a contribution. kerne is licensed under the GNU Affero General Public License, version 3 only ([`LICENSE.txt`](LICENSE.txt)), except `packages/kerne-occt`, which is LGPL-2.1 with the Open CASCADE exception, as OCCT is.
 
 ## The Contributor License Agreement
 

@@ -1,0 +1,22 @@
+{
+  "name": "@ncotb/kerne-smlib",
+  "version": "0.4.0",
+  "description": "SMLib tessellation backend for kerne (B-rep models to meshes with face and edge ids), as WebAssembly",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "./build.sh"
+  },
+  "dependencies": {
+    "@ncotb/cad-scene": "0.4.0"
+  },
+  "devDependencies": {
+    "@ncotb/cad-brep": "0.4.0",
+    "@ncotb/step-import": "0.4.0",
+    "@ncotb/kerne-occt": "0.4.0",
+    "@ncotb/tess-workers": "0.4.0"
+  }
+}

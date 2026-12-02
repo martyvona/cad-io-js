@@ -9,7 +9,7 @@ import http from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultChrome } from '../../viewer/server/headless.ts';
+import { defaultChrome } from '../../kerne-gui/server/headless.ts';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const chrome = process.argv[2] ?? defaultChrome();
@@ -250,9 +250,10 @@ const server = http.createServer((q, s) => {
   const file = path.join(root, url.pathname);
   if (!file.startsWith(root + path.sep) || !file.endsWith('.ts') || !fs.existsSync(
     file)) return void s.writeHead(404).end();
-  // Bare specifiers of workspace packages (cad-scene, cad-brep, ...) to their sources, as a bundler resolves them;
-  // `from` and its specifier may be on separate lines (a long import folds there).
-  const js = stripTypeScriptTypes(fs.readFileSync(file, 'utf8')).replace(/from(\s+)'([a-z][\w-]*)'/g,
+  // Workspace packages' specifiers (@ncotb/cad-scene, ...) to their sources, as a bundler resolves them (a package's
+  // directory its name without the scope); `from` and its specifier may be on separate lines (a long import folds
+  // there).
+  const js = stripTypeScriptTypes(fs.readFileSync(file, 'utf8')).replace(/from(\s+)'@ncotb\/([\w-]+)'/g,
     (m, space: string, name: string) => fs.existsSync(path.join(root, 'packages', name, 'src/index.ts'))
       ? `from${space}'/packages/${name}/src/index.ts'` : m);
   s.writeHead(200, { 'content-type': 'text/javascript' }).end(js);

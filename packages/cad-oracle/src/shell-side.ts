@@ -3,7 +3,7 @@
 // sign of the shell's exact volume (the healing lane's), reconciled where both answer. Rows, not ids, as everywhere
 // in the B-rep APIs.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { type FaceSide, init, Oracle, type OracleModule, type PointClass, type Vec3 } from './index.ts';
 
 /** What a ShellSide answer rests on: for the rays, the point classified and the ray that decided. */

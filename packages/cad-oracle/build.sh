@@ -29,7 +29,7 @@ NODE=$(command -v node || true)
 # -ffp-contract=off: no fused multiply-adds (clang fuses by default on arm64, WebAssembly can't), so every target
 # computes the same.
 COMMON=(-std=c++20 -Wall -Wextra -ffp-contract=off -Inative/include -I$G/native/include -I../cad-brep/include
-  -isystem "$E" "-ffile-prefix-map=$ROOT/=cad-io-js/")
+  -isystem "$E" "-ffile-prefix-map=$ROOT/=kerne/")
 emsdk() { . ../../scripts/emsdk-env.sh "$ROOT"; }
 
 # compile <out dir> <compiler> <flags...> -- <source>...: objects named by the source's path.
@@ -103,7 +103,7 @@ SAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-r
 compile build/test/native/obj c++ "${SAN[@]}" "${COMMON[@]}" "${TI[@]}" -- $(gsrcs) $(srcs) $tests
 # cad-geom's vendored C as its build.sh compiles it: as C (cad-geom's native/third_party/README.md), sanitized alike.
 CSAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -std=gnu11 -w
-  -ffp-contract=off "-ffile-prefix-map=$ROOT/=cad-io-js/")
+  -ffp-contract=off "-ffile-prefix-map=$ROOT/=kerne/")
 rm -rf build/test/native/obj-c; mkdir -p build/test/native/obj-c
 for c in $(find $G/native/third_party -name '*.c' | sort); do
   cc "${CSAN[@]}" -c "$c" -o "build/test/native/obj-c/$(basename "$c" .c).o"

@@ -1,5 +1,5 @@
 // The 3D tolerances a part's geometry is judged by, the one rule the face API (cad_geom_api.cpp) and the tessellator
-// (tess-cadio) share: an edge's or a face's is the largest of the part's uncertainty (1e-5 mm where it gives none),
+// (tess-kerne) share: an edge's or a face's is the largest of the part's uncertainty (1e-5 mm where it gives none),
 // its own tolerance, and a floor of 1e-9 times the part's size (its vertices' box diagonal), so a gap at rounding
 // level is within it. A gap above them stays one (healing's to grow).
 #pragma once

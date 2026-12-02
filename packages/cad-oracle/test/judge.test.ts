@@ -1,7 +1,7 @@
 // areaOracle (the judging area oracle tess-workers' workers set) and shellVolumes (shells' exact orientation).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BrepBuilder } from 'cad-brep';
+import { BrepBuilder } from '@ncotb/cad-brep';
 import { box, cube, withVoid } from '../../cad-brep/test/models.ts';
 import { bsplineCylinder, line2 } from '../../cad-heal/test/models.ts';
 import { Geometry, init as initGeom } from '../../cad-geom/src/index.ts';

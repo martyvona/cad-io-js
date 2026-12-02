@@ -2,10 +2,10 @@
 // for measures, and names it in the backend's version; this thread keeps cad-scene's own.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { init as initGeom } from 'cad-geom';
-import { healPart } from 'cad-heal';
-import { AREA_ORACLE_ID } from 'cad-oracle';
-import { oracleMeasures } from 'cad-scene';
+import { init as initGeom } from '@ncotb/cad-geom';
+import { healPart } from '@ncotb/cad-heal';
+import { AREA_ORACLE_ID } from '@ncotb/cad-oracle';
+import { oracleMeasures } from '@ncotb/cad-scene';
 import { bsplineCylinder, line2 } from '../../cad-heal/test/models.ts';
 import { WorkerTessellator } from '../src/node.ts';
 

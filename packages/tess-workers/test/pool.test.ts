@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FallbackTessellator, failedPart, tessellateScene, TessellationError, type Scene, type TessellationRequest }
-  from 'cad-scene';
+  from '@ncotb/cad-scene';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

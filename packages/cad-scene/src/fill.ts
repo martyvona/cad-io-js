@@ -6,7 +6,7 @@
 // of more than one loop, with an edge not drawn, wider than both, whose fill is off their exact area, or (narrower than
 // the deflection) whose fill would fold aren't filled (said why).
 
-import { type BrepData, decode } from 'cad-brep';
+import { type BrepData, decode } from '@ncotb/cad-brep';
 import { faceFailures } from './mesh.ts';
 import { recordFilled } from './records.ts';
 import type { Diagnostic } from './scene.ts';

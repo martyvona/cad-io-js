@@ -3,7 +3,7 @@
 // says: a face meshed as its complement (with its area right), or wound against its neighbours, leaves every other
 // check quiet. Topology only: no self-intersection test.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { weld } from './mesh.ts';
 import type { Diagnostic } from './scene.ts';
 

@@ -1,4 +1,4 @@
-// OCCT's two routes for a part's B-rep model over the corpus: the native route (tess-occt's builder,
+// OCCT's two routes for a part's B-rep model over the corpus: the native route (kerne-occt's builder,
 // native/occt_build.cpp, then the STEP reader's healing) against the STEP route (the model written by step-export and
 // read by OCCT's reader), the library's two ways of giving OCCT a model. Per part:
 //   (a) both meshed by our OCCT backend (a tess-workers pool of the native route's backend, which takes both: the
@@ -7,7 +7,7 @@
 //       other's: inverted), wireframe curves by id (points), loose points by id and position, the native route's
 //       warnings and errors (faces that failed to mesh) where the part meshed, and time;
 //   (b) OCCT's points on every face's surface and every edge's curve at the same parameters, unhealed, from both
-//       routes' shapes (tess-occt's probe, build-probe.sh, skipped unbuilt: the written part read without shape
+//       routes' shapes (kerne-occt's probe, build-probe.sh, skipped unbuilt: the written part read without shape
 //       processing, the model built by the builder), apart by bucket relative to the part's size, over 1e-9 listed.
 //       The parameters are the STEP route's (each face's box from its vertices, each edge's range); the builder takes
 //       OCCT's parameterizations, so equal geometry gives equal points.
@@ -41,14 +41,14 @@ const PROBE_BINS = [0, 1e-15, 1e-12, 1e-9, 1e-6, 1e-3, Infinity];
 
 let maxBytes = 1000e6, pool: WorkerTessellator;
 
-// tess-occt's probe (build-probe.sh), if built.
+// kerne-occt's probe (build-probe.sh), if built.
 interface ProbeModule { HEAPU8: Uint8Array; HEAPF64: Float64Array; _malloc(n: number): number; _free(p: number): void;
   _occt_probe_read(p: number, n: number, root: number): number; _occt_probe_build(p: number, n: number): number;
   _occt_probe_faces(): number; _occt_probe_num_faces(): number; _occt_probe_edges(): number;
   _occt_probe_num_edges(): number; _occt_probe_diag(): number;
   _occt_probe_eval(q: number, n: number, out: number): void; UTF8ToString(p: number): string }
 let probe: ProbeModule | undefined;
-const PROBE = path.join(import.meta.dirname, '../packages/tess-occt/dist/occt_probe.mjs');
+const PROBE = path.join(import.meta.dirname, '../packages/kerne-occt/dist/occt_probe.mjs');
 /** The probe on a written part (root: its representation's id) or a model (root undefined). */
 const probeLoad = (bytes: Uint8Array, root?: number) => {
   const m = probe!, ptr = m._malloc(bytes.length);
@@ -201,7 +201,7 @@ const norm = (s: string) => s.replace(/#\d+/g, '#').replace(/\d+(\.\d+)?(e[-+]?\
 export const check: FileCheck<undefined, Result> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 1000) * 1e6;
-    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers: meshWorkers });
     await pool.init();
     if (fs.existsSync(PROBE)) {
@@ -406,7 +406,7 @@ if (import.meta.main) {
     console.log(`(b) OCCT's points at the same parameters: ${r.probeParts} parts, ${r.probePoints} points; apart by `
       + `(relative to the part's size) ${hist}; the farthest ${r.probeFarthest.sort((x, y) => parseFloat(y)
         - parseFloat(x)).slice(0, 5).join('; ') || 'none'}`);
-  } else console.log('(b) skipped: the probe isn\'t built (packages/tess-occt/build-probe.sh)');
+  } else console.log('(b) skipped: the probe isn\'t built (packages/kerne-occt/build-probe.sh)');
   if (plant) {
     const { parts, faces: fs_, seenA, seenB } = r.planted;
     console.log(`PLANT=${plant}: ${parts} parts, ${fs_.size} faces planted; seen by (a) at ${seenA.size} faces, by (b) `

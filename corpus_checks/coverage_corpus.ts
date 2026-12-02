@@ -1,4 +1,4 @@
-// Coverage: every face of every B-rep part through our own tessellator (tess-cadio), with OCCT (its native route) and
+// Coverage: every face of every B-rep part through our own tessellator (tess-kerne), with OCCT (its native route) and
 // SMLib run beside it as references, each in a tess-workers pool at the medium profile (PROFILE). Nothing is skipped
 // for a reference failing: the parts and faces where OCCT or SMLib fail are where ours must succeed without one.
 //   - each backend's status per part: ok, partial (some faces without triangles), no triangles, error (thrown),
@@ -7,9 +7,9 @@
 //     status, else our "faces failed to mesh, by cause" diagnostic, else "not in our diagnostics") and its surface
 //     kind; crossed with whether OCCT and SMLib give it triangles (the matrix);
 //   - each face without our triangles in a class: beyond repair (input the user has decided has no mesh, by its
-//     cause: cadio_causes.ts's beyondRepair), counted apart from our failures and out of their percentage, else a
+//     cause: kerne_causes.ts's beyondRepair), counted apart from our failures and out of their percentage, else a
 //     failure;
-//   - the faces ours meshes kept with a defect (tess-cadio's keepDefects: turned, past d, capped), counted, and by
+//   - the faces ours meshes kept with a defect (tess-kerne's keepDefects: turned, past d, capped), counted, and by
 //     defect, among the meshed;
 //   - every part and face ours doesn't mesh listed in full at the end, per list (the coverage's record).
 // The references are the raw backends, as smlib_occt.ts runs them: no fallback, join or fill.
@@ -47,11 +47,11 @@
 //                at ours's vertices' feet (shape_survey.ts's minRadius; Infinity if flat), and per backend (ours, OCCT,
 //                SMLib) its triangles, mesh area, mesh extent (box diagonal) and worst sampled deviation
 //   PROFILE=<name> the meshing profile (default medium; the angle check's limit is its angle)
-//   INSERTIONS=1 ours counts its mesher's insertions by what queued them (tess-cadio's countInsertions), tallied over
+//   INSERTIONS=1 ours counts its mesher's insertions by what queued them (tess-kerne's countInsertions), tallied over
 //                the parts it meshes: the same meshes, but up to 2 x its CPU time, so its times and the parts over
 //                CPU_MS aren't comparable with a run without it; with PLANT=insertions, ours's count by size said a
 //                million more on the planted part, which must show in the tally
-//   ROUNDS=<prefix> ours says each part's split rounds (tess-cadio's countRounds; the same meshes), tallied (at the
+//   ROUNDS=<prefix> ours says each part's split rounds (tess-kerne's countRounds; the same meshes), tallied (at the
 //                cap of 48, 16 to 47, under 16, and parts over CPU_MS by the last round their progress named) and
 //                listed from 16 up, and a line per part into <prefix>.<pid>.tsv (one file per process): the part,
 //                its rounds (>=N where over CPU_MS: the last round seen), faces still wanting splits when the rounds
@@ -77,8 +77,8 @@ import { MESH_PROFILES, type Part } from '../packages/cad-scene/src/index.ts';
 import { type BrepData, decode } from '../packages/cad-brep/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { type RequestTimes, WorkerTessellator } from '../packages/tess-workers/src/node.ts';
-import { BEYOND_REPAIR, beyondRepair, CAUSES_HEAD, failedCauses, keptDefects } from './cadio_causes.ts';
-import { INSERTED_HEAD, INSERTED_KINDS, ROUNDS_HEAD } from '../packages/tess-cadio/src/index.ts';
+import { BEYOND_REPAIR, beyondRepair, CAUSES_HEAD, failedCauses, keptDefects } from './kerne_causes.ts';
+import { INSERTED_HEAD, INSERTED_KINDS, ROUNDS_HEAD } from '../packages/tess-kerne/src/index.ts';
 import { corpusFiles, plantedPart, repoDir, shortName } from './corpus.ts';
 import { addInto, division, initAll, runFiles, type FileCheck } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
@@ -111,7 +111,7 @@ const analysisOf = (p: { brep?: { analysis?: { buffer: ArrayBufferLike } } }) =>
   (p.brep?.analysis ? { analysis: new Uint8Array(p.brep.analysis.buffer) } : {});
 const INSERTIONS = process.env.INSERTIONS === '1';
 const ROUNDS = process.env.ROUNDS ?? '';
-/** tess-cadio's most split rounds (part.h's PartOptions::maxSplitRounds), and where a part's are many. */
+/** tess-kerne's most split rounds (part.h's PartOptions::maxSplitRounds), and where a part's are many. */
 const ROUND_CAP = 48, MANY_ROUNDS = 16;
 /** Ours's limit (ms of CPU time), the references' (ms of wall time), and the CPU time over which ours is slow. */
 const CPU_MS = Number(process.env.CPU_MS ?? 120_000);
@@ -140,10 +140,10 @@ const DEFAULT_LISTS = ['test_corpus/files.txt', 'test_corpus/models.txt'];
  */
 const BEYOND = 'beyond repair', FAILURE = 'failure';
 
-const BACKENDS = ['cadio', 'occt', 'smlib'] as const;
+const BACKENDS = ['kerne', 'occt', 'smlib'] as const;
 type Backend = typeof BACKENDS[number];
-const LABEL: Record<Backend, string> = { cadio: 'ours', occt: 'OCCT', smlib: 'SMLib' };
-const PKG: Record<Backend, string> = { cadio: 'tess-cadio', occt: 'tess-occt', smlib: 'tess-smlib' };
+const LABEL: Record<Backend, string> = { kerne: 'ours', occt: 'OCCT', smlib: 'SMLib' };
+const PKG: Record<Backend, string> = { kerne: 'tess-kerne', occt: 'kerne-occt', smlib: 'kerne-smlib' };
 type PartStatus = string;
 const STATUSES: PartStatus[] = ['ok', 'partial', 'no triangles', 'error', OVER, 'timeout', 'crash', 'no faces'];
 /** A part's statuses that are no failure: every face meshed, or no face to mesh (a part of curves or points). */
@@ -212,7 +212,7 @@ function plant(o: Record<Backend, TessellationResult | Error>, faces: number):
     return f.entityId!;
   };
   if (PLANT === 'fail') {
-    const id = emptyFirst('cadio');
+    const id = emptyFirst('kerne');
     return id === undefined ? undefined : { expect: 'not in our diagnostics', face: id };
   }
   if (PLANT === 'occt' || PLANT === 'smlib') {
@@ -220,31 +220,31 @@ function plant(o: Record<Backend, TessellationResult | Error>, faces: number):
     return id === undefined ? undefined : { expect: `${LABEL[PLANT]} fails`, face: id };
   }
   if (PLANT === 'part') {
-    o.cadio = new Error('planted: worker exited with code 1');
+    o.kerne = new Error('planted: worker exited with code 1');
     return { expect: 'part crash' };
   }
   if (PLANT === 'cause') {
-    const id = emptyFirst('cadio');
+    const id = emptyFirst('kerne');
     if (id === undefined) return undefined;
-    const r = o.cadio as TessellationResult;
-    // (Two entries, the planted one second, as tess-cadio joins them, with a cause holding a colon and digits.)
-    o.cadio = { ...r, diagnostics: [...r.diagnostics, { severity: 'info', message: `${CAUSES_HEAD}unknown: other 2 `
+    const r = o.kerne as TessellationResult;
+    // (Two entries, the planted one second, as tess-kerne joins them, with a cause holding a colon and digits.)
+    o.kerne = { ...r, diagnostics: [...r.diagnostics, { severity: 'info', message: `${CAUSES_HEAD}unknown: other 2 `
       + `(#999999999, #999999998); planted: cause 3 1 (#${id})` }] };
     return { expect: 'planted: cause 3', face: id };
   }
   if (PLANT === 'beyond') {
-    const id = emptyFirst('cadio');
+    const id = emptyFirst('kerne');
     if (id === undefined) return undefined;
-    const r = o.cadio as TessellationResult;
+    const r = o.kerne as TessellationResult;
     const [status, cause] = [...BEYOND_REPAIR][0]!.split(': ');
-    o.cadio = { ...r, diagnostics: [...r.diagnostics, { severity: 'info', message: `${CAUSES_HEAD}${status}: `
+    o.kerne = { ...r, diagnostics: [...r.diagnostics, { severity: 'info', message: `${CAUSES_HEAD}${status}: `
       + `${cause} 1 (#${id})` }] };
     return { expect: BEYOND, face: id };
   }
   if (PLANT === 'survey') return plantSurvey(o);
   if (PLANT === 'insertions') {
     // Ours's insertions said with a million more by size, the last kind's count moved to the front.
-    const r = o.cadio;
+    const r = o.kerne;
     if (r instanceof Error) return undefined;
     const k = r.diagnostics.findIndex((x) => x.message.startsWith(INSERTED_HEAD));
     if (k < 0) return undefined;
@@ -254,7 +254,7 @@ function plant(o: Record<Backend, TessellationResult | Error>, faces: number):
     const diagnostics = [...r.diagnostics];
     diagnostics[k] = { ...diagnostics[k]!, message: INSERTED_HEAD + INSERTED_KINDS.map((x, i) => `${x} ${n[i]}`)
       .join(', ') };
-    o.cadio = { ...r, diagnostics };
+    o.kerne = { ...r, diagnostics };
     return { expect: 'insertions: a million more by size' };
   }
   return undefined;
@@ -299,7 +299,7 @@ function plantSurvey(o: Record<Backend, TessellationResult | Error>):
   const indices = new Uint32Array(ix.length + 9);
   indices.set(ix);
   indices.set(Array.from({ length: 9 }, (_, q) => base + q), ix.length);
-  o.cadio = { ...r, positions, indices, faces: [...r.faces, { entityId: id, start: ix.length, count: 9 }] };
+  o.kerne = { ...r, positions, indices, faces: [...r.faces, { entityId: id, start: ix.length, count: 9 }] };
   return { expect: 'survey: worst angle under 0.1 degrees, deviation past 1.5 x, the tilted triangle past 30 '
     + 'degrees', face: id, tilted: ix.length + 6 };
 }
@@ -307,13 +307,13 @@ function plantSurvey(o: Record<Backend, TessellationResult | Error>):
 const statuses = () => Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<PartStatus, number>;
 const fresh = () => ({
   files: 0, skippedBig: 0, failedFiles: 0, parts: 0, faces: 0,
-  status: { cadio: statuses(), occt: statuses(), smlib: statuses() },
+  status: { kerne: statuses(), occt: statuses(), smlib: statuses() },
   // Faces each backend gives no triangles (whole parts' failures included); ours's beyond repair not among them.
-  facesFailed: { cadio: 0, occt: 0, smlib: 0 },
+  facesFailed: { kerne: 0, occt: 0, smlib: 0 },
   // Faces ours gives no triangles whose input is beyond repair (beyondRepair), and by cause with its surface kind.
   beyondRepair: 0,
   beyondCauses: new Map<string, number>(),
-  // Faces ours meshes kept with a defect (tess-cadio's keepDefects), and by defect: turned, past d, capped.
+  // Faces ours meshes kept with a defect (tess-kerne's keepDefects), and by defect: turned, past d, capped.
   kept: 0,
   keptBy: new Map<string, number>(),
   // Key: our verdict ("ours meshes" or our cause), a tab, the references' column.
@@ -347,16 +347,16 @@ const fresh = () => ({
   // some backend leaves past 1.1 x, and the time inverting took.
   survey: {
     faces: 0,
-    shapes: { cadio: freshShapes(), occt: freshShapes(), smlib: freshShapes() },
-    ratio: { cadio: Array(RATIO_BINS).fill(0) as number[], occt: Array(RATIO_BINS).fill(0) as number[] },
-    deviation: { cadio: DEVIATION_BOUNDS.map(() => 0), occt: DEVIATION_BOUNDS.map(() => 0),
+    shapes: { kerne: freshShapes(), occt: freshShapes(), smlib: freshShapes() },
+    ratio: { kerne: Array(RATIO_BINS).fill(0) as number[], occt: Array(RATIO_BINS).fill(0) as number[] },
+    deviation: { kerne: DEVIATION_BOUNDS.map(() => 0), occt: DEVIATION_BOUNDS.map(() => 0),
       smlib: DEVIATION_BOUNDS.map(() => 0) },
-    uninverted: { cadio: 0, occt: 0, smlib: 0 },
+    uninverted: { kerne: 0, occt: 0, smlib: 0 },
     over: [] as string[],
     deviationMs: 0,
     // The normals' check over the faces all three mesh, ours's over every face it meshes, the faces where one misses
     // (listed), and the time it took.
-    angles: { cadio: freshAngles(), occt: freshAngles(), smlib: freshAngles() },
+    angles: { kerne: freshAngles(), occt: freshAngles(), smlib: freshAngles() },
     oursAngles: freshAngles(),
     angleFaces: [] as string[],
     anglesMs: 0,
@@ -382,7 +382,7 @@ async function surveyPart(T: Tallies, where: string, d: BrepData, buffer: ArrayB
   r: Record<Backend, TessellationResult | Error>, ids: readonly number[], tilted?: number):
   Promise<Map<number, { angle: number; deviation: number; tilted: number }>> {
   const out = new Map<number, { angle: number; deviation: number; tilted: number }>();
-  if (r.cadio instanceof Error) return out;
+  if (r.kerne instanceof Error) return out;
   const refs = !BACKENDS.some((b) => r[b] instanceof Error);
   const rs = BACKENDS.map((b) => (r[b] instanceof Error ? undefined : r[b] as TessellationResult));
   const tris = rs.map((x) => (x ? faceTriangles(x) : new Map<number, number[]>()));
@@ -396,7 +396,7 @@ async function surveyPart(T: Tallies, where: string, d: BrepData, buffer: ArrayB
   BACKENDS.forEach((b, i) => addShapes(rs[i]!, tris[i]!, all, S.shapes[b]));
   for (const id of all) {
     const n = tris.map((t) => t.get(id)!.length);
-    S.ratio.cadio[ratioBin(n[0]!, n[2]!)]!++;
+    S.ratio.kerne[ratioBin(n[0]!, n[2]!)]!++;
     S.ratio.occt[ratioBin(n[1]!, n[2]!)]!++;
   }
   const g = await Geometry.open(buffer);
@@ -478,7 +478,7 @@ export const check: FileCheck<string, Tallies> = {
         ...(cpu && (INSERTIONS || ROUNDS) ? { options: { ...(INSERTIONS ? { countInsertions: true } : {}),
           ...(ROUNDS ? { countRounds: true } : {}) } } : {}) }, workers,
       ...(cpu ? { cpuTimeoutMs: CPU_MS, timeoutMs: BACKSTOP_MS } : { timeoutMs: TIMEOUT_MS }) });
-    pools = { cadio: pool(PKG.cadio, 'CadioTessellator', true), occt: pool(PKG.occt, 'OcctTessellator', false),
+    pools = { kerne: pool(PKG.kerne, 'KerneTessellator', true), occt: pool(PKG.occt, 'OcctTessellator', false),
       smlib: pool(PKG.smlib, 'SmlibTessellator', false) };
     // (Named so a backend that won't start fails the run saying which: runner.ts.)
     await initAll(Object.fromEntries(BACKENDS.map((b) => [`${LABEL[b]} (${PKG[b]})`, pools[b]])));
@@ -501,7 +501,7 @@ export const check: FileCheck<string, Tallies> = {
       // (Ours timed by the pool, from its start in a worker: its wall and its thread's CPU time.)
       const rs = await Promise.all(BACKENDS.map((b) => pools[b].tessellate(req).catch((e: Error) => e)));
       const ours = rs[0]!;
-      const times = ours instanceof Error ? undefined : pools.cadio.timesOf(ours);
+      const times = ours instanceof Error ? undefined : pools.kerne.timesOf(ours);
       return { p, times, r: Object.fromEntries(BACKENDS.map((b, i) => [b, rs[i]!])) as
         Record<Backend, TessellationResult | Error> };
     }));
@@ -509,13 +509,13 @@ export const check: FileCheck<string, Tallies> = {
       const where = `${name} #${p.sources[0]!.id}`;
       let plantedAlone = false;
       if (PLANT === 'alone' && plantedPart(where) && p.brep!.model.face.surface.length) {
-        r.cadio = new Error(`tessellation timed out after ${CPU_MS} ms of CPU time (planted)`);
+        r.kerne = new Error(`tessellation timed out after ${CPU_MS} ms of CPU time (planted)`);
         T.planted.cases++;
         plantedAlone = true;
       }
       // (A part ours stopped at the limit under load is tallied once run again alone, at the end.)
-      if (ALONE && outcome(r.cadio, []).status === OVER) {
-        T.deferred.push(`${f}\t${p.sources[0]!.id}\t${where}\t${(r.cadio as Error).message.split('\n')[0]}\t`
+      if (ALONE && outcome(r.kerne, []).status === OVER) {
+        T.deferred.push(`${f}\t${p.sources[0]!.id}\t${where}\t${(r.kerne as Error).message.split('\n')[0]}\t`
           + `${plantedAlone ? 'planted' : ''}`);
         continue;
       }
@@ -549,7 +549,7 @@ async function tallyPart(T: Tallies, f: string, name: string, p: Part, times: Re
       if (!fine(o[b].status) && o[b].status !== 'partial') note(T, `${LABEL[b]} ${o[b].status}: ${generic(o[b].why)}`,
         where);
     }
-    const ours = o.cadio;
+    const ours = o.kerne;
     let insertionPlantSeen = false;
     if (ours.result) {
       for (const x of ours.result.diagnostics) {
@@ -641,7 +641,7 @@ async function tallyPart(T: Tallies, f: string, name: string, p: Part, times: Re
         T.beyondRepair++;
         bump(T.beyondCauses, `${why} (${kind})`);
       } else {
-        T.facesFailed.cadio++;
+        T.facesFailed.kerne++;
         bump(T.causes, `${why} (${kind})`);
       }
       if (why === 'not in our diagnostics') note(T, 'face without our triangles not in our diagnostics',
@@ -688,7 +688,7 @@ function surveyReport(T: Tallies): void {
   const ratio = (h: readonly number[]) => h.map((n, k) => [n, k] as const).filter(([n]) => n)
     .map(([n, k]) => `${k === 0 ? '<= ' : k === RATIO_BINS - 1 ? '>= ' : ''}${2 ** ((k - 12) / 2) >= 1
       ? `${(2 ** ((k - 12) / 2)).toPrecision(2)}` : `1/${(2 ** ((12 - k) / 2)).toPrecision(2)}`} ${n}`).join(', ');
-  console.log(`    triangles per face over SMLib's (to the nearest half power of 2): ours ${ratio(S.ratio.cadio)}; `
+  console.log(`    triangles per face over SMLib's (to the nearest half power of 2): ours ${ratio(S.ratio.kerne)}; `
     + `OCCT ${ratio(S.ratio.occt)}`);
   const bounds = DEVIATION_BOUNDS.map((x, k) => (x === Infinity ? `over ${DEVIATION_BOUNDS[k - 1]}` : `<= ${x}`));
   for (const b of BACKENDS) {
@@ -730,7 +730,7 @@ function report(label: string, T: Tallies): void {
     + `${T.parts} B-rep parts, ${T.faces} faces`);
   for (const b of BACKENDS) {
     console.log(`  ${LABEL[b]} parts: ${STATUSES.map((s) => `${s} ${T.status[b][s]}`).join(', ')}; faces without `
-      + `triangles ${b === 'cadio' ? 'failed ' : ''}${pct(T.facesFailed[b], T.faces)}`);
+      + `triangles ${b === 'kerne' ? 'failed ' : ''}${pct(T.facesFailed[b], T.faces)}`);
   }
   console.log(`  ours: faces beyond repair (input, apart from our failures): ${pct(T.beyondRepair, T.faces)}; by cause `
     + `and surface: ${[...T.beyondCauses].sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ')
@@ -757,11 +757,11 @@ function report(label: string, T: Tallies): void {
   const sum = [...T.matrix.values()].reduce((a, n) => a + n, 0);
   // (Our meshed faces, failures and beyond repair against the faces, and the by-cause lines against them.)
   const total = (m: Map<string, number>) => [...m.values()].reduce((a, n) => a + n, 0);
-  const split = meshed + T.facesFailed.cadio + T.beyondRepair === T.faces && total(T.causes) === T.facesFailed.cadio
+  const split = meshed + T.facesFailed.kerne + T.beyondRepair === T.faces && total(T.causes) === T.facesFailed.kerne
     && total(T.beyondCauses) === T.beyondRepair;
   const all = sum === T.faces && split && !T.mismatches.length && !T.failedFiles;
   console.log(`  every face accounted for: ${all ? 'yes' : 'NO'} (${sum} in the matrix of ${T.faces}`
-    + `${split ? '' : `; meshed ${meshed}, failed ${T.facesFailed.cadio} (by cause ${total(T.causes)}), beyond `
+    + `${split ? '' : `; meshed ${meshed}, failed ${T.facesFailed.kerne} (by cause ${total(T.causes)}), beyond `
       + `repair ${T.beyondRepair} (by cause ${total(T.beyondCauses)}) don't add up`}`
     + `${T.mismatches.length ? `; ${T.mismatches.length} parts don't add up` : ''}`
     + `${T.failedFiles ? `; ${T.failedFiles} files failed, their faces uncounted (listed at the end)` : ''})`);
@@ -876,12 +876,12 @@ if (import.meta.main) {
         if (!p) { aloneLines.push(`  ${where}: not found again`); continue; }
         const req: TessellationRequest = { format: 'cad-brep', data: new Uint8Array(p.brep!.model.buffer),
           ...analysisOf(p), origin: p.origin, linearDeflection: LIN, angularDeflection: ANG, edges: true };
-        const ours = await pools.cadio.tessellate(req).catch((e: Error) => e);
+        const ours = await pools.kerne.tessellate(req).catch((e: Error) => e);
         const [occt, smlib] = await Promise.all([pools.occt.tessellate(req).catch((e: Error) => e),
           pools.smlib.tessellate(req).catch((e: Error) => e)]);
-        const times = ours instanceof Error ? undefined : pools.cadio.timesOf(ours);
+        const times = ours instanceof Error ? undefined : pools.kerne.timesOf(ours);
         const facesBefore = per.get(l!)!.faces;
-        await tallyPart(per.get(l!)!, file, shortName(file), p, times, { cadio: ours, occt, smlib });
+        await tallyPart(per.get(l!)!, file, shortName(file), p, times, { kerne: ours, occt, smlib });
         const tallied = per.get(l!)!.faces - facesBefore;
         const ids = Array.from({ length: p.brep!.model.face.surface.length }, (_, i) => p.brep!.model.face.id[i]!);
         const o = outcome(ours, ids);
@@ -901,7 +901,7 @@ if (import.meta.main) {
   }
   const { children, meshWorkers } = division();
   const workers = Number(process.env.WORKERS ?? Math.max(1, Math.floor(meshWorkers / 3)));
-  console.log(`coverage: tess-cadio against OCCT (native route) and SMLib, ${PROFILE} profile (${LIN} mm, ${ANG} rad), `
+  console.log(`coverage: tess-kerne against OCCT (native route) and SMLib, ${PROFILE} profile (${LIN} mm, ${ANG} rad), `
     + `ours's limit ${CPU_MS / 1000} s of CPU (${BACKSTOP_MS / 1000} s of wall the backstop), the references' `
     + `${TIMEOUT_MS / 1000} s of wall, slow over ${SLOW_MS / 1000} s of CPU; healing ${HEAL ? 'on (cad-heal\'s default '
       + 'fixes)' : 'off'}; `
@@ -926,8 +926,8 @@ if (import.meta.main) {
     const os = await import('node:os');
     console.log(`\n### Parts over ${CPU_MS / 1000} s of CPU, run again alone at the end (load ${os.loadavg()[0]!
       .toFixed(1)} at the start): the verdict under the run's load; alone`);
-    const alone = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-cadio/src/index.ts'),
-      export: 'CadioTessellator' }, workers: 1, cpuTimeoutMs: CPU_MS, timeoutMs: BACKSTOP_MS });
+    const alone = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-kerne/src/index.ts'),
+      export: 'KerneTessellator' }, workers: 1, cpuTimeoutMs: CPU_MS, timeoutMs: BACKSTOP_MS });
     await alone.init();
     const byFile = new Map<string, string[][]>();
     for (const c of capped) {

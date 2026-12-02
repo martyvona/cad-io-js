@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type BrepData, BrepBuilder, writeAnalysis } from 'cad-brep';
+import { type BrepData, BrepBuilder, writeAnalysis } from '@ncotb/cad-brep';
 import { box } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { againstHealedMessage, FallbackTessellator, orientResult, shellsOriented, tessellateScene, turnedMessage,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, BrepBuilder, type BrepData, validateBrep, writeBrep } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
+import { analysisFor, BrepBuilder, type BrepData, validateBrep, writeBrep } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { AT_VERTEX, LENGTH, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
 

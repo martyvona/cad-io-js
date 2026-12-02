@@ -147,7 +147,7 @@ const norm = (s: string) => s.replace(/#\d+/g, '#').replace(/^\d+ x /, '').repla
 export const check: FileCheck<undefined, Result> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 1000) * 1e6;
-    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers: meshWorkers });
     await pool.init();
   },

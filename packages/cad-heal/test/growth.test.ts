@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { init } from 'cad-geom';
+import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { ERROR_RATIO, Growth, isError, SIZE_SHARE, SMALL_FLOOR } from '../src/fix/growth.ts';
 import { GROWTH } from '../src/fix/tolerance.ts';
-import type { Diagnostic } from 'cad-scene';
+import type { Diagnostic } from '@ncotb/cad-scene';
 import { cylinderSide, planeArc, rationalArc } from './models.ts';
 
 const module = await init();

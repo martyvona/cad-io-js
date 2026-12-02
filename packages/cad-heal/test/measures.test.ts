@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, MEASURE_TRUST, openAnalysis } from 'cad-brep';
-import { init } from 'cad-geom';
+import { analysisFor, MEASURE_TRUST, openAnalysis } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { areaOracle, FLAGS, init as initOracle, JUDGE_PROJECT, JUDGE_REL_TOL, METHOD, Oracle, shellBox, solidShells,
-  STATUS } from 'cad-oracle';
+  STATUS } from '@ncotb/cad-oracle';
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { healPart } from '../src/index.ts';
 import { bsplineCylinder, line2, planeArc } from './models.ts';

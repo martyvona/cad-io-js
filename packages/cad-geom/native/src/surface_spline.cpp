@@ -266,7 +266,7 @@ public:
     if (s != Status::ok) return s;
     // Met with the centred form on the next order's hulls (which shrinks with the rectangle), within one span only:
     // across a knot a partial of order past the continuity there jumps, and the mean value theorem fails. (A caller
-    // wanting a rectangle across knots bounded as tightly cuts it at breaks() itself: tess-cadio's criteria do.)
+    // wanting a rectangle across knots bounded as tightly cuts it at breaks() itself: tess-kerne's criteria do.)
     int su = bspline::findSpan(p_, U_, nu_, ru.lo), sv = bspline::findSpan(q_, V_, nv_, rv.lo);
     Box3 one;
     if (U_[su + 1] >= ru.hi && V_[sv + 1] >= rv.hi && k + l + 1 < kMaxOrder && centred(ru, rv, k, l, one))
@@ -473,7 +473,7 @@ private:
   }
   /**
    * Partial (k, l)'s control points over the rectangle (4 wide each, as control() makes them) and their rounding.
-   * Within one span they're kept for the last rectangle asked, since inversion and tess-cadio's criteria ask for one
+   * Within one span they're kept for the last rectangle asked, since inversion and tess-kerne's criteria ask for one
    * rectangle's partials one after another, each with its centred form: the order-(0, 0) sub-net is blossomed once,
    * and each partial's Bezier net over the rectangle is the next lower one's differences, m (P[i+1] - P[i]) / (b - a)
    * for degree m there (restriction commutes with differentiation: the same net as blossoming the partial's own),
@@ -570,7 +570,7 @@ private:
     if (!rational_ && (k > p_ || l > q_)) return out = pointBox({}), Status::ok;
     int su = bspline::findSpan(p_, U_, nu_, ru.lo), sv = bspline::findSpan(q_, V_, nv_, rv.lo);
     bool oneSpan = U_[su + 1] >= ru.hi && V_[sv + 1] >= rv.hi;
-    // (The control points kept across calls, over(): inversion and tess-cadio's criteria ask for boxes by the
+    // (The control points kept across calls, over(): inversion and tess-kerne's criteria ask for boxes by the
     // million, and allocating or blossoming them each time was most of their cost.)
     static const std::vector<double> none;
     double err = 0;

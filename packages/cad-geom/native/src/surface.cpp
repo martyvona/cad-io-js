@@ -361,7 +361,7 @@ const SurfaceImpl::SpanGrid& SurfaceImpl::spanGrid(Range ru, Range rv) const {
   return *grid_;
 }
 
-// Moved from tess-cadio's edges.cpp (localTrace), its thresholds as tuned there on the 406-part subset.
+// Moved from tess-kerne's edges.cpp (localTrace), its thresholds as tuned there on the 406-part subset.
 LocalFoot localFoot(const Surface& s, Vec3 p, Vec2 start) {
   LocalFoot out;
   const SurfaceDomain dom = s.domain();

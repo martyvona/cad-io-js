@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, BrepBuilder, PROVENANCE } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
+import { analysisFor, BrepBuilder, PROVENANCE } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { curveOffSurface, type Grids, GROWTH } from '../src/fix/tolerance.ts';
 import { cylinderSide, line2, planeArc, rationalArc } from './models.ts';

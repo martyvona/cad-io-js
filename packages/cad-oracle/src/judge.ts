@@ -2,7 +2,7 @@
 // doesn't depend on cad-scene): per part, the faces it trusts at JUDGE_RELATIVE, by face id, with their errors.
 // tess-workers' worker sets it as cad-scene's area oracle, so every backend's adapter gives these in its results.
 
-import { analysisRowCount, openAnalysis, sha256WordsJs } from 'cad-brep';
+import { analysisRowCount, openAnalysis, sha256WordsJs } from '@ncotb/cad-brep';
 import { type FaceMeasure, flagsOf, METHOD, type OracleModule, Oracle, STATUS, trusted } from './index.ts';
 
 /**

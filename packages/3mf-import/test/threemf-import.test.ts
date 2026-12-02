@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exportView, identity, leafParts, multiply, partInstances, placedName, pruneView, scaleMesh, scaling,
   tessellateScene, validate, viewDifferences, type ExportNode, type Mat4, type Mesh, type Occurrence, type PartRef,
-  type Scene } from 'cad-scene';
-import { float32Text, threemf, transformText, type ThreeMfOptions } from 'export-3mf';
-import { StepTessellator } from 'step-export';
-import { importStep } from 'step-import';
-import { OcctTessellator } from 'tess-occt';
+  type Scene } from '@ncotb/cad-scene';
+import { float32Text, threemf, transformText, type ThreeMfOptions } from '@ncotb/3mf-export';
+import { StepTessellator } from '@ncotb/step-export';
+import { importStep } from '@ncotb/step-import';
+import { OcctTessellator } from '@ncotb/kerne-occt';
 import { import3mf } from '../src/index.ts';
 import { XmlTokenizer } from '../src/xml.ts';
 
@@ -579,9 +579,9 @@ test('our 3MF without extras: read as anyone\'s, the placed parts flat under the
 test('our faces that don\'t match the triangles: faces by colour, said', () => {
   const [v, t] = SHARED_CUBE;
   const r = import3mf(pack({ '3D/3dmodel.model': model(`<resources>${mesh(1, 'name="c"', v, t).replace('><mesh>',
-    '><metadatagroup><metadata name="cadio:faces">[[7,5]]</metadata></metadatagroup><mesh>')}</resources>`
+    '><metadatagroup><metadata name="kerne:faces">[[7,5]]</metadata></metadatagroup><mesh>')}</resources>`
     + '<build><item objectid="1"/></build>') }));
-  assert.deepEqual(messages(r), ['warning: 3D/3dmodel.model: object 1: our faces (cadio:faces) don\'t match its '
+  assert.deepEqual(messages(r), ['warning: 3D/3dmodel.model: object 1: our faces (kerne:faces) don\'t match its '
     + 'triangles: faces by colour']);
   assert.deepEqual(r.scene.parts[0]!.lods[0]!.mesh.faces.map((f) => f.source), [0]);
 });
@@ -732,14 +732,14 @@ test('an assembly of one placed product, as components without extras: the assem
   assert.equal(back.rootParts, undefined);
 });
 
-test('file metadata: the core spec\'s names, the Designer the author (not a placeholder); our cadio: left out', () => {
+test('file metadata: the core spec\'s names, the Designer the author (not a placeholder); our kerne: left out', () => {
   const meta = (pairs: [string, string][]) => pairs.map(([k, v]) => `<metadata name="${k}">${v}</metadata>`).join('');
   const one = mesh(1, 'type="model"', CORNERS.slice(0, 3), [[0, 1, 2]]);
   const read = (pairs: [string, string][]) => import3mf(pack({ '3D/3dmodel.model': model(
     `${meta(pairs)}<resources>${one}</resources><build><item objectid="1"/></build>`) })).scene.properties;
   assert.deepEqual(read([['Title', 'T'], ['Designer', ' Bo '], ['Rating', 'R']]), { format: '3mf',
     unit: 'millimeter', author: 'Bo', metadata: { Title: 'T', Designer: ' Bo ', Rating: 'R' } });
-  assert.deepEqual(read([['Designer', 'Author'], ['cadio:stray', '1']]), { format: '3mf', unit: 'millimeter',
+  assert.deepEqual(read([['Designer', 'Author'], ['kerne:stray', '1']]), { format: '3mf', unit: 'millimeter',
     metadata: { Designer: 'Author' } });
   assert.deepEqual(read([]), { format: '3mf', unit: 'millimeter' });
 });
@@ -749,7 +749,7 @@ test('file metadata through our 3MF: the standard names always; with extras, the
     const s = source();
     s.properties = { format: 'step', author: 'Ann B', authors: ['Ann B'], timeStamp: '2026-01-02T03:04:05',
       container: { format: 'old' } };
-    const std = { Designer: 'Ann B', CreationDate: '2026-01-02T03:04:05', Application: 'cad-io-js export-3mf' };
+    const std = { Designer: 'Ann B', CreationDate: '2026-01-02T03:04:05', Application: 'kerne 3mf-export' };
     for (const build of ['parts', 'assembly'] as const) {
       const plain = import3mf(exported(s, { build })).scene.properties;
       assert.deepEqual(plain, { format: '3mf', unit: 'millimeter', author: 'Ann B', metadata: std }, build);
@@ -763,17 +763,17 @@ test('file metadata through our 3MF: the standard names always; with extras, the
       Copyright: 'C', LicenseTerms: 'L', Rating: 'R', CreationDate: 'c', ModificationDate: 'm', Application: 'a' } };
     assert.deepEqual(import3mf(exported(s, {})).scene.properties.metadata, { Title: 'T', Designer: 'Bo',
       Description: 'D', Copyright: 'C', LicenseTerms: 'L', Rating: 'R', CreationDate: 'c',
-      Application: 'cad-io-js export-3mf' });
+      Application: 'kerne 3mf-export' });
     assert.equal((import3mf(exported(s, { name: 'Given' })).scene.properties.metadata as { Title: string }).Title,
       'Given');
     // Special characters escaped.
     s.properties = { format: 'step', author: 'A & <B>' };
     assert.equal(import3mf(exported(s, {})).scene.properties.author, 'A & <B>');
     // Our properties unreadable: said, left out.
-    const bad = import3mf(pack({ '3D/3dmodel.model': model('<metadata name="cadio:properties">[1</metadata>' +
+    const bad = import3mf(pack({ '3D/3dmodel.model': model('<metadata name="kerne:properties">[1</metadata>' +
       `<resources>${mesh(1, 'type="model"', CORNERS.slice(0, 3), [[0, 1, 2]])}</resources>` +
       '<build><item objectid="1"/></build>') }));
-    assert.deepEqual(messages(bad), ['warning: our properties metadata (cadio:properties) unreadable: left out']);
+    assert.deepEqual(messages(bad), ['warning: our properties metadata (kerne:properties) unreadable: left out']);
     assert.deepEqual(bad.scene.properties, { format: '3mf', unit: 'millimeter' });
   });
 

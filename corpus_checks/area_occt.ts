@@ -109,7 +109,7 @@ function dropHalf(mesh: Mesh, faces: Set<number>): Mesh {
 export const check: FileCheck<undefined, Tallies> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 2) * 1e6;
-    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers: meshWorkers });
     await pool.init();
   },

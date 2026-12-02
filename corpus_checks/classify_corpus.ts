@@ -9,7 +9,7 @@
 // (depth 1) in. Not meshed, so not against orientResult's mesh volumes. PLANT=rays inverts the rays' verdict on one
 // shell of about one part in 10, PLANT=volume negates its volume: each planted shell must show as a disagreement.
 // OCCT=1: each face's point moved off it, classified by rays, also against the solid holding the face by OCCT's solid
-// classifier (tess-occt's probe, build-probe.sh: occt_probe_classify_solid, the part built by the native builder,
+// classifier (kerne-occt's probe, build-probe.sh: occt_probe_classify_solid, the part built by the native builder,
 // unhealed), ours against one shell, OCCT's against the solid: a root shell's outside OCCT's out and inside its in, a
 // void's the other way round; EPS_SCALE=k moves the compared points k x eps off their faces instead (ours asked again).
 // Usage: node --max-old-space-size=8192 corpus_checks/classify_corpus.ts <list> [max MB]
@@ -22,13 +22,13 @@ import { addInto, runFiles, type FileCheck } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 import path from 'node:path';
 
-// tess-occt's probe (build-probe.sh): the part built by the native builder, points classified against its solids.
+// kerne-occt's probe (build-probe.sh): the part built by the native builder, points classified against its solids.
 interface ProbeModule { HEAPU8: Uint8Array; HEAPF64: Float64Array; _malloc(n: number): number; _free(p: number): void;
   _occt_probe_build(p: number, n: number): number; _occt_probe_free(): void;
   _occt_probe_classify_solid(q: number, n: number, out: number): void }
 let probe: ProbeModule | undefined;
 const withOcct = process.env.OCCT === '1', epsScale = Number(process.env.EPS_SCALE ?? 1);
-const PROBE = path.join(import.meta.dirname, '../packages/tess-occt/dist/occt_probe.mjs');
+const PROBE = path.join(import.meta.dirname, '../packages/kerne-occt/dist/occt_probe.mjs');
 const loadProbe = async () => {
   probe = await ((await import(PROBE)) as { default: () => Promise<ProbeModule> }).default();
 };
@@ -92,7 +92,7 @@ export const check: FileCheck<undefined, Result> = {
     maxMB = Number(args[1] ?? 1000);
     module = await init();
     if (withOcct) {
-      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs tess-occt's probe: ${PROBE} (build-probe.sh)`);
+      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs kerne-occt's probe: ${PROBE} (build-probe.sh)`);
       await loadProbe();
     }
   },

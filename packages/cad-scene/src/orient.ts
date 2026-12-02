@@ -7,7 +7,7 @@
 // orientation. (mesh.ts's orientShells turns closed pieces by the mesh alone: it can't tell a void facing into the
 // material, which encloses positive volume inside another piece.)
 
-import { analysisRowCount, BODY_KIND, type BrepAnalysis, type BrepData, openAnalysis } from 'cad-brep';
+import { analysisRowCount, BODY_KIND, type BrepAnalysis, type BrepData, openAnalysis } from '@ncotb/cad-brep';
 import { weld } from './mesh.ts';
 import { recordOriented } from './records.ts';
 import type { Diagnostic } from './scene.ts';

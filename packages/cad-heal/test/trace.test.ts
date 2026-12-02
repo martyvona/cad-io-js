@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { analysisFor, type BrepAnalysis, PROVENANCE, TRACE_STATUS, TRACE_STOP } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
-import { type Diagnostic, MESH_PROFILES, type Scene } from 'cad-scene';
+import { analysisFor, type BrepAnalysis, PROVENANCE, TRACE_STATUS, TRACE_STOP } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
+import { type Diagnostic, MESH_PROFILES, type Scene } from '@ncotb/cad-scene';
 import { type CurvesRecord, healCurves, MESH_FIT } from '../src/curves.ts';
 import { ModelEdit } from '../src/edit.ts';
 import { fixesOn, healPart, healScene, PCURVE_FIT_TOLERANCE, traceRows } from '../src/index.ts';
@@ -144,9 +144,9 @@ test('the trace rows are written in coedge order whatever order the faces traced
   assert.deepEqual(rows.offSurface, [0.2, 0.5, 0.7], 'each column with its row');
 });
 
-test('MESH_FIT mirrors tess-cadio\'s kMeshTolerance (edges.cpp), how the mesher projects a use healing gives none',
+test('MESH_FIT mirrors tess-kerne\'s kMeshTolerance (edges.cpp), how the mesher projects a use healing gives none',
   () => {
-  const src = fs.readFileSync(new URL('../../tess-cadio/native/src/edges.cpp', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../../tess-kerne/native/src/edges.cpp', import.meta.url), 'utf8');
   const m = /constexpr double kMeshTolerance = ([0-9.e-]+);/.exec(src);
   assert.ok(m, 'kMeshTolerance found');
   assert.equal(MESH_FIT, Number(m[1]));

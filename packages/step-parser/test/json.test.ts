@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseJson } from 'lexical-json';
+import { parseJson } from '@ncotb/lexical-json';
 import {
   fileDocument, formatValue, instanceJson, jsonChunks, makeList, parseStep, RawJsonError, readJson, TYPED_ARRAY_MIN,
   valueFromJson, valueJson, writeJson, WriteError, writeStep, type Instance, type StepFile, type Value,
@@ -55,7 +55,7 @@ test('the document layout, one instance per line', () => {
   const a = parse(FILE);
   const lines = dec.decode(writeJson(fileDocument(a))).split('\n');
   assert.deepEqual(lines.slice(0, 7), [
-    '{"format":"cad-io-js raw","version":1,"source":"step",',
+    '{"format":"kerne raw","version":1,"source":"step",',
     '"header":[',
     '{"type":"FILE_DESCRIPTION","attrs":[["a test"],"2;1"]},',
     '{"type":"FILE_NAME","attrs":["t.stp","2026-10-17T00:00:00",["me"],[""],"pp","sys",""]},',
@@ -135,12 +135,12 @@ test('values the JSON form cannot hold, and documents that are not raw JSON', ()
   for (const [s, re] of badValues) assert.throws(() => valueFromJson(parseJson(s)),
     (e) => e instanceof RawJsonError && re.test(e.message), s);
 
-  const doc = (body: string) => `{"format":"cad-io-js raw","version":1,"source":"step","header":[],"data":[${body}]}`;
+  const doc = (body: string) => `{"format":"kerne raw","version":1,"source":"step","header":[],"data":[${body}]}`;
   const badDocs: [string, RegExp][] = [
     ['[]', /document: expected an object/],
     ['{"format":"other","version":1,"source":"step","header":[],"data":[]}', /format/],
-    ['{"format":"cad-io-js raw","version":2,"source":"step","header":[],"data":[]}', /unsupported version 2/],
-    ['{"format":"cad-io-js raw","version":1,"source":"iges","header":[],"data":[]}', /source is "iges"/],
+    ['{"format":"kerne raw","version":2,"source":"step","header":[],"data":[]}', /unsupported version 2/],
+    ['{"format":"kerne raw","version":1,"source":"iges","header":[],"data":[]}', /source is "iges"/],
     [doc('{"instances":[{"id":1,"type":"P"}]}'), /data\[0\]\.instances\[0\] \(#1\)\.attrs: expected an array/],
     [doc('{"instances":[{"id":-1,"type":"P","attrs":[]}]}'), /id is not/],
     [doc('{"instances":[{"id":1,"parts":[]}]}'), /no parts/],
@@ -181,7 +181,7 @@ DATA('first',('A'));#1=P(#2);ENDSEC;DATA('second',('B'));ENDSEC;END-ISO-10303-21
 
   const empty: Instance[] = [];
   assert.equal(dec.decode(writeJson({ header: [], data: [] })),
-    '{"format":"cad-io-js raw","version":1,"source":"step",\n"header":[],\n"data":[]}\n');
+    '{"format":"kerne raw","version":1,"source":"step",\n"header":[],\n"data":[]}\n');
   assert.deepEqual(readJson(writeJson({ header: [], data: [{ instances: empty }] })),
     { header: [], data: [{ instances: [] }] });
 });
@@ -191,7 +191,7 @@ test('NDJSON: layout, round trip, CRLF and blank lines, errors', async () => {
   const a = parse(FILE);
   const text = dec.decode(writeJsonLines(fileDocument(a)));
   const lines = text.split('\n');
-  assert.equal(lines[0], '{"format":"cad-io-js raw","version":1,"source":"step","layout":"ndjson",'
+  assert.equal(lines[0], '{"format":"kerne raw","version":1,"source":"step","layout":"ndjson",'
     + '"header":[{"type":"FILE_DESCRIPTION","attrs":[["a test"],"2;1"]},{"type":"FILE_NAME","attrs":["t.stp",'
     + '"2026-10-17T00:00:00",["me"],[""],"pp","sys",""]},{"type":"FILE_SCHEMA","attrs":[["AUTOMOTIVE_DESIGN { 1 0 '
     + '10303 214 1 1 1 1 }"]]}]}');
@@ -216,7 +216,7 @@ DATA('first',('A'));#1=P(#2);ENDSEC;DATA('second',('B'));ENDSEC;END-ISO-10303-21
   const bad: [string, RegExp][] = [
     ['', /line 1: empty input/],
     ['{"id":1,"type":"P","attrs":[]}', /line 1: format/],
-    ['{"format":"cad-io-js raw","version":1,"source":"step","header":[],"data":[]}',
+    ['{"format":"kerne raw","version":1,"source":"step","header":[],"data":[]}',
       /line 1: the first line is not an NDJSON envelope/],
     [`${env}\n{"id":1,"type":"P","attrs":[]}`, /line 2: an instance before any/],
     [`${env}\n{"data":{}}\n{"id":1,"type":"P","attrs":[true]}`, /line 3 \(#1\)\.attrs\[0\]/],

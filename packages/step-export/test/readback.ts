@@ -2,8 +2,8 @@
 // stepBrep, with the length unit, angle unit and uncertainty of the representation's context. For checks of the
 // writer (unit tests, corpus_checks/step_route.ts).
 
-import type { BrepData } from 'cad-brep';
-import { type Diagnostic, openModel, parseStep, Reader, Units } from 'step-parser';
+import type { BrepData } from '@ncotb/cad-brep';
+import { type Diagnostic, openModel, parseStep, Reader, Units } from '@ncotb/step-parser';
 import { stepBrep } from '../../step-import/src/brep.ts';
 
 export async function readBack(data: Uint8Array, rootId: number):

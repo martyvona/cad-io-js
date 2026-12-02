@@ -1,6 +1,6 @@
 // The oracle's contract: a part's exact measures (edge lengths, face perimeters and areas, integrals over faces) from
 // its B-rep model by integration over the exact geometry, never from a mesh, so it can judge any tessellator,
-// including ours. It shares cad-geom's core with tess-cadio, never tess-cadio's code. Every value is an Estimate
+// including ours. It shares cad-geom's core with tess-kerne, never tess-kerne's code. Every value is an Estimate
 // whose error is the quadrature's a posteriori estimate; a face's measure also carries flags, which say why it may be
 // wrong although it was computed. Rely on a measure only where trusted() says so.
 //
@@ -169,7 +169,7 @@ struct Options {
    */
   bool projectMissing = true;
   /**
-   * Projections for coedges without p-curves made elsewhere (tess-cadio's mesher's, as cad-geom's writePcurve
+   * Projections for coedges without p-curves made elsewhere (tess-kerne's mesher's, as cad-geom's writePcurve
    * writes them; records of a coedge's row, the count of numbers that follow, then those), taken by the face API in
    * place of its own whether or not projectMissing (cad_geom_api.cpp's cg_model_give_projections): a free-form or swept
    * face's area through them is flagged projectedBoundary, their errors in its boundary term. Viewed, not copied; read

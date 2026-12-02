@@ -1,6 +1,6 @@
 {
-  "name": "3mf-import",
-  "version": "0.3.0",
+  "name": "@ncotb/3mf-import",
+  "version": "0.4.0",
   "description": "3MF importer: core, Materials colours and Production model parts to the cad-scene model, read in pieces",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -8,11 +8,11 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "cad-scene": "0.3.0",
+    "@ncotb/cad-scene": "0.4.0",
     "fflate": "0.8.3"
   },
   "devDependencies": {
     "@3mfconsortium/lib3mf": "2.5.0-fix.2",
-    "export-3mf": "0.3.0"
+    "@ncotb/3mf-export": "0.4.0"
   }
 }

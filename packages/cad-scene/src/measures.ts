@@ -1,5 +1,5 @@
 // A part's measures (Measures) and its level's settings in our extras, as the exporters write them with a part's node
-// (glTF `extras`, three.js `userData`, 3MF's `cadio:tree`) and the importers read them back (kept, exported and used
+// (glTF `extras`, three.js `userData`, 3MF's `kerne:tree`) and the importers read them back (kept, exported and used
 // instead of measuring again; docs/scene-formats.md). None of the three formats has a place of its own for a
 // face's area. As JSON:
 //
@@ -91,7 +91,7 @@ export const unitFrom = (j: unknown) => (typeof j === 'number' && Number.isFinit
 
 /** The model's sphere as our root extras' JSON, where the scene has one. */
 /**
- * What our extras say of the whole scene (glTF's scene, three.js's root object, 3MF's `cadio:tree`): its frame
+ * What our extras say of the whole scene (glTF's scene, three.js's root object, 3MF's `kerne:tree`): its frame
  * (millimetres, Z up; for 3MF the nodes', its model in the model's unit), the unit the file's top nodes turn to where
  * it isn't the format's (glTF's and three.js's metres; `fileUnit`, millimetres per it), its properties (but
  * `container`), the source's unit and its sphere.

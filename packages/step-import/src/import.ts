@@ -12,14 +12,14 @@ import {
   closure, danglingRefs, extractSemantics, math, openModel, productRepresentations, readStep, Reader,
   type Diagnostic as StepDiagnostic, type Mat4, type OpenOptions, type Semantics, type StepFile, type StepModel,
   type StepSource, type Style,
-} from 'step-parser';
+} from '@ncotb/step-parser';
 import { authorOf, boundScene, dropEmptyAssemblies, dropSourceDegenerate, leafParts, rigidPlacements, type Brep,
   type Component, type Diagnostic, type Layer, type Lod, type Material, type Part, type Properties, type Scene,
-  type Vec3 } from 'cad-scene';
+  type Vec3 } from '@ncotb/cad-scene';
 import { stepBrep } from './brep.ts';
-import { type BrepData, faceOutlines } from 'cad-brep';
-import type { GeomModule } from 'cad-geom';
-import { HEAL_BY_DEFAULT, healScene, type HealSceneOptions } from 'cad-heal';
+import { type BrepData, faceOutlines } from '@ncotb/cad-brep';
+import type { GeomModule } from '@ncotb/cad-geom';
+import { HEAL_BY_DEFAULT, healScene, type HealSceneOptions } from '@ncotb/cad-heal';
 import { moveMesh, readTessellated, tessellatedItems } from './tessellated.ts';
 
 export interface ImportOptions extends OpenOptions {

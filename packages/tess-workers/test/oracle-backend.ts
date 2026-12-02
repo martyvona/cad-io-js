@@ -1,7 +1,7 @@
 // A backend for the area oracle's pool test: no triangles, and with measures the thread's area oracle's areas
 // (cad-scene's oracleMeasures), as every backend's adapter gives them.
 
-import { oracleMeasures, type TessellationRequest, type TessellationResult, type Tessellator } from 'cad-scene';
+import { oracleMeasures, type TessellationRequest, type TessellationResult, type Tessellator } from '@ncotb/cad-scene';
 
 export class OracleTessellator implements Tessellator {
   readonly info = { name: 'oracle-test', version: '1', license: 'AGPL-3.0-only', formats: ['cad-brep' as const],

@@ -4,8 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder, type BrepData, type Curve, decode, rowCount, type Surface } from 'cad-brep';
-import { formatValue, type Instance, openModel, parseStep, type Value } from 'step-parser';
+import { BrepBuilder, type BrepData, type Curve, decode, rowCount, type Surface } from '@ncotb/cad-brep';
+import { formatValue, type Instance, openModel, parseStep, type Value } from '@ncotb/step-parser';
 import { cone, cube, everyKind, facetedAndWire, reversedUses, seamCylinder, spheres, withVoid }
   from '../../cad-brep/test/models.ts';
 import { stepPartBytes } from '../src/index.ts';

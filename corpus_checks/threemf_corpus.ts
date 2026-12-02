@@ -19,8 +19,8 @@
 import fs from 'node:fs';
 import { meshDeflections, exportView, identity, multiply, scaling, tessellateScene, type ExportNode,
   type Mat4 } from '../packages/cad-scene/src/index.ts';
-import { modelUnit, threemf } from '../packages/export-3mf/src/index.ts';
-import { OBJECT_TYPE, read3mf, type Read3mf } from '../packages/export-3mf/test/read3mf.ts';
+import { modelUnit, threemf } from '../packages/3mf-export/src/index.ts';
+import { OBJECT_TYPE, read3mf, type Read3mf } from '../packages/3mf-export/test/read3mf.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { WorkerTessellator } from '../packages/tess-workers/src/node.ts';
 import { cachedMesher, reportMeshCache } from './mesh-cache.ts';
@@ -77,7 +77,7 @@ export const check: FileCheck<undefined, Tallies> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 2) * 1e6;
     workers = meshWorkers;
-    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers });
     await tess.init();
   },

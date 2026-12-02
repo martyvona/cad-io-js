@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder, type BrepData, decode } from 'cad-brep';
+import { BrepBuilder, type BrepData, decode } from '@ncotb/cad-brep';
 import { box, cube } from '../../cad-brep/test/models.ts';
 import { quads, withPoint, withPolygon } from './meshes.ts';
 import { FallbackTessellator, JOIN_CORNER, JOIN_SNAP, joinedMessage, joinEdges, openEdges, openEdgesMessage,

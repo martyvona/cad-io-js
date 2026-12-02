@@ -1,6 +1,6 @@
 // Hand-made backend results for the tests' models.
 
-import { type BrepData, decode } from 'cad-brep';
+import { type BrepData, decode } from '@ncotb/cad-brep';
 import type { TessellationResult } from '../src/index.ts';
 
 /**

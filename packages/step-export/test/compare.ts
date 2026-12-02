@@ -2,7 +2,7 @@
 // corpus_checks/step_route.ts): a model written and read back is the same walk, up to row order, new ids, what STEP
 // can't hold, and the last bits of numbers that pass through a unit conversion or a normalization.
 
-import { type BrepData, decode, rowCount } from 'cad-brep';
+import { type BrepData, decode, rowCount } from '@ncotb/cad-brep';
 
 /**
  * A model as a walk from its items: each row written out where first reached, later uses as its kind and order of

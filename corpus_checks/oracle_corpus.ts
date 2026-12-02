@@ -4,13 +4,13 @@
 //     as wide as the largest gap between an edge's curve's end and its vertex: today's runs through the vertices,
 //     ours along the curves), OCCT's measure saying which is nearer where they don't; the perimeters within 1e-6
 //     where the vertices are on the curves;
-//   - OCCT's measures (tess-occt's: BRepGProp over OCCT's healed pieces), classified: where they differ by more than
+//   - OCCT's measures (kerne-occt's: BRepGProp over OCCT's healed pieces), classified: where they differ by more than
 //     1 %, OCCT's own mesh of the face (medium) says which side it's on (a mesh that far off its own measure is
 //     OCCT measuring wrong, or meshing wrong); and plane perimeters against ours (other faces' count the edges
 //     OCCT's healing split them along).
 //   - free-form faces (B-splines, offsets, rectangular trims: the oracle's free-form method, which today's doesn't
 //     cover), trusted and not apart, wherever the oracle computed an area: against OCCT's measure and SMLib's
-//     (tess-smlib's: its own exact areas, on parts with such faces, SMLIB=0 to skip), the nearer within 1e-6, 1e-4 or
+//     (kerne-smlib's: its own exact areas, on parts with such faces, SMLIB=0 to skip), the nearer within 1e-6, 1e-4 or
 //     past, or the two within 1e-6 of each other but not of ours (a disagreement, noted where it's within the tolerance
 //     strip, the perimeter times the face's tolerance: the p-curves and the edges' curves may differ by that, and the
 //     measures may take the curves); past 1e-4, OCCT's mesh of the face says which side it's on (nearer ours, or nearer
@@ -196,7 +196,7 @@ const heal = process.env.HEAL === '1';
 export const check: FileCheck<undefined, Result> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 1000) * 1e6;
-    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    pool = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers: meshWorkers });
     await pool.init();
     if (heal) {
@@ -205,7 +205,7 @@ export const check: FileCheck<undefined, Result> = {
       healWorkers = meshWorkers;
     }
     if (useSmlib) {
-      smlib = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-smlib/src/index.ts'),
+      smlib = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-smlib/src/index.ts'),
         export: 'SmlibTessellator' }, workers: meshWorkers });
       await smlib.init();
     }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, PROVENANCE } from 'cad-brep';
-import { init } from 'cad-geom';
+import { analysisFor, PROVENANCE } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { FIXES_OFF_BY_DEFAULT, fixesNamed, fixesOn, healPart, HEAL_FIXES } from '../src/index.ts';
 import { bsplineCylinder, cylinderSide, line2, planeArc, sphereOverPole } from './models.ts';
 import { sameParameterGap } from './util.ts';
@@ -34,7 +34,7 @@ test('pcurveMissingOnElementary: a cylinder\'s missing p-curves made, in the cir
 test('pcurveMissingOnElementary: the seam\'s up use gets the u = 2 pi side', async () => {
   const d = cylinderSide({ seamUp: {} }).finish();
   const r = await healPart(d, ON, module);
-  using g = new (await import('cad-geom')).Geometry(module, new Uint8Array(r.model.buffer));
+  using g = new (await import('@ncotb/cad-geom')).Geometry(module, new Uint8Array(r.model.buffer));
   assert.ok(Math.abs(g.evalCoedge(1, [2.5], 0).values[0]! - TWO_PI) < 1e-9);
 });
 
@@ -120,7 +120,7 @@ test('pcurveMissingOnPlane: a plane\'s bare uses given their curves\' exact imag
   const d = planeArc(null).finish();
   assert.deepEqual([d.coedge.pcurve[0], d.coedge.pcurve[1]], [-1, -1]);
   const r = await healPart(d, PLANE, module);
-  const { CURVE_KIND } = await import('cad-brep');
+  const { CURVE_KIND } = await import('@ncotb/cad-brep');
   assert.deepEqual([0, 1].map((c) => r.model.curve.kind[r.model.coedge.pcurve[c]!]), [CURVE_KIND.bspline,
     CURVE_KIND.line]);
   assert.ok(sameParameterGap(module, r.model, 0, [0, 1]) < 1e-12, 'the arc\'s image, the same parameter');
@@ -136,7 +136,7 @@ test('pcurveMissingOnPlane: a plane\'s bare uses given their curves\' exact imag
 });
 
 test('pcurveMissingOnPlane: a circle turning the other way in the plane\'s (u, v) left without, said', async () => {
-  const { BrepBuilder } = await import('cad-brep');
+  const { BrepBuilder } = await import('@ncotb/cad-brep');
   const b = new BrepBuilder({ uncertainty: 1e-6 });
   const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
   const circle = b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0], axis: [0, 0, -1], xDir: [1, 0, 0] },

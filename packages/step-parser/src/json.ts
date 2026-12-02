@@ -10,7 +10,7 @@
 //
 // The document names its format, so that other source formats (IGES, JT) can get raw JSON of their own:
 //
-//   {"format":"cad-io-js raw","version":1,"source":"step",
+//   {"format":"kerne raw","version":1,"source":"step",
 //    "header":[{"type":"FILE_DESCRIPTION","attrs":[...]}, ...],
 //    "data":[{"name":"...","schemas":["..."],"instances":[
 //      {"id":1,"type":"CARTESIAN_POINT","attrs":["",[0.0,1.0,2.0]]},
@@ -23,13 +23,13 @@
 // exactly.
 
 import { formatInt, formatReal, formatString, JsonParseError, parseJson, type JsonObject,
-  type JsonValue } from 'lexical-json';
+  type JsonValue } from '@ncotb/lexical-json';
 import { Chunker, concatChunks } from './chunks.ts';
 import { decodeInstance } from './decode.ts';
 import { makeList, type EntityRecord, type Instance, type Value } from './model.ts';
 import { WriteError, type StepDocument, type WriteOptions } from './write.ts';
 
-export const RAW_JSON_FORMAT = 'cad-io-js raw';
+export const RAW_JSON_FORMAT = 'kerne raw';
 export const RAW_JSON_VERSION = 1;
 
 /** A document read from raw JSON. It is also a StepDocument, so it can be written as Part 21 directly. */

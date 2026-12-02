@@ -32,8 +32,8 @@
 // parameter where the p-curve runs at it, else at the p-curve's point nearest the split's, within the tolerance; else
 // they lose them, and the face API projects a bare use); the merged edge's uses from the second edge's faces are bare.
 
-import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
 
 /** The largest angle (radians) between two edges leaving their vertex that this fix considers. */
@@ -42,7 +42,7 @@ export const MAX_ANGLE = 0.1;
 export const LENGTH = 10;
 /**
  * And longer than this (mm): a mesher can't resolve a shorter stretch at the finest profile (the fine profile's linear
- * deflection is 0.05, and a tenth of it is about as short as a mesher's spans along an edge get: tess-cadio's
+ * deflection is 0.05, and a tenth of it is about as short as a mesher's spans along an edge get: tess-kerne's
  * refinement floor), so a shorter one meshes as one point whatever healing does. Tangent cusps at a tolerance of 1e-5
  * run within it for a few microns (lightarm #3787's 200, all meshing).
  */
@@ -50,7 +50,7 @@ export const MIN_LENGTH = 0.005;
 /**
  * The stretch merged ends where the two are farther apart than this fraction of the tolerance (or at their last
  * crossing, if that's farther): within the tolerance they're one, but merging all of a slowly diverging wedge moves
- * its sides by up to the tolerance over its length (LMP1 #172490's, 99 mm at 0.13 mm, which tess-cadio then failed).
+ * its sides by up to the tolerance over its length (LMP1 #172490's, 99 mm at 0.13 mm, which tess-kerne then failed).
  */
 export const PART = 0.1;
 /**

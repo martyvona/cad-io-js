@@ -1,7 +1,7 @@
 // Measures for the tests, independent of the pass: its own samples, cad-geom's evaluators.
 
-import type { BrepData } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import type { BrepData } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 
 /** The face whose loops hold coedge c. */
 export function faceOf(d: BrepData, c: number): number {

@@ -34,7 +34,7 @@ import validator from 'gltf-validator';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { meshDeflections, exportView, identity, multiply, tessellateScene, type ExportNode, type Look,
   type Mat4 } from '../packages/cad-scene/src/index.ts';
-import { glb } from '../packages/export-gltf/src/index.ts';
+import { glb } from '../packages/gltf-export/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { WorkerTessellator } from '../packages/tess-workers/src/node.ts';
 import { cachedMesher, reportMeshCache } from './mesh-cache.ts';
@@ -139,7 +139,7 @@ export const check: FileCheck<undefined, Tallies> = {
   async setup({ meshWorkers, args }) {
     maxBytes = Number(args[1] ?? 2) * 1e6;
     workers = meshWorkers;
-    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers });
     await tess.init();
   },

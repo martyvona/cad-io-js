@@ -194,7 +194,7 @@ test('by target: each side\'s (h) the other\'s backend cap where it has one: a f
   + 'the fallback\'s count is shared, the fallback\'s taken', async () => {
   // Face 21 both sides' grids, warned of for their unsewn boundaries (a): the primary's 320 x 320 (204,800
   // triangles, 1,280 unsewn), the fallback's 200 x 503 (201,200, 1,406). The fallback reports its cap's count, as
-  // tess-cadio does: 3,157, so (h)'s limit is 64 x 3,157 = 202,048 on both once shared.
+  // tess-kerne does: 3,157, so (h)'s limit is 64 x 3,157 = 202,048 on both once shared.
   const capped = (): TessellationResult => ({ ...grid(sound(), 21, 200, 503), reported: FACES.map((entityId) => ({
     entityId, deviationCheck: 3, deviation: NaN, normalCheck: 3, normalAngle: NaN, expected: 3157 })) });
   const { t } = await both(() => without(grid(sound(), 21, 320, 320), 23), capped);

@@ -18,7 +18,7 @@
 //   - selfIntersect2 on each edge loop: crossings, touches (pinched loops) and overlaps counted, examples listed;
 //   - faces classify2 calls invalidModel by their loops' widest joint in 3D over the tolerance (p-curves ending off
 //     their vertices, the source's, for healing to bridge);
-//   - OCCT=1: the moved points classified by OCCT's face classifier (tess-occt's probe, the part built by the native
+//   - OCCT=1: the moved points classified by OCCT's face classifier (kerne-occt's probe, the part built by the native
 //     builder, unhealed: its p-curves are the model's; where the model gives a use none, OCCT's own first, by
 //     occt_probe_pcurve, their route counted, the face not compared where it makes none), on faces whose (u, v)
 //     OCCT's parameterization shares (planes,
@@ -68,13 +68,13 @@ type Result = ReturnType<typeof fresh>;
 const systemOf = (s: unknown) => typeof s === 'string' && s.trim() ? s.replace(/[\s\-_/(v]*\d.*$/i, '').trim() || s
   : '(none)';
 
-// tess-occt's probe (build-probe.sh): a part built by the native builder, points classified against its faces.
+// kerne-occt's probe (build-probe.sh): a part built by the native builder, points classified against its faces.
 interface ProbeModule { HEAPU8: Uint8Array; HEAPF64: Float64Array; _malloc(n: number): number; _free(p: number): void;
   _occt_probe_build(p: number, n: number): number; _occt_probe_classify(q: number, n: number, out: number): void;
   _occt_probe_pcurve(face: number, edge: number, tol: number, n: number, out: number, info: number): number;
   _occt_probe_free(): void }
 let probe: ProbeModule | undefined;
-const PROBE = path.join(import.meta.dirname, '../packages/tess-occt/dist/occt_probe.mjs');
+const PROBE = path.join(import.meta.dirname, '../packages/kerne-occt/dist/occt_probe.mjs');
 const loadProbe = async () => {
   probe = await ((await import(PROBE)) as { default: () => Promise<ProbeModule> }).default();
 };
@@ -139,7 +139,7 @@ export const check: FileCheck<undefined, Result> = {
     maxMB = Number(args[1] ?? 1000);
     module = await init();
     if (withOcct) {
-      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs tess-occt's probe: ${PROBE} (build-probe.sh)`);
+      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs kerne-occt's probe: ${PROBE} (build-probe.sh)`);
       await loadProbe();
     }
   },

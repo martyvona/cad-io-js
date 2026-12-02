@@ -10,8 +10,8 @@
 // bug33638.stp 12 of 12; both solids' volumes positive); OCCT 8.1 reads strips and fans the other way round
 // (StepToTopoDS_TranslateFace), so its meshes of these files face inward.
 
-import { listItems, math, placement, type Mat4, type Reader, type Value } from 'step-parser';
-import type { EdgeKind, Mesh, Vec3 } from 'cad-scene';
+import { listItems, math, placement, type Mat4, type Reader, type Value } from '@ncotb/step-parser';
+import type { EdgeKind, Mesh, Vec3 } from '@ncotb/cad-scene';
 
 /** Tessellated items this reader takes as they come (others make a representation go to a backend, as before). */
 const READABLE = ['TESSELLATED_SOLID', 'TESSELLATED_SHELL', 'TRIANGULATED_FACE', 'COMPLEX_TRIANGULATED_FACE',

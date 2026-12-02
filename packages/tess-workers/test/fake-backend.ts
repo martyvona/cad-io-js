@@ -7,7 +7,7 @@
 // option `fail`, or after the time `failAfter`.
 
 import { TessellationError, type TessellationProgress, type TessellationRequest, type TessellationResult,
-  type Tessellator } from 'cad-scene';
+  type Tessellator } from '@ncotb/cad-scene';
 
 export class FakeTessellator implements Tessellator {
   readonly info = { name: 'fake', version: '1', license: 'Apache-2.0', formats: ['step' as const],

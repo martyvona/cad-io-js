@@ -3,11 +3,11 @@
 // unless the worker's entry imported it already and passes it in `modules`: a bundler (the viewer's Vite build) can
 // only bundle modules imported statically.
 
-import { openBrep } from 'cad-brep';
+import { openBrep } from '@ncotb/cad-brep';
 import { edgeAngle, faceRecords, type RecordInputs, setAreaOracle, sha256, TessellationError, type TessellationRequest,
-  type TessellationResult, type Tessellator, type TessellatorInfo } from 'cad-scene';
-import { AREA_ORACLE_ID, areaOracle, init as initOracle } from 'cad-oracle';
-import { CadioTessellator } from 'tess-cadio';
+  type TessellationResult, type Tessellator, type TessellatorInfo } from '@ncotb/cad-scene';
+import { AREA_ORACLE_ID, areaOracle, init as initOracle } from '@ncotb/cad-oracle';
+import { KerneTessellator } from '@ncotb/tess-kerne';
 import type { WorkerPort } from './protocol.ts';
 
 /**
@@ -50,7 +50,7 @@ function buffers(r: TessellationResult): ArrayBuffer[] {
   return [...out];
 }
 
-/** What tess-cadio gives a face's record (g, h): its part size and each face's expected count, for a request. */
+/** What tess-kerne gives a face's record (g, h): its part size and each face's expected count, for a request. */
 interface RecordHelper {
   partSize(data: Uint8Array): number;
   expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
@@ -60,16 +60,16 @@ const isHelper = (t: unknown): t is RecordHelper => typeof (t as RecordHelper | 
   === 'function' && typeof (t as RecordHelper).partSize === 'function';
 
 /**
- * tess-cadio with its defaults, for the records of another backend's results: its module instantiated on the first
+ * tess-kerne with its defaults, for the records of another backend's results: its module instantiated on the first
  * request asking for records (only then: it's a few MB of WebAssembly; importing the package loads none), unless
- * the backend is tess-cadio, whose own instance gives the part's size (its (h) is what it reports). Imported
- * statically: the viewer's worker bundles tess-cadio anyway, and a dynamic import there is a build warning.
+ * the backend is tess-kerne, whose own instance gives the part's size (its (h) is what it reports). Imported
+ * statically: the viewer's worker bundles tess-kerne anyway, and a dynamic import there is a build warning.
  */
 let helper: Promise<RecordHelper> | undefined;
 const recordHelper = (tess: Tessellator) => isHelper(tess) ? Promise.resolve(tess) : helper ??= (async () => {
-  const t: Tessellator = new CadioTessellator();
+  const t: Tessellator = new KerneTessellator();
   await t.init();
-  if (!isHelper(t)) throw new Error('tess-cadio has no partSize and expectedCounts');
+  if (!isHelper(t)) throw new Error('tess-kerne has no partSize and expectedCounts');
   return t;
 })();
 
@@ -82,7 +82,7 @@ const recordHelper = (tess: Tessellator) => isHelper(tess) ? Promise.resolve(tes
 const inputsCache = new Map<string, RecordInputs>();
 const INPUTS_KEPT = 8;
 
-/** The result's triage records (cad-scene's records.ts) for its request, (g) and (h) by tess-cadio. */
+/** The result's triage records (cad-scene's records.ts) for its request, (g) and (h) by tess-kerne. */
 async function withRecords(tess: Tessellator, req: TessellationRequest, r: TessellationResult): Promise<void> {
   if (req.format !== 'cad-brep') return;
   const data = new Uint8Array(req.data);
@@ -96,8 +96,8 @@ async function withRecords(tess: Tessellator, req: TessellationRequest, r: Tesse
   let inputs = inputsCache.get(key);
   if (!inputs) {
     try {
-      // (tess-cadio's own results: (h) the counts it capped by, which it reports; another backend's only where the
-      // request pays for tess-cadio's first meshing, recordExpected, else unmeasured here.)
+      // (tess-kerne's own results: (h) the counts it capped by, which it reports; another backend's only where the
+      // request pays for tess-kerne's first meshing, recordExpected, else unmeasured here.)
       const h = await recordHelper(tess);
       inputs = isHelper(tess) || !req.recordExpected ? { partSize: h.partSize(req.data) }
         : { partSize: h.partSize(req.data), expected: h.expectedCounts(req) };

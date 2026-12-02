@@ -11,7 +11,7 @@
 // of the dropped triangles within it of the new ones (near a vertex, within the vertex's tolerance), so the new
 // triangles cover what the face's mesh covered, as close to its points.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { joinEdges, type Joined } from './join.ts';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
 import { nearestOnPolyline } from './nearest.ts';
@@ -406,7 +406,7 @@ export function zipFaces(d: BrepData, r: TessellationResult, deflection: number,
     }
     // Else a ring (two loops, each one closed run): the band between the loops' polylines, from their nearest points,
     // the second the way whose point a quarter round lies nearer the first's (ohmm-ap242 #1201's four bands between
-    // two circles, SMLib's, whose loops' polylines tess-cadio's neighbours have).
+    // two circles, SMLib's, whose loops' polylines tess-kerne's neighbours have).
     if (!made && loops.length === 2 && runs.length === 2 && runs.every((x) => x.closed)) {
       const A = runs[0]!.A, ring = runs[1]!.A.slice(0, -1), A0 = A[0]!;
       let m = 0;

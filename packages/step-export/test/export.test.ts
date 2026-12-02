@@ -6,10 +6,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder, type BrepData, decode, rowCount } from 'cad-brep';
+import { BrepBuilder, type BrepData, decode, rowCount } from '@ncotb/cad-brep';
 import { exportView, identity, multiply, partInstances, placedName, scaling, viewDifferences, type Component, type Lod,
-  type Mat4, type Part, type Scene } from 'cad-scene';
-import { formatReal as real, openModel, parseStep } from 'step-parser';
+  type Mat4, type Part, type Scene } from '@ncotb/cad-scene';
+import { formatReal as real, openModel, parseStep } from '@ncotb/step-parser';
 import { box } from '../../cad-brep/test/models.ts';
 import { importStep } from '../../step-import/src/index.ts';
 import { AP214_SCHEMA, AP242_SCHEMA, exportStep, type StepExportOptions } from '../src/index.ts';

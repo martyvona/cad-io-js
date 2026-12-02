@@ -5,10 +5,10 @@ node_modules/
 # Deep dives and progress notes kept out of git history
 /workdir/
 
-# The viewer's dev server state and log, mkcert's certificate, builds (packages/viewer)
-/packages/viewer/.run/
-/packages/viewer/.cert/
-/packages/viewer/dist/
+# The viewer's dev server state and log, mkcert's certificate, builds (packages/kerne-gui)
+/packages/kerne-gui/.run/
+/packages/kerne-gui/.cert/
+/packages/kerne-gui/dist/
 
 # The documents as PDFs, made for the viewer's builds (vite.config.ts) and published with them, not committed
 /README.pdf

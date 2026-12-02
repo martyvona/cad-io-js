@@ -1,5 +1,5 @@
 // The SMLib backend against our OCCT backend (its native route), part by part: every B-rep part of every corpus file
-// is meshed from its model by both (tess-smlib and tess-occt, each in a tess-workers pool, so a hang costs only its
+// is meshed from its model by both (kerne-smlib and kerne-occt, each in a tess-workers pool, so a hang costs only its
 // timeout) at the medium profile with measures, and compared face by face:
 //   - status: SMLib ok, failed (an error), timed out or crashed, empty, when OCCT meshes the part;
 //   - faces: OCCT's meshed faces SMLib leaves without triangles; faces SMLib meshes that OCCT doesn't;
@@ -213,8 +213,8 @@ export const check: FileCheck<undefined, Tallies> = {
     const workers = Number(process.env.WORKERS ?? Math.max(1, Math.floor(meshWorkers / 2)));
     const pool = (pkg: string, cls: string) => new WorkerTessellator({
       backend: { module: import.meta.resolve(`../packages/${pkg}/src/index.ts`), export: cls }, workers });
-    smlib = pool('tess-smlib', 'SmlibTessellator');
-    occt = pool('tess-occt', 'OcctTessellator');
+    smlib = pool('kerne-smlib', 'SmlibTessellator');
+    occt = pool('kerne-occt', 'OcctTessellator');
     await Promise.all([smlib.init(), occt.init()]);
   },
   async teardown() {

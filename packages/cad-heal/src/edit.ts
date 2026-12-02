@@ -2,7 +2,7 @@
 // written as a new buffer (cad-brep's writeBrep). Columns are copied when first changed; rows are only ever appended to
 // the curve table and its pools, so every other row keeps its index (the analysis buffer's rows stay the model's).
 
-import { type BrepData, type ColumnSpec, CURVE_KIND, rowCount, writeBrep } from 'cad-brep';
+import { type BrepData, type ColumnSpec, CURVE_KIND, rowCount, writeBrep } from '@ncotb/cad-brep';
 
 type Table = 'vertex' | 'edge' | 'coedge' | 'pool';
 

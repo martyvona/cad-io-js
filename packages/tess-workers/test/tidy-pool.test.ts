@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { openBrep } from 'cad-brep';
+import { openBrep } from '@ncotb/cad-brep';
 import { openEdges, openEdgesMessage, poolTidier, type TessellationResult, type TidyOptions, tidyResult }
   from '../../cad-scene/src/index.ts';
 import { WorkerTessellator } from '../src/node.ts';
@@ -25,7 +25,7 @@ test('poolTidier: tidyJob in a pool\'s workers gives what tidyResult gives here,
   const r = { ...r0, diagnostics: [{ severity: 'error' as const, message: openEdgesMessage(openEdges(d, r0).open
     .length) }] };
   const options: TidyOptions = { deflection: 0.1, zip: true, join: true, fill: true, fillTolerance: true,
-    orient: true, taken: j.taken, healed: { backend: 'tess-cadio' } };
+    orient: true, taken: j.taken, healed: { backend: 'tess-kerne' } };
   const here = tidyResult(d, r, options);
   assert.ok(here.diagnostics.some((x) => /^\d+ edges zipped/.test(x.message)), JSON.stringify(here.diagnostics));
   const pool = new WorkerTessellator({ workers: 2 });

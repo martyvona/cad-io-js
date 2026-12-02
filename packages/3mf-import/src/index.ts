@@ -16,7 +16,7 @@
 
 import { authorOf, boundScene, dropEmptyAssemblies, dropSourceDegenerate, leafParts, multiply, propertiesFrom,
   rigidPlacements, type Component, type Diagnostic, type Mat4, type Material, type Occurrence, type Part,
-  type Properties, type Scene, type SourceId } from 'cad-scene';
+  type Properties, type Scene, type SourceId } from '@ncotb/cad-scene';
 import { readModel, type ItemDef, type ModelFile, type ObjectDef } from './model.ts';
 import { oursFromTree } from './ours.ts';
 import { XmlTokenizer } from './xml.ts';
@@ -107,7 +107,7 @@ function read(input: Uint8Array, opts: ThreeMfImportOptions): ThreeMfImport {
   const materials = new Map<string, number | undefined>();
   // Our files with extras: the colour slots that were the exporter's default colour (no scene material).
   let slots: unknown;
-  try { slots = JSON.parse(root.metadata['cadio:materials'] ?? 'null'); } catch { slots = null; }
+  try { slots = JSON.parse(root.metadata['kerne:materials'] ?? 'null'); } catch { slots = null; }
   const material = (f: ModelFile, pid: number, at: number, by: SourceId): number | undefined => {
     const key = `${f.path}#${pid}:${at}`;
     if (materials.has(key)) return materials.get(key);
@@ -209,15 +209,15 @@ function read(input: Uint8Array, opts: ThreeMfImportOptions): ThreeMfImport {
     transform: inMm(m, ur), ...(t.object.name ? { name: t.object.name } : {}),
     sources: [sourceOf(t.file, t.object.id)], properties: item ? propertiesOf(item) : uuid ? { uuid } : {} });
 
-  // The file's metadata (its root model's, by name as written; not our cadio: entries, read below); `author` the
+  // The file's metadata (its root model's, by name as written; not our kerne: entries, read below); `author` the
   // Designer's, if not a placeholder (authorOf).
   const author = root.metadata.Designer !== undefined ? authorOf([root.metadata.Designer]) : undefined;
-  const metadata = Object.fromEntries(Object.entries(root.metadata).filter(([k]) => !k.startsWith('cadio:')));
+  const metadata = Object.fromEntries(Object.entries(root.metadata).filter(([k]) => !k.startsWith('kerne:')));
   const own: Properties = { format: '3mf', unit: root.unitName, ...(author ? { author } : {}),
     ...(Object.keys(metadata).length ? { metadata } : {}),
     ...(root.buildUuid ? { uuid: root.buildUuid } : {}) };
   // Our files with extras: the tree they were written from (ours.ts).
-  if (root.metadata['cadio:tree'] !== undefined) {
+  if (root.metadata['kerne:tree'] !== undefined) {
     const ours = oursFromTree(root, (k) => {
       const item = root.build[k];
       const t = item ? target(root, item, 'build item') : undefined;
@@ -237,7 +237,7 @@ function read(input: Uint8Array, opts: ThreeMfImportOptions): ThreeMfImport {
   });
   // (Our exporter's assembly build wraps several roots in one object without a name: with our extras, they're the
   // roots; without, the file is read as anyone's.)
-  const ours = /^cad-io-js export-3mf/.test(root.metadata.Application ?? '') && Array.isArray(slots);
+  const ours = /^kerne 3mf-export/.test(root.metadata.Application ?? '') && Array.isArray(slots);
   const wrapper = items.length === 1 && ours && items[0]!.object.components && items[0]!.object.name === undefined
     ? items[0]! : undefined;
   if (wrapper) {
@@ -269,9 +269,9 @@ function read(input: Uint8Array, opts: ThreeMfImportOptions): ThreeMfImport {
   scene.sourceUnit = root.unit;
   // (Our assembly with extras: the scene's properties apart, as there's no tree.)
   let source: unknown;
-  try { source = JSON.parse(root.metadata['cadio:properties'] ?? 'null'); } catch { source = undefined; }
+  try { source = JSON.parse(root.metadata['kerne:properties'] ?? 'null'); } catch { source = undefined; }
   const ok = source && typeof source === 'object' && !Array.isArray(source);
-  if (!ok && source !== null) warn('our properties metadata (cadio:properties) unreadable: left out');
+  if (!ok && source !== null) warn('our properties metadata (kerne:properties) unreadable: left out');
   scene.properties = propertiesFrom(ok ? source as Properties : {}, own);
   return { scene, diagnostics };
 }

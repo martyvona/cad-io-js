@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CURVE_KIND, type Curve, PROVENANCE, analysisFor } from 'cad-brep';
-import { init } from 'cad-geom';
+import { CURVE_KIND, type Curve, PROVENANCE, analysisFor } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { bsplineCylinder, cylinderSide, line2, planeArc, rationalArc, type Use } from './models.ts';
 import { sameParameterGap as gap } from './util.ts';
@@ -177,7 +177,7 @@ test('pcurveReparam: a B-spline without a use range on a face the face API refus
 test('reparameterize: a B-spline\'s end knots put exactly on the range\'s ends (bug32314_corrupted\'s numbers)',
   async () => {
     const { reparameterize } = await import('../src/fix/reparam.ts');
-    const { CURVE_KIND: K } = await import('cad-brep');
+    const { CURVE_KIND: K } = await import('@ncotb/cad-brep');
     // Degree 1 over knots [0, 6.28318530718], s = a t + b onto the edge's range [6.2831853065147, 12.566370613694].
     const c = { kind: K.bspline, reals: [0, 6.28318530718, 0, 0, 6.28318530718, 0], ints: [1, 2, 2, 0, 0, 0, 0, 2, 2] };
     const a = 1.000000000000066, b = -6.283185306515132, range: [number, number] = [6.283185306514717,
@@ -208,7 +208,7 @@ for (const [name, use] of [
       // The seam's range [0, 5]; its up use's p-curve the seam itself, its domain ending 1e-9 short of 5.
       const d = cylinderSide({ seamUp: use }).finish();
       const atEnd = async (m: typeof d) => {
-        using g = new (await import('cad-geom')).Geometry(module, new Uint8Array(m.buffer));
+        using g = new (await import('@ncotb/cad-geom')).Geometry(module, new Uint8Array(m.buffer));
         return g.evalCoedge(1, [g.edgeParams(m.coedge.edge[1]!).t1], 0).statuses[0];
       };
       assert.notEqual(await atEnd(d), 0, 'the source\'s p-curve can\'t be evaluated at its edge\'s range\'s end');

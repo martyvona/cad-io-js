@@ -2,7 +2,7 @@
 // another's result for it. The two meshes meet along those faces' edges with each backend's own points, so the
 // composite is to be joined (joinResult) before it's used.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { failedMessage } from './fill.ts';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
 import { composeRecords } from './records.ts';

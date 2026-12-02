@@ -3,7 +3,7 @@
 // which a tessellation result carries beside its triangles: the ones a result lacks, the fallback's added for them
 // (FallbackTessellator), and what no backend delivered said (tessellateScene).
 
-import { BODY_KIND, type BrepData, ITEM_KIND } from 'cad-brep';
+import { BODY_KIND, type BrepData, ITEM_KIND } from '@ncotb/cad-brep';
 import type { TessellationResult } from './tessellator.ts';
 
 /** Ids of the curve and point items a result should carry and doesn't. */
@@ -13,7 +13,7 @@ export interface MissingWires {
 }
 
 /**
- * The model's curve and point items, and its wire bodies' edges (a curve each: OCCT's, SMLib's and tess-cadio's
+ * The model's curve and point items, and its wire bodies' edges (a curve each: OCCT's, SMLib's and tess-kerne's
  * results give each edge a polyline of its own, by the edge's id), that `r` has no curve or point for. A result's
  * curves or points with no source (null) are no one item's: as many missing ids as there are such are taken as
  * delivered, since they can't be told apart. Items and edges with no id (0: a model built without one) can't be

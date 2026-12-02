@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>kerne-gui</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#1f1f1f">
+  <script>
+    // The theme (theme.ts's resolveTheme: the one chosen in this browser, else the system's), before the first paint,
+    // so a light page doesn't flash dark.
+    let choice = null;
+    try { choice = localStorage.getItem('kerne-gui.theme'); } catch { /* no storage: auto */ }
+    if (choice === 'light' || choice !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches) {
+      document.documentElement.dataset.theme = 'light';
+    }
+    // The view's own background, if one is chosen (theme.ts's applyCustomBackground).
+    try {
+      const b = JSON.parse(localStorage.getItem('kerne-gui.background') ?? 'null');
+      if (b && b.on === true && /^#[0-9a-f]{6}$/i.test(b.color)) {
+        document.documentElement.style.setProperty('--view-bg', b.color);
+      }
+    } catch { /* none */ }
+  </script>
+  <style>
+    :root { --side: 300px; }
+    /* The colours, dark and light (theme.ts switches them, View's Theme). */
+    :root {
+      --view-bg: #404040; --panel-bg: #1f1f1f; --panel-fg: #ddd; --panel-border: #111; --muted: #777;
+      --muted-icon: #666; --expander: #aaa; --icon: #9bb4cc; --row-selected: #2c5d87; --row-focus: #6a9fd0;
+      --overlay-fg: #ddd; --status-bg: rgba(0, 0, 0, 0.5); --details-bg: rgba(0, 0, 0, 0.7); --error-fg: #ff8a80;
+      --failed-fg: #ff6b6b; --input-fg: #eee; --input-bg: #2a2a2a; --border: #555;
+      --button-bg: #333; --button-hover: #3c3c3c; --link: #8ab4f8; --healing: #2ecc5f; --meshing: #5aa9ff;
+    }
+    :root[data-theme="light"] {
+      --view-bg: #ffffff; --panel-bg: #f4f4f4; --panel-fg: #222; --panel-border: #c4c4c4; --muted: #999;
+      --muted-icon: #aaa; --expander: #666; --icon: #4a7096; --row-selected: #b3d4f0; --row-focus: #4a86c5;
+      --overlay-fg: #222; --status-bg: rgba(255, 255, 255, 0.75); --details-bg: rgba(255, 255, 255, 0.85);
+      --error-fg: #c62828; --failed-fg: #d32f2f; --input-fg: #111; --input-bg: #fff;
+      --border: #bbb; --button-bg: #e8e8e8; --button-hover: #dcdcdc; --link: #1a5fb4; --healing: #12933d;
+      --meshing: #1f6fd1;
+    }
+    /* lil-gui's own light theme (its documentation's). */
+    :root[data-theme="light"] .lil-gui {
+      --background-color: #f6f6f6; --text-color: #3d3d3d; --title-background-color: #efefef;
+      --title-text-color: #3d3d3d; --widget-color: #eaeaea; --hover-color: #f0f0f0; --focus-color: #fafafa;
+      --number-color: #07aacf; --string-color: #8da300;
+    }
+    /* A replay's pointer, in real time (recorder.ts). */
+    .replay-pointer { position: fixed; width: 18px; height: 18px; margin: -11px 0 0 -11px; border-radius: 50%;
+      border: 2px solid #ff9a2e; background: rgba(255, 154, 46, 0.35); pointer-events: none; z-index: 1000; }
+    .replay-pointer[hidden] { display: none; }
+    /* A control as a replay changes it. */
+    .replay-flash { animation: replay-flash 1.2s ease-out; }
+    @keyframes replay-flash { from { background: rgba(255, 154, 46, 0.65); } to { background: transparent; } }
+    /* No pull-to-refresh or bouncing while dragging the view; the height follows phones' toolbars. */
+    html, body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; background: var(--view-bg);
+      overscroll-behavior: none; }
+    /* No long-press menu or text selection on the model. */
+    #view { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    /* The tree panel: --side its open width, --side-now the width shown while closed or moving (side-handle.ts). */
+    #side {
+      position: absolute; left: 0; top: 0; bottom: 0; width: var(--side-now, var(--side)); background: var(--panel-bg);
+      color: var(--panel-fg);
+      font: 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif; border-right: 1px solid var(--panel-border);
+    }
+    #tree { position: absolute; inset: 0; overflow: hidden; }
+    /* Shut: no border, nothing in it to focus; its tab stays. */
+    body.tree-closed #side { border-right: 0; box-shadow: none; }
+    body.tree-closed #tree, body.tree-closed #side-handle { visibility: hidden; }
+    /* The strip that drags the panel's width (side-handle.ts), over its right edge; mouse screens only. */
+    #side-handle {
+      position: absolute; top: 0; bottom: 0; right: -4px; width: 7px; z-index: 3; cursor: col-resize;
+      touch-action: none;
+    }
+    #side-handle:hover, #side-handle.dragging { background: rgba(255, 154, 46, 0.5); }
+    /* The tab at the middle of its right edge (side-handle.ts): a tap toggles the panel, a drag resizes it; its
+       chevron points the way a tap would move it. */
+    #side-tab {
+      position: absolute; top: 50%; left: 100%; width: 14px; height: 44px; margin-top: -22px; z-index: 4;
+      display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+      background: var(--panel-bg); color: var(--expander); border: 1px solid var(--panel-border); border-left: 0;
+      border-radius: 0 6px 6px 0; cursor: pointer; touch-action: none;
+    }
+    #side-tab:hover, #side-tab.dragging { color: var(--panel-fg); background: var(--button-hover, #333); }
+    #side-tab.opens svg { transform: scaleX(-1); }
+    /* Touch: a finger is wide and there's no hover: a bigger tab, and no strip. */
+    @media (pointer: coarse) {
+      #side-handle { display: none; }
+      #side-tab { width: 24px; height: 56px; margin-top: -28px; }
+      #side-tab svg { width: 10px; height: 15px; }
+      #side-tab:hover { color: var(--expander); background: var(--panel-bg); }
+    }
+    #view { position: absolute; top: 0; bottom: 0; right: 0; left: var(--side-now, var(--side)); }
+    /* Narrow screens (phones): the tree over the view, 140 pixels by default, and at most to 40 pixels from the right
+       edge. */
+    @media (max-width: 700px) {
+      :root { --side: 140px; }
+      #view { left: 0; }
+      #side { width: min(var(--side-now, var(--side)), calc(100% - 40px)); z-index: 2;
+        box-shadow: 4px 0 12px rgba(0, 0, 0, 0.5); }
+      /* The gnomon beside the panel, past its strip (which reaches 4px beyond its edge); the same width as #side's,
+         the view being the page's width here (body: over #gnomon's own rule below). */
+      body #gnomon { left: calc(min(var(--side-now, var(--side)), 100% - 40px) + 8px); }
+    }
+    #view canvas { display: block; }
+    /* The controls flush with the right edge (lil-gui leaves 15 pixels; past a notch's safe area on phones). */
+    body .lil-gui.autoPlace { right: env(safe-area-inset-right, 0); }
+    /* Another version on the server (ui.ts): after the version in the title; dim while it downloads. */
+    .lil-gui .title .update-badge {
+      display: inline-block; margin-left: 6px; vertical-align: -1px; color: #ffb43c; opacity: 0.5; cursor: pointer;
+    }
+    .lil-gui .title .update-badge.ready { opacity: 1; }
+    :root[data-theme="light"] .lil-gui .title .update-badge { color: #c46f00; }
+    .lil-gui .title .update-badge[hidden] { display: none; }
+    /* A control's keyboard shortcut, greyed after its name (ui.ts): shown where there's a mouse or trackpad, or once
+       a physical keyboard has been seen (.cv-keyboard: a tablet's), else not. */
+    .lil-gui .cv-key, .cv-tip .cv-key { margin-left: 0.6em; opacity: 0.45; font-weight: normal; }
+    /* The view cube's tooltip (viewer.ts's cubeTip): a face's view and its key, as the controls show them. */
+    .cv-tip {
+      position: fixed; z-index: 1500; padding: 2px 7px; color: var(--panel-fg); background: var(--panel-bg);
+      border: 1px solid var(--border); border-radius: 3px; font: 12px/1.5 system-ui, -apple-system, "Segoe UI",
+      sans-serif; white-space: nowrap; pointer-events: none;
+    }
+    .cv-tip[hidden] { display: none; }
+    @media not all and (any-pointer: fine) { :root:not(.cv-keyboard) .lil-gui .cv-key { display: none; } }
+    .cv-dialog p.update { display: flex; align-items: baseline; gap: 0.5em; }
+    .cv-dialog p.update button { flex: none; }
+    .cv-dialog p.update span { min-width: 0; }
+    .cv-dialog p.update .available { color: #ffb43c; }
+    .cv-dialog p.update .failed { color: #ff6b6b; }
+    :root[data-theme="light"] .cv-dialog p.update .failed { color: #b00020; }
+    :root[data-theme="light"] .cv-dialog p.update .available { color: #a85d00; }
+    .cv-dialog p.update[hidden], .cv-dialog p.update button[hidden] { display: none; }
+    #status {
+      position: absolute; left: 0; bottom: env(safe-area-inset-bottom, 0); max-width: calc(100% - 16px);
+      padding: 4px 8px;
+      font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--overlay-fg); background: var(--status-bg);
+      pointer-events: none; white-space: pre-wrap;
+    }
+    #status:empty { display: none; }
+    #details {
+      position: absolute; left: 8px; top: 8px; max-width: min(420px, calc(100% - 16px)); padding: 6px 10px;
+      font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--overlay-fg); background: var(--details-bg);
+      white-space: pre-wrap; border-radius: 4px; pointer-events: none;
+    }
+    #details[hidden] { display: none; }
+    /* Where the axes gnomon is drawn (gnomon.ts, into the canvas below: this box only places it), just above a line of
+       status. */
+    #gnomon {
+      position: absolute; left: 4px; bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); width: 80px; height: 80px;
+      pointer-events: none;
+    }
+    /* Faded after a while with no change (ui.ts's autoHide). */
+    #status, #details { transition: opacity 0.6s; }
+    #status.faded, #details.faded { opacity: 0; }
+    #status.error { color: var(--error-fg); }
+    /* While a load or Mesh again is under way (ui.ts): a spinner before the text, so a long wait doesn't look
+       stalled, a plain ring while the file is read; a tree row still healing or meshing, or holding a part that is
+       (tree-panel.ts): one after the name. Healing's a cross in a ring, green (a pharmacy's sign); meshing's a
+       triangle, blue: drawn as masks over the colour, so the colour is a token. */
+    #status.busy::before {
+      content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: -1px;
+      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      animation: status-spin 0.8s linear infinite;
+    }
+    #status.busy.meshing::before, #status.busy.healing::before, .tree-row.loading .tree-name::after {
+      content: ''; display: inline-block; width: 12px; height: 12px; vertical-align: -2px;
+      background: var(--meshing); animation: status-spin 1.2s linear infinite;
+      -webkit-mask: var(--meshing-icon) center / contain no-repeat;
+      mask: var(--meshing-icon) center / contain no-repeat;
+    }
+    #status.busy.meshing::before, #status.busy.healing::before { margin-right: 6px; border: none; border-radius: 0; }
+    .tree-row.loading .tree-name::after { width: 11px; height: 11px; margin-left: 6px; }
+    #status.busy.healing::before, .tree-row.loading.healing .tree-name::after {
+      background: var(--healing);
+      -webkit-mask-image: var(--healing-icon); mask-image: var(--healing-icon);
+    }
+    :root {
+      --meshing-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E\
+%3Cpath d='M8 1.5 13.63 11.25H2.37Z' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E\
+%3C/svg%3E");
+      --healing-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E\
+%3Ccircle cx='8' cy='8' r='6.9' fill='none' stroke='black' stroke-width='1.6'/%3E\
+%3Cpath d='M6.6 3.9H9.4V6.6H12.1V9.4H9.4V12.1H6.6V9.4H3.9V6.6H6.6Z' fill='none' stroke='black' \
+stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E");
+    }
+    @keyframes status-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      #status.busy::before, .tree-row.loading .tree-name::after { animation-duration: 4s; }
+    }
+    .tree-scroller:focus { outline: none; }
+    .tree-row { cursor: default; user-select: none; -webkit-user-select: none; }
+    .tree-row.selected { background: var(--row-selected); }
+    /* The cursor's row is dragged (cursor-drag.ts): a finger on it moves the cursor, not the list. */
+    .tree-row.focused { box-shadow: inset 0 0 0 1px var(--row-focus); touch-action: none; }
+    .tree-row.hidden { color: var(--muted); }
+    .tree-expander { flex: none; width: 16px; height: 18px; position: relative; }
+    .tree-expander.closed::before, .tree-expander.open::before {
+      content: ""; position: absolute; left: 5px; top: 5px; border: 4px solid transparent;
+    }
+    .tree-expander.closed::before { border-left: 6px solid var(--expander); border-right: 0; }
+    .tree-expander.open::before { border-top: 6px solid var(--expander); border-bottom: 0; left: 4px; top: 7px; }
+    .tree-content { display: flex; align-items: center; gap: 4px; flex: none; }
+    .tree-icon { display: inline-flex; color: var(--icon); }
+    .tree-row.hidden .tree-icon { color: var(--muted-icon); }
+    /* Failed to mesh (tree-panel.ts): red, a broken icon. */
+    .tree-row.failed, .tree-icon.broken { color: var(--failed-fg); }
+    .tree-row.hidden.failed { opacity: 0.6; }
+    /* Appearance overrides (tree-panel.ts): an eye after the name, crossed out for a hidden one. */
+    .tree-override { display: inline-flex; color: var(--icon); opacity: 0.85; }
+    /* The row under the mouse (headless-tree-view.ts), in the 3D view's highlight colour (ui.ts sets both). */
+    .tree-row.hovered, .tree-row.hovered .tree-icon:not(.broken), .tree-row.hovered .tree-override {
+      color: var(--row-hovered-fg, #111);
+    }
+    .tree-row.hovered { background: var(--row-hovered, #ffe100); }
+    /* Pick...'s list (pick-list.ts): the tree's rows in a box that scrolls; its cursor's row in the alert colour
+       (ui.ts sets it), over the hovered and selected rows' colours. */
+    .pick-list {
+      position: relative; width: min(420px, 80vw); height: var(--pick-list-height, 50vh); max-height: 50vh;
+      margin: 0 0 4px; border: 1px solid var(--border);
+    }
+    .pick-list .tree-scroller { position: absolute; inset: 0; overflow: auto; }
+    .tree-row.alert, .tree-row.alert .tree-icon:not(.broken), .tree-row.alert .tree-override {
+      color: var(--row-alert-fg, #fff);
+    }
+    .tree-row.alert { background: var(--row-alert, #ff0000); }
+    /* Context menus (context-menu.ts). */
+    .cv-menu {
+      position: fixed; z-index: 2000; min-width: 160px; padding: 4px 0; color: var(--panel-fg);
+      background: var(--panel-bg); border: 1px solid var(--border); border-radius: 4px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      /* Nothing in it selectable: a long press opens it with the finger still down, and Android would then select the
+         header's text under it (and offer a definition); no callout on iOS either. */
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    }
+    .cv-menu button {
+      display: block; width: 100%; padding: 4px 14px; color: inherit; background: none; border: 0; font: inherit;
+      text-align: left; cursor: pointer;
+    }
+    .cv-menu button:hover, .cv-menu button:focus { background: var(--button-hover); outline: none; }
+    /* An item that would change nothing (context-menu.ts's disabled): greyed. */
+    .cv-menu button:disabled { opacity: 0.45; cursor: default; background: none; }
+    .cv-menu button.divider { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 6px; }
+    /* The view's menu's header: what was clicked, as its tree row shows it (tree-panel.ts's nodeLabel). */
+    .cv-menu-header {
+      display: flex; align-items: center; gap: 4px; max-width: 320px; padding: 2px 14px 6px; margin-bottom: 4px;
+      border-bottom: 1px solid var(--border); font-weight: 600; white-space: nowrap;
+    }
+    .cv-menu-header .tree-name { overflow: hidden; text-overflow: ellipsis; }
+    .cv-menu-header.failed { color: var(--failed-fg); }
+    /* Modal dialogs (dialog.ts). */
+    .cv-dialog {
+      max-width: min(560px, calc(100% - 32px)); padding: 16px 20px; color: var(--panel-fg); background: var(--panel-bg);
+      border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+      font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .cv-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+    .cv-dialog.error { border-color: #c0504d; }
+    .cv-dialog h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+    /* Dragged by the title (dialog.ts). */
+    .cv-dialog h2.drag { cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+    /* A dialog that floats without blocking the page (appearance-dialog.ts), its title with a close button. */
+    .cv-dialog.floating {
+      position: fixed; inset: auto; top: 56px; left: max(16px, calc(50% - 170px)); margin: 0; z-index: 1500;
+      width: 300px;
+    }
+    /* Pick...'s (pick-list.ts): as wide as its list, below Override Appearance's place. */
+    .cv-dialog.floating.pick { width: auto; top: 120px; }
+    .cv-dialog h2.drag { display: flex; align-items: center; gap: 8px; }
+    .cv-dialog h2.drag span { flex: 1; }
+    .cv-dialog h2 .close {
+      flex: none; padding: 0 6px; font-size: 18px; line-height: 1; background: none; border: 0; cursor: pointer;
+    }
+    .cv-dialog.error h2 { color: var(--error-fg); }
+    .cv-dialog a { color: var(--link); }
+    .cv-dialog p { margin: 0 0 8px; }
+    .cv-dialog .table { max-height: 50vh; overflow: auto; margin: 0 0 10px; }
+    .cv-dialog table { border-collapse: collapse; }
+    /* The problems dialog's three lists (problems.ts), each scrolling on its own. */
+    .cv-dialog h3 { margin: 10px 0 4px; font-size: 13px; font-weight: 600; }
+    .cv-dialog .table.errors, .cv-dialog .table.warnings, .cv-dialog .table.targets { max-height: 22vh; }
+    .cv-dialog .table p.none { margin: 0; opacity: 0.7; }
+    .cv-dialog .table.errors td:first-child, .cv-dialog .table.warnings td:first-child,
+      .cv-dialog .table.targets td:first-child { white-space: nowrap; }
+    .cv-dialog td { padding: 1px 12px 1px 0; vertical-align: top; }
+    .cv-dialog td + td {
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all;
+      white-space: pre-wrap;
+    }
+    .cv-dialog label { display: block; margin: 0 0 12px; }
+    .cv-dialog input, .cv-dialog textarea {
+      display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 5px 7px; color: var(--input-fg);
+      background: var(--input-bg); border: 1px solid var(--border); border-radius: 3px;
+      font: 12px ui-monospace, Menlo, Consolas, monospace;
+    }
+    .cv-dialog select { display: block; margin-top: 4px; padding: 4px 6px; color: var(--input-fg);
+      background: var(--input-bg); border: 1px solid var(--border); border-radius: 3px; font: inherit; }
+    .cv-dialog select.wide { box-sizing: border-box; width: 100%; }
+    /* Client details (client-info.ts): the text to copy, monospace, scrolling. */
+    .cv-dialog textarea.client-info {
+      width: min(640px, 80vw); font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre;
+      resize: vertical;
+    }
+    .cv-dialog p.failed { color: #ff6b6b; }
+    :root[data-theme="light"] .cv-dialog p.failed { color: #b00020; }
+    .cv-dialog p.warning { color: #ffb43c; }
+    :root[data-theme="light"] .cv-dialog p.warning { color: #a85d00; }
+    .cv-dialog p[hidden] { display: none; }
+    .cv-dialog label.check { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+    .cv-dialog label.check input { display: inline; width: auto; margin: 0; }
+    /* Link to this view's link (link-dialog.ts): one line, scrolling sideways, tall enough for the scroll bar too. */
+    .cv-dialog textarea.link { width: min(520px, calc(100vw - 72px)); white-space: pre; overflow-x: auto;
+      overflow-y: hidden; resize: none; height: calc(1.5em + 34px); line-height: 1.5; }
+    .cv-dialog label[hidden] { display: none; }
+    .cv-dialog .alpha { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+    .cv-dialog .alpha input[type=range] { flex: 1; width: auto; margin: 0; padding: 0; }
+    .cv-dialog .alpha input[type=number] { flex: none; width: 72px; margin: 0; }
+    .cv-dialog .alpha input:disabled { opacity: 0.6; }
+    .cv-dialog .note { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+    .cv-dialog .buttons { display: flex; flex-direction: row-reverse; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .cv-dialog button {
+      padding: 5px 14px; color: var(--panel-fg); background: var(--button-bg); border: 1px solid var(--border);
+      border-radius: 3px; font: inherit; cursor: pointer;
+    }
+    .cv-dialog button:hover { background: var(--button-hover); }
+    .cv-dialog button.primary { color: #fff; background: #2c5d87; border-color: #3d79ab; }
+    .cv-dialog button.primary:hover { background: #336a99; }
+  </style>
+</head>
+<body>
+  <div id="side"><div id="tree"></div></div>
+  <div id="view"><div id="status"></div><div id="details" hidden></div><div id="gnomon"></div></div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

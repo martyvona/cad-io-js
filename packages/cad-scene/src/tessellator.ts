@@ -1,5 +1,5 @@
 // The tessellator interface: one request per part, its payload parsed by the backend. See README.md. Backends implement
-// it in their own packages (tess-cadio, tess-occt, tess-smlib); a part's B-rep model goes as `cad-brep`, which a
+// it in their own packages (tess-kerne, kerne-occt, kerne-smlib); a part's B-rep model goes as `cad-brep`, which a
 // backend reading STEP takes through step-export's StepTessellator (the model written as STEP).
 
 import type { Diagnostic, EdgeKind, Vec3 } from './scene.ts';
@@ -45,23 +45,23 @@ export interface TessellationRequest {
    */
   edgeAngularDeflection?: number;
   /**
-   * The smallest angle a backend that refines for shape aims for in its triangles, in radians (tess-cadio's minAngle:
+   * The smallest angle a backend that refines for shape aims for in its triangles, in radians (tess-kerne's minAngle:
    * 10 degrees by default, at most 30). Absent: the backend's default; backends without one ignore it.
    */
   minAngle?: number;
   /**
-   * The longest a triangle's edge may be, as a fraction of the part's size (tess-cadio's partSize; docs/triage.md's
-   * g), for a backend that can aim at it (tess-cadio); others ignore it. Absent: none.
+   * The longest a triangle's edge may be, as a fraction of the part's size (tess-kerne's partSize; docs/triage.md's
+   * g), for a backend that can aim at it (tess-kerne); others ignore it. Absent: none.
    */
   maxEdge?: number;
   /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
-   * meshing, for a backend with a size metric (tess-cadio); others ignore it. Absent: none.
+   * meshing, for a backend with a size metric (tess-kerne); others ignore it. Absent: none.
    */
   elementaryStretchCap?: number;
   /**
    * Each face's interior sides flipped for its facets' shape after meshing (their tilt off the surface, then their
-   * least angle), for a backend that can (tess-cadio's flipShape); others ignore it. Absent: the backend's default.
+   * least angle), for a backend that can (tess-kerne's flipShape); others ignore it. Absent: the backend's default.
    */
   flipShape?: boolean;
   /**
@@ -91,8 +91,8 @@ export interface TessellationRequest {
    */
   records?: boolean;
   /**
-   * With `records`, a foreign backend's faces' (h) counted by tess-cadio's first meshing (`CadioTessellator.
-   * expectedCounts`), at about one tess-cadio edge phase a part (docs/triage.md); without, (h) is a tess-cadio
+   * With `records`, a foreign backend's faces' (h) counted by tess-kerne's first meshing (`KerneTessellator.
+   * expectedCounts`), at about one tess-kerne edge phase a part (docs/triage.md); without, (h) is a tess-kerne
    * meshing's of the same part where FallbackTessellator has one, else unmeasured. Default false.
    */
   recordExpected?: boolean;
@@ -104,7 +104,7 @@ export interface TessellationRequest {
  */
 export interface FaceRecords {
   entityId: Float64Array;
-  /** (g)'s reference: the part's size (tess-cadio's partSize), NaN where unknown. */
+  /** (g)'s reference: the part's size (tess-kerne's partSize), NaN where unknown. */
   partSize: number;
   /** (k) and (h): its triangles, degenerate ones included. */
   triangles: Uint32Array;
@@ -123,7 +123,7 @@ export interface FaceRecords {
   oracleArea: Float64Array;
   areaClass: Uint8Array;
   /**
-   * (c)'s face tolerance: tess-cadio's Tolerances::face, the part's (its uncertainty, else 1e-5, at least 1e-9 x
+   * (c)'s face tolerance: tess-kerne's Tolerances::face, the part's (its uncertainty, else 1e-5, at least 1e-9 x
    * its vertices' box) widened by the face's own; NaN without the model.
    */
   tolerance: Float64Array;
@@ -186,14 +186,14 @@ export interface TessellationResult {
    */
   oracle?: { entityId: number; area: number; perimeter: number; error?: number }[];
   /**
-   * Faces meshed with a defect the backend kept rather than fail them (tess-cadio's keepDefects): `what` in words (a
+   * Faces meshed with a defect the backend kept rather than fail them (tess-kerne's keepDefects): `what` in words (a
    * few triangles turned against the surface, past the deflection by so much, at the point cap); `pastLimits` where
    * the defect is past the backend's own limits for keeping it, so that a fallback backend's mesh of the face is to
    * replace it where that one is better (fallback.ts). A face here has its triangles.
    */
   defects?: { entityId: number; pastLimits: boolean; what: string }[];
   /**
-   * What the backend measured of its own faces' meshes (tess-cadio's), for their triage records (records.ts): its
+   * What the backend measured of its own faces' meshes (tess-kerne's), for their triage records (records.ts): its
    * deviation (c) and normal (d) checks, each records.ts's CHECK with its value (NaN where none), and the expected
    * count its point cap meshed the face to (0: none).
    */

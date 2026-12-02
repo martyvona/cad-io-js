@@ -4,7 +4,7 @@
 // traced, trace.ts). Grown to GROWTH times the largest, since the measures are sampled; never shrunk, and with no cap
 // (growth.ts says how far each grew, as a warning or an error).
 
-import type { Geometry } from 'cad-geom';
+import type { Geometry } from '@ncotb/cad-geom';
 import { SAMPLES } from '../measure.ts';
 
 /** The grown tolerance's margin over what's measured (sampled measures can miss the largest between samples). */

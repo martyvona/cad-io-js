@@ -13,8 +13,8 @@
 // the surfaces, vertexTolerance the pole vertex's). Rows are added; the result carries each row's given row, as
 // coincidentEdges' does.
 
-import { type BrepData, CURVE_KIND, LOOP_KIND, ORIENTATION, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, CURVE_KIND, LOOP_KIND, ORIENTATION, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { ModelEdit } from '../edit.ts';
 import { tolerances } from '../measure.ts';
 import { type CoincidentResult, Topo } from './coincident.ts';

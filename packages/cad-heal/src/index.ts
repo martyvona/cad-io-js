@@ -16,13 +16,13 @@
 // WebAssembly module, `init`).
 
 import { analysisFor, analysisRowCount, type BrepAnalysis, type BrepData, FACING, FACING_FROM, faceOutlines, LOOP_KIND,
-  MEASURE_TRUST, modelHash, openBrep, PROVENANCE, rowCount, writeAnalysis } from 'cad-brep';
-import { Geometry, type GeomModule, init } from 'cad-geom';
+  MEASURE_TRUST, modelHash, openBrep, PROVENANCE, rowCount, writeAnalysis } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule, init } from '@ncotb/cad-geom';
 import { type Estimate, FLAGS, type FaceMeasure, init as initOracle, JUDGE_PROJECT, JUDGE_REL_TOL, METHOD, Oracle,
-  shellBox, solidShells, STATUS } from 'cad-oracle';
-import { RayShellSide } from 'cad-oracle/shell-side';
+  shellBox, solidShells, STATUS } from '@ncotb/cad-oracle';
+import { RayShellSide } from '@ncotb/cad-oracle/shell-side';
 import { type Brep, type Diagnostic, dispatchOrder, type PartOrder, type Scene, type SourceId, type Vec3 }
-  from 'cad-scene';
+  from '@ncotb/cad-scene';
 import { type CurvesRecord, healCurves } from './curves.ts';
 import { compactCurves } from './compact.ts';
 import { ModelEdit } from './edit.ts';
@@ -794,7 +794,7 @@ export interface HealRequest {
 /** Heals one part wherever it runs (a pool's worker, running healJob), telling `progress` where it is. */
 export type PartHealer = (req: HealRequest, progress: (what: string) => void) => Promise<HealedPart>;
 
-/** healPart for a worker: tess-workers' pool runs it as the job `{ module: 'cad-heal', export: 'healJob' }`. */
+/** healPart for a worker: tess-workers' pool runs it as the job `{ module: '@ncotb/cad-heal', export: 'healJob' }`. */
 export function healJob(req: HealRequest, progress: (what: string) => void): Promise<HealedPart> {
   return healPart(req.model, { ...req.options, progress }, undefined, req.source, req.analysis);
 }

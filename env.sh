@@ -1,6 +1,6 @@
 # no shebang, this script is designed only to be sourced
 
-# cad-io-js development environment: checks that the tools this repository expects are installed and recent enough,
+# kerne development environment: checks that the tools this repository expects are installed and recent enough,
 # and sets up their environment (the project's Emscripten SDK) in the current shell.
 # Prints the commands to install or update anything that's missing or too old, for macOS or Linux.
 #
@@ -123,7 +123,7 @@ esac
 
 # --- Checks ------------------------------------------------------------------------------------------------------
 
-echo "cad-io-js environment ($_sj_os):"
+echo "kerne environment ($_sj_os):"
 
 # Core: needed for the packages, their tests and the fetch scripts.
 _sj_report error node "$(_sj_have node --version)" 24.6.0 "runs the TypeScript sources and tests" || {
@@ -158,7 +158,7 @@ _sj_report error emscripten "$_sj_emcc" "=$(sed -nE 's/^VERSION=//p' "$_sj_repo/
 
 # Optional tools.
 # Python: third_party/pull.sh installs pypdf into a local venv (third_party/.venv) to extract the JT, QIF and IGES
-# documents' text (pypdf isn't an npm package); packages/tess-occt/occt_overlay/test/compare.py also uses it.
+# documents' text (pypdf isn't an npm package); packages/kerne-occt/occt_overlay/test/compare.py also uses it.
 _sj_py=$(_sj_have python3 --version)
 if _sj_report warning python3 "$_sj_py" 3.8.0 "optional: JT text extraction in third_party/pull.sh, overlay tests"; then
   if python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then

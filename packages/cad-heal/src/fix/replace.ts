@@ -4,7 +4,7 @@
 // p-curves are exact for every consumer, so stay absent. A projection in several pieces (a pole's jump between
 // them) can't be one p-curve in the curve's parameter, so isn't used.
 
-import type { Geometry, Pcurve } from 'cad-geom';
+import type { Geometry, Pcurve } from '@ncotb/cad-geom';
 import type { Curve2 } from '../edit.ts';
 
 /** Statuses whose projection is a p-curve with its error measured: ok, or past tol (the curve off its surface, or a

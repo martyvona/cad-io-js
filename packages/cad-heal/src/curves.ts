@@ -2,9 +2,9 @@
 // coedge. Its record is what the analysis buffer says of each p-curve and tolerance (PROVENANCE).
 
 import { type BrepData, CURVE_KIND, LOOP_KIND, PROVENANCE, rowCount, SURFACE_KIND, TRACE_STATUS, TRACE_STOP } from
-  'cad-brep';
-import type { Geometry } from 'cad-geom';
-import type { Diagnostic } from 'cad-scene';
+  '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
+import type { Diagnostic } from '@ncotb/cad-scene';
 import type { Curve2, ModelEdit } from './edit.ts';
 import { reparameterize, reparameterized } from './fix/reparam.ts';
 import { projected, replacement } from './fix/replace.ts';
@@ -59,7 +59,7 @@ const PLACE_AT_MOST = 10;
 /** Samples along a placed p-curve's range where its move on the surface is measured. */
 const PLACE_SAMPLES = 65;
 /**
- * pcurveFitTolerance's default (PCURVE_FIT_TOLERANCE) is this times the fine profile's deflection: tess-cadio's
+ * pcurveFitTolerance's default (PCURVE_FIT_TOLERANCE) is this times the fine profile's deflection: tess-kerne's
  * kMeshTolerance (edges.cpp) mirrored, how it projects a use the model gives no p-curve, which a stored one replaces
  * (trace.test.ts checks the two are equal). Fitted at the edge's tolerance alone (0.08 mm off on bug31711 #11), the
  * boundary's (u, v) skews against its 3D points enough to cross itself or turn small faces' triangles over.

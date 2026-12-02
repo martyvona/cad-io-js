@@ -1,6 +1,6 @@
-cad-io-js is licensed under the GNU Affero General Public License, version 3 only (SPDX AGPL-3.0-only), below,
-except for packages/tess-occt, the OCCT tessellation backend, which is licensed under the GNU Lesser General Public
-License version 2.1 with the Open CASCADE exception, as OCCT itself is: see packages/tess-occt/LICENSE.txt.
+kerne is licensed under the GNU Affero General Public License, version 3 only (SPDX AGPL-3.0-only), below,
+except for packages/kerne-occt, the OCCT tessellation backend, which is licensed under the GNU Lesser General Public
+License version 2.1 with the Open CASCADE exception, as OCCT itself is: see packages/kerne-occt/LICENSE.txt.
 
 Versions up to and including commit 363a498 (2026-11-01), release 0.1.0 among them, were licensed under the Apache
 License, Version 2.0, and remain available under it.

@@ -22,9 +22,9 @@ const toolchain = ['scripts/emsdk-env.sh', 'scripts/fetch-emsdk.sh', 'third_part
 const brep = ['packages/cad-brep/include'];
 const geom = ['packages/cad-geom/native/include', 'packages/cad-geom/native/src',
   'packages/cad-geom/native/third_party', 'packages/cad-geom/build.sh'];
-const occt = ['packages/tess-occt/native', 'packages/tess-occt/build-occt.sh', 'packages/tess-occt/occt_patches',
-  'packages/tess-occt/occt_overlay'];
-const smlib = ['packages/tess-smlib/native', 'packages/tess-smlib/build.sh', 'packages/tess-smlib/build-smlib.sh'];
+const occt = ['packages/kerne-occt/native', 'packages/kerne-occt/build-occt.sh', 'packages/kerne-occt/occt_patches',
+  'packages/kerne-occt/occt_overlay'];
+const smlib = ['packages/kerne-smlib/native', 'packages/kerne-smlib/build.sh', 'packages/kerne-smlib/build-smlib.sh'];
 
 /** Each module (its path from the root), the package to rebuild, and the paths its build reads. */
 export const MODULES: { module: string; rebuild: string; inputs: string[] }[] = [
@@ -33,14 +33,14 @@ export const MODULES: { module: string; rebuild: string; inputs: string[] }[] = 
   { module: 'packages/cad-oracle/dist/cad_oracle.wasm', rebuild: 'cad-oracle (build.sh module)',
     inputs: ['packages/cad-oracle/native/include', 'packages/cad-oracle/native/src', 'packages/cad-oracle/build.sh',
       ...geom, ...brep, ...toolchain] },
-  { module: 'packages/tess-cadio/dist/tess_cadio.wasm', rebuild: 'tess-cadio (build.sh module)',
-    inputs: ['packages/tess-cadio/native/include', 'packages/tess-cadio/native/src', 'packages/tess-cadio/build.sh',
+  { module: 'packages/tess-kerne/dist/tess_kerne.wasm', rebuild: 'tess-kerne (build.sh module)',
+    inputs: ['packages/tess-kerne/native/include', 'packages/tess-kerne/native/src', 'packages/tess-kerne/build.sh',
       ...geom, ...brep, ...toolchain] },
-  { module: 'packages/tess-occt/dist/occt_tess.wasm', rebuild: 'tess-occt (build.sh; build-occt.sh first if OCCT '
-    + 'or its patches changed)', inputs: [...occt, 'packages/tess-occt/build.sh', ...brep, ...toolchain] },
-  { module: 'packages/tess-occt/dist/occt_probe.wasm', rebuild: 'tess-occt (build-probe.sh; build-occt.sh first if '
-    + 'OCCT or its patches changed)', inputs: [...occt, 'packages/tess-occt/build-probe.sh', ...brep, ...toolchain] },
-  { module: 'packages/tess-smlib/dist/smlib_tess.wasm', rebuild: 'tess-smlib (build.sh; build-smlib.sh first if '
+  { module: 'packages/kerne-occt/dist/kerne_occt.wasm', rebuild: 'kerne-occt (build.sh; build-occt.sh first if OCCT '
+    + 'or its patches changed)', inputs: [...occt, 'packages/kerne-occt/build.sh', ...brep, ...toolchain] },
+  { module: 'packages/kerne-occt/dist/occt_probe.wasm', rebuild: 'kerne-occt (build-probe.sh; build-occt.sh first if '
+    + 'OCCT or its patches changed)', inputs: [...occt, 'packages/kerne-occt/build-probe.sh', ...brep, ...toolchain] },
+  { module: 'packages/kerne-smlib/dist/kerne_smlib.wasm', rebuild: 'kerne-smlib (build.sh; build-smlib.sh first if '
     + 'SMLib or its build changed)', inputs: [...smlib, ...brep, ...toolchain] },
 ];
 

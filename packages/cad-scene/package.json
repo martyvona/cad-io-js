@@ -1,13 +1,13 @@
 {
-  "name": "cad-scene",
-  "version": "0.3.0",
-  "description": "The format-independent scene model and tessellator interface shared by cad-io-js importers, backends and exporters",
+  "name": "@ncotb/cad-scene",
+  "version": "0.4.0",
+  "description": "The format-independent scene model and tessellator interface shared by kerne importers, backends and exporters",
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "cad-brep": "0.3.0"
+    "@ncotb/cad-brep": "0.4.0"
   }
 }

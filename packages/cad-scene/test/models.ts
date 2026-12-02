@@ -1,7 +1,7 @@
 // B-rep models for the scene's tests, where only telling parts apart matters: one point item, its x the tag a fake
 // backend reads back from a request (tagOf).
 
-import { BrepBuilder, type BrepData, openBrep } from 'cad-brep';
+import { BrepBuilder, type BrepData, openBrep } from '@ncotb/cad-brep';
 
 /** A model tagged `tag`. */
 export function tagged(tag = 0): BrepData {

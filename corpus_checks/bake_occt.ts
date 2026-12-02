@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { BrepBuilder, type BrepData, decode, ITEM_KIND, rowCount } from '../packages/cad-brep/src/index.ts';
 import type { TessellationResult } from '../packages/cad-scene/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
-import { OcctTessellator } from '../packages/tess-occt/src/index.ts';
+import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
 import { corpusFiles, plantedPart, shortName } from './corpus.ts';
 import { hostLine } from '../scripts/host.ts';
 

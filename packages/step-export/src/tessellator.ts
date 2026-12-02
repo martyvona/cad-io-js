@@ -2,13 +2,13 @@
 // written as STEP (stepPartBytes) on the calling side, then passed on. Chained after the cache (CachedTessellator ->
 // StepTessellator -> a pool or a backend), so the cache keys on the model and only a miss writes STEP; its version
 // names the writer's, so a changed writer misses. A backend that takes models itself (OCCT's native route) gets them
-// as they are, and the version is its own. The backend stays free of the writer (tess-occt is LGPL, this AGPL). The
+// as they are, and the version is its own. The backend stays free of the writer (kerne-occt is LGPL, this AGPL). The
 // result is judged against the model for open edges (cad-scene's openEdges: an error), as such a backend can't be,
 // and with measures gets the area oracle's (oracleMeasures).
 
-import { openBrep } from 'cad-brep';
+import { openBrep } from '@ncotb/cad-brep';
 import { openEdgesDiagnostic, oracleMeasures, type TessellationProgress, type TessellationRequest,
-  type TessellationResult, type Tessellator, type TessellatorInfo } from 'cad-scene';
+  type TessellationResult, type Tessellator, type TessellatorInfo } from '@ncotb/cad-scene';
 import { stepPartBytes } from './part.ts';
 
 /** Bumped whenever the writer's output for some model changes: cached meshes of the old output then miss. */

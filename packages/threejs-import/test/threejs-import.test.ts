@@ -4,11 +4,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { addLod, boundScene, exportView, identity, multiply, partInstances, placedName, pruneView, rigidPlacements,
   scaleMesh, scaling, tessellateScene, validate, viewDifferences, type Mat4, type Mesh, type Occurrence, type PartRef,
-  type Scene } from 'cad-scene';
-import { threejsJson } from 'export-threejs';
-import { StepTessellator } from 'step-export';
-import { importStep } from 'step-import';
-import { OcctTessellator } from 'tess-occt';
+  type Scene } from '@ncotb/cad-scene';
+import { threejsJson } from '@ncotb/threejs-export';
+import { StepTessellator } from '@ncotb/step-export';
+import { importStep } from '@ncotb/step-import';
+import { OcctTessellator } from '@ncotb/kerne-occt';
 import { importThreejs } from '../src/index.ts';
 
 const translation = (x: number, y: number, z: number): Mat4 => {
@@ -87,7 +87,7 @@ test('our file with extras reads back as the scene it was written from: tree, pa
       ['wire', [{ format: 'step', id: 50 }], { pn: 'X-1' }, undefined, 1, 'source']]);
   assert.deepEqual([back.components[1]!.sources, back.components[1]!.properties, back.properties],
     [[{ format: 'step', id: 7 }], { rev: 'B' }, { schema: 'AP214', container: { format: 'threejs', metadata: {
-      version: 4.7, type: 'Object', generator: 'cad-io-js export-threejs' } } }]);
+      version: 4.7, type: 'Object', generator: 'kerne threejs-export' } } }]);
   assert.deepEqual(back.components[0]!.children.map((c) => c.name), ['left', undefined, 'hidden']);
   // Faces by their ids, in the mesh's triangles; edges, curves and points with their sources.
   const m = back.parts[0]!.lods[0]!.mesh;
@@ -392,7 +392,7 @@ test('file metadata: the file\'s own, its writer and version; ours, the source\'
   s.properties = { format: 'step', author: 'Ann', container: { format: 'old' } };
   const back = importThreejs(threejsJson(s, exportView(s, opts), { extras: true })).scene;
   assert.deepEqual(back.properties, { format: 'step', author: 'Ann', container: { format: 'threejs', metadata: {
-    version: 4.7, type: 'Object', generator: 'cad-io-js export-threejs' } } });
+    version: 4.7, type: 'Object', generator: 'kerne threejs-export' } } });
   assert.deepEqual(importThreejs(threejsJson(s, exportView(s, opts))).scene.properties.format, 'threejs');
 });
 

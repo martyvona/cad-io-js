@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BrepBuilder, type BrepData, validateBrep } from 'cad-brep';
-import { init } from 'cad-geom';
+import { BrepBuilder, type BrepData, validateBrep } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { closeAtPoles } from '../src/fix/close.ts';
 

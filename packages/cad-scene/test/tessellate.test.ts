@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder } from 'cad-brep';
+import { BrepBuilder } from '@ncotb/cad-brep';
 import { tagged, tagOf } from './models.ts';
 import { dispatchOrder, failedPart, tessellateScene, type Scene, type TessellationRequest, type TessellationResult,
   type Tessellator } from '../src/index.ts';

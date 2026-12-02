@@ -36,8 +36,8 @@ test('progress: each part, each step, and every PROGRESS_EVERY coedges through t
   const { cylinderSide } = await import('./models.ts');
   const said: string[] = [];
   const scene = { parts: [{ brep: { model: cylinderSide().finish(), format: 'step' }, sources: [] }],
-    diagnostics: [] } as unknown as import('cad-scene').Scene;
-  await healScene(scene, { progress: (w) => said.push(w) }, await (await import('cad-geom')).init());
+    diagnostics: [] } as unknown as import('@ncotb/cad-scene').Scene;
+  await healScene(scene, { progress: (w) => said.push(w) }, await (await import('@ncotb/cad-geom')).init());
   assert.deepEqual(said, ['part 0 of 1', 'part 0 of 1: strayPole', 'part 0 of 1: vertexSplit',
     'part 0 of 1: poleClose', 'part 0 of 1: pcurveTight',
     'part 0 of 1: ranges and vertexTolerance', 'part 0 of 1: coincidentEdges', 'part 0 of 1: trimOvershoot',
@@ -53,7 +53,7 @@ test('progress through a part of more than PROGRESS_EVERY coedges: a line every 
   // Enough boxes for a few hundred coedges (24 each).
   for (let k = 0; k < Math.ceil(2.5 * PROGRESS_EVERY / 24); k++) box(b, [1, 2, 3], [3 * k, 0, 0], 100 * k);
   const said: string[] = [], d = b.finish();
-  await healPart(d, { progress: (w) => said.push(w) }, await (await import('cad-geom')).init());
+  await healPart(d, { progress: (w) => said.push(w) }, await (await import('@ncotb/cad-geom')).init());
   const lines = said.filter((w) => w.startsWith('curves: coedge'));
   assert.equal(lines.length, Math.floor(d.coedge.edge.length / PROGRESS_EVERY));
   assert.match(lines[0]!, new RegExp(`^curves: coedge ${PROGRESS_EVERY} of ${d.coedge.edge.length} \\(face \\d+, `
@@ -64,7 +64,7 @@ test('progress within the faces and shells steps: at most every PROGRESS_MS, say
   const { PROGRESS_MS } = await import('../src/index.ts');
   const { cube } = await import('../../cad-brep/test/models.ts');
   const d = cube().finish(), said: string[] = [];
-  const geom = await (await import('cad-geom')).init();
+  const geom = await (await import('@ncotb/cad-geom')).init();
   // A clock that moves PROGRESS_MS at every reading: every face measured or asked for is past the last message.
   const real = performance.now;
   let t = 0;
@@ -184,7 +184,7 @@ test('poolHealer: healJob in the pool by the module given, its progress passed, 
 
 test('healing time: healPart\'s wall ms, set on each part healScene heals (healMs), cleared where its healing fails',
   async () => {
-  const geom = await (await import('cad-geom')).init();
+  const geom = await (await import('@ncotb/cad-geom')).init();
   const { cylinderSide } = await import('./models.ts');
   const t0 = performance.now(), r = await healPart(cylinderSide().finish(), {}, geom), t1 = performance.now();
   assert.ok(r.ms > 0 && r.ms <= t1 - t0, `${r.ms} within ${t1 - t0}`);
@@ -192,7 +192,7 @@ test('healing time: healPart\'s wall ms, set on each part healScene heals (healM
   assert.ok((await healPart(cylinderSide().finish(), { heal: false })).ms >= 0);
   const part = () => ({ brep: { model: cylinderSide().finish(), format: 'step', healMs: 7 }, sources: [] });
   const scene = { parts: [part(), part(), { sources: [] }], diagnostics: [] } as unknown as
-    import('cad-scene').Scene;
+    import('@ncotb/cad-scene').Scene;
   let n = 0;
   await healScene(scene, { healer: async (req) => {
     if (n++ === 1) throw new Error('worker died');
@@ -200,7 +200,7 @@ test('healing time: healPart\'s wall ms, set on each part healScene heals (healM
   } });
   assert.deepEqual(scene.parts.map((p) => p.brep?.healMs), [42, undefined, undefined]);
   // Healed here, healScene's own healPart: its time.
-  const here = { parts: [part()], diagnostics: [] } as unknown as import('cad-scene').Scene;
+  const here = { parts: [part()], diagnostics: [] } as unknown as import('@ncotb/cad-scene').Scene;
   await healScene(here, {}, geom);
   assert.ok(here.parts[0]!.brep!.healMs! > 0 && here.parts[0]!.brep!.healMs !== 7);
 });

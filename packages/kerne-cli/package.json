@@ -1,0 +1,35 @@
+{
+  "name": "@ncotb/kerne-cli",
+  "version": "0.4.0",
+  "description": "Command-line tools: step2json and stepconv",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "step2json": "./bin/step2json.ts",
+    "stepconv": "./bin/stepconv.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ncotb/cad-heal": "0.4.0",
+    "@ncotb/cad-scene": "0.4.0",
+    "@ncotb/3mf-export": "0.4.0",
+    "@ncotb/gltf-export": "0.4.0",
+    "@ncotb/threejs-export": "0.4.0",
+    "@ncotb/step-export": "0.4.0",
+    "@ncotb/step-import": "0.4.0",
+    "@ncotb/step-parser": "0.4.0",
+    "@ncotb/tess-cache": "0.4.0",
+    "@ncotb/tess-kerne": "0.4.0",
+    "@ncotb/kerne-occt": "0.4.0",
+    "@ncotb/kerne-smlib": "0.4.0",
+    "@ncotb/tess-workers": "0.4.0"
+  },
+  "devDependencies": {
+    "@3mfconsortium/lib3mf": "2.5.0-fix.2",
+    "@types/three": "0.186.0",
+    "fflate": "0.8.3",
+    "three": "0.186.1"
+  }
+}

@@ -1,7 +1,7 @@
 // Test models for healing: a cylinder's side (radius 2, z from 0 to 5) as one face bounded by two circles and a seam
 // line used twice, whose p-curves each test gives as it needs (right, parameterized otherwise, off, missing).
 
-import { BrepBuilder, type Curve } from 'cad-brep';
+import { BrepBuilder, type Curve } from '@ncotb/cad-brep';
 
 /** A p-curve as a test wants it, with the use's range (NaN: none), or none at all; a trimmed one's `basis` added
  * before it (its own `basis` then that row). */

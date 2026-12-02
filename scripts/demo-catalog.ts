@@ -1,5 +1,5 @@
 // Writes test_corpus/demo/catalog.json, which the viewer's Load demo model... (About) offers: every model below the
-// demo directory, recursively (a file the viewer reads by its extension, packages/viewer/src/formats.ts; not the
+// demo directory, recursively (a file the viewer reads by its extension, packages/kerne-gui/src/formats.ts; not the
 // catalog itself, nor dot files or symbolic links), its path relative to the directory ('/'-separated) and its size in
 // bytes, sorted by path. Rewritten only when it changes; prints whether it did. Run by deploy-viewer.sh and
 // deploy-demo.sh, which commit it.
@@ -7,7 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatOf } from '../packages/viewer/src/formats.ts';
+import { formatOf } from '../packages/kerne-gui/src/formats.ts';
 
 export const CATALOG = 'catalog.json';
 

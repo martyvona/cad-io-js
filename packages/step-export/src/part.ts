@@ -1,8 +1,8 @@
 // A part's model as a bare Part 21 file of its shape representation (geometry.ts), what a backend that reads STEP
 // (OCCT) meshes. The header is fixed, so the same model gives the same bytes.
 
-import type { BrepData } from 'cad-brep';
-import { type Diagnostic, makeHeader, type StepDocument, writeChunks, writeStep } from 'step-parser';
+import type { BrepData } from '@ncotb/cad-brep';
+import { type Diagnostic, makeHeader, type StepDocument, writeChunks, writeStep } from '@ncotb/step-parser';
 import { AP242_SCHEMA, largestId, stepGeometry, type StepGeometry } from './geometry.ts';
 
 export interface StepPart {
@@ -15,7 +15,7 @@ export interface StepPart {
 }
 
 const header = makeHeader({ description: ['a B-rep model'], timeStamp: '', schemas: [AP242_SCHEMA],
-  preprocessorVersion: 'cad-io-js step-export' });
+  preprocessorVersion: 'kerne step-export' });
 const document = (g: StepGeometry): StepDocument => ({ header, data: [{ instances: g.instances }] });
 
 /** A part's model as a Part 21 file holding its shape representation alone (in millimetres, or `unit`). */

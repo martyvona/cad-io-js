@@ -1,7 +1,7 @@
 // fix/domain.ts: healed p-curves' poles clamped onto their surface's domain.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CURVE_KIND } from 'cad-brep';
+import { CURVE_KIND } from '@ncotb/cad-brep';
 import type { Curve2 } from '../src/edit.ts';
 import { evalCurve2, intoDomain, overshoot } from '../src/fix/domain.ts';
 

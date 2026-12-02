@@ -1,23 +1,23 @@
-// The triage records a worker measures with TessellationRequest.records: every face's, (g) and (h) by tess-cadio
-// (loaded for a foreign backend; the backend's own where it's tess-cadio), the columns transferred.
+// The triage records a worker measures with TessellationRequest.records: every face's, (g) and (h) by tess-kerne
+// (loaded for a foreign backend; the backend's own where it's tess-kerne), the columns transferred.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { AREA, EXPECTED } from 'cad-scene';
-import { CadioTessellator } from 'tess-cadio';
+import { AREA, EXPECTED } from '@ncotb/cad-scene';
+import { KerneTessellator } from '@ncotb/tess-kerne';
 import { cube, seamCylinder } from '../../cad-brep/test/models.ts';
 import { WorkerTessellator } from '../src/node.ts';
 
-const skip = fs.existsSync(path.join(import.meta.dirname, '..', '..', 'tess-cadio', 'dist', 'tess_cadio.wasm')) ? false
-  : 'tess-cadio\'s module not built';
+const skip = fs.existsSync(path.join(import.meta.dirname, '..', '..', 'tess-kerne', 'dist', 'tess_kerne.wasm')) ? false
+  : 'tess-kerne\'s module not built';
 const model = cube().finish();
 const req = { format: 'cad-brep' as const, data: new Uint8Array(model.buffer), linearDeflection: 0.01,
   angularDeflection: 0.26, edges: true, measures: true };
 
 test('a foreign backend\'s results: each face\'s record, its part size, and its expected count unmeasured, or with '
-  + 'recordExpected tess-cadio\'s first meshing\'s', { skip }, async () => {
-  const local = new CadioTessellator();
+  + 'recordExpected tess-kerne\'s first meshing\'s', { skip }, async () => {
+  const local = new KerneTessellator();
   await local.init();
   const counts = local.expectedCounts(req), size = local.partSize(req.data);
   const pool = new WorkerTessellator({ backend: { module: new URL('./quads-backend.ts', import.meta.url).href,
@@ -65,8 +65,8 @@ test('a foreign backend\'s results: each face\'s record, its part size, and its 
   }
 });
 
-test('tess-cadio\'s results: its own checks and the counts it capped by', { skip }, async () => {
-  const pool = new WorkerTessellator({ backend: { module: 'tess-cadio', export: 'CadioTessellator' }, workers: 1 });
+test('tess-kerne\'s results: its own checks and the counts it capped by', { skip }, async () => {
+  const pool = new WorkerTessellator({ backend: { module: '@ncotb/tess-kerne', export: 'KerneTessellator' }, workers: 1 });
   await pool.init();
   try {
     const r = await pool.tessellate({ ...req, records: true });

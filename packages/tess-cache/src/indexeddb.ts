@@ -8,7 +8,7 @@ import { Gdsf, type Standing } from './evict.ts';
 export const DEFAULT_INDEXEDDB_BYTES = 256 * 2 ** 20;
 
 export interface IndexedDbStoreOptions {
-  /** The database's name. Default 'cad-io-js-tess-cache'. */
+  /** The database's name. Default 'kerne-tess-cache'. */
   name?: string;
   /** Default 256 MiB; 0 disables the store, which then doesn't open the database. */
   maxBytes?: number;
@@ -41,7 +41,7 @@ export class IndexedDbStore implements CacheStore {
   private db?: Promise<IDBDatabase>;
 
   constructor(opts: IndexedDbStoreOptions = {}) {
-    this.name = opts.name ?? 'cad-io-js-tess-cache';
+    this.name = opts.name ?? 'kerne-tess-cache';
     this.maxBytes = opts.maxBytes ?? DEFAULT_INDEXEDDB_BYTES;
     this.lru = new Gdsf(this.maxBytes);
   }

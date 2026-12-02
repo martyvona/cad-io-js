@@ -3,12 +3,12 @@
 // whose loops run against its sense flipped where its neighbours agree with the loops.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type BrepData, BrepBuilder, openAnalysis, openBrep } from 'cad-brep';
-import { init as initOracle, shellVolumes } from 'cad-oracle';
+import { type BrepData, BrepBuilder, openAnalysis, openBrep } from '@ncotb/cad-brep';
+import { init as initOracle, shellVolumes } from '@ncotb/cad-oracle';
 import { box } from '../../cad-brep/test/models.ts';
 import { healPart } from '../src/index.ts';
 import { faceSenses, loopWinding, shellVerdicts, turnShells } from '../src/fix/shells.ts';
-import { Geometry, init as initGeom } from 'cad-geom';
+import { Geometry, init as initGeom } from '@ncotb/cad-geom';
 
 const geom = await initGeom(), oracle = await initOracle();
 
@@ -308,7 +308,7 @@ test('loopWinding: the loops\' 3D winding about the face\'s normal, either sense
   assert.deepEqual([windings(t), windings(flipped(t, [0]))], [[undefined], [undefined]]);
   // A ball less the cap beyond a flat (its sphere face's one loop a hole, running against the face's sense rightly):
   // not told; its flat (a plane) told.
-  const { ballWithFlat } = await import('../../tess-cadio/native/test/models.ts');
+  const { ballWithFlat } = await import('../../tess-kerne/native/test/models.ts');
   assert.deepEqual(windings(ballWithFlat().finish()), [undefined, 1]);
   // The faces step: a face the flag says is against its sense, its neighbours agreeing, isn't flipped where the
   // winding refuses or can't tell.

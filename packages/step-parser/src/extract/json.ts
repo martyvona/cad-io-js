@@ -9,7 +9,7 @@ import type { Semantics } from './index.ts';
 import { productInstances } from './products.ts';
 import type { RepresentationContext, Unit } from './units.ts';
 
-export const SEMANTIC_JSON_FORMAT = 'cad-io-js semantic';
+export const SEMANTIC_JSON_FORMAT = 'kerne semantic';
 export const SEMANTIC_JSON_VERSION = 1;
 
 export interface SemanticJsonOptions {

@@ -9,7 +9,7 @@
 //      curve's basis, say, is judged by the part's, the stricter).
 // Moved onto the neighbours' midpoint, the curve within that support stays within the tolerance of them.
 
-import { type BrepData, CURVE_KIND, rowCount } from 'cad-brep';
+import { type BrepData, CURVE_KIND, rowCount } from '@ncotb/cad-brep';
 
 /** How far outside the part's box (in part sizes) a pole must be to be moved. */
 export const FAR = 1e3;

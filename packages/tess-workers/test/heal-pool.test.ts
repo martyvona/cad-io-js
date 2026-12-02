@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import type { Scene } from 'cad-scene';
+import type { Scene } from '@ncotb/cad-scene';
 import { healScene, type HealedPart, type HealSceneOptions, poolHealer } from '../../cad-heal/src/index.ts';
 import { healTestScene } from '../../cad-heal/test/scene.ts';
 import { WorkerTessellator } from '../src/node.ts';

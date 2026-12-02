@@ -4,8 +4,8 @@
 // bridges a loop's joints within the face's tolerance widened by its edges', not its vertices'. Both to GROWTH times
 // the gap, never shrunk, no cap.
 
-import type { BrepData } from 'cad-brep';
-import type { Geometry } from 'cad-geom';
+import type { BrepData } from '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
 
 /** The distance from point i of `a` (x, y, z triples) to vertex v. */
 export const gapTo = (d: BrepData, v: number, a: ArrayLike<number>, i = 0) =>

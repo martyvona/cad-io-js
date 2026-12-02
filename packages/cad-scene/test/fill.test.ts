@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder, decode, openBrep } from 'cad-brep';
+import { BrepBuilder, decode, openBrep } from '@ncotb/cad-brep';
 import { box, cube, spheres } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { classifyAll, faceTolerance, FallbackTessellator, filledMessage, fillFaces, fillResult, judgeResult, openEdges,

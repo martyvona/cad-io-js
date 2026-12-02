@@ -5,7 +5,7 @@
 // grown tolerance against the part's size. An error forces a modal in the viewer and stops other consumers, so the
 // rule is in one place, here.
 
-import type { Diagnostic } from 'cad-scene';
+import type { Diagnostic } from '@ncotb/cad-scene';
 import type { HealFix } from '../index.ts';
 import { GROWTH } from './tolerance.ts';
 

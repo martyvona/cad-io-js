@@ -4,7 +4,7 @@
 // weights and multiplicities reversed) take the map; other kinds return undefined (a conic's angle takes only a = +-1,
 // rare enough to leave to replacement).
 
-import { type BrepData, CURVE_KIND } from 'cad-brep';
+import { type BrepData, CURVE_KIND } from '@ncotb/cad-brep';
 import type { Curve2 } from '../edit.ts';
 
 /** The p-curve row `row` (dim 2) reparameterized by s = a t + b, or undefined for a kind not handled; `snap` as

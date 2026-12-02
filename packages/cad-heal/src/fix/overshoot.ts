@@ -9,8 +9,8 @@
 // is in trouble, as coincidentEdges' gate (the face API sees it cross or overlap itself, or the pair crosses in the
 // face's (u, v)). No rows change.
 
-import { type BrepData, openBrep, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, openBrep, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
 import { crossTs, faceOfCoedge, fromVertex, lastCrossing, type Pair, type Params, pcurveRange } from './coincident.ts';
 import { GROWTH } from './tolerance.ts';

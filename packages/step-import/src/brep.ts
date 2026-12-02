@@ -13,8 +13,8 @@ import {
   BrepBuilder, type BrepData, type Coedge, type Curve, type CurveEvaluator, curveEvaluatorOf, CURVE_FORMS,
   type CurveForm, type Edge, type Loop, type Point,
   type Surface, SURFACE_FORMS, type SurfaceForm, type Transition, TRANSITIONS,
-} from 'cad-brep';
-import { listItems, numbersOf, placement, type Reader, type Value } from 'step-parser';
+} from '@ncotb/cad-brep';
+import { listItems, numbersOf, placement, type Reader, type Value } from '@ncotb/step-parser';
 
 export interface StepBrepOptions {
   /** Millimetres per the representation's length unit (1 for millimetres). */

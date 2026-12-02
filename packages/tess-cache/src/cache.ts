@@ -5,7 +5,7 @@
 
 import { edgeAngle, failedPart, RECORDS_VERSION, recordsFromJson, recordsJson, sha256 as digest, TessellationError,
   type TessellationProgress, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
-  from 'cad-scene';
+  from '@ncotb/cad-scene';
 
 /**
  * Where cached results live: bytes by key, evicted beyond `maxBytes` by GreedyDual-Size-Frequency (evict.ts): the

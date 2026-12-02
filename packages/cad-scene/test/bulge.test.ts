@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type BrepData, BrepBuilder } from 'cad-brep';
+import { type BrepData, BrepBuilder } from '@ncotb/cad-brep';
 import { chordBulge, newBulgeCache } from '../src/bulge.ts';
 import { badFaces } from '../src/fallback.ts';
 import { BULGE_FACTOR, EXCESS_FRACTION, faceFailures } from '../src/mesh.ts';

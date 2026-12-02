@@ -8,8 +8,8 @@
 // two faces (a seam: one face twice) a TESSELLATED_CONNECTING_EDGE on its faces' coordinates lists (face1's its own),
 // the rest a TESSELLATED_EDGE (STEP has no kind for a seam or a degenerate edge: they read back as shared and free).
 
-import type { Lod, Mesh, Part } from 'cad-scene';
-import { type Instance, makeList, type Value } from 'step-parser';
+import type { Lod, Mesh, Part } from '@ncotb/cad-scene';
+import { type Instance, makeList, type Value } from '@ncotb/step-parser';
 import { stepContext, type StepIds } from './geometry.ts';
 
 export interface StepMesh {

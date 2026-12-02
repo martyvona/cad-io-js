@@ -4,7 +4,7 @@
 // judge is set per thread (setDeviationJudge: cad-geom's meshDeviationJudge, on the thread the fallback runs on);
 // without one, faces are judged by their area alone, and the fallback says so.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import type { TessellationResult } from './tessellator.ts';
 
 export interface DeviationJudge {

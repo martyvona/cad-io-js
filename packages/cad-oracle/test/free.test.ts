@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { type BrepData, BrepBuilder, type Coedge, type Loop } from 'cad-brep';
+import { type BrepData, BrepBuilder, type Coedge, type Loop } from '@ncotb/cad-brep';
 import { circleAngle, multiplicities, unitCircle, unitHalfCircle } from '../../cad-brep/test/reference/bezier.ts';
 import { Geometry, init as initGeom } from '../../cad-geom/src/index.ts';
 import { type Estimate, type FaceMeasure, init, Oracle, trusted } from '../src/index.ts';

@@ -3,7 +3,7 @@
 // shells facing into the material turned over (orientResult). On a large part that takes seconds, which on the thread
 // that hands parts out holds every worker up: a Tidier runs it elsewhere (poolTidier: a pool's workers, tidyJob).
 
-import { openBrep, type BrepData } from 'cad-brep';
+import { openBrep, type BrepData } from '@ncotb/cad-brep';
 import { fillResult } from './fill.ts';
 import { joinResult } from './join.ts';
 import { orientResult } from './orient.ts';

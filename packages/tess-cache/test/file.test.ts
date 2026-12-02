@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { FileStore } from 'tess-cache';
+import { FileStore } from '@ncotb/tess-cache';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tess-cache-'));
 const bytes = (n: number, fill = 0) => new Uint8Array(n).fill(fill);

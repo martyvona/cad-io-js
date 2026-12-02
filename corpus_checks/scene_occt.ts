@@ -1,5 +1,5 @@
 // Phase 2 step 5: the whole path, end to end, against OCCT's own reading of the file. Each corpus file is imported
-// (step-import), its parts tessellated with our OCCT backend (tess-occt, per-part subsets with origins), and placed
+// (step-import), its parts tessellated with our OCCT backend (kerne-occt, per-part subsets with origins), and placed
 // (cad-scene's partInstances); the result is compared with occt-import-js's import of the whole file (OCCT's XCAF
 // reader, meshes in world millimetres):
 //   - geometry: sampled vertices of every placed part lie on OCCT's mesh surface, within the two meshes' deflections;
@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { partInstances, tessellateScene } from '../packages/cad-scene/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
-import { OcctTessellator } from '../packages/tess-occt/src/index.ts';
+import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
 import { StepTessellator } from '../packages/step-export/src/index.ts';
 import { corpusDir, corpusFiles, shortName } from './corpus.ts';
 import { addInto, runFiles, type FileCheck } from './runner.ts';

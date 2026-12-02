@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { BrepBuilder, type BrepData } from 'cad-brep';
+import { BrepBuilder, type BrepData } from '@ncotb/cad-brep';
 import { box, MODELS } from '../../cad-brep/test/models.ts';
 import { init, Oracle } from '../src/index.ts';
 import { RayShellSide } from '../src/shell-side.ts';

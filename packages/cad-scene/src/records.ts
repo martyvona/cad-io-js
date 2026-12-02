@@ -4,7 +4,7 @@
 // only once the result is joined and its shells oriented, so whoever joins it writes them (recordSewn,
 // recordOriented). targets.ts classes the records.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { type BulgeCache, chordBulge, newBulgeCache } from './bulge.ts';
 import { BOUNDARY_SLACK, BULGE_FACTOR, EXCESS_FRACTION, MAX_PLAUSIBLE_AREA, MISSING_FRACTION, weld } from './mesh.ts';
 import { edgeUsers } from './open-edges.ts';
@@ -17,7 +17,7 @@ import type { FaceRecords, TessellationRequest, TessellationResult } from './tes
  */
 export const RECORDS_VERSION = 4;
 
-/** tess-cadio's smallest angle by default (its minAngle), the true limit of (f) where a request gives none. */
+/** tess-kerne's smallest angle by default (its minAngle), the true limit of (f) where a request gives none. */
 export const DEFAULT_MIN_ANGLE = 10 * Math.PI / 180;
 
 /**
@@ -33,10 +33,10 @@ export const AREA = { pass: 0, short: 1, over: 2, unverified: 3, unmeasurable: 4
 export const CHECK = { unchecked: 0, measured: 1, lowerBound: 2, passed: 3, failedUnmeasured: 4 } as const;
 
 /**
- * (h)'s expected count: none (unmeasured: no count asked, or the face failed before tess-cadio's count); tess-cadio's
- * first meshing's (tc_expected_counts, with TessellationRequest.recordExpected); the backend's own cap's (tess-cadio's
+ * (h)'s expected count: none (unmeasured: no count asked, or the face failed before tess-kerne's count); tess-kerne's
+ * first meshing's (tc_expected_counts, with TessellationRequest.recordExpected); the backend's own cap's (tess-kerne's
  * results); another backend's cap on its meshing of the same part (a foreign backend's face, where FallbackTessellator
- * has tess-cadio's mesh of the part: shareExpected).
+ * has tess-kerne's mesh of the part: shareExpected).
  */
 export const EXPECTED = { none: 0, firstMeshing: 1, backend: 2, otherCap: 3 } as const;
 
@@ -44,8 +44,8 @@ export const EXPECTED = { none: 0, firstMeshing: 1, backend: 2, otherCap: 3 } as
 export const ORIENTATION = { asShipped: 0, turned: 1 } as const;
 
 /**
- * What faceRecords takes besides the result: the part's size (tess-cadio's partSize, for g) and each face's expected
- * triangles (tess-cadio's point cap's on the face's first meshing, for h), by face id, where known (0: no count).
+ * What faceRecords takes besides the result: the part's size (tess-kerne's partSize, for g) and each face's expected
+ * triangles (tess-kerne's point cap's on the face's first meshing, for h), by face id, where known (0: no count).
  */
 export interface RecordInputs {
   partSize?: number;
@@ -185,7 +185,7 @@ function emptyRecords(ids: number[], partSize: number | undefined): FaceRecords 
 }
 
 /**
- * Each face's tolerance as tess-cadio's Tolerances::face (cad-geom's tolerance.h) has it: the part's, its uncertainty
+ * Each face's tolerance as tess-kerne's Tolerances::face (cad-geom's tolerance.h) has it: the part's, its uncertainty
  * (else 1e-5) and at least 1e-9 x its vertices' box diagonal, widened by the face's own where that's larger. A face
  * id on several rows of the model takes the largest.
  */
@@ -253,7 +253,7 @@ function judgeAreas(out: FaceRecords, r: TessellationResult, model: BrepData | u
 }
 
 /**
- * (c), (d) and (h) where the backend reports its own (TessellationResult.reported: tess-cadio's): its deviation and
+ * (c), (d) and (h) where the backend reports its own (TessellationResult.reported: tess-kerne's): its deviation and
  * normal checks as CHECK says, and the expected count its point cap meshed the face to (its last meshing's), so it
  * can't fail (h) against a slightly different number; other backends' (h) the first meshing's (RecordInputs).
  */
@@ -367,7 +367,7 @@ export function recordsFromJson(j: unknown): FaceRecords | undefined {
 
 /**
  * `records` with (h) taken from `from`, another backend's records of the same part, where `from` has its own cap's
- * count (EXPECTED.backend: tess-cadio's) and `records` doesn't: its source EXPECTED.otherCap. `records` itself where
+ * count (EXPECTED.backend: tess-kerne's) and `records` doesn't: its source EXPECTED.otherCap. `records` itself where
  * nothing is taken.
  */
 export function shareExpected(records: FaceRecords, from: FaceRecords): FaceRecords {

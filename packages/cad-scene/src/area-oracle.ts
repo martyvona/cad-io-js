@@ -10,7 +10,7 @@
 // along the loop; trapezoid sums at N, 2N and 4N samples, Richardson-extrapolated from 2N and 4N.
 
 import { type BrepData, type CurveEvaluator, curveEvaluator, decode, edgeParams, LOOP_KIND, openBrep } from
-  'cad-brep';
+  '@ncotb/cad-brep';
 import type { TessellationResult } from './tessellator.ts';
 
 export type OracleSurface = 'plane' | 'cylinder' | 'cone' | 'sphere' | 'torus';
@@ -385,7 +385,7 @@ export interface AreaOracle {
   readonly name: string;
   /**
    * `analysis` the model's analysis bytes where it was healed (an oracle may use its p-curves' deviations);
-   * `projections` a backend's projections of the model's coedges without p-curves (tess-cadio's, as cad-geom's
+   * `projections` a backend's projections of the model's coedges without p-curves (tess-kerne's, as cad-geom's
    * writePcurve writes them), which an oracle may measure faces through (cad-oracle's; this file's ignores them).
    */
   areas(model: BrepData, analysis?: Uint8Array, projections?: Float64Array): Map<number, FaceArea>;

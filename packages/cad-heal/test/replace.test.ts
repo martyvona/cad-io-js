@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, CURVE_KIND, PROVENANCE } from 'cad-brep';
-import { init } from 'cad-geom';
+import { analysisFor, CURVE_KIND, PROVENANCE } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { cylinderSide, line2, planeArc, planeDisk, rationalArc, sphereOverPole } from './models.ts';
 import { sameParameterGap, uvAt } from './util.ts';

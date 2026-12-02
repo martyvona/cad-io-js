@@ -540,7 +540,7 @@ int32_t computeEdgeParams(int32_t h, int e, double& t0, double& t1) {
     } else if (forward != (t1 > t0) && std::isfinite(d.range.lo) && std::isfinite(d.range.hi)) {
       // Against the edge's sense: on a curve that closes without a period (a closed B-spline), a vertex at its
       // junction inverts to either end, so it takes the end that runs the edge the way its sense says (as
-      // tess-cadio's edges.cpp and cad-brep's edgeParams do); otherwise the vertices' order stands.
+      // tess-kerne's edges.cpp and cad-brep's edgeParams do); otherwise the vertices' order stands.
       CurvePoint a, b;
       c3->eval(d.range.lo, 0, a), c3->eval(d.range.hi, 0, b);
       if (norm(a.p - b.p) <= tol) {
@@ -1245,7 +1245,7 @@ int32_t cg_model_projections(int32_t h) { return entry(h) ? entry(h)->projection
 
 /**
  * Projections made elsewhere for this model's coedges without p-curves (by another module's copy of the model, as
- * tess-cadio's mesher's), kept as the face API's own (made on first use otherwise) and taken whether or not it projects
+ * tess-kerne's mesher's), kept as the face API's own (made on first use otherwise) and taken whether or not it projects
  * (cg_model_options): `data` holds n numbers, records of a coedge's row, the count of numbers that follow, then
  * writePcurve's. Each is kept as its numbers and read when its coedge is first asked of (readGiven: its use's range and
  * seam side by this API's rules; one that isn't a p-curve of its edge then as if not given). A record is skipped where
@@ -1414,7 +1414,7 @@ int32_t cg_face_end_feet(int32_t h, int32_t face, int32_t vertex, double tol) {
 
 /**
  * cg_coedge_project, its projection ok within `within` (> tol; else none: projectCurve's): for a curve off its
- * surface by more than a tight tol, a p-curve fitted as tightly, as tess-cadio's meshes take it.
+ * surface by more than a tight tol, a p-curve fitted as tightly, as tess-kerne's meshes take it.
  */
 int32_t cg_coedge_project_within(int32_t h, int32_t coedge, double tol, double within, const double* t, int32_t n) {
   Entry* e = entry(h);

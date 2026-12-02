@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type BrepAnalysis, BrepBuilder, rowCount } from 'cad-brep';
+import { type BrepAnalysis, BrepBuilder, rowCount } from '@ncotb/cad-brep';
 import { cube } from '../../cad-brep/test/models.ts';
 import { describeStretched, identity, partInstances, rigidPart, rigidPlacements, stretchWords, type Mat4, type Mesh,
   type Part, type Scene } from '../src/index.ts';

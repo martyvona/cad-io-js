@@ -2,7 +2,7 @@
 // fails (judgeResult), keeping the better result (compareVerdicts). Each side may be cached on its own (tess-cache), so
 // a part the primary fails is meshed by the fallback once.
 
-import { type BrepData, openBrep } from 'cad-brep';
+import { type BrepData, openBrep } from '@ncotb/cad-brep';
 import { type FaceArea, oracleAreas } from './area-oracle.ts';
 import { chordBulge, newBulgeCache } from './bulge.ts';
 import { deviationJudge } from './deviation.ts';
@@ -314,7 +314,7 @@ export class FallbackTessellator implements Tessellator {
     if (va.ok) return this.finish(a as TessellationResult, this.primary, req, []);
     const p = this.primary.info.name, f = this.fallback.info.name;
     let b = await (held.fallback = run(this.fallback));
-    // (Triage records: each side's faces' expected counts the other's cap where it has one, tess-cadio's.)
+    // (Triage records: each side's faces' expected counts the other's cap where it has one, tess-kerne's.)
     if (!(a instanceof Error) && !(b instanceof Error) && a.records && b.records) {
       const ra = a.records, rb = b.records;
       a = { ...a, records: shareExpected(ra, rb) };

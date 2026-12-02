@@ -2,7 +2,7 @@
 // healScene's tests and the importers': serial against parallel healing, the switches, the per-fix options. `stepOf`
 // writes it as STEP (step-export), for an import to heal.
 
-import { identity, type Part, type Scene } from 'cad-scene';
+import { identity, type Part, type Scene } from '@ncotb/cad-scene';
 import { BrepBuilder, type BrepData } from '../../cad-brep/src/index.ts';
 import { box } from '../../cad-brep/test/models.ts';
 import { exportStep } from '../../step-export/src/index.ts';

@@ -6,7 +6,7 @@
 // one a fix replaced is still referenced by the analysis's givenPcurve (the source's p-curve, kept for healing again),
 // so it's live.
 
-import { type BrepData, type ColumnSpec, CURVE_KIND, rowCount, writeBrep } from 'cad-brep';
+import { type BrepData, type ColumnSpec, CURVE_KIND, rowCount, writeBrep } from '@ncotb/cad-brep';
 
 /** The curve rows a curve row references (a trimmed or offset curve's basis, a composite's segments). */
 function bases(m: BrepData, k: number): number[] {

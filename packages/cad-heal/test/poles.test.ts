@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Geometry, init } from 'cad-geom';
+import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { curveTolerances, FAR, SPAN, strayPoles } from '../src/fix/poles.ts';
 import { tolerances } from '../src/measure.ts';

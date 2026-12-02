@@ -45,7 +45,7 @@ download() { # <dir> <url>
 git_dep OCCT https://github.com/Open-Cascade-SAS/OCCT.git 3d097a0328e71b826377d4814ab05ec3c3d23871
 # EXPRESS schemas (data/) for packages/step-schemas (npm run gen -w step-schemas).
 git_dep stepcode https://github.com/stepcode/stepcode.git 24783b448511b8f6bce2829286a3f00015430236
-# The SMLib tessellation backend: NVIDIA's usd-brep 1.0.1 (source/SMLib, source/SM_API; packages/tess-smlib).
+# The SMLib tessellation backend: NVIDIA's usd-brep 1.0.1 (source/SMLib, source/SM_API; packages/kerne-smlib).
 git_dep usd-brep https://github.com/NVIDIA-Omniverse/usd-brep.git 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5
 # Eigen 5.0.1 (MPL-2.0, header-only), for the linear algebra of packages/cad-geom and the packages built on it; their
 # build.sh refuses any Eigen header outside an allow-list of MPL-2.0 modules (Eigen 5 has no EIGEN_MPL2_ONLY).

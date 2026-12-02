@@ -1,4 +1,4 @@
-# The native test runner the build scripts share (cad-geom, cad-oracle, tess-cadio): sourced, it defines run and
+# The native test runner the build scripts share (cad-geom, cad-oracle, tess-kerne): sourced, it defines run and
 # sets fail. run <name> <command...> runs one test binary, its output as it comes, at most TEST_TIMEOUT seconds
 # (default 300), so a hang (a planted bug in an iteration) reports, with the case it was in, instead of running on.
 # The limit is timeout's, or coreutils' gtimeout's (older macOS ships neither; Homebrew's coreutils has

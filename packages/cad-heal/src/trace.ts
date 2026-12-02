@@ -7,8 +7,8 @@
 // fitted once, in the healed model (pcurveFrom healed) and its measures in the analysis buffer's trace rows; a stored
 // p-curve's ends give later consumers the vertex's (u, v).
 
-import { TRACE_STOP } from 'cad-brep';
-import type { Geometry } from 'cad-geom';
+import { TRACE_STOP } from '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
 import type { Curve2 } from './edit.ts';
 import { projected } from './fix/replace.ts';
 

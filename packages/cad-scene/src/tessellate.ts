@@ -10,7 +10,7 @@ import { notManifoldMessage, reported, shellDefects, shellsManifold } from './ma
 import { openEdgesCount } from './open-edges.ts';
 import { addLod } from './lod.ts';
 import { meshBox, sceneBounds } from './bounds.ts';
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import type { Brep, Diagnostic, FaceMeasures, Measures, Mesh, Part, Scene } from './scene.ts';
 import { meshDeflections, type MeshProfile } from './profiles.ts';
 import type { FaceRecords, TessellationRequest, TessellationResult, Tessellator } from './tessellator.ts';
@@ -83,7 +83,7 @@ export interface TessellateOptions {
   /**
    * Ask for each face's triage record (TessellationRequest.records, with measures for its area) and keep it with
    * the level (Lod.records): the backend's result's, measured where it ran (a pool's worker), else here (without the
-   * part's size or expected counts: tess-cadio isn't loaded on this thread). Default false.
+   * part's size or expected counts: tess-kerne isn't loaded on this thread). Default false.
    */
   records?: boolean;
   /**

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, PROVENANCE } from 'cad-brep';
-import { init } from 'cad-geom';
+import { analysisFor, PROVENANCE } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { GROWTH } from '../src/fix/tolerance.ts';
 import { cylinderSide } from './models.ts';

@@ -65,7 +65,7 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
-/** Ours: the root's extras say what's beneath it, millimetres with Z up (export-gltf, export-threejs). */
+/** Ours: the root's extras say what's beneath it, millimetres with Z up (gltf-export, threejs-export). */
 export function isOurTree(root: TreeNode): boolean {
   return root.extras?.unit === 'millimetre' && root.extras.up === 'z';
 }

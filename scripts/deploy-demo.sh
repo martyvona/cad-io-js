@@ -43,7 +43,7 @@ if [ "$dry" = 0 ]; then
   fi
 fi
 
-out="$(mktemp -d "${TMPDIR:-/tmp}/cad-viewer-demo.XXXXXX")"
+out="$(mktemp -d "${TMPDIR:-/tmp}/kerne-gui-demo.XXXXXX")"
 site="$out/site"
 mkdir -p "$site" "$out/demo"
 git archive "$remote/$branch" | tar -x -C "$site"

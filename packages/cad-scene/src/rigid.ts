@@ -5,7 +5,7 @@
 // mirror, an even scale; docs/brep-reference.md, "Transforms"). Placements that are rotations to the precision of the
 // data (TRANSFORM_TOLERANCE) are left as they are: no copies for rounding.
 
-import { faceOutlines, rowCount, transformBrep } from 'cad-brep';
+import { faceOutlines, rowCount, transformBrep } from '@ncotb/cad-brep';
 import { meshBox } from './bounds.ts';
 import type { Box, Mat4, Mesh, Occurrence, Part, PartRef, Scene, Vec3 } from './scene.ts';
 import { TRANSFORM_TOLERANCE } from './transforms.ts';

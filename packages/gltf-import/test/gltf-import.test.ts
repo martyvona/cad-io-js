@@ -4,11 +4,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Document, WebIO } from '@gltf-transform/core';
 import { addLod, exportView, identity, multiply, partInstances, placedName, pruneView, rigidPlacements, tessellateScene,
-  validate, viewDifferences, type ExportView, type Mat4, type Occurrence, type PartRef, type Scene } from 'cad-scene';
-import { glb, gltfJson, type GltfOptions } from 'export-gltf';
-import { StepTessellator } from 'step-export';
-import { importStep } from 'step-import';
-import { OcctTessellator } from 'tess-occt';
+  validate, viewDifferences, type ExportView, type Mat4, type Occurrence, type PartRef, type Scene } from '@ncotb/cad-scene';
+import { glb, gltfJson, type GltfOptions } from '@ncotb/gltf-export';
+import { StepTessellator } from '@ncotb/step-export';
+import { importStep } from '@ncotb/step-import';
+import { OcctTessellator } from '@ncotb/kerne-occt';
 import { importGltf, srgbFactorsFrom } from '../src/index.ts';
 import { scene } from './fixture.ts';
 
@@ -459,7 +459,7 @@ test('file metadata: a foreign file\'s asset; ours, the source\'s with ours as c
     const s = scene();
     s.properties = { format: 'step', author: 'Ann', authors: ['Ann'], container: { format: 'old' } };
     const view = exportView(s, lines);
-    const ours = { format: 'glb', asset: { generator: 'cad-io-js export-gltf', version: '2.0' } };
+    const ours = { format: 'glb', asset: { generator: 'kerne gltf-export', version: '2.0' } };
     const back = (await importGltf((await glb(s, view, { extras: true })).bytes)).scene;
     assert.deepEqual(back.properties, { format: 'step', author: 'Ann', authors: ['Ann'], container: ours });
     // Again: the source's still, its container this file.

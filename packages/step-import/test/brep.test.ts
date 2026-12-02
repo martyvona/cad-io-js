@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type BrepData, decode, rowCount, validateBrep } from 'cad-brep';
-import { openModel, parseStep, Reader } from 'step-parser';
+import { type BrepData, decode, rowCount, validateBrep } from '@ncotb/cad-brep';
+import { openModel, parseStep, Reader } from '@ncotb/step-parser';
 import { foldKnots, implicitKnots, stepBrep, type StepBrepResult } from '../src/brep.ts';
 import { importStep } from '../src/index.ts';
 import { compareScaled } from './unit-oracle.ts';

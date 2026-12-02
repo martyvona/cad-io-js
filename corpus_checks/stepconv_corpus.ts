@@ -1,6 +1,6 @@
 // Phase 4 step 6: every corpus file through stepconv, with its defaults, in each format (three.js JSON, GLB, glTF with
 // its .bin, 3MF): stepconv's main in this process for every file, and the bin spawned for a sample. Each file is also
-// imported and tessellated here (as stepconv's defaults: tess-workers pools of tess-cadio with SMLib its fallback, each
+// imported and tessellated here (as stepconv's defaults: tess-workers pools of tess-kerne with SMLib its fallback, each
 // cached, the medium profile, no edges or curves) for the export view each output should come from; then, per format:
 //   - the exit code the format's default target asks (rendering for three.js and glTF, manufacturing for 3MF:
 //     docs/triage.md): 4 with nothing written where a part fails it (a face withheld, or no mesh), else 0; nothing on
@@ -34,8 +34,8 @@ import * as THREE from 'three';
 import { DEFAULT_MESH_PROFILE, exportView, FallbackTessellator, TARGETS, type TargetName, manifoldProblems, meshDeflections, placedName,
   tessellateScene, weld, type ExportNode, type ExportPart, type ExportView, type PartRef,
   type Scene } from '../packages/cad-scene/src/index.ts';
-import { stepconv } from '../packages/cli/src/stepconv.ts';
-import { read3mf } from '../packages/export-3mf/test/read3mf.ts';
+import { stepconv } from '../packages/kerne-cli/src/stepconv.ts';
+import { read3mf } from '../packages/3mf-export/test/read3mf.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { WorkerTessellator } from '../packages/tess-workers/src/node.ts';
 import { cachedMesher, reportMeshCache, stepconvCacheArgs } from './mesh-cache.ts';
@@ -43,7 +43,7 @@ import { corpusFiles, repoDir, shortName } from './corpus.ts';
 import { runFiles, type FileCheck } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
-const BIN = path.join(repoDir, 'packages/cli/bin/stepconv.ts');
+const BIN = path.join(repoDir, 'packages/kerne-cli/bin/stepconv.ts');
 const FORMATS = ['json', 'glb', 'gltf', '3mf'] as const;
 type Format = typeof FORMATS[number];
 const zero = () => ({ bytes: 0, import: 0, tessellate: 0, export: 0, wall: 0, parts: 0, triangles: 0 });
@@ -188,7 +188,7 @@ export const check: FileCheck<{ sample: boolean }, Result> = {
     workers = meshWorkers;
     const pool = (p: string, e: string) => cachedMesher(new WorkerTessellator({ backend: {
       module: import.meta.resolve(`../packages/${p}/src/index.ts`), export: e }, workers }));
-    tess = new FallbackTessellator(pool('tess-cadio', 'CadioTessellator'), pool('tess-smlib', 'SmlibTessellator'));
+    tess = new FallbackTessellator(pool('tess-kerne', 'KerneTessellator'), pool('kerne-smlib', 'SmlibTessellator'));
     await tess.init();
     gltfIo = new NodeIO().registerExtensions([KHRMaterialsUnlit, KHRNodeVisibility, KHRDracoMeshCompression])
       .registerDependencies({ 'draco3d.decoder': await draco3d.createDecoderModule() });

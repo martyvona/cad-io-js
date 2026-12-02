@@ -15,7 +15,7 @@
 //     side test (brep.ts's seamPcurve), so the rule (seamUseTakesTwin) against the importer's on the corpus. Judged
 //     by the edge's two uses together: both a whole period from the model's is the face's (u, v) a period over (a
 //     model's domain of [-2 pi, 0]), the same copies; only uses apart by different periods are on the other copies.
-//   - OCCT=1: OCCT's p-curve of the same coedge (tess-occt's probe, the part built by the native builder, unhealed),
+//   - OCCT=1: OCCT's p-curve of the same coedge (kerne-occt's probe, the part built by the native builder, unhealed),
 //     recording its route: the built shape's own (the model's p-curve: OCCT echoing the model), computed on request (a
 //     plane's), or made by ShapeFix_Edge::FixAddPCurve (OCCT projecting). Each one's 3D error at OCCT's 7 parameters
 //     against ours, by route; and where OCCT's (u, v) is ours or maps affinely (cones: v' = v / cos a), OCCT's points
@@ -82,13 +82,13 @@ const bucket = (x: number, tol: number) => !(x <= tol) ? (x <= 10 * tol ? '1-10 
   ? '10-100 x tol' : 'over 100 x tol') : x <= 0.01 * tol ? 'under 0.01 x tol' : x <= 0.1 * tol ? '0.01-0.1 x tol'
   : '0.1-1 x tol';
 
-// tess-occt's probe (build-probe.sh): a part built by the native builder, edges' p-curves on its faces.
+// kerne-occt's probe (build-probe.sh): a part built by the native builder, edges' p-curves on its faces.
 interface ProbeModule { HEAPU8: Uint8Array; HEAPF64: Float64Array; _malloc(n: number): number; _free(p: number): void;
   _occt_probe_build(p: number, n: number): number;
   _occt_probe_pcurve(face: number, edge: number, tol: number, n: number, out: number, info: number): number;
   _occt_probe_free(): void }
 let probe: ProbeModule | undefined;
-const PROBE = path.join(import.meta.dirname, '../packages/tess-occt/dist/occt_probe.mjs');
+const PROBE = path.join(import.meta.dirname, '../packages/kerne-occt/dist/occt_probe.mjs');
 const loadProbe = async () => {
   probe = await ((await import(PROBE)) as { default: () => Promise<ProbeModule> }).default();
 };
@@ -191,7 +191,7 @@ export const check: FileCheck<undefined, Result> = {
     maxMB = Number(args[1] ?? 1000);
     module = await init();
     if (withOcct) {
-      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs tess-occt's probe: ${PROBE} (build-probe.sh)`);
+      if (!fs.existsSync(PROBE)) throw new Error(`OCCT=1 needs kerne-occt's probe: ${PROBE} (build-probe.sh)`);
       await loadProbe();
     }
   },

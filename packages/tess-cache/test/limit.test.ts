@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { STORAGE_CAP, STORAGE_CAP_HANDHELD, STORAGE_FLOOR, storageLimit } from 'tess-cache';
+import { STORAGE_CAP, STORAGE_CAP_HANDHELD, STORAGE_FLOOR, storageLimit } from '@ncotb/tess-cache';
 
 const MiB = 2 ** 20, GiB = 2 ** 30;
 const quota = (q?: number) => async () => (q === undefined ? undefined : { quota: q });

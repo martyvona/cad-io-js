@@ -5,7 +5,7 @@
 // it turns the plane's way (its axis along the plane's normal): one turning the other way, and the other kinds
 // (trimmed, composite, offset), are left without.
 
-import { type BrepData, CURVE_KIND } from 'cad-brep';
+import { type BrepData, CURVE_KIND } from '@ncotb/cad-brep';
 import type { Curve2 } from '../edit.ts';
 
 /** The image of 3D curve row `k` by the map `affine` (a, b, o: 9 reals), or why there's none. */

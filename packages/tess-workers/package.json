@@ -1,7 +1,7 @@
 {
-  "name": "tess-workers",
-  "version": "0.3.0",
-  "description": "Runs a cad-io-js tessellation backend in a pool of workers (worker_threads in Node, Web Workers in browsers), with a timeout and instance recycling",
+  "name": "@ncotb/tess-workers",
+  "version": "0.4.0",
+  "description": "Runs a kerne tessellation backend in a pool of workers (worker_threads in Node, Web Workers in browsers), with a timeout and instance recycling",
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
@@ -13,15 +13,15 @@
     "./browser": "./src/browser.ts"
   },
   "dependencies": {
-    "cad-brep": "0.3.0",
-    "cad-oracle": "0.3.0",
-    "cad-scene": "0.3.0",
-    "tess-cadio": "0.3.0"
+    "@ncotb/cad-brep": "0.4.0",
+    "@ncotb/cad-oracle": "0.4.0",
+    "@ncotb/cad-scene": "0.4.0",
+    "@ncotb/tess-kerne": "0.4.0"
   },
   "devDependencies": {
-    "cad-geom": "0.3.0",
-    "cad-heal": "0.3.0",
-    "step-import": "0.3.0",
-    "tess-occt": "0.3.0"
+    "@ncotb/cad-geom": "0.4.0",
+    "@ncotb/cad-heal": "0.4.0",
+    "@ncotb/step-import": "0.4.0",
+    "@ncotb/kerne-occt": "0.4.0"
   }
 }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { FallbackTessellator, faceRecords, oracleMeasures, RECORDS_VERSION, TARGETS, TessellationError,
   type Diagnostic, type TessellationRequest, type TessellationResult, type Tessellator, type TessellatorInfo }
-  from 'cad-scene';
+  from '@ncotb/cad-scene';
 import { cube } from '../../cad-brep/test/models.ts';
 import { quads } from '../../cad-scene/test/meshes.ts';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CachedTessellator, cacheKey, decodeEntry, encodeEntry, FileStore, FORMAT_TAG, keyPrefix, MemoryStore,
   packEntry, unpackEntry,
-  type CacheEntry, type CacheStore } from 'tess-cache';
+  type CacheEntry, type CacheStore } from '@ncotb/tess-cache';
 
 const result = (full: boolean, diagnostics: Diagnostic[] = []): TessellationResult => {
   const r: TessellationResult = {
@@ -36,7 +36,7 @@ const result = (full: boolean, diagnostics: Diagnostic[] = []): TessellationResu
     r.oracle = [{ entityId: 12, area: 0.5, perimeter: 3.4142135623730951 }];
     r.outlinePositions = new Float32Array([2, 2, 2, 3, 3, 3]);
     r.outlines = [{ entityId: 13, start: 0, count: 2 }];
-    // A face kept with a defect (tess-cadio's keepDefects), and the backend a chooser named.
+    // A face kept with a defect (tess-kerne's keepDefects), and the backend a chooser named.
     r.defects = [{ entityId: 12, pastLimits: true, what: '3 triangles turned' }];
     r.backend = 'a 1, with 1 face by b 1';
   }

@@ -3,8 +3,8 @@
 # other packages compile into their own modules: build/cad-geom-<target>/libcadgeom.a, with its headers in
 # native/include/ (include as <cad_geom/...>) and Eigen's from third_party/eigen (third_party/pull.sh).
 #   ./build.sh            the library; T=wasm (default: the project's Emscripten, -Os, WebAssembly exceptions, as
-#                         tess-smlib links), T=wasm-lto (the same at -O3 -flto, LLVM bitcode for a module linked
-#                         with -flto: tess-cadio's) or T=native (the host's compiler, -O2)
+#                         kerne-smlib links), T=wasm-lto (the same at -O3 -flto, LLVM bitcode for a module linked
+#                         with -flto: tess-kerne's) or T=native (the host's compiler, -O2)
 #   ./build.sh test       builds and runs native/test/*_test.cpp (one binary each, harness native/test/check.h)
 #                         twice: natively with AddressSanitizer and UBSan (build/test/native/<name>, the sources
 #                         compiled again with them), and as WebAssembly against the wasm library, run by node
@@ -71,10 +71,10 @@ NODE=$(command -v node || true)
 # cad_brep.h, which the headers include, from cad-brep (its layout.ts generates it). -ffp-contract=off: clang fuses
 # a * b + c on arm64 and WebAssembly can't, so native and wasm would round differently and take different branches.
 COMMON=(-std=c++20 -Wall -Wextra -ffp-contract=off -Inative/include -I../cad-brep/include -isystem "$E"
-  "-ffile-prefix-map=$ROOT/=cad-io-js/")
+  "-ffile-prefix-map=$ROOT/=kerne/")
 # The vendored C (native/third_party/README.md): as C, kept as written but for its patch, so its warnings are
 # silenced, and without fused multiply-adds, which would break its error-free transformations.
-CCOMMON=(-std=gnu11 -w -ffp-contract=off "-ffile-prefix-map=$ROOT/=cad-io-js/")
+CCOMMON=(-std=gnu11 -w -ffp-contract=off "-ffile-prefix-map=$ROOT/=kerne/")
 csources() { find native/third_party -name '*.c' | sort; }
 emsdk() {
   # The project's Emscripten (scripts/emsdk-env.sh), whatever emcc the shell has.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, BrepBuilder, type BrepData, PROVENANCE } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
+import { analysisFor, BrepBuilder, type BrepData, PROVENANCE } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { chained, tightFaces } from '../src/fix/tight.ts';
 

@@ -6,7 +6,7 @@
 
 import { boundScene, dropEmptyAssemblies, dropSourceDegenerate, rigidPlacements, identity, sceneFromTree,
   transformKinds, type Diagnostic, type Properties, type Scene, type TreeMaterial, type TreeMesh, type TreeNode }
-  from 'cad-scene';
+  from '@ncotb/cad-scene';
 
 export interface ThreejsImport {
   scene: Scene;

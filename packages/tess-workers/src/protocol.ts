@@ -2,7 +2,7 @@
 // tessellation, a worker runs jobs: a module's exported function on structured-clonable input (cad-heal's healJob,
 // healing a part ahead of its meshing), named like a backend.
 
-import type { TessellationProgress, TessellationRequest, TessellationResult, TessellatorInfo } from 'cad-scene';
+import type { TessellationProgress, TessellationRequest, TessellationResult, TessellatorInfo } from '@ncotb/cad-scene';
 
 /** The backend a worker loads: a module (an absolute URL, or a specifier the worker can import) and the name of the
  *  Tessellator class it exports, constructed without arguments; `options` go to its `init`. */

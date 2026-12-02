@@ -12,8 +12,8 @@
 // Topology changes (an edge split adds rows, a merge drops a vertex): the result carries each row's given row, as
 // coincidentEdges' does.
 
-import { type BrepData, LOOP_KIND, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, LOOP_KIND, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
 import { type CoincidentResult, nearestOn, type Params, pcurveRange, Topo } from './coincident.ts';
 

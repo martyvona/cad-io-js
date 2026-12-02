@@ -7,7 +7,7 @@
 // d-sized on any curved edge.
 
 import { type BrepData, type CurveEvaluator, curveEvaluator, LOOP_KIND, nearestParams, normalAt,
-  type SurfaceEvaluator, surfaceEvaluator } from 'cad-brep';
+  type SurfaceEvaluator, surfaceEvaluator } from '@ncotb/cad-brep';
 import type { Mesh } from './scene.ts';
 
 type V3 = [number, number, number];

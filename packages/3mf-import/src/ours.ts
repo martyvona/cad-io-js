@@ -1,4 +1,4 @@
-// Our own 3MF files with extras (export-3mf's `cadio:tree` and `cadio:materials` metadata) read back as the scene they
+// Our own 3MF files with extras (3mf-export's `kerne:tree` and `kerne:materials` metadata) read back as the scene they
 // were written from (docs/scene-formats.md): the tree the metadata describes, made a TreeNode tree as glTF and
 // three.js JSON files give one, its placed parts' meshes from their build items' objects, and cad-scene's sceneFromTree
 // the rest (components by our index, parts by ours, what one placement shows differently an override). What 3MF can't
@@ -6,7 +6,7 @@
 // are read as anyone's.
 
 import { identity, multiply, sceneFromTree, type Diagnostic, type Mat4, type Properties, type Scene,
-  type TreeExtras, type TreeMaterial, type TreeMesh, type TreeNode } from 'cad-scene';
+  type TreeExtras, type TreeMaterial, type TreeMesh, type TreeNode } from '@ncotb/cad-scene';
 import type { ModelFile, ObjectDef } from './model.ts';
 
 /** An affine transform's inverse (its linear part inverted, then the translation). */
@@ -42,15 +42,15 @@ export function oursFromTree(root: ModelFile, world: (item: number) => { object:
   | undefined, warn: (m: string) => void, own: Properties): { scene: Scene; diagnostics: Diagnostic[] } | undefined {
   let tree: TreeExtras | undefined, slots: unknown[] = [];
   try {
-    tree = obj(JSON.parse(root.metadata['cadio:tree']!));
-    const s = JSON.parse(root.metadata['cadio:materials'] ?? '[]');
+    tree = obj(JSON.parse(root.metadata['kerne:tree']!));
+    const s = JSON.parse(root.metadata['kerne:materials'] ?? '[]');
     if (Array.isArray(s)) slots = s;
   } catch (e) {
-    warn(`our tree metadata (cadio:tree) isn't JSON (${(e as Error).message}): read as written`);
+    warn(`our tree metadata (kerne:tree) isn't JSON (${(e as Error).message}): read as written`);
     return undefined;
   }
   if (!tree || !Array.isArray(tree.roots)) {
-    warn('our tree metadata (cadio:tree) has no roots: read as written');
+    warn('our tree metadata (kerne:tree) has no roots: read as written');
     return undefined;
   }
   const group = root.groups.get(1);
@@ -98,7 +98,7 @@ export function oursFromTree(root: ModelFile, world: (item: number) => { object:
   };
   // (The scene's root parts first, as the exporter writes them.)
   const roots = [...partsOf(tree.parts, identity()), ...tree.roots.flatMap((r) => node(r, identity()) ?? [])];
-  if (bad) warn(`our tree metadata (cadio:tree): ${bad} nodes or placed parts unreadable or naming no build item, `
+  if (bad) warn(`our tree metadata (kerne:tree): ${bad} nodes or placed parts unreadable or naming no build item, `
     + 'left out');
   return sceneFromTree({ name: '', matrix: identity(), visible: true, extras: { unit: 'millimetre', up: 'z',
     ...(obj(tree.properties) ? { properties: tree.properties } : {}),

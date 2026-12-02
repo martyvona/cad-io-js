@@ -3,7 +3,7 @@
 // meshes miss each other along an edge; this tells, and the same error message is given by every backend (SMLib's
 // wrapper counts its own while joining).
 
-import { type BrepData, openBrep } from 'cad-brep';
+import { type BrepData, openBrep } from '@ncotb/cad-brep';
 import { weld } from './mesh.ts';
 import type { TessellationResult } from './tessellator.ts';
 import type { Diagnostic } from './scene.ts';

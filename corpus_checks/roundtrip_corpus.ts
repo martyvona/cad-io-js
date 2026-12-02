@@ -34,9 +34,9 @@ import { exportView, identity, LENGTH_UNITS, leafParts, meshDeflections, multipl
   tessellateScene, validate, viewDifferences, type ExportView, type ExportNode, type Mat4, type PartRef, type Scene }
   from '../packages/cad-scene/src/index.ts';
 import { import3mf } from '../packages/3mf-import/src/index.ts';
-import { threemf, type ThreeMfOptions } from '../packages/export-3mf/src/index.ts';
-import { glb, type GltfOptions } from '../packages/export-gltf/src/index.ts';
-import { threejsChunks } from '../packages/export-threejs/src/index.ts';
+import { threemf, type ThreeMfOptions } from '../packages/3mf-export/src/index.ts';
+import { glb, type GltfOptions } from '../packages/gltf-export/src/index.ts';
+import { threejsChunks } from '../packages/threejs-export/src/index.ts';
 import { importGltf } from '../packages/gltf-import/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { importThreejs } from '../packages/threejs-import/src/index.ts';
@@ -126,7 +126,7 @@ function perturb(s: Scene): void {
 export const check: FileCheck<undefined, Result> = {
   async setup({ meshWorkers }) {
     workers = meshWorkers;
-    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/tess-occt/src/index.ts'),
+    tess = new WorkerTessellator({ backend: { module: import.meta.resolve('../packages/kerne-occt/src/index.ts'),
       export: 'OcctTessellator' }, workers });
     await tess.init();
   },

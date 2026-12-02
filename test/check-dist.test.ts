@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { inputsHash, MODULES, stale } from '../scripts/check-dist.ts';
 
-const smlib = MODULES.find(m => m.module.endsWith('/smlib_tess.wasm'))!;
+const smlib = MODULES.find(m => m.module.endsWith('/kerne_smlib.wasm'))!;
 
 function checkout(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-dist-'));
@@ -16,8 +16,8 @@ function checkout(): string {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.writeFileSync(path.join(dir, f), s);
   };
-  write('packages/tess-smlib/native/smlib_tess.cpp', 'void a() {}\n');
-  write('packages/tess-smlib/build.sh', 'em++\n');
+  write('packages/kerne-smlib/native/smlib_tess.cpp', 'void a() {}\n');
+  write('packages/kerne-smlib/build.sh', 'em++\n');
   write('third_party/pull.sh', 'git\n');
   write('README.md', 'not an input\n');
   execFileSync('git', ['init', '-q'], { cwd: dir });
@@ -32,7 +32,7 @@ test('check-dist: a module whose recorded inputs are the working tree\'s passes;
   try {
     assert.deepEqual(stale(dir), []);
     fs.writeFileSync(path.join(dir, 'README.md'), 'changed, not an input\n');
-    fs.writeFileSync(path.join(dir, 'packages/tess-smlib/native/untracked.cpp'), 'void b() {}\n');
+    fs.writeFileSync(path.join(dir, 'packages/kerne-smlib/native/untracked.cpp'), 'void b() {}\n');
     assert.deepEqual(stale(dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true });
@@ -41,10 +41,10 @@ test('check-dist: a module whose recorded inputs are the working tree\'s passes;
 
 test('check-dist: a tracked input changed, deleted or added, or no record, names the package to rebuild', () => {
   const cases: [string, (dir: string) => void, RegExp][] = [
-    ['changed', d => fs.appendFileSync(path.join(d, 'packages/tess-smlib/native/smlib_tess.cpp'), '// x\n'), /other/],
+    ['changed', d => fs.appendFileSync(path.join(d, 'packages/kerne-smlib/native/smlib_tess.cpp'), '// x\n'), /other/],
     ['deleted', d => fs.rmSync(path.join(d, 'third_party/pull.sh')), /other/],
     ['added', d => {
-      fs.writeFileSync(path.join(d, 'packages/tess-smlib/native/new.cpp'), '\n');
+      fs.writeFileSync(path.join(d, 'packages/kerne-smlib/native/new.cpp'), '\n');
       execFileSync('git', ['add', '-A'], { cwd: d });
     }, /other/],
     ['no record', d => fs.rmSync(path.join(d, `${smlib.module}.inputs`)), /no record/],
@@ -56,7 +56,7 @@ test('check-dist: a tracked input changed, deleted or added, or no record, names
       const s = stale(dir);
       assert.equal(s.length, 1, name);
       assert.match(s[0]!.why, why, name);
-      assert.match(s[0]!.rebuild, /^tess-smlib /, name);
+      assert.match(s[0]!.rebuild, /^kerne-smlib /, name);
     } finally {
       fs.rmSync(dir, { recursive: true });
     }

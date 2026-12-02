@@ -2,9 +2,9 @@
 // edge's length, against the area; projectedBoundary said but not refused.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openAnalysis } from 'cad-brep';
-import { healPart } from 'cad-heal';
-import { init as initGeom } from 'cad-geom';
+import { openAnalysis } from '@ncotb/cad-brep';
+import { healPart } from '@ncotb/cad-heal';
+import { init as initGeom } from '@ncotb/cad-geom';
 import { init, Oracle, trusted } from '../src/index.ts';
 import { bsplineCylinder, line2 } from '../../cad-heal/test/models.ts';
 
@@ -155,7 +155,7 @@ test('closed forms on a cone: an edge off it taken to its nearest points, not to
   // off the cone along the cone's normal (radius r + d cos b at height H - d sin b): its nearest points are the
   // cone's circle at H, so the area is the band's, pi (2 + r) H / cos b (the same height's would be short by about
   // d tan b times the circle's length). The seam's line runs from the bottom vertex to the top one, its feet on u = 0.
-  const { BrepBuilder } = await import('cad-brep');
+  const { BrepBuilder } = await import('@ncotb/cad-brep');
   const b = 70 * Math.PI / 180, H = 1, r = 2 + H * Math.tan(b);
   for (const d of [0, 1e-3, 1e-2]) {
     const B = new BrepBuilder({ uncertainty: 1e-6 });
@@ -187,7 +187,7 @@ test('closed forms on a sphere: an edge cut at the axis into runs takes the larg
   // A circle through both poles of the sphere of radius 2, of radius 2 + d about (d, 0, 0), starting at the top: its
   // distance from the sphere about d (1 + sin t), 2d at t = pi / 2 (the first run's, to the axis near t = pi), about d
   // in the last runs; the bound about 2d times its length.
-  const { BrepBuilder } = await import('cad-brep');
+  const { BrepBuilder } = await import('@ncotb/cad-brep');
   for (const d of [1e-4, 1e-3]) {
     const b = new BrepBuilder({ uncertainty: 1e-6 });
     const R = 2 + d;

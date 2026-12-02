@@ -1,8 +1,8 @@
 // A backend for the records' pool test: each plane face of cad-brep's test cube as two triangles (cad-scene's test
 // quads), as a backend without measures of its own gives it: with measures the thread's area oracle's areas.
 
-import { openBrep } from 'cad-brep';
-import { oracleMeasures, type TessellationRequest, type TessellationResult, type Tessellator } from 'cad-scene';
+import { openBrep } from '@ncotb/cad-brep';
+import { oracleMeasures, type TessellationRequest, type TessellationResult, type Tessellator } from '@ncotb/cad-scene';
 import { quads } from '../../cad-scene/test/meshes.ts';
 
 export class QuadsTessellator implements Tessellator {

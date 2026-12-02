@@ -89,7 +89,7 @@ export interface HealOptions {
 }
 
 /**
- * pcurveFitTolerance's default: MESH_FIT (curves.ts: tess-cadio's kMeshTolerance mirrored, the fraction of the
+ * pcurveFitTolerance's default: MESH_FIT (curves.ts: tess-kerne's kMeshTolerance mirrored, the fraction of the
  * deflection it projects a bare use within) x the fine profile's linear deflection (cad-scene's MESH_PROFILES), so a
  * stored p-curve is as good as the mesher's own at every profile.
  */

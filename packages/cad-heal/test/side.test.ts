@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type BrepData, validateBrep } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
-import { init as initOracle, Oracle } from 'cad-oracle';
+import { type BrepData, validateBrep } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
+import { init as initOracle, Oracle } from '@ncotb/cad-oracle';
 import { healPart } from '../src/index.ts';
 import { looseSides, openPatch } from '../src/fix/side.ts';
 import { type BallOpts, ballWithFlat } from './models.ts';

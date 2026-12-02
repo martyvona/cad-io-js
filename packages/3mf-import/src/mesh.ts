@@ -10,7 +10,7 @@
 //   positions in millimetres, relative to the centre of the box of the vertices the triangles use, scaled and
 //     subtracted in double precision.
 
-import { weld, type Mesh, type Vec3 } from 'cad-scene';
+import { weld, type Mesh, type Vec3 } from '@ncotb/cad-scene';
 
 export interface RawMesh {
   /** x, y, z per vertex, in the file's unit. */

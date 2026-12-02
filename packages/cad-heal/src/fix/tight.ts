@@ -9,8 +9,8 @@
 // and so is one whose loop winds a period (its image doesn't close) or doesn't chain. Each loop's coedges are taken
 // in the order they run (chained), whatever order the source lists them in.
 
-import { type BrepData, LOOP_KIND, ORIENTATION, SURFACE_KIND } from 'cad-brep';
-import type { Geometry } from 'cad-geom';
+import { type BrepData, LOOP_KIND, ORIENTATION, SURFACE_KIND } from '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
 
 /** The loose image's (u, v) area at most this share of the domain's (its finite spans, else the image's): worth
  * inverting. */

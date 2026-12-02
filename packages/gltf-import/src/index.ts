@@ -18,7 +18,7 @@ import { WebIO, type Accessor, type Document, type Material as GltfMaterial, typ
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { boundScene, closeTransforms, dropEmptyAssemblies, dropSourceDegenerate, identity, multiply, rigidPlacements,
   sceneFromTree, transformKinds, Y_UP_METRES, type Diagnostic, type Mat4, type Properties, type Scene, type TreeExtras,
-  type TreeMaterial, type TreeMesh, type TreeNode, type Vec3 } from 'cad-scene';
+  type TreeMaterial, type TreeMesh, type TreeNode, type Vec3 } from '@ncotb/cad-scene';
 
 export interface GltfImport {
   scene: Scene;

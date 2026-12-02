@@ -1567,7 +1567,7 @@ TEST_CASE("B-spline derivative bounds shrink with the box: at +-0.001 within 2 x
   // Every B-spline of the reference models (near, far, mirrored), a bicubic bump, a rational bilinear patch and a
   // rational dome (a circle swept round a quarter circle): at random points, each order-2 bound over a box +-0.001
   // about the point within one span against the largest of its partial sampled densely in the box. (Across a knot
-  // the bound is the spans' hulls': a caller cuts there, as tess-cadio's criteria do.)
+  // the bound is the spans' hulls': a caller cuts there, as tess-kerne's criteria do.)
   struct S {
     std::string name;
     std::unique_ptr<Surface> s;

@@ -9,4 +9,4 @@ you give appropriate credit, indicate if changes were made, and distribute your
 contributions under the same license. The full license:
 https://creativecommons.org/licenses/by-sa/4.0/legalcode
 
-They are not covered by the Apache-2.0 license of the rest of cad-io-js.
+They are not covered by the Apache-2.0 license of the rest of kerne.

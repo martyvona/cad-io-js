@@ -4,7 +4,7 @@
 // each with its metadata. Elements of extensions that aren't read are skipped, counted and said once a kind
 // (docs/scene-formats.md).
 
-import { identity, type Diagnostic, type Mat4, type Mesh, type Vec3 } from 'cad-scene';
+import { identity, type Diagnostic, type Mat4, type Mesh, type Vec3 } from '@ncotb/cad-scene';
 import { buildMesh } from './mesh.ts';
 import { Scopes, XmlTokenizer } from './xml.ts';
 
@@ -388,10 +388,10 @@ export function readModel(path: string, feed: (piece: (s: string) => void) => vo
       if (bad.gradients) say('info', `object ${id}: ${bad.gradients} triangles with a property per corner: each `
         + 'given its first corner\'s', id);
       if (out) {
-        // Our files' faces (export-3mf's `cadio:faces`, with extras): each triangle's face and colour its key.
-        const runs = facesOf(object.metadata['cadio:faces'], out / 3);
-        if (object.metadata['cadio:faces'] !== undefined && !runs) say('warning', `object ${id}: our faces `
-          + '(cadio:faces) don\'t match its triangles: faces by colour', id);
+        // Our files' faces (3mf-export's `kerne:faces`, with extras): each triangle's face and colour its key.
+        const runs = facesOf(object.metadata['kerne:faces'], out / 3);
+        if (object.metadata['kerne:faces'] !== undefined && !runs) say('warning', `object ${id}: our faces `
+          + '(kerne:faces) don\'t match its triangles: faces by colour', id);
         let keys = p.subarray(0, out / 3), sourceOf: ((k: number) => number | null) | undefined;
         let colourOf = (k: number) => k;
         if (runs) {

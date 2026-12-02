@@ -75,7 +75,7 @@ export interface CriterionClass {
   limit?: number;
   ratio?: number;
   /**
-   * Past the limit by an amount not measured: (c), (d) tess-cadio's "failed, unmeasured"; (b) unmeasurable (no value,
+   * Past the limit by an amount not measured: (c), (d) tess-kerne's "failed, unmeasured"; (b) unmeasurable (no value,
    * so the choice between two such meshes goes to the next criterion).
    */
   unmeasured?: boolean;
@@ -129,7 +129,7 @@ export function classify(records: FaceRecords, k: number, target: Target, ctx: C
       ? 'warn' : 'pass') : past(lb);
     c.b = { class: cl, value: m, limit: a, ratio: off };
   }
-  // (c) distance, (d) angle: the backend's own checks (tess-cadio's), else unchecked.
+  // (c) distance, (d) angle: the backend's own checks (tess-kerne's), else unchecked.
   const check = (which: 'c' | 'd', code: number, value: number, limit: number): CriterionClass => {
     if (code === CHECK.unchecked) return { class: 'unchecked' };
     if (code === CHECK.passed) return { class: 'pass', limit };

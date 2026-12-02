@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exportView, partInstances, validate, type Mesh, type Scene } from 'cad-scene';
-import { parseStep } from 'step-parser';
+import { exportView, partInstances, validate, type Mesh, type Scene } from '@ncotb/cad-scene';
+import { parseStep } from '@ncotb/step-parser';
 import { importStep } from '../src/index.ts';
 
 const enc = new TextEncoder();

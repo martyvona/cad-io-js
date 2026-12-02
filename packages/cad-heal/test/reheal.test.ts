@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisFor, analysisRowCount, type BrepAnalysis, type BrepData, CURVE_KIND, rowCount } from 'cad-brep';
-import { init } from 'cad-geom';
-import type { Scene } from 'cad-scene';
+import { analysisFor, analysisRowCount, type BrepAnalysis, type BrepData, CURVE_KIND, rowCount } from '@ncotb/cad-brep';
+import { init } from '@ncotb/cad-geom';
+import type { Scene } from '@ncotb/cad-scene';
 import { ModelEdit } from '../src/edit.ts';
 import { compactCurves, fixesMask, HEAL_FIXES, HEAL_VERSION, healPart, healScene, type HealOptions } from
   '../src/index.ts';
@@ -138,7 +138,7 @@ test('a healed model healed again by another HEAL_VERSION, or with an analysis n
   const m = MODELS.traced!(), h = await healPart(m, {}, module);
   // Another version's healing row: not taken as healed by these options.
   const old = new Uint8Array(h.analysis!.buffer.slice(0));
-  const { openAnalysis } = await import('cad-brep');
+  const { openAnalysis } = await import('@ncotb/cad-brep');
   const a = openAnalysis(old);
   a.healing.version[0] = HEAL_VERSION + 1;
   const r = await healPart(h.model, {}, module, undefined, a);

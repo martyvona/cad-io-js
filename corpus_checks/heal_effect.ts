@@ -10,13 +10,13 @@
 //   - cad-oracle: faces whose area it trusts as imported and healed;
 //   - healing's diagnostics: by severity and by message (numbers and ids folded), the parts with a tolerance error;
 //   - the files with the most faces lost or gained per backend, and with the largest change in triangles;
-//   - the faces lost by the mesher's cause healed, where the mesher says (tess-cadio);
+//   - the faces lost by the mesher's cause healed, where the mesher says (tess-kerne);
 //   - shells: how many orientShells turned (the healed analysis's shell rows) and faces it turned (its face rows:
 //     senses flipped to their loops', faces turned whole to agree with their shells), and per backend the shells whose mesh
 //     (joined, as tessellateScene does) faces into the material by orientResult's mesh rule (wrongShells), as imported
 //     and healed (healed: the backend's mesh against the corrected model, which tessellateScene warns of), with the
 //     rule's time.
-// BACKENDS=occt,smlib,cadio picks the meshers (default occt,smlib; cadio: our own tessellator, tess-cadio); HEAL_ON=
+// BACKENDS=occt,smlib,kerne picks the meshers (default occt,smlib; kerne: our own tessellator, tess-kerne); HEAL_ON=
 // fixes on beyond the defaults (HEAL_ON=pcurveMissing,pcurveMissingOnPlane: a p-curve for every bare use; an alias,
 // cad-heal's FIX_ALIASES, as its fixes).
 // HYBRID=1 adds OCCT on the healed model less the p-curves healing added (coedges the source gave none), to tell
@@ -39,13 +39,13 @@ const EXAMPLES = 4;
 const { linearDeflection: LIN, angularDeflection: ANG } = MESH_PROFILES.medium;
 type Tally = Record<string, { n: number; ex: string[] }>;
 const hybrid = process.env.HYBRID === '1';
-type Backend = 'occt' | 'smlib' | 'cadio' | 'occtHybrid';
+type Backend = 'occt' | 'smlib' | 'kerne' | 'occtHybrid';
 /** HEAL_ON=<fixes>: fixes turned on beyond the defaults (the pcurveMissing ones). */
 const healOn = Object.fromEntries((process.env.HEAL_ON ?? '').split(',').filter(Boolean).flatMap((f) => {
   if (!fixesNamed(f).length) throw new Error(`HEAL_ON: no fix named ${f}`);
   return fixesNamed(f).map((x) => [x, true]);
 }));
-/** BACKENDS=occt,smlib,cadio (default occt,smlib): which meshers. */
+/** BACKENDS=occt,smlib,kerne (default occt,smlib): which meshers. */
 /** The healed shells per backend whose meshes face into the material, all listed up to this many. */
 const INSIDE_EXAMPLES = 60;
 const backends = [...(process.env.BACKENDS ?? 'occt,smlib').split(',') as Backend[],
@@ -84,7 +84,7 @@ let maxBytes = 1e9, module: OracleModule;
 const pools = {} as Partial<Record<Backend | 'heal', WorkerTessellator>> & { heal: WorkerTessellator };
 let workers = 1;
 
-/** The mesher's cause for a face failed, where it says (tess-cadio's "faces failed to mesh, by cause" info). */
+/** The mesher's cause for a face failed, where it says (tess-kerne's "faces failed to mesh, by cause" info). */
 function causes(r: TessellationResult | Error): Map<number, string> {
   const out = new Map<number, string>();
   if (r instanceof Error) return out;
@@ -114,9 +114,9 @@ export const check: FileCheck<undefined, Result> = {
     workers = meshWorkers;
     const pool = (pkg?: string, cls?: string) => new WorkerTessellator({ ...pkg ? { backend: {
       module: import.meta.resolve(`../packages/${pkg}/src/index.ts`), export: cls! } } : {}, workers: meshWorkers });
-    if (backends.includes('occt') || hybrid) pools.occt = pool('tess-occt', 'OcctTessellator');
-    if (backends.includes('smlib')) pools.smlib = pool('tess-smlib', 'SmlibTessellator');
-    if (backends.includes('cadio')) pools.cadio = pool('tess-cadio', 'CadioTessellator');
+    if (backends.includes('occt') || hybrid) pools.occt = pool('kerne-occt', 'OcctTessellator');
+    if (backends.includes('smlib')) pools.smlib = pool('kerne-smlib', 'SmlibTessellator');
+    if (backends.includes('kerne')) pools.kerne = pool('tess-kerne', 'KerneTessellator');
     if (hybrid) pools.occtHybrid = pools.occt;
     pools.heal = pool();
     await Promise.all([...new Set(Object.values(pools))].map((p) => p!.init()));
@@ -174,7 +174,7 @@ export const check: FileCheck<undefined, Result> = {
           + `volume ${an.shell.volume[2 * s]!.toPrecision(6)})`);
       }
       ctx.progress(where);
-      // The healed model with its analysis, as tessellateScene sends it to a backend that reads one (tess-cadio: its
+      // The healed model with its analysis, as tessellateScene sends it to a backend that reads one (tess-kerne: its
       // healed p-curves placed as projected, edges and vertices grown past repair judged at their starting tolerances).
       const req = (d: typeof db): TessellationRequest => ({ format: 'cad-brep', data: new Uint8Array(d.buffer),
         origin: pb.origin, linearDeflection: LIN, angularDeflection: ANG, measures: true, edges: true,

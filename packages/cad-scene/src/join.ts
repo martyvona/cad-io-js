@@ -8,7 +8,7 @@
 // face's boundary stops short of the edge, leaves it, or puts a corner elsewhere aren't joined: no splitting can close
 // them. The edge's polylines become one, the joined points.
 
-import type { BrepData } from 'cad-brep';
+import type { BrepData } from '@ncotb/cad-brep';
 import { edgeUsers, openEdges, openEdgesCount, openEdgesMessage } from './open-edges.ts';
 import { nearestOnPolyline } from './nearest.ts';
 import { recordSewn } from './records.ts';

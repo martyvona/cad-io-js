@@ -19,11 +19,11 @@
 // rows reversed in place, each orientation flipped; a coedge's range is in its edge's order, so it stays), the same
 // operation undoing it, which healing again does before putting the source's values back.
 
-import { BODY_KIND, type BrepData, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from 'cad-brep';
-import type { Geometry } from 'cad-geom';
-import type { Diagnostic } from 'cad-scene';
-import { type Estimate, type FaceMeasure, Oracle, type OracleModule, shellVolumes, type ShellVolume } from 'cad-oracle';
-import type { ShellSide } from 'cad-oracle/shell-side';
+import { BODY_KIND, type BrepData, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from '@ncotb/cad-brep';
+import type { Geometry } from '@ncotb/cad-geom';
+import type { Diagnostic } from '@ncotb/cad-scene';
+import { type Estimate, type FaceMeasure, Oracle, type OracleModule, shellVolumes, type ShellVolume } from '@ncotb/cad-oracle';
+import type { ShellSide } from '@ncotb/cad-oracle/shell-side';
 
 /** One solid shell's verdict: turned or not, by what. */
 export interface ShellVerdict {
@@ -115,7 +115,7 @@ export function loopWinding(g: Geometry, model: BrepData, f: number): 1 | -1 | u
   const info = g.faceInfo(f);
   if (info.status !== 'ok') return undefined;
   const P2 = [info.uPeriod, info.vPeriod];
-  // (Closed both ways, as a torus, or one way with a pole at each end of the other, as a sphere: tess-cadio's
+  // (Closed both ways, as a torus, or one way with a pole at each end of the other, as a sphere: tess-kerne's
   // edges.cpp meshes a sphere's or torus's face with one loop as the surface less it where its neighbours confirm
   // that, LMP1 #172535's tori among them.)
   if (P2[0]! > 0 && P2[1]! > 0) return undefined;

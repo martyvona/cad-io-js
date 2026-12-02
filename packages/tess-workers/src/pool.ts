@@ -5,7 +5,7 @@
 // jobs only. Written against WorkerHandle; node.ts and browser.ts supply the workers.
 
 import { TessellationError, type TessellationProgress, type TessellationRequest, type TessellationResult,
-  type Tessellator, type TessellatorInfo } from 'cad-scene';
+  type Tessellator, type TessellatorInfo } from '@ncotb/cad-scene';
 import type { BackendSpec, FromWorker, JobSpec, ToWorker, WorkerHandle } from './protocol.ts';
 
 export interface PoolOptions {

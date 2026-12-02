@@ -11,7 +11,7 @@
 // (`rootParts`), carrying the instance's name, sources and properties and the product's apart (one node per placed
 // part, as CAD systems and 3MF show them; `leafParts`, which every importer ends with).
 
-import type { BrepAnalysis, BrepData } from 'cad-brep';
+import type { BrepAnalysis, BrepData } from '@ncotb/cad-brep';
 import type { FaceRecords } from './tessellator.ts';
 
 /** A 4x4 matrix, column-major (as three.js and glTF): element (row r, column c) is m[c * 4 + r]. */

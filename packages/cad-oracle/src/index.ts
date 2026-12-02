@@ -156,7 +156,7 @@ export interface OracleOptions {
    */
   projectMissing?: boolean;
   /**
-   * Projections of coedges without p-curves made elsewhere (oracle.h's Options::projections: tess-cadio's, its
+   * Projections of coedges without p-curves made elsewhere (oracle.h's Options::projections: tess-kerne's, its
    * result's), which the face API takes in place of its own, whatever projectMissing says.
    */
   projections?: Float64Array;

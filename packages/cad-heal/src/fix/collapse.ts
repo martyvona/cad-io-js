@@ -4,7 +4,7 @@
 // other edge and vertex loop at them moved to it; a loop left with no uses removed, and a face left with no loop (a
 // face smaller than the tolerance: bug24383 #11's 30 B-spline strips, their largest edge 0.036 mm at 0.0508). Its
 // neighbours share the merged vertex, so no hole opens where it was. Off by default: the mesher fanning a face under
-// the tolerance (tess-cadio's) is the default handling, and a collapse moves topology by up to the tolerance.
+// the tolerance (tess-kerne's) is the default handling, and a collapse moves topology by up to the tolerance.
 //
 // Edges are taken shortest first, and an edge's vertices merged only where every vertex of the merged cluster stays
 // within the tolerance of every other: a chain of short edges along a longer curve (a boundary sampled finely) would
@@ -15,8 +15,8 @@
 // Runs before the curves' fixes, so edgeTolerance and vertexTolerance measure the edges at the merged vertices. Rows
 // are removed and renumbered; the result carries each row's given row, as coincidentEdges' does.
 
-import { type BrepData, ITEM_KIND, LOOP_KIND, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, ITEM_KIND, LOOP_KIND, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { edgeRange, tolerances } from '../measure.ts';
 import { type CoincidentResult, Topo } from './coincident.ts';
 

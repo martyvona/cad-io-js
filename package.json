@@ -1,7 +1,7 @@
 {
-  "name": "cad-io-js",
-  "version": "0.3.0",
-  "description": "Reading CAD files into memory, and converting them, in TypeScript for Node.js and browsers: STEP to a scene model, tessellated by WebAssembly backends (our own, SMLib, OCCT), exported to three.js, glTF and 3MF, with a browser viewer",
+  "name": "kerne",
+  "version": "0.4.0",
+  "description": "kerne: a toolkit for CAD files, STEP above all, on the command line and in the browser, and the foundational TypeScript libraries beneath it (ncotb's first codebase): STEP to a scene model, tessellated by WebAssembly backends (our own, SMLib, OCCT), exported to three.js, glTF, 3MF and STEP, with a browser GUI",
   "keywords": [
     "cad",
     "step",
@@ -14,13 +14,13 @@
     "tessellation",
     "viewer"
   ],
-  "homepage": "https://github.com/martyvona/cad-io-js#readme",
+  "homepage": "https://github.com/ncotb/kerne#readme",
   "bugs": {
-    "url": "https://github.com/martyvona/cad-io-js/issues"
+    "url": "https://github.com/ncotb/kerne/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/martyvona/cad-io-js.git"
+    "url": "git+https://github.com/ncotb/kerne.git"
   },
   "license": "AGPL-3.0-only",
   "contributors": [
@@ -35,7 +35,7 @@
   "scripts": {
     "test": "node scripts/check-dist.ts && node --test --test-timeout=$(( ${TEST_TIMEOUT:-600} * 1000 )) 'packages/*/test/**/*.test.ts' 'test/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "viewer": "node packages/viewer/bin/viewer.ts",
+    "viewer": "node packages/kerne-gui/bin/viewer.ts",
     "deploy-demo": "scripts/deploy-demo.sh",
     "deploy-viewer": "scripts/deploy-viewer.sh"
   },

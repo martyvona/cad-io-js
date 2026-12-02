@@ -1,5 +1,5 @@
 // The bulge tests' plate (bulge.test.ts, records.test.ts): a square face with a round hole, and its mesh.
-import { type BrepData, BrepBuilder } from 'cad-brep';
+import { type BrepData, BrepBuilder } from '@ncotb/cad-brep';
 import type { Mesh } from '../src/index.ts';
 
 export const N = 16, R = 5;

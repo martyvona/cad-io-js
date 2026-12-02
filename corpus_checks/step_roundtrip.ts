@@ -13,7 +13,7 @@
 //       names otherwise, colours the scene has); (c) OCCT's readings of the two files compared, told apart rather
 //       than failed (OCCT reads some files' placements and colours otherwise than step-import: docs/step.md); files
 //       up to OCCT_MB (default 30); (d) OCCT's points on every face's surface and every edge's curve at the same
-//       parameters from each B-rep part's representation in both files (tess-occt's probe, build-probe.sh: read
+//       parameters from each B-rep part's representation in both files (kerne-occt's probe, build-probe.sh: read
 //       without shape processing, OCCT's parameterizations applying to both alike), the parameters a grid in each
 //       face's box (its vertices projected) and along each edge's range on the original; their distances by bucket,
 //       relative to the part's size, those over 1e-9 listed: this is what sees a geometry the importer and the
@@ -236,14 +236,14 @@ function paramLengths(m: BrepData, kind: number, id: number): [boolean, boolean]
   return [c >= 0 && curveIsLength(m, c), false];
 }
 
-// tess-occt's probe (build-probe.sh), if built: OCCT's points on a representation's faces and edges.
+// kerne-occt's probe (build-probe.sh), if built: OCCT's points on a representation's faces and edges.
 interface ProbeModule { HEAPU8: Uint8Array; HEAPF64: Float64Array; _malloc(n: number): number; _free(p: number): void;
   _occt_probe_read(p: number, n: number, root: number): number; _occt_probe_faces(): number;
   _occt_probe_num_faces(): number; _occt_probe_edges(): number; _occt_probe_num_edges(): number;
   _occt_probe_diag(): number; _occt_probe_eval(q: number, n: number, out: number): void;
   UTF8ToString(p: number): string }
 let probe: ProbeModule | undefined;
-const PROBE = path.join(import.meta.dirname, '../packages/tess-occt/dist/occt_probe.mjs');
+const PROBE = path.join(import.meta.dirname, '../packages/kerne-occt/dist/occt_probe.mjs');
 const loadProbe = async () => {
   if (fs.existsSync(PROBE)) probe = await ((await import(PROBE)) as { default: () => Promise<ProbeModule> }).default();
 };

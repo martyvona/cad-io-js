@@ -2,7 +2,7 @@
 
 Version 1, 2026-11-01. Adapted from the Apache Software Foundation's Individual Contributor License Agreement (v2.2).
 
-Thank you for your interest in cad-io-js (the "Project"), maintained by Marsette Vona (the "Maintainer"). This agreement documents the rights you grant to the Maintainer for your contributions. It is for your protection as a contributor as well as the Maintainer's: you keep the copyright in your contributions and may use them for any other purpose.
+Thank you for your interest in kerne (the "Project"), maintained by Marsette Vona (the "Maintainer"). This agreement documents the rights you grant to the Maintainer for your contributions. It is for your protection as a contributor as well as the Maintainer's: you keep the copyright in your contributions and may use them for any other purpose.
 
 You accept and agree to the following terms and conditions for your present and future Contributions submitted to the Project. Except for the license granted herein to the Maintainer and to recipients of software distributed by the Maintainer, you reserve all right, title, and interest in and to your Contributions.
 
@@ -22,7 +22,7 @@ Subject to the terms and conditions of this agreement, You hereby grant to the M
 
 ## 4. Licensing of the Project
 
-You understand that the Project is distributed under the GNU Affero General Public License, version 3 only (except where a part of it states another license, as `packages/tess-occt` does), and that, under the licenses granted in sections 2 and 3, the Maintainer may also distribute Your Contributions, as part of the Project or otherwise, under other terms, including other open-source licenses and commercial licenses. The Maintainer is under no obligation to include Your Contributions in the Project.
+You understand that the Project is distributed under the GNU Affero General Public License, version 3 only (except where a part of it states another license, as `packages/kerne-occt` does), and that, under the licenses granted in sections 2 and 3, the Maintainer may also distribute Your Contributions, as part of the Project or otherwise, under other terms, including other open-source licenses and commercial licenses. The Maintainer is under no obligation to include Your Contributions in the Project.
 
 ## 5. Your Representations
 

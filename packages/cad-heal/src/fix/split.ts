@@ -11,8 +11,8 @@
 // Runs before the curves' fixes, on the source's tolerances, before vertexTolerance grows them to cover the gap.
 // Vertex rows are added; the result carries each row's given row, as coincidentEdges' does.
 
-import { type BrepData, LOOP_KIND, ORIENTATION, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, LOOP_KIND, ORIENTATION, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { edgeRange, tolerances } from '../measure.ts';
 import { PART, Topo } from './coincident.ts';
 import type { RowsFrom } from './touch.ts';

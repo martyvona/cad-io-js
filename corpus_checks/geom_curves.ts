@@ -11,7 +11,7 @@
 //   - every edge's length by arcLength over that range, statuses and estimated errors by
 //     bucket; in about one edge in 20 (by a hash of where it is) the estimate's honesty against chord sums
 //     (Richardson-extrapolated over 2^10, 2^11 and 2^12 chords a span);
-//   - OCCT=1: each face's perimeter (tess-occt's measures: BRepGProp over OCCT's healed pieces) against the sum of
+//   - OCCT=1: each face's perimeter (kerne-occt's measures: BRepGProp over OCCT's healed pieces) against the sum of
 //     cad-geom's lengths over the face's coedges, differences classified by cause (docs/healing.md: a seam healing
 //     adds is counted twice; a face with several outer loops is split, its pieces' perimeters summed; a face OCCT
 //     finds invalid; ours incomplete; OCCT longer on ellipse edges; chord sums unresolved; whether chord sums confirm
@@ -29,7 +29,7 @@ import { type BrepData, BOUND, CURVE_KIND, LOOP_KIND, openBrep, rowCount, SURFAC
 import { curveEvaluator, type CurveEvaluator, edgeParams } from '../packages/cad-brep/src/geometry.ts';
 import { CERTAINTY, Geometry, init, STATUS, type GeomModule } from '../packages/cad-geom/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
-import { OcctTessellator } from '../packages/tess-occt/src/index.ts';
+import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
 import { corpusFiles, plantedPart, shortName } from './corpus.ts';
 import { addInto, runFiles, type FileCheck } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';

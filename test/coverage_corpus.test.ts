@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { healTestScene, stepOf } from '../packages/cad-heal/test/scene.ts';
-import { beyondRepair } from '../corpus_checks/cadio_causes.ts';
+import { beyondRepair } from '../corpus_checks/kerne_causes.ts';
 
 const SCRIPT = new URL('../corpus_checks/coverage_corpus.ts', import.meta.url).pathname;
 
@@ -28,7 +28,7 @@ test('coverage_corpus: no file to check is an error, a nonzero exit naming the l
   }
 });
 
-const MODULES = ['tess-cadio/dist/tess_cadio.wasm', 'tess-occt/dist/occt_tess.wasm', 'tess-smlib/dist/smlib_tess.wasm']
+const MODULES = ['tess-kerne/dist/tess_kerne.wasm', 'kerne-occt/dist/kerne_occt.wasm', 'kerne-smlib/dist/kerne_smlib.wasm']
   .filter((m) => !fs.existsSync(new URL(`../packages/${m}`, import.meta.url)));
 const THIRD_PARTY = new URL('../test_corpus/third_party/', import.meta.url).pathname;
 

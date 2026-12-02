@@ -4,8 +4,8 @@
 // use's p-curve's ends through its surface (pcurveEnds' rule), tolerances grown to cover them where they're past, as
 // the curves' fixes grow them: else healing the healed model again, as a fresh source, finds that work left.
 
-import { type BrepData, LOOP_KIND, rowCount } from 'cad-brep';
-import { Geometry, type GeomModule } from 'cad-geom';
+import { type BrepData, LOOP_KIND, rowCount } from '@ncotb/cad-brep';
+import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { ModelEdit } from '../edit.ts';
 import type { HealFix } from '../options.ts';
 import { edgeRange, pcurveImage, tolerances } from '../measure.ts';

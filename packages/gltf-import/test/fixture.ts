@@ -1,7 +1,7 @@
 // The test scene, as threejs-import's: a part placed twice in one component (once hidden by its reference), three
 // instances of that component (one recoloured by override, one hidden), faces, edges, a curve and a point.
 
-import { addLod, identity, scaleMesh, type Mat4, type Mesh, type Scene } from 'cad-scene';
+import { addLod, identity, scaleMesh, type Mat4, type Mesh, type Scene } from '@ncotb/cad-scene';
 
 const translation = (x: number, y: number, z: number): Mat4 => {
   const m = identity();

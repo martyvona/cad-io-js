@@ -1,5 +1,5 @@
 // Whether each backend's meshes are fit for mesh booleans (Manifold) and slicers: every B-rep part's model through
-// our own tessellator (tess-cadio), OCCT (its native route) and SMLib, each in a tess-workers pool at the medium
+// our own tessellator (tess-kerne), OCCT (its native route) and SMLib, each in a tess-workers pool at the medium
 // profile (PROFILE), healing off, each by cad-scene's tessellateScene with its defaults (the meshes as consumers get
 // them: joined, filled, oriented, degenerate triangles dropped; measures not asked, which changes no mesh), each alone
 // (no fallback). Per part and backend, its mesh welded at exactly equal positions (float32 minus the part's origin,
@@ -61,10 +61,10 @@ const CLOSED = 1;
 /** Parts listed per backend for the worst defects and crossing rates. */
 const WORST = 12;
 
-const BACKENDS = ['cadio', 'occt', 'smlib'] as const;
+const BACKENDS = ['kerne', 'occt', 'smlib'] as const;
 type Backend = typeof BACKENDS[number];
-const LABEL: Record<Backend, string> = { cadio: 'ours', occt: 'OCCT', smlib: 'SMLib' };
-const PKG: Record<Backend, string> = { cadio: 'tess-cadio', occt: 'tess-occt', smlib: 'tess-smlib' };
+const LABEL: Record<Backend, string> = { kerne: 'ours', occt: 'OCCT', smlib: 'SMLib' };
+const PKG: Record<Backend, string> = { kerne: 'tess-kerne', occt: 'kerne-occt', smlib: 'kerne-smlib' };
 
 /** A part's mesh's defects over its closed shells. */
 interface Defects {
@@ -340,8 +340,8 @@ export const check: FileCheck<string, Tallies> = {
     workers = Number(process.env.WORKERS ?? Math.max(1, Math.floor(meshWorkers / 3)));
     const pool = (b: Backend, cls: string) => new WorkerTessellator({
       backend: { module: import.meta.resolve(`../packages/${PKG[b]}/src/index.ts`), export: cls }, workers,
-      ...(b === 'cadio' ? { cpuTimeoutMs: CPU_MS, timeoutMs: 4 * CPU_MS } : { timeoutMs: TIMEOUT_MS }) });
-    pools = { cadio: pool('cadio', 'CadioTessellator'), occt: pool('occt', 'OcctTessellator'),
+      ...(b === 'kerne' ? { cpuTimeoutMs: CPU_MS, timeoutMs: 4 * CPU_MS } : { timeoutMs: TIMEOUT_MS }) });
+    pools = { kerne: pool('kerne', 'KerneTessellator'), occt: pool('occt', 'OcctTessellator'),
       smlib: pool('smlib', 'SmlibTessellator') };
     await initAll(Object.fromEntries(BACKENDS.map((b) => [`${LABEL[b]} (${PKG[b]})`, pools[b]])));
   },
@@ -406,7 +406,7 @@ export const check: FileCheck<string, Tallies> = {
         if ([...d.face.id].some((f) => !tris.get(f)?.length)) { B.withFailed++; return; }
         const { shells, faceOf, at } = welded(r, d, tris);
         if (!shells.length) { B.noClosedShell++; return; }
-        const planted = b === 'cadio' && PLANT !== '' && plantedPart(where) && plant(shells, faceOf, at);
+        const planted = b === 'kerne' && PLANT !== '' && plantedPart(where) && plant(shells, faceOf, at);
         const byFace = new Map<number, number>();
         const c = shellDefects(shells, at, faceOf, byFace);
         B.checked++;
@@ -473,7 +473,7 @@ function report(label: string, T: Tallies): void {
 
 /** The parts listed: ours's not manifold in full, the others' worst, and the worst crossing rates. */
 function listed(T: Tallies): void {
-  const bad = T.by.cadio.bad.sort((x, y) => (x.where < y.where ? -1 : x.where > y.where ? 1 : 0));
+  const bad = T.by.kerne.bad.sort((x, y) => (x.where < y.where ? -1 : x.where > y.where ? 1 : 0));
   console.log(`### Ours's parts not manifold (${bad.length}), with the faces holding most of their edge defects`);
   for (const x of bad) console.log(`  ${x.line}`);
   for (const b of ['occt', 'smlib'] as const) {
@@ -513,7 +513,7 @@ if (import.meta.main) {
   if (!checked) throw new Error(`manifold: no file ran: ${files.length} listed, ${errors.length} failed`);
   const { children, meshWorkers } = division();
   const perBackend = Number(process.env.WORKERS ?? Math.max(1, Math.floor(meshWorkers / 3)));
-  console.log(`manifold: tess-cadio, OCCT (native route) and SMLib, ${RAW ? 'their own results (RAW)'
+  console.log(`manifold: tess-kerne, OCCT (native route) and SMLib, ${RAW ? 'their own results (RAW)'
     : 'tessellateScene\'s meshes'}, ${PROFILE} profile (${LIN} mm, ${ANG} rad), healing off, welded at the meshes' `
     + `positions, per closed shell; crossing sampled at ${SAMPLE} triangles a shell; ours's limit ${CPU_MS / 1000} s `
     + `of CPU, the references' ${TIMEOUT_MS / 1000} s of wall; ${((performance.now() - t0) / 1000).toFixed(0)} s, `

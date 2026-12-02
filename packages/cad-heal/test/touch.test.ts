@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BrepBuilder, type BrepData, LOOP_KIND, validateBrep } from 'cad-brep';
-import { Geometry, init } from 'cad-geom';
+import { BrepBuilder, type BrepData, LOOP_KIND, validateBrep } from '@ncotb/cad-brep';
+import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { mendTouches, rowsFrom, TOUCH } from '../src/fix/touch.ts';
 

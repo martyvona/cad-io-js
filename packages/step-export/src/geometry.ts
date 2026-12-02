@@ -17,8 +17,8 @@
 import {
   BODY_KIND, type BrepData, type Curve, curveEvaluator, decode, edgeParams, type Face, ITEM_KIND, LOOP_KIND,
   type Logical, type Placement, type Point, rowCount, type Surface, SURFACE_KIND,
-} from 'cad-brep';
-import { type Diagnostic, type EntityRecord, type Instance, makeList, type Value } from 'step-parser';
+} from '@ncotb/cad-brep';
+import { type Diagnostic, type EntityRecord, type Instance, makeList, type Value } from '@ncotb/step-parser';
 
 export interface StepGeometry {
   /** The shape representation's id. */

@@ -6,7 +6,7 @@
 // corpus_checks/unit_scale.ts.
 
 import { type BrepData, CURVE_KIND, ITEM_KIND, LOOP_KIND, rowCount, SURFACE_KIND, TABLES, type TableName }
-  from 'cad-brep';
+  from '@ncotb/cad-brep';
 
 /** Where a problem goes: its kind, an example, a count. */
 export type Report = (what: string, example: string, n?: number) => void;

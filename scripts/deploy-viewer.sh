@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Deploys the viewer to GitHub Pages from this machine (docs/viewer.md): builds it (packages/viewer, with the
+# Deploys the viewer to GitHub Pages from this machine (docs/viewer.md): builds it (packages/kerne-gui, with the
 # backends' WebAssembly modules as built here, which git doesn't hold) from a clean commit that is already on the
 # remote, so the source the build's licenses.md points to is public, and force-pushes the build as the only commit of
 # the gh-pages branch (history doesn't grow by the build's 12 MB each time). .nojekyll keeps Pages from dropping files
@@ -28,12 +28,12 @@ case "${1:-}" in
 esac
 cd "$root"
 
-for f in packages/tess-occt/dist/occt_tess.wasm packages/tess-occt/dist/occt_tess.mjs \
-  packages/tess-smlib/dist/smlib_tess.wasm \
-  packages/tess-smlib/dist/smlib_tess.mjs packages/tess-cadio/dist/tess_cadio.wasm \
-  packages/tess-cadio/dist/tess_cadio.mjs; do
-  [ -f "$f" ] || { echo "deploy-viewer.sh: no $f (packages/tess-occt/build.sh," \
-    "packages/tess-smlib/build-smlib.sh and build.sh, packages/tess-cadio/build.sh module)" >&2; exit 1; }
+for f in packages/kerne-occt/dist/kerne_occt.wasm packages/kerne-occt/dist/kerne_occt.mjs \
+  packages/kerne-smlib/dist/kerne_smlib.wasm \
+  packages/kerne-smlib/dist/kerne_smlib.mjs packages/tess-kerne/dist/tess_kerne.wasm \
+  packages/tess-kerne/dist/tess_kerne.mjs; do
+  [ -f "$f" ] || { echo "deploy-viewer.sh: no $f (packages/kerne-occt/build.sh," \
+    "packages/kerne-smlib/build-smlib.sh and build.sh, packages/tess-kerne/build.sh module)" >&2; exit 1; }
 done
 if [ -n "$(git status --porcelain --untracked-files=no -- . ":!$demo/catalog.json")" ]; then
   echo "deploy-viewer.sh: uncommitted changes; commit or stash them first" >&2
@@ -61,9 +61,9 @@ if [ "$dry" = 0 ] && [ -n "$(git status --porcelain -- "$demo/catalog.json")" ];
   commit="$(git rev-parse HEAD)"
 fi
 
-out="$(mktemp -d "${TMPDIR:-/tmp}/cad-viewer-deploy.XXXXXX")"
+out="$(mktemp -d "${TMPDIR:-/tmp}/kerne-gui-deploy.XXXXXX")"
 site="$out/site"
-(cd packages/viewer && node ../../node_modules/vite/bin/vite.js build --outDir "$site" --logLevel warn)
+(cd packages/kerne-gui && node ../../node_modules/vite/bin/vite.js build --outDir "$site" --logLevel warn)
 touch "$site/.nojekyll"
 mkdir -p "$site/content"
 if [ "$dry" = 1 ]; then
@@ -75,7 +75,7 @@ else
 fi
 git -C "$site" init --quiet -b "$branch"
 git -C "$site" add -A
-git -C "$site" commit --quiet -m "cad-viewer, built from $commit"
+git -C "$site" commit --quiet -m "kerne-gui, built from $commit"
 if [ "$dry" = 1 ]; then
   echo "built and committed in $site; not pushed"
   exit 0

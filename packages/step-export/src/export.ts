@@ -22,10 +22,10 @@
 // Deterministic: the same scene gives the same bytes (no time stamp unless given).
 
 import { assertRigid, instances as componentInstances, type Component, type Diagnostic, type InstanceOverride, type Lod,
-  type Mat4, type Occurrence, type Part, type PartRef, type Scene } from 'cad-scene';
-import { decode, rowCount } from 'cad-brep';
+  type Mat4, type Occurrence, type Part, type PartRef, type Scene } from '@ncotb/cad-scene';
+import { decode, rowCount } from '@ncotb/cad-brep';
 import { type EntityRecord, type Instance, makeHeader, makeList, type StepDocument, type Value,
-  writeChunks } from 'step-parser';
+  writeChunks } from '@ncotb/step-parser';
 import { AP242_SCHEMA, largestId, NAMED_UNITS, stepContext, stepGeometry, stepIds } from './geometry.ts';
 import { stepMesh } from './tessellated.ts';
 
@@ -107,8 +107,8 @@ export function exportStep(scene: Scene, opts: StepExportOptions = {}): StepExpo
     description: strings(p.description) ?? [''], implementationLevel: '2;1',
     name: opts.name ?? text(p.name) ?? '', timeStamp: opts.timeStamp ?? '',
     author: strings(p.authors) ?? (text(p.author) ? [text(p.author)!] : ['']),
-    organization: strings(p.organizations) ?? [''], preprocessorVersion: 'cad-io-js step-export',
-    originatingSystem: text(p.originatingSystem) ?? 'cad-io-js', authorization: text(p.authorization) ?? '',
+    organization: strings(p.organizations) ?? [''], preprocessorVersion: 'kerne step-export',
+    originatingSystem: text(p.originatingSystem) ?? 'kerne', authorization: text(p.authorization) ?? '',
     schemas: [schema.schema],
   });
   const doc: StepDocument = { header, data: [{ instances: instances() }] };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Schema, type SchemaDictionary } from 'step-schemas';
+import { Schema, type SchemaDictionary } from '@ncotb/step-schemas';
 import { openModel, parseStep, Reader, readJson, StepModel, writeJson, fileDocument, type Value } from '../src/index.ts';
 
 const enc = new TextEncoder();
