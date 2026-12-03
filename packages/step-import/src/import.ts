@@ -1,5 +1,5 @@
 // The STEP importer: a parsed file, through Layer 2 and Layer 3 (step-parser), to the scene model (cad-scene). See
-// README.md and docs/dev-notes.md, for the conventions files follow.
+// the package's README.md and docs/dev-notes.md, for the conventions files follow.
 //
 //   products        -> components (index for index); their documents -> external references
 //   occurrences     -> each component's children, with transforms converted to millimetres

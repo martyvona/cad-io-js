@@ -1,4 +1,4 @@
-// SceneBuilder (docs/scene-formats.md): a scene made a row at a time, as cad-brep's BrepBuilder makes a model, each
+// SceneBuilder (the package's README.md): a scene made a row at a time, as cad-brep's BrepBuilder makes a model, each
 // placement's transform checked rigid (a rotation and a translation) and each reference to something added before. What
 // it throws on is its caller's bug; problems in a source are an importer's diagnostics. The scene's plain objects stay
 // writable: this is a checked way to build one, not the only one.
