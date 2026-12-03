@@ -298,7 +298,7 @@ test('nearest parameters by patches: as near as the grid over the whole ranges, 
   }
   // Points off it: as near as the grid over the whole ranges finds, or nearer, tree or not. (Not as near as a dense
   // search everywhere: off the surface, Gauss-Newton can stop at its first sample, as the grid's does:
-  // shape-interrogation.md.)
+  // the package's docs/dev-notes.md.)
   for (let k = 0; k < 12; k++) {
     const p = [rand() * 14 - 1, rand() * 12 - 1, rand() * 4 - 2];
     const grid = await gridNearest(s, p);

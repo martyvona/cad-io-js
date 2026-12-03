@@ -390,7 +390,7 @@ export class FallbackTessellator implements Tessellator {
   }
 
   /**
-   * The part's faces chosen by `target` (packages/tess-kerne/README.md, choosing a mesh): the primary's result, classed
+   * The part's faces chosen by `target` (the package's README.md, choosing a mesh): the primary's result, classed
    * by its records; where a face of it sends the part to the fallback (wantsFallback) or the part failed, the
    * fallback's too, and for each face the trigger names the mesh chooseFace picks (one it doesn't name stays the
    * primary's), composed into the primary's and joined. A face taken from the fallback (whose own mesh isn't in error)

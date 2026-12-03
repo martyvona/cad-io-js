@@ -179,7 +179,7 @@ export class SmlibTessellator implements Tessellator {
     try {
       // SMLib's one angle bounds its edges' chords and its faces' normals alike: it's given the edges' angle
       // (edgeAngle, half the faces' in the profiles), the choice that matched OCCT's density along edges at about
-      // OCCT's triangle count over the corpus (docs/backends.md, "The profiles' angles").
+      // OCCT's triangle count over the corpus (cad-scene's docs/dev-notes.md).
       rc = m._smlib_tessellate_model(ptr, req.data.length, req.linearDeflection, edgeAngle(req), origin[0],
         origin[1], origin[2]);
     } finally {

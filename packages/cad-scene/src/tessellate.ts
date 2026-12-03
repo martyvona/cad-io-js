@@ -87,7 +87,7 @@ export interface TessellateOptions {
    */
   records?: boolean;
   /**
-   * The target (targets.ts, packages/tess-kerne/README.md) each part's mesh is for: its meshing limits sent in each
+   * The target (targets.ts, the package's README.md) each part's mesh is for: its meshing limits sent in each
    * request (its minAngle unless `minAngle` is given, its longest edge and elementary faces' stretch cap), records
    * asked for (`records`), a tessellator choosing among backends choosing each face's mesh by it (FallbackTessellator),
    * and each face classed by it (classifyAll) on the result: a face in error under it withheld (its triangles left

@@ -51,7 +51,7 @@ export interface TessellationRequest {
   minAngle?: number;
   /**
    * The longest a triangle's edge may be, as a fraction of the part's size (tess-kerne's partSize; criterion g in
-   * packages/tess-kerne/README.md), for a backend that can aim at it (tess-kerne); others ignore it. Absent: none.
+   * the package's README.md), for a backend that can aim at it (tess-kerne); others ignore it. Absent: none.
    */
   maxEdge?: number;
   /**
@@ -99,7 +99,7 @@ export interface TessellationRequest {
 }
 
 /**
- * Each face's triage record (packages/tess-kerne/README.md's criteria), a row per source face id, columns per value (so
+ * Each face's triage record (the package's README.md's criteria), a row per source face id, columns per value (so
  * a worker transfers them). Counts and lengths in the payload's units, angles in radians; NaN or -1 where absent.
  */
 export interface FaceRecords {

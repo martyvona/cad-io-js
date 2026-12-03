@@ -23,7 +23,7 @@
 //
 // Not built (each said in a warning, the face or item left out): Part 42's curve-swept surfaces; edges between two
 // vertices without a 3D curve; composite and offset edge curves; internal and external coedges; unbounded loose curves
-// and surfaces. docs/backends.md has SMLib's quirks behind the rest of what is done here.
+// and surfaces. docs/dev-notes.md has SMLib's quirks behind the rest of what is done here.
 
 #include "smlib_build.h"
 
