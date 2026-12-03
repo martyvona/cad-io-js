@@ -415,6 +415,7 @@ struct EdgeMesh::Impl {
     bool projected = false;              // its p-curve projected from its edge's curve (the model gives none)
     double projectedTol = 0;             // the 3D distance its projection was made within
     bool loose = false;                  // projected at its edge's tolerance, not the tight one (EdgeMesh::loosen)
+    int counted = -1;                    // a projected use's bucket in ProjectionCounts (0 withinMesh, 1 pastTight)
     bool atVertex[2] = {false, false};   // a projected use's vertices' feet (its edge's start, end), where found
     int seamDir = -1;                    // a projected use on a seam in u (0) or v (1), its copy by the rule
     Vec2 vertexUv[2];
@@ -1846,10 +1847,11 @@ struct EdgeMesh::Impl {
       p = projectCurve(*E.curve, r, *faces[C.face].s, edgeTol, &ends, &source);
       ok = p.status == Status::ok && !p.pieces.empty();
       madeAt = edgeTol;
-      if (ok) projections.atEdgeTolerance++;
-    } else if (ok) {
-      projections.withinMesh++;
     }
+    // (A use projected again, EdgeMesh::loosen's, leaves the bucket it was counted in: only a projected one is.)
+    int* const bucket[2] = {&projections.withinMesh, &projections.pastTight};
+    if (C.counted >= 0) (*bucket[C.counted])--, C.counted = -1;
+    if (ok) C.counted = madeAt > tight ? 1 : 0, (*bucket[C.counted])++;
     // (A curve far off the surface, by the projection's measure, is placed on its feet's p-curve where the
     // projection gives one: inverting each of its samples, a global search each, finds only that it is far off
     // (bug29979 #174483's edge #417105, 200 mm off face #279826's B-spline, 730 samples at 0.5 s each). Within

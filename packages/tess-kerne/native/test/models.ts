@@ -2432,7 +2432,8 @@ export function quarterDiscPatch(skew: boolean): BrepBuilder {
  * along the arc at radius 5 + `off` (the Bezier arc's poles), z wiggling by +/-0.5 at its inner poles, its tolerance
  * 0.01; the top the circle's arc at z = 10, the sides lines down to the bottom's ends. No p-curves. coarseProjection:
  * 0.004 off, farther off the surface than the mesh's projection tolerance (0.05 x a deflection of 0.01) but within
- * its own, so its use is projected at the edge's tolerance, the p-curve within 0.01 of its points' feet.
+ * its own, so its use (and the sides', which end at its ends) is fitted near its feet past the tight tolerance, the
+ * p-curve within 0.01 of its points' feet.
  */
 function offCylinder(off: number): BrepBuilder {
   const b = new BrepBuilder();
@@ -2465,6 +2466,11 @@ export const coarseProjection = (): BrepBuilder => offCylinder(0.004);
  * p-curve within that of its points' feet.
  */
 export const fineProjection = (): BrepBuilder => offCylinder(1e-4);
+/**
+ * The same 0.05 off: past its tolerance (0.01) but within 100 x it, so no projection is ok and its use (and the
+ * sides', off by as much at their ends) is placed by inversion.
+ */
+export const farProjection = (): BrepBuilder => offCylinder(0.05);
 
 /**
  * A quarter of bsplineTube's surface, u from 1 to 2 (its knots: (0, 2) to (-2, 0) round the axis), bounded by its two
@@ -3791,7 +3797,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   lanternSliver: () => lanternBand(0.3), meridianHemisphereLoose, offPoleRest: () => offPoleRest(),
   seamHemisphere: () => seamHemisphere(true), seamHemisphereBare: () => seamHemisphere(false),
   seamCone: () => seamCone(true), seamConeBare: () => seamCone(false),
-  offPoleRestLoose: () => offPoleRest(1e-3), wigglyBand, notchBand, bsplineTube, tubeQuarterPeriodUp, coarseProjection,
+  offPoleRestLoose: () => offPoleRest(1e-3), wigglyBand, notchBand, bsplineTube, tubeQuarterPeriodUp, coarseProjection, farProjection,
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),

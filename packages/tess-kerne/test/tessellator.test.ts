@@ -17,7 +17,7 @@ import { type KerneFactory, KerneTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSE
   ROUNDS_HEAD, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
-  poleRowFan,
+  poleRowFan, spikeCut,
   cuspPocket_, fold, halfCap, knotAtEnd,
   loopless, luneOnSeam, luneQuarter, meridianHemisphere, seamByInversion, seamFlipped, torusOuterHalf, uFold }
   from '../native/test/models.ts';
@@ -946,21 +946,34 @@ test('uses traced sample by sample: a local step that fell back on the global se
   assert.match(d.message, /edge \d+ at [\d.e-]+ \([\d.e-]+ off\): the local foot farther from the surface/);
 });
 
-test('uses without p-curves counted by how they were sampled, said where one fell back to the edge\'s tolerance: none '
-  + 'where the fit near the feet is ok within it',
+test('uses without p-curves counted by how they were sampled, said where one was made past 0.05 x the deflection',
   { skip }, async () => {
   const t = await tessellator();
   const counts = async (l: number) => {
     const r = await t.tessellate({ ...req('cube'), data: new Uint8Array(affineFeetOff().finish().buffer),
       linearDeflection: l, angularDeflection: 0.26 });
-    const re = /^(\d+) uses without p-curves: (\d+) projected .*, (\d+) at the edge's .*, (\d+) by/;
+    const re = /^(\d+) uses without p-curves: (\d+) projected .*, (\d+) past it .*, (\d+) by/;
     const m = r.diagnostics.map((x) => re.exec(x.message)).find((x) => x);
     return m?.slice(1).map(Number);
   };
-  // At 0.05 every use within 2.5e-3 of its feet (the side 1.5e-3 to 2.1e-3 off): nothing said; at 1e-3 too, the side
-  // (5e-5 under its gap) fitted at the mesh's tolerance and ok within its own, no use falling back to a fit at it.
+  // At 0.05 every use within 2.5e-3 of its feet (the side 1.5e-3 to 2.1e-3 off): nothing said; at 1e-3 the side's
+  // two uses (its curve off the surface past 5e-5) made near their feet past that, none by inversion.
   assert.equal(await counts(0.05), undefined);
-  assert.equal(await counts(1e-3), undefined);
+  const c = await counts(1e-3);
+  assert.ok(c);
+  assert.equal(c[0], c[1]! + c[2]! + c[3]!);
+  assert.equal(c[2], 2);
+  assert.equal(c[3], 0);
+});
+
+test('faces whose uses were fitted again at their edges\' tolerance (EdgeMesh::loosen), said', { skip }, async () => {
+  const t = await tessellator();
+  const r = await t.tessellate({ ...req('cube'), data: new Uint8Array(spikeCut().finish().buffer),
+    linearDeflection: 0.1, angularDeflection: 7.5 * Math.PI / 180 });
+  const d = r.diagnostics.find((x) => / faces whose boundary crossed itself in \(u, v\)/.test(x.message));
+  assert.ok(d);
+  assert.equal(d.severity, 'info');
+  assert.match(d.message, /^1 faces whose .*: faces 18168$/);
 });
 
 test('init({countInsertions}): the points inserted by what queued them, said; the mesh the same; off by default',
