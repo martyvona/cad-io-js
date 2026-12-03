@@ -7,6 +7,7 @@ For work on `step-import`. What it does with files is in its [`README.md`](../RE
 - Each B-rep part's model (`brep.ts`, `Part.brep.model`; [`docs/brep-model.md`](../../../docs/brep-model.md) for its rules) is built through a `Reader` of its own per part: the shared one's cache of bound instances would keep every part's geometry alive. Nothing the scene keeps refers to the file.
 - AP242 tessellated geometry: `tessellated.ts` (`tessellatedItems`, `readTessellated`, `moveMesh`), always read (the option to leave it to the backend went with the STEP subset: `docs/brep-model.md`, decision 10). A representation with an item the reader doesn't take goes to the backend with a note naming the first such item (`CUBIC_BEZIER_TRIANGULATED_FACE`).
 - Failed faces' outlines come from the model (`cad-brep`'s `faceOutlines`).
+- **Judgements from evaluations** (`brep.ts`, not guaranteed: sampled, cad-brep's evaluators): which of a seam's two p-curves each use takes (a side test at the p-curves' middle parameter), and whether two p-curves on one surface coincide (compared at 5 points of a bounded range, 3 of an unbounded one).
 
 ## The corpus's examples
 

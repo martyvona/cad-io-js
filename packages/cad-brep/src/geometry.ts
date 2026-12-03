@@ -545,7 +545,7 @@ const searches = new WeakMap<SurfaceEvaluator, PatchSearch>();
  * than the nearest point found (it holds nothing nearer); the boxes, their tree (past `treeMin` patches) and each
  * patch's samples kept with the evaluator. Otherwise a grid over the whole ranges (at least `samples` each way, 8 a
  * knot span), then Gauss-Newton steps from each of the best few local minima on it, the nearest kept. Either way a
- * local search from samples: it can miss a minimum between them (`shape-interrogation.md`). Undefined where a range
+ * local search from samples: it can miss a minimum between them (docs/dev-notes.md). Undefined where a range
  * is unbounded. Closed-form `params` is better where it exists.
  */
 export function nearestParams(s: SurfaceEvaluator, p: Vec, samples = 24, treeMin = PATCH_TREE_MIN):
