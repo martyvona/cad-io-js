@@ -28,7 +28,9 @@ Contents:
 
 ## Introduction
 
-kerne is to be a Swiss army knife for CAD files, STEP above all: tools on the command line and a GUI in the browser for reading, inspecting, checking, converting and working with them, and the foundational libraries they're built on, in TypeScript for Node.js and browsers. It is the first codebase of [ncotb](https://github.com/ncotb) ("new CAD on the block"), a family of codebases, and its libraries (`@ncotb/...`) are what the later ones will build on. Formerly cad-io-js (see the [changelog](CHANGELOG.md)).
+kerne is to be a foundation layer for mechanical CAD: it wraps MCAD kernels (today OCCT and SMLib, beside our own tessellator, tess-kerne) for use in Node.js and, as WebAssembly, in the browser, mediated by its own scene and B-rep data structures. It is the first codebase of [ncotb](https://github.com/ncotb) ("new CAD on the block"): we, and perhaps others, will build new open-source MCAD systems on it as their foundational dependency, possibly with kernels that can be swapped or combined.
+
+Beside being a library with an API, kerne is itself a Swiss army knife for the file formats and kernels it supports, through two entry points with about the same features: the kerne command-line tool, to grow out of today's `stepconv`, and a GUI, to grow out of today's [viewer](#viewer), already named kerne in its package, `kerne-gui`. kerne-gui is usable on its own, and will also expose an extensibility API, so that it can be the foundation of new GUIs.
 
 Today it reads CAD files into memory and converts them. That means [STEP](docs/step_tutorial.md) (ISO 10303-21 files including AP203, AP214 and AP242), glTF/GLB, three.js JSON and 3MF, read into the same scene model. **[Live demo](https://ncotb.github.io/kerne/)**: the [viewer](#viewer), in the browser, on your own STEP, glTF, three.js or 3MF files. Nothing is uploaded; it works offline once loaded. Or open one of the demo models there (click a picture): 
 
