@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BrepBuilder, writeAnalysis, type BrepData } from '@ncotb/cad-brep';
 import type { Mesh } from '@ncotb/cad-scene';
-import { faceEdges, geometryKind, geometryOf, geometryText, meshVolume, oracleVolume, rowOf, vertexPoint } from '../src/geometry-info.ts';
+import { faceEdges, geometryKind, geometryOf, geometryText, meshVolume, oracleVolume, rowOf, vertexPoint
+  } from '../src/geometry-info.ts';
 
 const XY = { origin: [1, 2, 3], axis: [0, 0, 1], xDir: [1, 0, 0] };
 

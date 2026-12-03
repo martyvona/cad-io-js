@@ -5,7 +5,8 @@
 //
 // Nothing here fails the file: whatever doesn't match the schema stays positional and gets a diagnostic.
 
-import { dictionaryForFileSchema, loadSchema, type AttributeSlot, type Schema, type TypeRef } from '@ncotb/step-schemas';
+import { dictionaryForFileSchema, loadSchema, type AttributeSlot, type Schema, type TypeRef
+  } from '@ncotb/step-schemas';
 import type { StepFile } from './file.ts';
 import { listItems, ParseError, type Diagnostic, type Instance, type Value } from './model.ts';
 

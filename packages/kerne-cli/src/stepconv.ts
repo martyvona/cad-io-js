@@ -574,7 +574,8 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
     try {
       await own?.init();
       const heal: HealSceneOptions = { heal: true, fixes, pcurveFitTolerance: healFit,
-        ...(healer ? { concurrency: workers, healer: poolHealer(healer, import.meta.resolve('@ncotb/cad-heal')) } : {}) };
+        ...(healer ? { concurrency: workers, healer: poolHealer(healer, import.meta.resolve('@ncotb/cad-heal')) }
+          : {}) };
       await healImported(scene, { heal, onProgress: progress ? (p) => io.stderr.write(
         `\rhealing ${p.done}/${p.total}`) : undefined });
       if (progress) io.stderr.write('\r\x1b[K');

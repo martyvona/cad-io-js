@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/cad-geom",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shape interrogation for kerne's B-rep models (evaluation, inversion, projection, bounds, 2D classification), as a C++ library compiled to WebAssembly",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,6 +12,6 @@
     ".": "./src/index.ts"
   },
   "devDependencies": {
-    "@ncotb/cad-brep": "0.4.0"
+    "@ncotb/cad-brep": "0.4.1"
   }
 }

@@ -22,7 +22,8 @@
 import { BODY_KIND, type BrepData, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from '@ncotb/cad-brep';
 import type { Geometry } from '@ncotb/cad-geom';
 import type { Diagnostic } from '@ncotb/cad-scene';
-import { type Estimate, type FaceMeasure, Oracle, type OracleModule, shellVolumes, type ShellVolume } from '@ncotb/cad-oracle';
+import { type Estimate, type FaceMeasure, Oracle, type OracleModule, shellVolumes, type ShellVolume
+  } from '@ncotb/cad-oracle';
 import type { ShellSide } from '@ncotb/cad-oracle/shell-side';
 
 /** One solid shell's verdict: turned or not, by what. */

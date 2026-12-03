@@ -66,7 +66,8 @@ test('a foreign backend\'s results: each face\'s record, its part size, and its 
 });
 
 test('tess-kerne\'s results: its own checks and the counts it capped by', { skip }, async () => {
-  const pool = new WorkerTessellator({ backend: { module: '@ncotb/tess-kerne', export: 'KerneTessellator' }, workers: 1 });
+  const pool = new WorkerTessellator({ backend: { module: '@ncotb/tess-kerne', export: 'KerneTessellator' },
+    workers: 1 });
   await pool.init();
   try {
     const r = await pool.tessellate({ ...req, records: true });

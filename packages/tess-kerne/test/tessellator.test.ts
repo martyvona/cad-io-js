@@ -12,7 +12,8 @@ import { MODELS } from '../../cad-brep/test/models.ts';
 import { ballWithFlat, bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { areaOracle, init as initOracle } from '../../cad-oracle/src/index.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
-import { type KerneFactory, KerneTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD, progressReporter,
+import { type KerneFactory, KerneTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD,
+  progressReporter,
   ROUNDS_HEAD, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,

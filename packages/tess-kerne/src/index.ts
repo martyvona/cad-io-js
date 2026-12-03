@@ -41,7 +41,7 @@ export const POLES_HEAD = 'poles (face id, kind, x, y, z): ';
  */
 export const EXPECTED_HEAD = 'expected triangles (face id, expected, meshed): ';
 /** The workspace's version (package.json's; a test checks they agree). */
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 /** result.h's Status, by code. */
 const STATUS = ['ok', 'unsupported', 'outOfDomain', 'singular', 'noConvergence', 'invalidModel'];
 /** tess_kerne_api.cpp's edge kinds, by code. */

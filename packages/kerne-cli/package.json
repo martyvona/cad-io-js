@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/kerne-cli",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Command-line tools: step2json and stepconv",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,19 +12,19 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ncotb/cad-heal": "0.4.0",
-    "@ncotb/cad-scene": "0.4.0",
-    "@ncotb/3mf-export": "0.4.0",
-    "@ncotb/gltf-export": "0.4.0",
-    "@ncotb/threejs-export": "0.4.0",
-    "@ncotb/step-export": "0.4.0",
-    "@ncotb/step-import": "0.4.0",
-    "@ncotb/step-parser": "0.4.0",
-    "@ncotb/tess-cache": "0.4.0",
-    "@ncotb/tess-kerne": "0.4.0",
-    "@ncotb/kerne-occt": "0.4.0",
-    "@ncotb/kerne-smlib": "0.4.0",
-    "@ncotb/tess-workers": "0.4.0"
+    "@ncotb/cad-heal": "0.4.1",
+    "@ncotb/cad-scene": "0.4.1",
+    "@ncotb/3mf-export": "0.4.1",
+    "@ncotb/gltf-export": "0.4.1",
+    "@ncotb/threejs-export": "0.4.1",
+    "@ncotb/step-export": "0.4.1",
+    "@ncotb/step-import": "0.4.1",
+    "@ncotb/step-parser": "0.4.1",
+    "@ncotb/tess-cache": "0.4.1",
+    "@ncotb/tess-kerne": "0.4.1",
+    "@ncotb/kerne-occt": "0.4.1",
+    "@ncotb/kerne-smlib": "0.4.1",
+    "@ncotb/tess-workers": "0.4.1"
   },
   "devDependencies": {
     "@3mfconsortium/lib3mf": "2.5.0-fix.2",

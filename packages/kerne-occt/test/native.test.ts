@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { BrepBuilder, brepFromJson, brepToJson, CURVE_KIND, ITEM_KIND, LOOP_KIND, openBrep, rowCount } from '@ncotb/cad-brep';
+import { BrepBuilder, brepFromJson, brepToJson, CURVE_KIND, ITEM_KIND, LOOP_KIND, openBrep, rowCount
+  } from '@ncotb/cad-brep';
 import type { Curve } from '@ncotb/cad-brep';
 import type { TessellationRequest, TessellationResult } from '@ncotb/cad-scene';
 import { StepTessellator } from '@ncotb/step-export';
@@ -243,7 +244,8 @@ test('the native route on corpus files: every part meshed as the STEP route mesh
   skip: skip || (corpus.every(([f]) => fs.existsSync(corpusPath(f))) ? false : 'corpus not fetched') }, async () => {
   // Every part at once in a pool the size of the machine (the native route's backend takes STEP too, so one pool
   // serves both routes): one after another on this thread, this test alone outlasts the rest of npm test.
-  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator' },
+  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'),
+    export: 'OcctTessellator' },
     timeoutMs: 0 });
   await pool.init();
   try {
@@ -1012,7 +1014,8 @@ test('the native route: line p-curves without a coedge range (as healing\'s pcur
     fs.existsSync(corpusPath(`gkv311-opencascade-dataset/step/${f}`))) ? false : 'corpus not fetched') }, async () => {
   // A Geom2d_Line given its own range (+/-2e100) on its face runs OCCT's shape processing or meshing without end:
   // these two parts healed did, each meshing in under a second once bounded.
-  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator' },
+  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'),
+    export: 'OcctTessellator' },
     workers: 2, timeoutMs: 60_000 });
   await pool.init();
   try {

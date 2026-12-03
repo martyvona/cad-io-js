@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AREA_ORACLE_ID } from '@ncotb/cad-oracle';
-import { failedPart, meshDeflections, openEdgesMessage, partInstances, type Part, tessellateScene } from '@ncotb/cad-scene';
+import { failedPart, meshDeflections, openEdgesMessage, partInstances, type Part, tessellateScene
+  } from '@ncotb/cad-scene';
 import { buildSubset, parseStep } from '@ncotb/step-parser';
 import { STEP_ADAPTER, STEP_WRITER_VERSION, StepTessellator } from '@ncotb/step-export';
 import { importStep } from '@ncotb/step-import';
@@ -446,7 +447,8 @@ test("a host's module: the glue and module given by URL, bytes, factory or compi
   if (fs.existsSync(other)) await assert.rejects(new OcctTessellator().init({ glue, wasm: fs.readFileSync(other) }));
   // In a worker pool: the options are posted to each worker, a compiled module included.
   const { WorkerTessellator } = await import('@ncotb/tess-workers');
-  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator',
+  const pool = new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'),
+    export: 'OcctTessellator',
     options: { glue: glue.href, wasm: module, version: 'host OCCT 8.1 r7' } }, workers: 1 });
   await pool.init();
   try {

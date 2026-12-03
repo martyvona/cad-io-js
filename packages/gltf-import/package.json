@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/gltf-import",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "glTF 2.0 importer: GLB or .gltf (with Draco or meshopt) to the cad-scene model, read with glTF-Transform",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -10,13 +10,13 @@
   "dependencies": {
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
-    "@ncotb/cad-scene": "0.4.0",
+    "@ncotb/cad-scene": "0.4.1",
     "draco3dgltf": "1.5.9",
     "meshoptimizer": "1.3.0"
   },
   "devDependencies": {
-    "@ncotb/gltf-export": "0.4.0",
-    "@ncotb/step-import": "0.4.0",
-    "@ncotb/kerne-occt": "0.4.0"
+    "@ncotb/gltf-export": "0.4.1",
+    "@ncotb/step-import": "0.4.1",
+    "@ncotb/kerne-occt": "0.4.1"
   }
 }

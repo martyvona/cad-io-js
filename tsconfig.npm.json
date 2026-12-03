@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rootDir": ".",
+    "outDir": ".npm/tsc"
+  },
+  "include": ["packages/*/src", "packages/*/bin", "packages/kerne-gui/server"],
+  "exclude": ["packages/*/test", "packages/*/src/**/*.test.ts"]
+}

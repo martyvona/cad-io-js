@@ -10,11 +10,11 @@ import path from 'node:path';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { kerne, kerneWorkbox, licenses, VITE_LICENSES } from '@ncotb/vite';
 import { contentMiddleware } from './server/content.ts';
 import { optionsFromEnv } from './server/options.ts';
 
 const opts = optionsFromEnv(process.env);
-const VITE_LICENSES = '.vite/licenses.md';
 
 const content = (): Plugin => ({
   name: 'kerne-gui-content',
@@ -27,76 +27,17 @@ const content = (): Plugin => ({
 });
 
 /**
- * Drops `with { type: 'json' }` from dynamic imports (step-schemas loads its dictionaries so, as Node needs): Vite
- * serves a JSON module as JavaScript, which a browser refuses for an import that asks for JSON.
+ * What the GUI bundles that Vite's license list misses, for licenses.md (@ncotb/vite's licenses()): Vite lists only
+ * the page's own packages, not the model worker's.
  */
-const jsonImports = (): Plugin => ({
-  name: 'kerne-gui-json-imports',
-  enforce: 'pre',
-  transform(code, id) {
-    if (!/\.[cm]?[jt]s$/.test(id.split('?')[0]!) || !code.includes('json')) return undefined;
-    const attribute = /(import\(\s*'[^']+\.json')\s*,\s*\{\s*with:\s*\{\s*type:\s*'json'\s*\}\s*\}\s*\)/g;
-    const out = code.replace(attribute, '$1)');
-    return out === code ? undefined : { code: out, map: null };
-  },
-});
-
-/**
- * licenses.md beside index.html: what a build bundles and under which licenses, then Vite's list of the npm packages
- * (their own license texts), then ours in full (OCCT's LGPL among them). Vite's list misses what isn't an npm package
- * in node_modules (our workspace packages, the WebAssembly modules), hence the first part.
- */
-const licenses = (): Plugin => ({
-  name: 'kerne-gui-licenses',
-  apply: 'build',
-  // After the files are written: Vite's list is made last.
-  writeBundle(out) {
-    const dir = out.dir!;
-    const file = path.join(dir, VITE_LICENSES);
-    if (!fs.existsSync(file)) throw new Error(`no ${VITE_LICENSES} from Vite`);
-    const vite = fs.readFileSync(file, 'utf8');
-    fs.rmSync(path.dirname(file), { recursive: true });
-    const repo = path.resolve(import.meta.dirname, '../..');
-    const text = (f: string) => fs.readFileSync(path.join(repo, f), 'utf8').trim();
-    const packages = vite.replace(/^# Licenses\s*\n/, '').replace(/^(#+) /gm, '#$1 ');
-    const bundles = [
-      '- kerne itself: AGPL-3.0-only, below;',
-      '- the OCCT tessellation backend (`assets/kerne_occt-*.wasm` and `kerne_occt-*.mjs`), which contains ' +
-        'Open CASCADE Technology: LGPL-2.1 with the Open CASCADE exception, below (its source, the build scripts ' +
-        'included, in kerne\'s `packages/kerne-occt`; OCCT\'s at https://github.com/Open-Cascade-SAS/OCCT);',
-      '- the SMLib tessellation backend (`assets/kerne_smlib-*.wasm` and `kerne_smlib-*.mjs`): kerne\'s wrapper ' +
-        '(AGPL-3.0-only) and SMLib, from NVIDIA\'s usd-brep (https://github.com/NVIDIA-Omniverse/usd-brep), ' +
-        'Apache-2.0, below;',
-      '- kerne\'s own tessellator (`assets/tess_kerne-*.wasm` and `tess_kerne-*.mjs`): AGPL-3.0-only, with ' +
-        'kerne\'s geometry code, built with Eigen\'s headers (https://eigen.tuxfamily.org, MPL-2.0; its source ' +
-        'in kerne\'s `packages/tess-kerne` and `packages/cad-geom`);',
-      '- kerne\'s geometry module, for healing (`assets/cad_geom-*.wasm` and `cad_geom-*.mjs`): AGPL-3.0-only, ' +
-        'built with Eigen\'s headers (https://eigen.tuxfamily.org, MPL-2.0; its source in kerne\'s ' +
-        '`packages/cad-geom`, Eigen\'s at https://gitlab.com/libeigen/eigen);',
-      // (Vite lists only the page's own packages, not the model worker's, which are these.)
-      '- in the model worker, glTF-Transform (`@gltf-transform/core`, `@gltf-transform/extensions`, with ' +
-        '`property-graph` and `ktx-parse`, all MIT; https://github.com/donmccurdy/glTF-Transform), Draco\'s glTF ' +
-        'decoder and its encoder (draco3dgltf, `assets/draco_*` and `draco3dgltf-*.js`: Apache-2.0; ' +
-        'https://github.com/google/draco), meshoptimizer\'s decoder and encoder (MIT; ' +
-        'https://github.com/zeux/meshoptimizer) and fflate (3MF\'s zip and its reading; MIT; ' +
-        'https://github.com/101arrowz/fflate), with kerne\'s exporters (Export...);',
-      '- the npm packages Vite lists below (the page\'s).',
-    ];
-    fs.writeFileSync(path.join(dir, 'licenses.md'), [
-      '# Licenses',
-      'kerne-gui, part of kerne (https://github.com/ncotb/kerne), bundles:',
-      bundles.join('\n'),
-      '## npm packages',
-      packages.trim(),
-      '## kerne (AGPL-3.0-only)',
-      text('LICENSE.txt'),
-      '## The OCCT tessellation backend (LGPL-2.1 with the Open CASCADE exception)',
-      text('packages/kerne-occt/LICENSE.txt'),
-      '## SMLib, in the SMLib tessellation backend (Apache-2.0)',
-      text('packages/kerne-smlib/LICENSE-SMLib.txt'),
-    ].join('\n\n') + '\n');
-  },
-});
+const GUI_EXTRA = [
+  'in the model worker, glTF-Transform (`@gltf-transform/core`, `@gltf-transform/extensions`, with ' +
+    '`property-graph` and `ktx-parse`, all MIT; https://github.com/donmccurdy/glTF-Transform), Draco\'s glTF ' +
+    'decoder and its encoder (draco3dgltf, `assets/draco_*` and `draco3dgltf-*.js`: Apache-2.0; ' +
+    'https://github.com/google/draco), meshoptimizer\'s decoder and encoder (MIT; ' +
+    'https://github.com/zeux/meshoptimizer) and fflate (3MF\'s zip and its reading; MIT; ' +
+    'https://github.com/101arrowz/fflate), with kerne\'s exporters (Export...)',
+];
 
 /** The repository's documents published as PDFs with a build (About links them), as Markdown and PDF names. */
 export const DOCUMENT_PDFS = [['README.md', 'README.pdf'], ['docs/step_tutorial.md', 'step_tutorial.pdf']] as const;
@@ -175,15 +116,13 @@ const pwa = VitePWA({
     icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
   },
   workbox: {
-    globPatterns: ['**/*.{js,mjs,css,html,wasm,json,svg}'],
+    ...kerneWorkbox,
     globIgnores: ['version.json'],
     // (Seen, for version.json: the precache's files and sizes.)
     manifestTransforms: [async (entries) => {
       precached = entries.map((e) => ({ url: e.url, size: e.size }));
       return { manifest: entries, warnings: [] };
     }],
-    // OCCT's module is about 7 MB.
-    maximumFileSizeToCacheInBytes: 32 * 2 ** 20,
     // Navigations the app shell mustn't answer: models from the dev or preview server's content root (fetched, not
     // cached), and the documents' PDFs (About's links open them in a tab; not precached).
     navigateFallbackDenylist: [/\/content\//,
@@ -220,9 +159,7 @@ export default defineConfig(({ command }) => {
     root: import.meta.dirname,
     define: { __KERNE_VERSION__: JSON.stringify(v) },
     base: './',
-    resolve: { alias: [{ find: /^node:(fs|fs\/promises|path)$/, replacement: path.join(import.meta.dirname,
-      'src/no-node.ts') }] },
-    plugins: [content(), jsonImports(), licenses(), documentPdfs(), versionFile(v),
+    plugins: [...kerne(), content(), licenses({ app: 'kerne-gui', extra: GUI_EXTRA }), documentPdfs(), versionFile(v),
       ...(opts.https === 'self' ? [basicSsl()] : []),
       pwa],
     server: {
@@ -232,9 +169,6 @@ export default defineConfig(({ command }) => {
     preview: { port: opts.port, strictPort: true, host: opts.lan ? '0.0.0.0' : 'localhost', allowedHosts: true },
     // three.js alone is about 700 kB minified, and loads at once anyway. Vite's list of the bundled npm packages'
     // licenses goes into licenses.md (licenses()).
-    build: { outDir: 'dist', emptyOutDir: true, target: 'es2023', chunkSizeWarningLimit: 4000,
-      license: { fileName: VITE_LICENSES } },
-    // Module workers, split into chunks: the model worker loads the schema dictionaries on demand.
-    worker: { format: 'es' },
+    build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 4000, license: { fileName: VITE_LICENSES } },
   };
 });

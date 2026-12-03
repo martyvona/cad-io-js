@@ -5,7 +5,8 @@
 // independently of the viewer: the triangles, the B-rep edges' segments, and the world box in millimetres with Z up (so
 // each format's frame mapping is checked). Also: a GLB without edges (edges found from its triangles), the page with no
 // model, an unknown file, a missing one.
-// Run by hand: node packages/kerne-gui/test/browser-check.ts [path to Chrome]   (needs the backends built and the corpus;
+// Run by hand: node packages/kerne-gui/test/browser-check.ts [path to Chrome]   (needs the backends built and the
+// corpus;
 // SHOTS=<dir> saves a screenshot of each page there; EXTRA=<file>,... also loads those files and prints what the
 // page reports, with no expectations; BUILD=1 checks a build instead of the dev server, served below a path,
 // /viewer/, by a plain static server, as a build would be deployed; ONLY=<check>,... runs only the checks named)
@@ -8824,9 +8825,11 @@ await check('axes gnomon in flight', async () => {
 // ring and on the cross's arms past the dot's reach; back (y at the viewer), a ringed dot: green on the ring and at the
 // centre, nothing where the cross's arm would be; inside the ring, the background (the other axes' lines hidden);
 // iso, none. Green measured as its excess over red and blue.
-// The gnomon antialiased as the view is (Rendering's SMAA), on a screen of one device pixel per CSS pixel: with SMAA on,
+// The gnomon antialiased as the view is (Rendering's SMAA), on a screen of one device pixel per CSS pixel: with SMAA
+// on,
 // its edges smoothed (pixels at them differ from SMAA off), its colours where it's one colour all round the same as
-// without (the raw sRGB numbers drawn into the texture; SMAA changes only edges, a letter's too), and nothing of the view more than a pixel from what it touches changed (what's
+// without (the raw sRGB numbers drawn into the texture; SMAA changes only edges, a letter's too), and nothing of the
+// view more than a pixel from what it touches changed (what's
 // under it not smoothed twice). With SMAA off, as before.
 await check('axes gnomon antialiased', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check&gnomon=1&deterministic`, `(async () => {
@@ -9223,7 +9226,8 @@ await check('view cube', async () => {
       out.lit.left = g.lit ?? null;
       out.lit.leftPixel = pixel([0.12, 0, 0.5]);
     }
-    // A finger's tap on a corner or an edge: the face it's on (Front's). (The bottom edge: a finger's reach near the top
+    // A finger's tap on a corner or an edge: the face it's on (Front's). (The bottom edge: a finger's reach near the
+    // top
     // one is the Z label's.)
     const tap = async (q) => {
       await frame();
@@ -9912,7 +9916,8 @@ await check('automation', async () => {
 // The address follows the model opened (automation.ts): at start the address's own model, its view and options left as
 // they are; a local file opened (as1.glb's bytes as local.glb): no model=, the view gone, the page's options kept,
 // and after About's Reload (ui.reload) no model, a dialog saying to open local.glb again, its Open file... pressing
-// File's (closed by it, as by Cancel), the name not kept for another reload; a URL's model opened: model= its path in the content root; after Reload that model, with the view
+// File's (closed by it, as by Cancel), the name not kept for another reload; a URL's model opened: model= its path in
+// the content root; after Reload that model, with the view
 // it had (a part hidden, the camera); a URL's model after a local file: the local file's name dropped.
 await check('address follows the model', async () => {
   type Seen = { search: string; hash: string; model?: string; status: string; kept: string | null;
@@ -10607,7 +10612,8 @@ await check('open errors', async () => {
   expect(!!typed?.error && /not a URL, nor a path within the content root/.test(typed.text), `a bad address: ${j}`);
   return undefined;
 });
-// Screenshot..., between Export... and Link to this view...: disabled with no model; the model alone at its default width, the
+// Screenshot..., between Export... and Link to this view...: disabled with no model; the model alone at its default
+// width, the
 // square of its sphere's circle within the view between the tree and the controls (worked out here from the camera),
 // and at twice that, the height in proportion, its pixels the view's there; with a transparent background (over the
 // view's, the opaque image again); JPEG (no transparency offered); the whole window redrawn, as wide as

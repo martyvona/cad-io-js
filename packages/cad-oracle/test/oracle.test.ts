@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { type BrepData, BrepBuilder, curveEvaluator, decode, edgeParams, type Loop, openBrep, rowCount } from '@ncotb/cad-brep';
+import { type BrepData, BrepBuilder, curveEvaluator, decode, edgeParams, type Loop, openBrep, rowCount
+  } from '@ncotb/cad-brep';
 import { modelFaceArea, trustedArea } from '../../cad-scene/src/area-oracle.ts';
 import { MODELS } from '../../cad-brep/test/models.ts';
 import { bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';

@@ -1,0 +1,13 @@
+{
+  "name": "@ncotb/vite",
+  "version": "0.4.1",
+  "description": "The Vite setup for apps built on kerne's packages: browser stubs, module workers, no pre-bundling of kerne, precaching of its WebAssembly modules, a licenses.md",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "vite": "^8.3.4"
+  }
+}

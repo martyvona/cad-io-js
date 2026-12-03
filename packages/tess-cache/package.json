@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/tess-cache",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Caches kerne tessellation results per part, in memory, in a directory (Node) or in IndexedDB (browsers)",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,12 +12,12 @@
     "./browser": "./src/browser.ts"
   },
   "dependencies": {
-    "@ncotb/cad-scene": "0.4.0"
+    "@ncotb/cad-scene": "0.4.1"
   },
   "devDependencies": {
-    "@ncotb/step-import": "0.4.0",
-    "@ncotb/kerne-occt": "0.4.0",
-    "@ncotb/kerne-smlib": "0.4.0",
-    "@ncotb/tess-workers": "0.4.0"
+    "@ncotb/step-import": "0.4.1",
+    "@ncotb/kerne-occt": "0.4.1",
+    "@ncotb/kerne-smlib": "0.4.1",
+    "@ncotb/tess-workers": "0.4.1"
   }
 }

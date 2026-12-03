@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+Published to npm under `@ncotb` (alpha: no stable API, no compatibility between versions).
+
+- **Publishing to npm**: `npm run publish-npm`, by hand from any machine with the full checkout, apart from the viewer's deployment (README, "Installing"). Each published package holds its TypeScript sources, the JavaScript and declarations compiled from them in `lib/` (Node won't strip types under `node_modules`) and its WebAssembly modules; a README and license files each (`@ncotb/kerne-occt` with the source LGPL asks for: its wrapper, patches and build scripts). `npm run npm-check` tries the packed packages as a dependent repository would, in Node, TypeScript and a Vite-built page in headless Chrome.
+- **`@ncotb/vite`**, the Vite setup for apps built on kerne (`kerne()`, `kerneWorkbox`, `licenses()`), which kerne-gui now uses: browser stubs for `node:fs` and `node:path`, module workers, kerne kept out of the dev server's pre-bundling, the WebAssembly modules precached, a build's `licenses.md` naming the modules it holds.
+- kerne-gui's Vite and its plugins are dependencies (its `kerne-gui start` runs Vite).
+
 ## 0.4.0 (2026-12-02)
 
 Tagged `V0.4.0`; not published to npm.

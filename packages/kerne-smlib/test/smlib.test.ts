@@ -592,7 +592,8 @@ async function faceIs(what: string, d: BrepData, area: number, lin = 0.01): Prom
 test('curve-bounded faces whose boundaries run the wrong way round: wound by the surface, facing the model\'s way',
   { skip }, async () => {
     // (Loose faces, as STEP's curve-bounded surfaces are: the model gives their segments a vertex where they meet,
-    // and nothing fixes which way such a face's loops run.) A disc of radius 2 whose circle (a segment: no vertices) runs clockwise about the face's normal, and the disc
+    // and nothing fixes which way such a face's loops run.) A disc of radius 2 whose circle (a segment: no vertices)
+    // runs clockwise about the face's normal, and the disc
     // with a hole of radius 1 whose circle runs counter-clockwise, as the outer one does.
     for (const [what, outer, hole, area] of [['clockwise', 'reversed', undefined, 4 * Math.PI],
       ['a hole counter-clockwise', 'forward', 'forward', 3 * Math.PI],

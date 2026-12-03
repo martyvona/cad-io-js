@@ -12,7 +12,8 @@
 //   - the files with the most faces lost or gained per backend, and with the largest change in triangles;
 //   - the faces lost by the mesher's cause healed, where the mesher says (tess-kerne);
 //   - shells: how many orientShells turned (the healed analysis's shell rows) and faces it turned (its face rows:
-//     senses flipped to their loops', faces turned whole to agree with their shells), and per backend the shells whose mesh
+//     senses flipped to their loops', faces turned whole to agree with their shells), and per backend the shells whose
+// mesh
 //     (joined, as tessellateScene does) faces into the material by orientResult's mesh rule (wrongShells), as imported
 //     and healed (healed: the backend's mesh against the corrected model, which tessellateScene warns of), with the
 //     rule's time.

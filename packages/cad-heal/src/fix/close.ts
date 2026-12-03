@@ -5,7 +5,8 @@
 // vertex to a vertex at the pole, and one from there to its start vertex, the face API's pole line joining them in
 // (u, v) as it joins any two uses meeting at a pole. The pole's vertex is shared by every face closed through the
 // same pole, and the lines by every face of one shell closed through the same vertices, so a cap's two halves meet
-// along them (faces of two shells get lines of their own: two shells sharing an edge would be one). Only where both lines lie within the
+// along them (faces of two shells get lines of their own: two shells sharing an edge would be one). Only where both
+// lines lie within the
 // tolerance of the surface along their length (sampled, each point inverted onto it), not only at their ends: a chord
 // across a curved cap can sag away from it.
 //

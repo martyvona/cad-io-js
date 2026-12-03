@@ -13,3 +13,5 @@ node_modules/
 # The documents as PDFs, made for the viewer's builds (vite.config.ts) and published with them, not committed
 /README.pdf
 /docs/step_tutorial.pdf
+# npm publishing: compiled and staged packages (scripts/npm-stage.ts)
+/.npm/

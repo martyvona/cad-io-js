@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/step-export",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "STEP writer: a part's B-rep model (cad-brep) as Part 42 geometry and topology in Part 21",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -8,8 +8,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ncotb/cad-brep": "0.4.0",
-    "@ncotb/cad-scene": "0.4.0",
-    "@ncotb/step-parser": "0.4.0"
+    "@ncotb/cad-brep": "0.4.1",
+    "@ncotb/cad-scene": "0.4.1",
+    "@ncotb/step-parser": "0.4.1"
   }
 }

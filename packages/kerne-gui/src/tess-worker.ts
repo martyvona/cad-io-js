@@ -11,4 +11,5 @@ import * as heal from '@ncotb/cad-heal';
 import * as scene from '@ncotb/cad-scene';
 import { serveWebWorker } from '@ncotb/tess-workers/web-worker';
 
-serveWebWorker({ '@ncotb/kerne-occt': occt, '@ncotb/kerne-smlib': smlib, '@ncotb/tess-kerne': kerne, '@ncotb/cad-heal': heal, '@ncotb/cad-scene': scene });
+serveWebWorker({ '@ncotb/kerne-occt': occt, '@ncotb/kerne-smlib': smlib, '@ncotb/tess-kerne': kerne,
+  '@ncotb/cad-heal': heal, '@ncotb/cad-scene': scene });

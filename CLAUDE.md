@@ -28,7 +28,7 @@ Notes for working on kerne: how work is done here, the decisions every part depe
 | Path | What |
 |---|---|
 | `docs/` | the topic notes above, and `step_tutorial.md` (STEP AP203/214/242 in practice, for users too; built as a PDF with the viewer); new notes go here; `icons/` the viewer's geometry icons for `brep-reference.md`, written by `UPDATE_DOC_ICONS=1 node --test packages/kerne-gui/test/doc-icons.test.ts` (the test fails when they're out of date) |
-| `packages/*` | the 25 workspace packages (README, "Package APIs"; the viewer, `packages/kerne-gui`, README "Viewer"); tests in each `test/` |
+| `packages/*` | the 26 workspace packages (`packages/vite`: `@ncotb/vite`, the Vite preset) (README, "Package APIs"; the viewer, `packages/kerne-gui`, README "Viewer"); tests in each `test/` |
 | `packages/cad-brep/` | `src/layout.ts` (the B-rep buffer's format) and `src/analysis-layout.ts` (the analysis buffer's, its companion), `include/cad_brep.h` and `include/cad_analysis.h` (generated from them by `gen/header.ts`, its building blocks in `gen/common.ts`: run it after changing a layout; a test checks they're current); `src/columns.ts` the column format both share |
 | `packages/cad-geom/` | the interrogation core in C++ (`docs/own-tessellator.md`): `native/include/cad_geom/` the contracts, `native/src/` their implementations, `native/test/` C++ tests on our own harness (`check.h`; `fixtures.ts` embeds test models and reference shapes); `build.sh` (`libcadgeom.a` for WebAssembly or `T=native`; `test` runs the tests natively under ASan and UBSan and as WebAssembly; `module` links `dist/cad_geom.{mjs,wasm}` from the C API in `native/src/cad_geom_api.cpp`, which `src/index.ts` wraps; a guard refuses Eigen headers outside its allow-list) |
 | `packages/cad-oracle/` | exact measures (`docs/own-tessellator.md`'s oracle): `native/include/cad_oracle/oracle.h` the contract, `native/src/` lengths, the engines for elementary faces (`closed.h`), extrusions and revolutions (`swept.h`) and free-form faces (`free.h`, its area there too), the numeric inner integral they share (`inner.h`), their areas (`area_closed.cpp`, `area_swept.cpp`) and other integrands (`integral.cpp`), on cad-geom's core and its face API's C functions (`geom_api.h`, declared there); `build.sh` as tess-kerne's (`module`: `dist/cad_oracle.{mjs,wasm}`; `test`: `native/test/` on cad-geom's harness and fixtures, natively under ASan and UBSan and as WebAssembly) |
@@ -41,7 +41,7 @@ Notes for working on kerne: how work is done here, the decisions every part depe
 | `workdir/` | ignored: dated deep dives and measurement records; findings worth keeping go in this file, the notes or the README |
 | `test/` | repository-wide tests (`ascii.test.ts`) |
 | `env.sh` | `source env.sh`: checks and sets up the toolchain |
-| `scripts/` | `deploy-viewer.sh` (to GitHub Pages, from a clean, pushed commit), `deploy-demo.sh` (the demo models alone), `demo-catalog.ts` (their `catalog.json`), `md2pdf.sh` (Markdown to PDF with Typst), `fetch-emsdk.sh` (the pinned Emscripten into `third_party/emsdk/`, which `emsdk-env.sh` puts on PATH for `env.sh` and the build scripts) |
+| `scripts/` | `deploy-viewer.sh` (to GitHub Pages, from a clean, pushed commit), `npm-stage.ts`, `npm-check.ts` and `publish-npm.ts` (npm: the packages staged in `.npm/`, tried as a dependent would, published), `deploy-demo.sh` (the demo models alone), `demo-catalog.ts` (their `catalog.json`), `md2pdf.sh` (Markdown to PDF with Typst), `fetch-emsdk.sh` (the pinned Emscripten into `third_party/emsdk/`, which `emsdk-env.sh` puts on PATH for `env.sh` and the build scripts) |
 
 ### Commands
 
@@ -107,7 +107,7 @@ The ones every part depends on; the rest are in the topic notes, and the alterna
 - **Meshing profiles** coarse, medium (the default), fine, defined only in `cad-scene`'s `profiles.ts`; the viewer medium on desktops, coarse on phones and tablets.
 - **SHA-256 everywhere**, our own implementation where Web Crypto is missing (a page over plain http, not from localhost: the viewer's build on such a server, or another app's page; our dev server's LAN mode is always https).
 - **Markdown to PDF with Typst** (pinned and checksummed, with cmarker, mitex and merman; Typst's embedded fonts only); no pandoc, LaTeX or browser.
-- **Releases** bump every workspace package to the release's version and tag it `V<version>`; the viewer shows it.
+- **Releases** bump every workspace package to the release's version and tag it `V<version>`; the viewer shows it. Publishing to npm (`@ncotb`, alpha: no API stability) is separate and rare: `npm run publish-npm` at the pushed tag, from any machine with the full checkout, the user giving npm's 2FA (README, "Installing"); compiled JavaScript and declarations in each package's `lib/` beside its sources, the repository's own `package.json` files still pointing at the sources.
 
 ## Lessons learned
 

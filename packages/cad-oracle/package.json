@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/cad-oracle",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Exact measures of kerne's B-rep models (edge lengths, face perimeters, areas and moments) by integration over the exact geometry, independent of every mesher, as C++ compiled to WebAssembly",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -13,9 +13,9 @@
     "test-native": "./build.sh test"
   },
   "dependencies": {
-    "@ncotb/cad-brep": "0.4.0"
+    "@ncotb/cad-brep": "0.4.1"
   },
   "devDependencies": {
-    "@ncotb/cad-geom": "0.4.0"
+    "@ncotb/cad-geom": "0.4.1"
   }
 }

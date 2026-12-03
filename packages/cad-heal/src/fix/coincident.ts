@@ -32,7 +32,8 @@
 // parameter where the p-curve runs at it, else at the p-curve's point nearest the split's, within the tolerance; else
 // they lose them, and the face API projects a bare use); the merged edge's uses from the second edge's faces are bare.
 
-import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, writeBrep } from '@ncotb/cad-brep';
+import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, writeBrep
+  } from '@ncotb/cad-brep';
 import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
 

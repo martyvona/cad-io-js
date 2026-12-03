@@ -28,7 +28,8 @@ test('coverage_corpus: no file to check is an error, a nonzero exit naming the l
   }
 });
 
-const MODULES = ['tess-kerne/dist/tess_kerne.wasm', 'kerne-occt/dist/kerne_occt.wasm', 'kerne-smlib/dist/kerne_smlib.wasm']
+const MODULES = ['tess-kerne/dist/tess_kerne.wasm', 'kerne-occt/dist/kerne_occt.wasm',
+  'kerne-smlib/dist/kerne_smlib.wasm']
   .filter((m) => !fs.existsSync(new URL(`../packages/${m}`, import.meta.url)));
 const THIRD_PARTY = new URL('../test_corpus/third_party/', import.meta.url).pathname;
 

@@ -4,7 +4,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Document, WebIO } from '@gltf-transform/core';
 import { addLod, exportView, identity, multiply, partInstances, placedName, pruneView, rigidPlacements, tessellateScene,
-  validate, viewDifferences, type ExportView, type Mat4, type Occurrence, type PartRef, type Scene } from '@ncotb/cad-scene';
+  validate, viewDifferences, type ExportView, type Mat4, type Occurrence, type PartRef, type Scene }
+  from '@ncotb/cad-scene';
 import { glb, gltfJson, type GltfOptions } from '@ncotb/gltf-export';
 import { StepTessellator } from '@ncotb/step-export';
 import { importStep } from '@ncotb/step-import';

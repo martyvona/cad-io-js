@@ -1,4 +1,5 @@
-// The export formats and options the viewer offers (File's Export...), as stepconv's (packages/kerne-cli, its FORMATS): no
+// The export formats and options the viewer offers (File's Export...), as stepconv's (packages/kerne-cli, its FORMATS):
+// no
 // exporter imported here, so the page can use it (the exporters run in the model worker: export-model.ts).
 
 import type { InstanceOverride, LengthUnitName, Material } from '@ncotb/cad-scene';

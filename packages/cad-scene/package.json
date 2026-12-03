@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/cad-scene",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "The format-independent scene model and tessellator interface shared by kerne importers, backends and exporters",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -8,6 +8,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ncotb/cad-brep": "0.4.0"
+    "@ncotb/cad-brep": "0.4.1"
   }
 }

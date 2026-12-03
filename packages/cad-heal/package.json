@@ -1,6 +1,6 @@
 {
   "name": "@ncotb/cad-heal",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Healing for kerne's B-rep models: a pass making a healed model in the scene, each fix with its diagnostic and opt-out",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -9,9 +9,9 @@
     "./options": "./src/options.ts"
   },
   "dependencies": {
-    "@ncotb/cad-brep": "0.4.0",
-    "@ncotb/cad-geom": "0.4.0",
-    "@ncotb/cad-oracle": "0.4.0",
-    "@ncotb/cad-scene": "0.4.0"
+    "@ncotb/cad-brep": "0.4.1",
+    "@ncotb/cad-geom": "0.4.1",
+    "@ncotb/cad-oracle": "0.4.1",
+    "@ncotb/cad-scene": "0.4.1"
   }
 }
