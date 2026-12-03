@@ -10,17 +10,18 @@
 // own point's. Where the parameterization degenerates (a pole: S_u x S_v vanishing) the point's own is skipped and
 // the grid's used; in a knot span narrower in 3D than the refinement floor, its run of such spans too, the point's own
 // is the nearest wider span's (Local::spans, Local::wide).
-// accept() bounds a triangle's deviation from the surface on planes and cylinders by the second derivative bounds over
-// its (u, v) box (Local::bounds), takes a sphere's exactly, and samples the rest (the centroid and edges' middles:
-// makeCriteria says why). The normals are sampled: the corners' within the angle of one another and of the facet's
-// own (a triangle turned over in 3D). No check of the facet's tilt for area: with its corners on the surface and its
-// normal within the angle of theirs, the patch it stands for is a graph over it, whose area (the integral of
-// 1 / cos of the normals' tilt) is at least the facet's. But a triangle thinner than the refinement floor is held only
-// to its corners' side, not to the angle (cornerNormalsRefusal), and its facet, tilted past the angle, adds area by up
-// to 1 / cos of its tilt: on a small torus (bug24383 #11's #11519, minor radius 0.254 mm) such facets put the face
-// over its area by percents (PartOptions::thinTiltLimit meshes such a face again holding them). A mesh's area
-// exceeds its face's also where the boundary's chords stand for a region past the boundary curve (a band's on a
-// sphere: PartOptions::areaBalance).
+// accept() bounds a triangle's deviation from the surface on planes, cylinders, B-splines and tori by the second
+// derivative bounds over its (u, v) box (Local::bounds), takes a sphere's exactly, a cone's and a torus's first by
+// their distance functions where those hold (distanceBound), and samples the rest, cones elsewhere among them (the
+// centroid and edges' middles: makeCriteria says why). The normals are sampled: the corners' within the angle of one
+// another and of the facet's own (a triangle turned over in 3D). No check of the facet's tilt for area: with its
+// corners on the surface and its normal within the angle of theirs, the patch it stands for is a graph over it, whose
+// area (the integral of 1 / cos of the normals' tilt) is at least the facet's. But a triangle thinner than the
+// refinement floor is held only to its corners' side, not to the angle (cornerNormalsRefusal), and its facet, tilted
+// past the angle, adds area by up to 1 / cos of its tilt: on a small torus (bug24383 #11's #11519, minor radius
+// 0.254 mm) such facets put the face over its area by percents (PartOptions::thinTiltLimit meshes such a face again
+// holding them). A mesh's area exceeds its face's also where the boundary's chords stand for a region past the boundary
+// curve (a band's on a sphere: PartOptions::areaBalance).
 #include "tess_kerne/criteria.h"
 
 #include "cad_geom/folds.h"

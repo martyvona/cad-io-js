@@ -1,8 +1,8 @@
-// Mesh triage's targets (docs/triage.md, "Targets"): what each consumer tolerates of a face's mesh, criterion by
+// Mesh triage's targets (packages/tess-kerne/README.md): what each consumer tolerates of a face's mesh, criterion by
 // criterion, as warn and error levels (multiples of the criterion's true limit), the meshing limits asked of the
 // backends and when the fallback is asked; classify, which classes a face's triage record (records.ts) under a
-// target; and chooseFace, the choice between two backends' meshes of a face by their classes (docs/triage.md,
-// "Choosing a mesh"). The one place the levels are defined.
+// target; and chooseFace, the choice between two backends' meshes of a face by their classes (the same README).
+// The one place the levels are defined.
 
 import { AREA, CHECK, EXPECTED, ORIENTATION } from './records.ts';
 import type { FaceRecords } from './tessellator.ts';
@@ -10,7 +10,7 @@ import type { FaceRecords } from './tessellator.ts';
 export type TargetName = 'rendering' | 'manufacturing' | 'analysis';
 export const TARGET_NAMES: readonly TargetName[] = ['rendering', 'manufacturing', 'analysis'];
 
-/** The criteria, in docs/triage.md's order (the tie-break's too). */
+/** The criteria, in packages/tess-kerne/README.md's order (the tie-break's too). */
 export type Criterion = 'k' | 'a' | 'j' | 'b' | 'c' | 'd' | 'e' | 'm' | 'f' | 'g' | 'h' | 'l' | 'i';
 export const CRITERIA: readonly Criterion[] = ['k', 'a', 'j', 'b', 'c', 'd', 'e', 'm', 'f', 'g', 'h', 'l', 'i'];
 
@@ -28,9 +28,9 @@ export interface Target {
   name: TargetName;
   levels: Readonly<Record<Criterion, Level>>;
   /**
-   * What the target asks of the backends' meshing (docs/triage.md: "backends are told the true limits"): the smallest
-   * angle (f's true limit too), the longest edge as a fraction of the part's size (g's; absent: none), elementary
-   * faces' size metric's stretch capped from the start, shape flips after meshing; sent in each request
+   * What the target asks of the backends' meshing (packages/tess-kerne/README.md: backends are told the true limits):
+   * the smallest angle (f's true limit too), the longest edge as a fraction of the part's size (g's; absent: none),
+   * elementary faces' size metric's stretch capped from the start, shape flips after meshing; sent in each request
    * (TessellationRequest's minAngle, maxEdge, elementaryStretchCap, flipShape), which backends that can't aim at one
    * ignore.
    */
@@ -102,7 +102,7 @@ function byRatio(level: Level, ratio: number): FaceClass {
 const past = (level: Level): FaceClass => (level.error !== undefined ? 'error' : level.warn !== undefined ? 'warn'
   : 'pass');
 
-/** Face row `k` of `records` classed under `target`: each criterion as docs/triage.md's "The criteria" defines it. */
+/** Face row `k` of `records` classed under `target`: each criterion as packages/tess-kerne/README.md defines it. */
 export function classify(records: FaceRecords, k: number, target: Target, ctx: ClassifyContext): FaceClasses {
   const L = target.levels;
   const r = <K extends keyof FaceRecords>(name: K) => (records[name] as unknown as ArrayLike<number>)[k]!;
@@ -249,11 +249,11 @@ export function describeTarget(t: Target): string {
 const rank = (c: FaceClass) => (c === 'error' ? 2 : c === 'warn' ? 1 : 0);
 
 /**
- * Two meshes of one face compared criterion by criterion in CRITERIA's order (docs/triage.md's rule 3): by class,
- * then within the class by the measured amount past the limit (the ratio where both have one, else the value: a
- * count of edges, triangles turned or degenerate), the first criterion that differs deciding. Negative where `a` is
- * the better, positive where `b` is, 0 on a full tie. (k)'s value, the triangle count, is no measure of a passing mesh
- * and isn't compared.
+ * Two meshes of one face compared criterion by criterion in CRITERIA's order (packages/tess-kerne/README.md's
+ * tie-break): by class, then within the class by the measured amount past the limit (the ratio where both have one,
+ * else the value: a count of edges, triangles turned or degenerate), the first criterion that differs deciding.
+ * Negative where `a` is the better, positive where `b` is, 0 on a full tie. (k)'s value, the triangle count, is no
+ * measure of a passing mesh and isn't compared.
  */
 export function compareFaces(a: FaceClasses, b: FaceClasses): number {
   for (const x of CRITERIA) {
@@ -269,9 +269,9 @@ export function compareFaces(a: FaceClasses, b: FaceClasses): number {
 }
 
 /**
- * Which of a face's two meshes is used (docs/triage.md, "Choosing a mesh"): one passing every criterion, the
- * primary's first; else one warned of but in error under none; else, both warned of, the better by compareFaces (the
- * primary's on a tie); else (both in error) `withheld`, which the caller keeps the primary's for and withholds. A
+ * Which of a face's two meshes is used (packages/tess-kerne/README.md, choosing a mesh): one passing every criterion,
+ * the primary's first; else one warned of but in error under none; else, both warned of, the better by compareFaces
+ * (the primary's on a tie); else (both in error) `withheld`, which the caller keeps the primary's for and withholds. A
  * face the fallback has no record of is in error there.
  */
 export function chooseFace(primary: FaceClasses, fallback: FaceClasses | undefined): 'primary' | 'fallback'

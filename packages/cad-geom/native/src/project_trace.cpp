@@ -1,5 +1,5 @@
-// Tracing by continuation (docs/own-tessellator.md, "Tracing by continuation"): the feet of the curve's points on the
-// surface followed along the curve, so every sample is on one branch, never projected alone. A foot (u, v) of C(t)
+// Tracing by continuation (packages/cad-geom/docs/dev-notes.md): the feet of the curve's points on the surface
+// followed along the curve, so every sample is on one branch, never projected alone. A foot (u, v) of C(t)
 // solves F = ((S - C) . S_u, (S - C) . S_v) = 0; by the implicit function theorem it moves at d(u, v)/dt = H^-1 (C' .
 // S_u, C' . S_v), H the Hessian of |S - C|^2 / 2 (the first fundamental form plus (S - C) . the second partials). Each
 // step predicts along that tangent and corrects by damped Newton (project.cpp's footFrom), and is halved where the

@@ -10,7 +10,8 @@
 #                         natively with AddressSanitizer and UBSan (cad-geom's sources compiled again with them) and
 #                         as WebAssembly against cad-geom's wasm library, run by node
 #   J=<parallel jobs> (default 4)
-# Reproducible as cad-geom's, and the same results on every target (no fused multiply-adds): C collation, objects
+# Reproducible as cad-geom's, and the same arithmetic on every target (no fused multiply-adds; libm's functions
+# can still differ, so native and WebAssembly results needn't be the same bits): C collation, objects
 # archived in sorted order without dates, no absolute paths compiled in, the pinned Emscripten. Every object is
 # rebuilt each run.
 set -euo pipefail
@@ -27,7 +28,7 @@ case $MODE in
 esac
 NODE=$(command -v node || true)
 # -ffp-contract=off: no fused multiply-adds (clang fuses by default on arm64, WebAssembly can't), so every target
-# computes the same.
+# rounds its arithmetic the same.
 COMMON=(-std=c++20 -Wall -Wextra -ffp-contract=off -Inative/include -I$G/native/include -I../cad-brep/include
   -isystem "$E" "-ffile-prefix-map=$ROOT/=kerne/")
 emsdk() { . ../../scripts/emsdk-env.sh "$ROOT"; }

@@ -143,8 +143,8 @@ struct PartOptions {
   /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
    * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
-   * triangles, for consumers that need their shape (docs/triage.md's manufacturing and analysis targets). Free-form
-   * faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
+   * triangles, for consumers that need their shape (the manufacturing and analysis targets: tess-kerne's README).
+   * Free-form faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
    */
   double elementaryStretchCap = 0;
   /**
@@ -291,12 +291,13 @@ struct PartOptions {
    */
   bool collapseTurned = true;
   /**
-   * After each meshing of a face, its needles collapsed: a triangle thinner across than the refinement floor whose
-   * corners' normals agree (pairwise within acos 0.9) and whose facet faces against all three, in double: its shortest
-   * edge that is no fixed segment (the boundary's, a crease's, a ring's), its end that is the mesher's own point (on
-   * none of them, at no fan) moved onto the other. Kept where the result is manifold, no triangle at the merged point
-   * turns in the mesher's plane (its (u, v), or its development) nor as shipped, lies past the deviation, and no more
-   * of them are refused by the criteria than before; else undone. On by default.
+   * Once, after the rounds and collapseTurned, on each face that meshed and isn't frozen, its needles collapsed: a
+   * triangle thinner across than the refinement floor whose corners' normals agree (pairwise within acos 0.9) and
+   * whose facet faces against all three, in double: its shortest edge that is no fixed segment (the boundary's, a
+   * crease's, a ring's), its end that is the mesher's own point (on none of them, at no fan) moved onto the other. Kept
+   * where the result is manifold, no triangle at the merged point turns in the mesher's plane (its (u, v), or its
+   * development) nor as shipped, lies past the deviation, and no more of them are refused by the criteria than before;
+   * else undone. On by default.
    */
   bool collapseNeedles = true;
   /**
@@ -422,7 +423,7 @@ struct FaceMesh {
   int foldedNormals = 0;
   /** Its triangles turned as shipped mended by PartOptions::collapseTurned. */
   int collapsed = 0;
-  /** Its needles collapsed by PartOptions::collapseNeedles, over its meshings. */
+  /** Its needles collapsed by PartOptions::collapseNeedles. */
   int needlesCollapsed = 0;
   /**
    * The meshings (the first and each split round's) in which refinement asked for a pole ring's segment to be split,

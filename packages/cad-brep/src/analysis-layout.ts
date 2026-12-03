@@ -1,5 +1,5 @@
 // The layout of a B-rep analysis buffer: the companion to a model buffer (layout.ts) holding what's derived from the
-// model rather than given by its source (docs/own-tessellator.md, "The input"): measured tolerances, parameter ranges
+// model rather than given by its source (packages/cad-heal/docs/dev-notes.md): measured tolerances, parameter ranges
 // the source left out, outer loops, adjacency, continuity, surface facts, measures with their errors, and where each
 // value came from. The model stays exactly as imported; this buffer is keyed by its rows and tied to it by its hash.
 // The same conventions as layout.ts: tables of columns, row references as indices (-1: none), NaN for not computed,
@@ -31,7 +31,7 @@ export const ANALYSIS_TABLES = {
    * `givenTolerance` the source's (NaN: it gave none), so the source's claim stays visible beside the grown value;
    * `toleranceError` 1 where healing grew the tolerance past its error limit (cad-heal's growth.ts: past 5 x the
    * tolerance it started from, the larger of `givenTolerance` and `analysis.uncertainty`, and past 0.01 x the part's
-   * size), else 0: input beyond repair, every face with a loop through the vertex failed by the mesher at once.
+   * size), else 0: input beyond repair, which the mesher meshes at the tolerance healing started from and records.
    */
   vertex: [['measured', 'f64', 1], ['first', 'i32', 1], ['count', 'i32', 1], ['toleranceFrom', 'u8', 1],
     ['givenTolerance', 'f64', 1], ['toleranceError', 'u8', 1]],
@@ -39,8 +39,8 @@ export const ANALYSIS_TABLES = {
    * `range` the edge's curve parameters at start and end: the model's where given, else derived (by inversion of
    * its vertices, closed curves resolved), `rangeFrom` PROVENANCE; `measured` the largest deviation of its coedges'
    * p-curves (through their surfaces) from its 3D curve over the range; its coedges `count` row indices in
-   * `pool.int` from `first`; `toleranceFrom`, `givenTolerance` and `toleranceError` as the vertex's (every face with a
-   * loop using the edge failed); `givenRange` the source's range (NaN where it gave none), as `givenTolerance` is.
+   * `pool.int` from `first`; `toleranceFrom`, `givenTolerance` and `toleranceError` as the vertex's; `givenRange` the
+   * source's range (NaN where it gave none), as `givenTolerance` is.
    */
   edge: [['range', 'f64', 2], ['rangeFrom', 'u8', 1], ['measured', 'f64', 1], ['first', 'i32', 1],
     ['count', 'i32', 1], ['toleranceFrom', 'u8', 1], ['givenTolerance', 'f64', 1], ['toleranceError', 'u8', 1],

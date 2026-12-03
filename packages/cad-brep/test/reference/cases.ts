@@ -1,4 +1,4 @@
-// The catalogue of degenerate and ambiguous cases (docs/own-tessellator.md, "The cases"): a model each, with records
+// The catalogue of degenerate and ambiguous cases (packages/cad-geom/docs/dev-notes.md): a model each, with records
 // of what each query on it must answer, in cad-geom's result terms (packages/cad-geom/native/include/cad_geom/
 // result.h, curve.h, surface.h, geom2d.h). A record: { id, description, entities (rows by table), query, input,
 // expected }. Queries are cad-geom's functions (intersect2, selfIntersect2, classify2, nest2, invertCurve,
