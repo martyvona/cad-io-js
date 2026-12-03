@@ -595,27 +595,7 @@ The mesh repairs fix what imperfect files give the backends (shells written insi
 
 ### step-parser
 
-```mermaid
-flowchart TD
-  bytes --> scan["scan.ts: pass 1"]
-  scan --> index["InstanceIndex"]
-  index --> decode["decode.ts, strings.ts: pass 2"]
-  index --> file["file.ts: StepFile"]
-  file --> write["write.ts: Part 21"]
-  file --> json["json.ts: raw JSON, NDJSON"]
-  file --> subset["subset.ts: subsets"]
-  file --> bind["bind.ts: StepModel"]
-  bind --> extract["extract/: semantics"]
-```
-
-- **`scan.ts`** (pass 1, about 230 MB/s) finds the sections, the header and every instance: per instance its id, start, end and type, and all references in one `Uint32Array`; ids are looked up in a dense table or by binary search.
-- **`decode.ts`, `strings.ts`** (pass 2, about 140 MB/s, on demand): an `Instance` is `{id, type, attrs: Value[]}`, a `Value` one of `int`, `real`, `str`, `enum`, `ref`, `bin`, `unset`, `derived`, `list`, `reals`, `ints`, `refs`, `typed` (lists of one kind of number, or of references, are typed arrays from 16 elements).
-- **`file.ts`:** `StepFile`, with the header, schemas, data sections, `instance(id)` and `sourceBytesAt(p)`.
-- **`write.ts`:** a `StepDocument` to Part 21 byte chunks (subsets copy instances' bytes as they are). **`json.ts`:** raw JSON and NDJSON, both ways (numbers through `lexical-json`). **`subset.ts`:** `closure(roots)`, `buildSubset` (bytes copied, original `#` ids kept), `danglingRefs`.
-- **`bind.ts`:** `StepModel`, over the `step-schemas` dictionaries: `types`, `isInstanceOf`, `instancesOf`, `referrers`, and `bind(p)` for named, typed attributes with optional value checks.
-- **`extract/`:** a `Reader` over the model for units, placements (ISO 10303-42), products (the tree, placements, representations, instances), styles (`effectiveStyle`) and properties, and `semanticJson`.
-
-Every problem is a diagnostic: lexical tolerances in Layer 1 (lone apostrophes, OCCT's escape leniencies, empty parameters), unknown entities and schema violations in Layer 2 (bound by position), odd placements and units in Layer 3. Nothing fails a whole file but unreadable input.
+The parser's layers and files, and what it does with real files: [`packages/step-parser/README.md`](packages/step-parser/README.md#how-it-works).
 
 ### Scene Model (cad-scene)
 
@@ -673,84 +653,15 @@ A placed part's transform in the tree is the one exporters write as the mesh's n
 
 ## Package APIs
 
-All packages are ES modules with TypeScript types. Matrices are column-major `Float64Array`s (as three.js and glTF). The examples below run inside the repository (`node example.ts`), with `assembly.stp` a STEP assembly (they were run on `test_corpus/third_party/gkv311-opencascade-dataset/step/as1-oc-214-mat.stp`, whose numbers the comments show).
+All packages are ES modules with TypeScript types. Matrices are column-major `Float64Array`s (as three.js and glTF). Packages whose documentation is in their own README are summarized here with a link. The examples below run inside the repository (`node example.ts`), with `assembly.stp` a STEP assembly (they were run on `test_corpus/third_party/gkv311-opencascade-dataset/step/as1-oc-214-mat.stp`, whose numbers the comments show).
 
 ### `step-parser` (Part 21)
 
-The parser in three layers, each usable alone: Layer 1 is the file as Part 21 (an index of every instance, instances decoded on demand, the writer, raw JSON, subsets), Layer 2 the file against its schema (names, types, attributes by name, reverse references), Layer 3 what the file means (products, assemblies and placements, units, styles, validation properties).
-
-```ts
-import fs from 'node:fs';
-import {
-  readStep, openModel, extractSemantics, productInstances, writeStep, fileDocument, writeJson, readJson, buildSubset,
-} from '@ncotb/step-parser';
-
-// Layer 1: the bytes (plain or gzipped; a Uint8Array, ArrayBuffer, Blob or ReadableStream) scanned once into an
-// index of every instance. Nothing is decoded yet. (parseStep(bytes) does the same for bytes already in memory.)
-const file = await readStep(fs.readFileSync('assembly.stp'));
-console.log(file.schemaNames, file.count);                  // [ 'AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }' ] 6484
-for (const d of file.diagnostics) console.log(d.severity, d.message);  // problems are diagnostics, never throws
-
-// One instance decoded on demand, by its #id: {id, type, attrs}, each value tagged by its kind.
-const rep = file.instance(10);
-console.log(rep?.type, JSON.stringify(rep?.attrs));
-// SHAPE_REPRESENTATION [{"k":"str","v":""},{"k":"refs","v":[11,15,19,23,27]},{"k":"ref","v":31}]
-
-// Layer 2: the dictionary FILE_SCHEMA names (and AP242 for entities it doesn't know): types, attributes by name,
-// subtype tests, reverse references. Instances are addressed by their position in the index, not their #id.
-const model = await openModel(file);
-const faces = model.instancesOf('ADVANCED_FACE');           // every instance of the entity or its subtypes
-const face = model.bind(faces[0]!);                          // bind(p, {check: true}) also checks every value
-console.log(faces.length, `#${face.id}`, face.get('face_geometry'));   // 53 #65 { k: 'ref', v: 80 }
-console.log([...model.referrers(faces[0]!)].map((p) => `#${file.index.ids[p]}`));   // [ '#64' ] (the shell)
-
-// Layer 3: products, the assembly tree with placements, units, styles and layers, validation properties.
-const { structure, styles } = extractSemantics(model);
-for (const inst of productInstances(structure).slice(0, 3)) {
-  const product = structure.products[inst.product]!;
-  console.log(product.partNumber, [...inst.transform.slice(12, 15)]);   // the translation, in the root's unit
-}                                                            // as1 [0, 0, 0], rod-assembly [-10, 75, 60], nut ...
-console.log(styles.styled.length, 'styled items,', styles.layers.length, 'layers');
-
-// Writing: Part 21 (equivalent to the input) and raw JSON (lossless: it loads back to the same instances).
-const step = writeStep(fileDocument(file));                  // or writeChunks(doc), for output in pieces
-const json = writeJson(fileDocument(file));                  // or jsonChunks; NDJSON with writeJsonLines
-console.log(step.length, json.length, readJson(json).data[0]!.instances.length);   // 407839 642989 6484
-
-// A subset: one shape representation and everything it references, original #ids kept, as a file of its own.
-const shape = [...structure.representations.keys()][0]!;
-const subset = buildSubset(file, [file.index.position(shape)]);
-console.log(`#${shape}`, subset.positions.length, subset.bytes.length);   // #3812 2392 168061
-```
-
-Also: `file.instanceAt(p)` and `file.sourceBytesAt(p)` (an instance by position, or its bytes as written), `file.header` and `file.dataSections`; `model.types(p)`, `model.isInstanceOf(p, entity)`, `model.resolve(id)` (an id to its position); `makeHeader({...})` for a new file's header; `closure(file, roots)` and `danglingRefs(file, positions)` (what a subset would hold, and its references to instances the file doesn't define); `effectiveStyle` and `semanticJson` (what `step2json -m semantic` writes). The raw model (`model.ts`): `Instance` is `{id, type, attrs: Value[]}` or, for a complex instance, `{id, parts: [{type, attrs}]}`; `Value` is one of `int` (number or bigint), `real`, `str`, `enum`, `ref`, `bin`, `unset`, `derived`, `list`, `typed`, and the homogeneous lists `reals`, `ints`, `refs` (canonical: `makeList` picks the kind).
+The parser in three layers, each usable alone: Layer 1 the file as Part 21 (an index of every instance, instances decoded on demand, the writer, raw JSON, subsets), Layer 2 the file against its schema, Layer 3 what the file means (products, assemblies and placements, units, styles, validation properties). [Its README](packages/step-parser/README.md).
 
 ### `step-schemas`
 
-`Schema` dictionaries for AP203 (editions 1 and 2), AP214 (edition 3) and AP242, generated from the EXPRESS long forms in stepcode and committed as JSON (`dict/*.json`, 1.1 MB, 143 kB gzipped; see [Package Dependencies](#package-dependencies) for when they are needed). Each holds the entities with their attribute slots in Part 21 order (supertypes first, redeclarations and derived attributes applied), the defined types, selects and enumerations: enough to bind a Part 21 instance's values to names and check their types, not the schemas' rules (WHERE clauses aren't checked).
-
-```ts
-import { DICTIONARIES, dictionaryForFileSchema, loadSchema } from '@ncotb/step-schemas';
-
-console.log(DICTIONARIES.map((d) => d.id));                  // [ 'ap203', 'ap203e2', 'ap214e3', 'ap242' ]
-// A FILE_SCHEMA entry to a dictionary, by the schema's name (case and the object identifier ignored).
-const id = dictionaryForFileSchema(['AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'])!;   // 'ap214e3'
-const ap214 = await loadSchema(id);                           // a dynamic JSON import: only what's used is loaded
-
-// An entity's attribute slots in Part 21 order, inherited ones first; `derived` slots hold '*' in Part 21.
-console.log(ap214.instanceAttributes('ADVANCED_FACE').map((a) => a.name));
-// [ 'name', 'bounds', 'face_geometry', 'same_sense' ]
-console.log(ap214.ancestors('ADVANCED_FACE'));               // the supertypes from the top down, then itself
-// [ 'REPRESENTATION_ITEM', 'TOPOLOGICAL_REPRESENTATION_ITEM', 'FACE', 'GEOMETRIC_REPRESENTATION_ITEM',
-//   'FACE_SURFACE', 'ADVANCED_FACE' ]
-console.log(ap214.isSubtypeOf('ADVANCED_FACE', 'FACE'), ap214.subtypes('FACE_SURFACE'));   // true [ 'ADVANCED_FACE' ]
-console.log([...ap214.enumValues('SI_PREFIX')].slice(0, 4));  // [ 'EXA', 'PETA', 'TERA', 'GIGA' ]
-// A complex instance's partial: the slots NAMED_UNIT contributes to (LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(...)).
-console.log(ap214.partialAttributes('NAMED_UNIT', ['LENGTH_UNIT', 'NAMED_UNIT', 'SI_UNIT']).map((a) => a.name));
-// [ 'dimensions' ]
-```
-
-Also `selectLeaves(type)` (the entities and types a SELECT can hold, through nested selects), `entity(name)` and `type(name)` (the raw definitions) and `loadDictionary(id)` (the JSON itself). `npm run gen -w step-schemas` regenerates the dictionaries from `third_party/stepcode`, and a test checks that the committed ones are what the generator makes.
+The EXPRESS dictionaries for AP203, AP214 and AP242, generated from stepcode's schemas: entities' attributes in Part 21 order, types, selects and enumerations. [Its README](packages/step-schemas/README.md).
 
 ### `lexical-json`
 
@@ -1032,69 +943,11 @@ The deflections come from a meshing profile (`MESH_PROFILES` in `cad-scene`, the
 
 ### `step-import`
 
-STEP to a scene. `importStep(input)` reads, binds and extracts (the three layers of `step-parser`), then builds the scene; `sceneFromStep(model, semantics)` does the last step for a model already opened. It returns the scene with the model and semantics it came from, and `partOf`, the part index of each shape representation id. `onProgress` is told each phase as it begins (`reading`, `structure`, `parts`, `assembly`, `healing`), and through `parts` how many of the file's shape representations it has looked at (`done` of `total`): most of a large file's time (a 271 MB file: reading 0.9 s, structure 1 s, parts 12.5 s, assembly under 0.1 s in Node, Apple M4); through `healing`, how many parts are healed, and between those where healing is within a part (`detail`, as cad-heal's `healScene` tells it: `part i of n: <step>`, at least about every second through a slow part).
-
-`heal` (cad-heal's `HealSceneOptions`) heals the parts' models at the end of `importStep`, so every consumer, exports included, sees the healed scene: on with `heal: { heal: true }`, else as cad-heal's `HEAL_BY_DEFAULT` says (on; `heal: { heal: false }` leaves the models as imported); `fixes` turns fixes on or off by name, `progress` is told where healing is; `healer` and `concurrency` heal parts elsewhere at once (a pool's workers, below), the same result byte for byte. `geomModule` gives cad-geom's module (default its `init()`). `healImported(scene, opts)` is that step alone; `sceneFromStep` doesn't heal.
-
-```ts
-const { scene } = await importStep(bytes, { heal: { heal: true, fixes: { pcurveMissingOnFreeForm: true } } });
-// In a pool's workers, 8 at once (tess-workers' run with cad-heal's healJob):
-const pool = new WorkerTessellator({ workers: 8 });   // no backend: it only runs jobs
-await pool.init();
-const job = { module: import.meta.resolve('@ncotb/cad-heal'), export: 'healJob' };
-await importStep(bytes, { heal: { heal: true, concurrency: 8,
-  healer: (req, progress) => pool.run(job, req, { onProgress: progress }) } });
-pool.dispose();
-```
-
-```ts
-import fs from 'node:fs';
-import { importStep } from '@ncotb/step-import';
-
-const { scene, model, semantics, partOf } = await importStep(fs.readFileSync('assembly.stp'));
-for (const d of scene.diagnostics.slice(0, 5)) console.log(d.severity, d.message, d.source?.id);
-console.log(partOf.size, 'representations as parts,', semantics.structure.products.length, 'products');   // 5, 9
-for (const c of scene.components) console.log(c.name, c.properties);   // { partNumber: 'nut', lifeCycleStage: ... }
-```
-
-What it does with the file:
-
-- **Components** from product definitions, with their name, part number, version and description as properties; **occurrences** from the assembly's usage occurrences (and mapped items), with their placements converted to millimetres. Writers' known placement errors are corrected as OCCT does (swapped representations, swapped items), with Alibre's exception.
-- **Parts** from shape representations with geometry (B-rep solids, shells, surface models, wireframes, tessellated geometry); annotations and 2D drawings are skipped with a note. Each part's geometry is its B-rep model (below), its origin the centre of its vertices' bounding box (of all its points when it has no vertices: control points can lie far off), its unit its representation's.
-- **Tessellated geometry** (AP242's, as the CAx-IF's practice describes it): a representation holding only tessellated items is read as it is, into a level of detail from the file (`from: 'source'`) with no B-rep, so nothing is meshed: tessellated solids, shells and faces (triangle strips and fans included), triangulated surface sets (a face each), with every face's STEP id; the file's normals, else computed per face; edges from the file's tessellated edges, else each face's boundary, shared where two faces meet; curve sets, wires and edges as curves, vertices and point sets as points; geometric sets with repositioned items, placed; `closed` for solids and for shells linked to a closed or open shell; AP242 edition 2's accuracy parameters as the level's deflections. A product's tessellation of its B-rep becomes a level of the B-rep's part (paired by its links to the B-rep, else with the product's one B-rep part with faces), its linked faces taking their B-rep face's id: shown at once, replaced by the backend's mesh when meshed, kept if that fails. Curved (`CUBIC_BEZIER_...`) triangles and other items it doesn't read are left out, with a note (the B-rep model holds no tessellated geometry, and nothing keeps the file for a backend to read them from; the corpus has none).
-- **Materials** from styles: per part when every face resolves to one colour, else per face; boundary colours when nothing else colours a face; context-dependent overrides per instance; invisibility.
-- **Layers**, external references (components whose geometry is in another file).
-- **Names**: generic part names (`NONE`, `#123`, blank) take their product's; blank product names their part number.
-- **Diagnostics**: parts with references to instances the file doesn't define get a warning naming them; representations without a length unit are read as millimetres, with a warning.
-- **The B-rep model:** each B-rep part's geometry and topology parsed into a `cad-brep` buffer, `Part.brep.model`, by the rules of `docs/brep-model.md` (angles in radians, placements complete, implicit knots made explicit, p-curves on the uses of edges, STEP ids kept), with diagnostics for what it can't read: what backends mesh (through `step-export`'s `StepTessellator` for those that read STEP) and exporters write. Nothing in the scene refers to the file, which the caller can drop once `importStep` returns.
+STEP to a scene (`importStep`): components, occurrences, parts with their B-rep models, AP242 tessellated geometry, materials, layers, names, optionally healed. [Its README](packages/step-import/README.md), with what it does with files.
 
 ### `step-export`
 
-A part's B-rep model (`cad-brep`) as STEP: `stepPart(model)` writes it as a Part 21 file holding one shape representation of its items, with its context (millimetres, or `{ unit }`'s, radians, the uncertainty), in chunks as they are pulled; `stepPartBytes` as one array; `stepGeometry` gives the instances themselves. It is what a backend that reads STEP (OCCT) meshes in place of the source file's subset, and the geometry the STEP exporter writes (`docs/brep-model.md`, phases 4 and 6). The model's rows keep their source `#` ids; new entities (points, placements, surface curves, loops, units) are numbered after the largest; Part 42's general forms are written (explicit knots, `SURFACE_CURVE` and `SEAM_CURVE` where edges' uses have p-curves, `ADVANCED_FACE` where its rules hold, else `FACE_SURFACE`, `CURVE_BOUNDED_SURFACE` for faces whose edges have no vertices). What the source lacked (an edge's vertex or curve) is written unset, as it had it; what STEP can't hold (tolerances per entity, parameter ranges) is a diagnostic; a baked copy is written as entities of its own. The same model gives the same bytes.
-
-```ts
-import { stepPartBytes } from '@ncotb/step-export';
-
-// `d`: the disc of the cad-brep example above.
-const { data, rootId, diagnostics } = stepPartBytes(d);
-console.log(rootId, data.length, diagnostics);  // 31 1187 []
-// #12=CIRCLE('',#33,5.);
-// #30=ADVANCED_FACE('',(#47),#37,.T.);
-// #31=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#48),#32);
-```
-
-`exportStep(scene, opts)` writes a whole scene as a STEP file, what `step-import` reads written back, so a file read, written and read again keeps its tree, names, placements, colours and hidden placements: AP242 (`schema: 'ap214'` for older readers), a product per component and per leaf product, placements as assembly occurrences (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`, its `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and an `ITEM_DEFINED_TRANSFORMATION`), each part's B-rep model with its source ids, everything in one length unit (`unit`, millimetres per unit: by default the scene's `sourceUnit`, else millimetres), colours as the CAx-IF practices have them (parts', faces', transparency, per-placement colours and visibility as context-dependent styles, layers, `INVISIBILITY`), external references, the header from the scene's file metadata; parts without a B-rep (from a mesh format, or a STEP file's tessellated geometry) as AP242 tessellated geometry, and with `meshes: true` each B-rep part's mesh beside it. Placements are rigid in STEP: a mirror or a scale is written as its rotation, with a warning. In chunks, deterministic (no time stamp unless given); its diagnostics complete once the chunks are read. Its rules and checks: `docs/brep-model.md`, phase 6.
-
-```ts
-import fs from 'node:fs';
-import { exportStep } from '@ncotb/step-export';
-import { importStep } from '@ncotb/step-import';
-
-const { scene } = await importStep(new Uint8Array(fs.readFileSync('as1-oc-214-mat.stp')));
-const { chunks, diagnostics } = exportStep(scene);  // or { schema: 'ap214' }, { meshes: true } once meshed
-fs.writeFileSync('as1.stp', Buffer.concat([...chunks]));
-console.log(diagnostics);  // []
-```
+A part's B-rep model as STEP (`stepPart`), and a whole scene as a STEP file (`exportStep`): what `step-import` reads, written back. [Its README](packages/step-export/README.md).
 
 ### `threejs-import`
 

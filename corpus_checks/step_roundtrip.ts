@@ -10,16 +10,17 @@
 //       vertex of every placed part, moved to world millimetres by the scene's transforms, among OCCT's mesh vertices
 //       (to 1e-5 of the model's size), as products_occt.ts checks the importer; (b) each mesh's faces' colours (their
 //       own, else the mesh's; linear, as OCCT gives them) one instance's of the part of that name (for a mesh OCCT
-//       names otherwise, colours the scene has); (c) OCCT's readings of the two files compared, told apart rather
-//       than failed (OCCT reads some files' placements and colours otherwise than step-import: docs/step.md); files
-//       up to OCCT_MB (default 30); (d) OCCT's points on every face's surface and every edge's curve at the same
-//       parameters from each B-rep part's representation in both files (kerne-occt's probe, build-probe.sh: read
-//       without shape processing, OCCT's parameterizations applying to both alike), the parameters a grid in each
-//       face's box (its vertices projected) and along each edge's range on the original; their distances by bucket,
-//       relative to the part's size, those over 1e-9 listed: this is what sees a geometry the importer and the
-//       writer get wrong alike on surfaces the area oracle doesn't take (B-splines, sweeps). A face or edge whose
-//       geometry's placement has no ref_direction in the original is told apart: OCCT takes its own x axis there,
-//       the writer Part 42's (docs/backends.md), so the same geometry starts its parameters elsewhere;
+//       names otherwise, colours the scene has); (c) OCCT's readings of the two files compared, told apart rather than
+//       failed (OCCT reads some files' placements and colours otherwise than step-import:
+//       packages/step-import/docs/dev-notes.md); files up to OCCT_MB (default 30); (d) OCCT's points on every face's
+//       surface and every edge's curve at the same parameters from each B-rep part's representation in both files
+//       (kerne-occt's probe, build-probe.sh: read without shape processing, OCCT's parameterizations applying to both
+//       alike), the parameters a grid in each face's box (its vertices projected) and along each edge's range on the
+//       original; their distances by bucket, relative to the part's size, those over 1e-9 listed: this is what sees a
+//       geometry the importer and the writer get wrong alike on surfaces the area oracle doesn't take (B-splines,
+//       sweeps). A face or edge whose geometry's placement has no ref_direction in the original is told apart: OCCT
+//       takes its own x axis there, the writer Part 42's (docs/backends.md), so the same geometry starts its parameters
+//       elsewhere;
 //   (3) the area oracle (area_oracle.ts, step-parser alone) on both files, face by face where both trust it, each
 //       file's areas in millimetres by its representation's unit.
 // Expected differences are counted apart, not failed: parts without a B-rep in AP214 (no tessellated geometry), what
@@ -483,7 +484,8 @@ export const check: FileCheck<undefined, Result> = {
             else seen[1] = true;
           } else if (o && faceless(o) && distinct(m) === '-' && distinct(o) !== '-' && solidBeside) {
             // (OCCT colours a solid styled in a representation holding more than it only when the solid has a label of
-            // its own, which the original may give it by another representation of it alone: docs/step.md.)
+            // its own, which the original may give it by another representation of it alone:
+            // packages/step-import/docs/dev-notes.md.)
             if (!planted) note('(2c) a solid beside loose curves or points in its representation, which OCCT leaves '
               + 'uncoloured', `${name} ${m.name}`);
             else seen[1] = true;
@@ -498,7 +500,7 @@ export const check: FileCheck<undefined, Result> = {
             + `${ours.byName.has(m.name) ? [...ours.byName.get(m.name)!].join(' or ') : 'the scene'}`);
         });
         // (2c) OCCT's readings of the two files: told apart rather than failed (OCCT reads some files' placements and
-        // colours otherwise than step-import: docs/step.md), but for a planted bug.
+        // colours otherwise than step-import: packages/step-import/docs/dev-notes.md), but for a planted bug.
         if (oa.success && moved) {
           if (planted) seen[1] = true;
           else note('(2c) OCCT\'s two readings place meshes otherwise (it reads the original otherwise than '
