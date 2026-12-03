@@ -7,6 +7,7 @@
 
 import type { BrepData } from '@ncotb/cad-brep';
 import type { Geometry } from '@ncotb/cad-geom';
+import { gapTo } from './fix/ends.ts';
 
 /** Parameters sampled across a range (both ends included). */
 export const SAMPLES = 33;
@@ -95,11 +96,11 @@ export type GivenFit =
  * A coedge's given p-curve against its edge's curve over `range` (the edge's parameters at start and end),
  * `travelsOf` candidates for the p-curve's own parameters at the use's ends (the image measured on the last), `surface`
  * its face's surface row, `periodsOf` its face's (u, v) periods as the face API finds them (0: none); both asked only
- * where needed.
+ * where needed. `mapsOnly`: only the same parameter and the affine maps tried (neither within: unmeasured).
  */
 export function measureGiven(g: Geometry, d: BrepData, c: number, surface: number, range: [number, number],
-  travelsOf: () => Iterable<[number, number]>, tol: number, periodsOf: () => [number, number] = () => [0, 0]):
-  GivenFit {
+  travelsOf: () => Iterable<[number, number]>, tol: number, periodsOf: () => [number, number] = () => [0, 0],
+  mapsOnly = false): GivenFit {
   const e = d.coedge.edge[c]!, ci = d.edge.curve[e]!;
   const [t0, t1] = range, ts = Array.from({ length: SAMPLES }, (_, i) => t0 + (t1 - t0) * i / (SAMPLES - 1));
   const C = g.evalCurve(ci, ts, 0);
@@ -131,6 +132,7 @@ export function measureGiven(g: Geometry, d: BrepData, c: number, surface: numbe
     }
     if (best) return best;
   }
+  if (mapsOnly) return { kind: 'unmeasured', why: 'no map within' };
   if (!travel) return { kind: 'unmeasured', why: 'no range on the p-curve' };
   // The image, both ways, over the p-curve's travel.
   const ss = Array.from({ length: SAMPLES }, (_, i) => travel[0] + (travel[1] - travel[0]) * i / (SAMPLES - 1));
@@ -158,4 +160,22 @@ export function measureGiven(g: Geometry, d: BrepData, c: number, surface: numbe
     ends = Math.min(Math.max(dist(P, 0, pt, A), dist(P, n, pt, B)), Math.max(dist(P, 0, pt, B), dist(P, n, pt, A)));
   }
   return { kind: 'off', deviation: Math.max(forward, back), ends };
+}
+
+/**
+ * A use's p-curve's ends through its surface, as measured by `m`, against its edge's start and end vertices
+ * (pcurveEnds' rule): at the edge's `range` where it's the curve's parameter, at the map's image of it where it's an
+ * affine map, else at its own ends along the use (`ends`), each vertex taking the nearer. NaN where there's no vertex
+ * or nothing to measure.
+ */
+export function givenEndGaps(g: Geometry, d: BrepData, c: number, surface: number, range: [number, number],
+  m: GivenFit, ends: () => [number, number] | undefined, periodsOf: () => [number, number] = () => [0, 0]):
+  [number, number] {
+  const e = d.coedge.edge[c]!, vs = [d.edge.start[e]!, d.edge.end[e]!];
+  if (m.kind === 'unmeasured') return [NaN, NaN];
+  const at = m.kind === 'same' ? range : m.kind === 'affine' ? range.map((t) => m.a * t + m.b) : ends();
+  const P = at && pcurveImage(g, d, c, surface, at, periodsOf);
+  if (!P) return [NaN, NaN];
+  return vs.map((v, i) => v < 0 ? NaN : m.kind === 'off' ? Math.min(gapTo(d, v, P, 0), gapTo(d, v, P, 1))
+    : gapTo(d, v, P, i)) as [number, number];
 }
