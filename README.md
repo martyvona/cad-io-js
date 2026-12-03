@@ -948,87 +948,21 @@ Several checks run together as a **round** share one mesh cache: `node corpus_ch
 
 ## Roadmap
 
-Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT backend with workers and caching; the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model (phases 1-14, `docs/brep-model.md`), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux.
+Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT backend with workers and caching; the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model (phases 1-14, `docs/brep-model.md`), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux. Done in 0.4.0: the project renamed kerne, its packages under `@ncotb/` and published to npm (0.4.1); our own tessellator, tess-kerne, the default backend, with SMLib its fallback; the targets (rendering, manufacturing, analysis) by which meshes are judged.
 
 Next, roughly in order:
 
-1. **Publishing to npm:** emit JavaScript (`rewriteRelativeImportExtensions` is already on), package names and scope, per-package READMEs and licenses, the prebuilt WebAssembly modules in their packages.
-2. **Large files in the browser:** reading instance bytes on demand instead of holding the file, 64-bit offsets.
-3. **More of STEP:** PMI (semantic and graphical), user-defined attributes, materials, SHUOs, per-curve colours, named coordinate systems.
-4. **Our own tessellator and a full oracle** (`packages/tess-kerne`, `cad-geom`, `cad-heal` and `cad-oracle`, each with its `docs/dev-notes.md`): shape interrogation (inversion, projection to p-curves, fitting, intersection, bounds), analysis and healing, exact lengths, areas and volumes for every kind, then a mesher that meshes each edge once and every face against it.
-5. **More formats** (the scene and tessellator interface were designed for them), by value:
+1. **Large files in the browser:** reading instance bytes on demand instead of holding the file, 64-bit offsets.
+2. **More of STEP:** PMI (semantic and graphical), user-defined attributes, materials, SHUOs, per-curve colours, named coordinate systems.
+3. **Our own tessellator and a full oracle** (`packages/tess-kerne`, `cad-geom`, `cad-heal` and `cad-oracle`, each with its `docs/dev-notes.md`): shape interrogation (inversion, projection to p-curves, fitting, intersection, bounds), analysis and healing, exact lengths, areas and volumes for every kind, then a mesher that meshes each edge once and every face against it.
+4. **More formats** (the scene and tessellator interface were designed for them), by value:
    - **OCCT BREP** (`.brep`), OCCT documents (`.xbf`) and **FreeCAD** (`.FCStd`, whose `.brp` shapes OCCT reads).
 
-Not planned for now: AP242 XML (`.stpx`); JT (ISO 14306), whose precise geometry is mostly Parasolid's and whose meshes a file may leave out; IGES, used mostly for legacy data whose unconnected trimmed surfaces need high-quality sewing (both in `docs/future.md`, their specifications in `third_party/`).
+Not planned for now: AP242 XML (`.stpx`); JT (ISO 14306), whose precise geometry is mostly Parasolid's and whose meshes a file may leave out; IGES, used mostly for legacy data whose unconnected trimmed surfaces need high-quality sewing (both in [`docs/file_format_research.md`](docs/file_format_research.md), their specifications in `third_party/`).
 
 ## Backlog
 
-Known work not yet scheduled; the detail behind each is in the topic notes in `docs/`.
-
-**Parser and extraction**
-
-- PMI, semantic and graphical (`rec_pracs_pmi_v41.pdf` in `third_party/mbx-if-recpractices/`); 2D drawings (`GEOMETRICALLY_BOUNDED_2D_WIREFRAME`, skipped today) go with it.
-- User-defined attributes; materials and densities; kinematics; SHUOs (specified higher-usage occurrences: a style, visibility or replacement that applies to one instance deep in an assembly, named by its path of occurrences; the importer doesn't read them yet, though it does apply per-instance styles given in the context of a chain of occurrences).
-- AP242 tessellated geometry beyond the CAx-IF practice: curved triangles (`CUBIC_BEZIER_TRIANGULATED_FACE`), tessellated faces in B-rep shells (`TESSELLATED_FACE_SURFACE`), per-vertex and per-triangle colours (`STYLED_TESSELLATED_ITEM_WITH_COLOURS`): left to the backend, or ignored; tessellated validation properties not checked.
-- Per-instance style resolution beyond what the importer does; per-curve colours in mixed parts.
-- Named coordinate systems: placements among a representation's items that nothing uses (shown, not applied).
-- Part 21 edition 3 constant references and anchors (sections skipped with a warning today; no corpus file has any).
-- Files over 4 GiB (64-bit offsets); on-demand range reading; streaming raw conversion.
-- More dictionaries (AP209, AP214 ed1); WHERE rules and complex-instance validity not checked.
-
-**Tessellation**
-
-- An on-demand check for geometric self-intersection, of meshes and of B-reps (faces crossing each other or themselves), apart from meshing; meshing checks topology only (oriented manifold per closed shell).
-- A strict mode for bit-identical results across platforms, at a cost in speed and complexity (`packages/tess-kerne/docs/dev-notes.md`: what differs and the fixes measured; `packages/cad-geom/docs/dev-notes.md`).
-- An adaptive meshing mode: the deflections driven by each part's size (its bounding box's diagonal, say) rather than absolute (absolute 0.1 mm gives a 32 m torus 3.9 M triangles), perhaps as a fourth profile beside coarse, medium and fine.
-- A maximum chord (edge) length, as another CAD system's meshing profiles have (10 m in each); neither backend has one.
-- tess-kerne's backlog: see [packages/tess-kerne/docs/dev-notes.md](packages/tess-kerne/docs/dev-notes.md).
-- OCCT at tighter angles: `bug30790.step`'s parts #11-21 and #24 take 0.5 s each at 28.6 degrees, 24-44 s at 15 (medium) and time out at 12.5 and below, whatever the distance; find out why (the same file has the corpus's most unmeshed faces).
-- **The SMLib backend** (`kerne-smlib`, its dev notes): built for what it leaves out (edges with p-curves only, Part 42's swept surfaces, composite and offset edge curves); its memory (6 kB a triangle; parts past 2 GB fail); the faces its tessellator still fails or meshes off (`corpus_checks/smlib_occt.log`; its dev notes have the causes found, and a triangulator defect a patch didn't safely fix); the edges its meshes are still open along (an error per part: SMLib putting a corner off the model's vertex, chains of different shapes; edges a closed shell shares with another shell are left unjoined, for the importer to normalize such shells); the scale option and the larger retries to measure again once lengths are millimetres at load; its exact areas as a second area oracle for B-spline and swept faces, once those are trusted.
-- OCCT: ShapeFix's split of a face whose hole touches its seam (bicycle #23723, left as is); Delabella for faces with thousands of holes (6 times as fast on `bug24024_slow_import.stp`); size cuts (CJK code-page tables, writer code).
-- SMLib crashes on `as1_motor.step` #7316 ("memory access out of bounds"), as imported and healed alike when run alone, yet has meshed it as imported in a pool worker that ran other parts first: an outcome that depends on the worker's history, which matters for the default fallback (a part's result shouldn't depend on what its worker did before; `corpus_checks/README.md`'s `heal_effect` row counts its 20 faces as noise). Not looked into.
-- `backend_speed.ts` and `cache_check.ts` run again and their logs committed, with low power mode off and the CPU idle.
-
-**Geometry** (`packages/cad-brep/README.md`, its TypeScript layer; `packages/cad-geom/docs/dev-notes.md`, rigour)
-
-- Our own shape interrogation made rigorous and centralized: the audit list (cad-brep's dev notes: `nearestParam`, at runtime through `edgeParams` and outlines; `nearestParams`; `edgeParams`; `step-import`'s seam and coinciding p-curve judgements; the area oracle's own `nearestParam`; the evaluators' numerics) revisited, and curve and surface evaluation, manipulation and interrogation brought into one implementation (cad-geom's: branch and bound on conservative bounds with a tree, knot insertion, the objective in Bernstein form, interval or exact arithmetic where needed, guarded Newton, IPP), likely C++. First, SISL (`s1954`) prototyped as an independent oracle for the corpus checks, compared with `brep_geometry`'s results.
-- cad-geom's projection along a side of its surface's domain, where the curve is far past it: the trace's march stops partway along a long stretch whose feet are clamped to the side (on a unit square, a circle of radius 0.6 about its centre, 0.1 past a side at most, stops about 0.07 along the stretch on y = 1), since its predicted step is the unclamped foot's rate, which the clamped corrector then disagrees with by more than its tolerance. The rate along the side alone (its free parameter's) would follow it. The corpus's curves past a side are within about 1e-2 of it and trace whole; `project_test.cpp`'s cases keep to ranges that do.
-- cad-geom's trace drifting where the feet are barely determined (beside a nearly collapsed direction of the surface), by an end the trace's interior checks don't reach: `bug26451_Test_STEP.stp` #15955 face #20441. Edge #77404: its surface's v nearly collapsed near u = 1 (|S_v| about 0.08: v from 0 to 0.92 spans 0.07 mm), the march drifts to v = 0 by its end, 0.072 off where the curve is 0.0054 off (dense inversion), its end vertex's unique foot (0.994, 0.916) 4e-6 off. Edge #77406: seeded at its start vertex's foot (0.9869, 0, 8.4e-4 off) the trace took a spurious branch through the interior (9.88 off: fixed by the retrace from a global foot), but retraced from the interior it drifts near that start to (0.9789, 0), 0.0256 off against the curve's 0.0088. Both are invalidModel either way (tol 1e-6), but healing grows their tolerances by up to 14 x what their gaps need. Tried and dropped: the ends' vertex feet as retrace candidates (fixed #77404, but replaced the trough test's genuine second branch, whose end must stay different), and that gated on Newton from the traced end reaching the vertex's foot (kept the trough, lost #77404). What's needed is a test that tells a drift along a barely determined direction from a genuine second branch.
-
-**Import**
-
-- The canonical model's rules with no example yet (`brep-reference.md`, "The canonical model", rules 4 and 5; none in the corpus or in `test_corpus/models/`, 31 STEP files and 205,297 faces), each with the first importer that brings one (IGES's composite curves and offset surfaces, OCCT BREP's offset surfaces): a composite edge curve split into an edge per segment (a vertex at each join, the coedges a run in segment order, fresh ids for the pieces after the first; p-curves re-parameterized per segment where that's exact, lines and B-splines, else dropped, said), so no edge is on a composite curve and OCCT's builder (which fails the part on one) loses the case; an offset of a plane, cylinder, cone, sphere or torus as the analytic surface it is (a radius changed, a plane or apex moved; through the axis the face turned and its p-curves' u shifted by pi, transform.ts's per-coordinate maps), so offsets remain only over other surfaces; a rectangular trim reversing a direction unwrapped with its face's sense turned, once a file shows how other readers take one. No format change: each adds a check to `validateBrep` and removes a case from every backend.
-- Healing (cad-heal): its backlog is in [packages/cad-heal/docs/dev-notes.md](packages/cad-heal/docs/dev-notes.md).
-- Baked copies' consumers (`brep-model.md`, decision 29), with the first importer that instances within a part (OCCT BREP's located shapes) or the first file with a face used both ways (the builder copies it: none in the corpus): Details naming a copy's fresh id and its source's (`#91234: a copy of #123, through #456`), Select by ID with a source id selecting every copy, colours and diagnostics by source id through the `copy` table. The builder fills the table; nothing reads it yet.
-- OCCT BREP and FreeCAD import and export through the B-rep model: our BREP parser into the model, BREP written by our own writer or by OCCT after the native builder (`brep-model.md`, Exporters; `future.md`); then QIF; IGES MSBO when taken up.
-- Levels of detail in use: the scene holds several per part, but the viewer and the exporters use one at a time (`chooseLod`); no level is chosen by distance yet.
-- Conic p-curves on surfaces whose parameters scale unequally (a cylinder's or cone's in a file not in millimetres; an angular surface's in degrees) converted exactly, in place of dropped with a warning: a stretched conic is still a conic, an ellipse or hyperbola with its parameter shifted, a parabola's mapped affinely, the map carried into trim parameters on it (`brep-model.md`, decision 34; none in the corpus).
-
-**Export**
-
-- `roundtrip_corpus`'s 3MF forms of `bug25381_test_assembly_invisible.step`: placement 4 (`/ASSEMBLY/=>[0:1:1:5]`, a box in a subassembly) read back with its 2 triangles unmatched; the log of `acadb1b` had none, `6a0f062` has it; the cause not found.
-- The 3MF Production extension.
-- Exporting STL and OBJ (the mesh helpers are there).
-
-**Viewer**
-
-- An option to switch ambient occlusion from N8AO to three.js's `GTAOPass` (no dependency), to compare.
-- The browser check's "step ids" (select by id) failed once in a full run on a build (`BUILD=1`) under load from another checkout's work, and passed twice alone; found 2026-11-12, cause not looked into.
-- Optional `three-mesh-bvh` for faster raycasting on large meshes, now only where a zoom gesture turns about (picking is by ids drawn off screen) (more complexity; less reliable on some mobile GPUs).
-- Several files open at once, each a top node of the tree named after its file (the viewer opens one model at a time).
-- Layers in use: `Scene.layers` is read from STEP (names, visibility, member parts and faces) but nothing uses it yet. The viewer showing layers, hiding the members of invisible layers (as OCCT and CAD viewers do), and the exporters carrying layers in our own extras, so they survive round trips (the importers of glTF, three.js JSON and 3MF give none today).
-
-- The viewer's healing limited to the parts it meshes: Heal B-reps heals every part with a B-rep (cad-heal's `healScene`), while the model worker meshes only the parts placed in the tree (`model-load.ts`'s `meshable`), so a part no product places would be healed and never drawn (its B-rep model also stays in the worker, never handed to the page). The STEP importer makes a part of every shape representation with geometry, placed or not; none of the corpus's 486 STEP files under 30 MB has one (3,184 parts, all placed, 2026-11-23).
-**Tests**
-
-- Checks that pass or fail with the machine's load, to be made deterministic (a condition waited for, not a time; or timings measured relative to a calibration): the viewer's browser check "zoom while loading" ("zoomed more than once a second") and "step ids" ("select by id") failed in a full run under load and passed alone; "replay in real time" ("the pause cut", its steps late against the recording's times) failed alone under load, at `6a0f062` too, not yet run on an idle machine. Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export").
-- The viewer on iOS itself: Mobile Safari in the iOS Simulator (Xcode and its iOS runtimes, macOS only), driven by safaridriver or Appium, running `safari-check.ts`'s checks and phone-specific ones (touch, the phone's viewport, a phone's memory and worker limits); today's Safari check runs desktop Safari, the same WebKit engine.
-
-**Open questions**
-
-- Which AP242 edition stepcode's schema is (later than edition 1; it binds files of editions 1-4 alike).
-- The ISO EXPRESS schemas' redistribution terms, for the generated dictionaries (names and structure only).
-- JT's "combining formats" clause, as it applies to converting JT to glTF or 3MF.
+Known work not yet scheduled: each package's in its `docs/dev-notes.md` ("Backlog"), the rest (new formats, work across packages, the viewer, the tests, open questions) in [`docs/backlog.md`](docs/backlog.md).
 
 ## Contributing
 

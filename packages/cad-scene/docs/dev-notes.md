@@ -149,3 +149,4 @@ Coarse and fine, faces in error (rendering, manufacturing) and wanting the fallb
 
 - **Size-relative deflection** (an adaptive mode, perhaps a profile): would bound the slowest parts.
 - **Maximum chord length** (another CAD system's profiles set 10 m): no backend has one; would need a pass splitting long edges.
+- **Levels of detail in use:** the scene holds several per part, but the viewer and the exporters use one at a time (`chooseLod`); no level is chosen by distance yet.

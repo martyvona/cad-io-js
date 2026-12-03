@@ -30,4 +30,4 @@ OCCT is LGPL-2.1 plus the Open CASCADE exception. A line-by-line translation of 
 - NIST's STP2X3D and SFA: US public domain.
 - The MBx-IF recommended practices: free to implement.
 - The ISO EXPRESS schemas, behind the generated dictionaries (`packages/step-schemas/dict/`): their terms are still to confirm.
-- JT's specifications: see `future.md`.
+- JT's specifications: see `file_format_research.md`.

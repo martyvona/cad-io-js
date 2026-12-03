@@ -37,4 +37,5 @@ Copy `occt_tess.cpp` to the scratchpad, add probes switched by environment varia
 - Moving the seam away from a hole before ShapeFix, or dropping the bad face; Delabella for faces with many holes (faster on `bug24024_slow_import.stp` but leaves more faces untriangulated over the corpus); a deep dive into both first.
 - Size: stub the CJK tables (a source patch); a reader-only controller (about 150 kB).
 - The errors OCCT can't see (above): the sphere (orientation through ShapeFix?), `ec_turbine-A.stp` #11034's short mesh, the tubes' collapse (a tolerance against the face's size?).
+- **Tighter angles:** `bug30790.step`'s parts #11-21 and #24 take 0.5 s each at 28.6 degrees, 24-44 s at 15 (medium) and time out at 12.5 and below, whatever the distance; find out why (the same file has the corpus's most unmeshed faces).
 - Not tested: a module that compiles but fails to instantiate; a part needing more than 2 GB.
