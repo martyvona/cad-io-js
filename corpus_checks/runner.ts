@@ -18,12 +18,16 @@
 // part took 29 s in one run, 64 s in another). So timeouts need room: the pool's default 120 s, not less (that part
 // timed out at 60 s). CHILDREN=0 runs every file in the main process (for debugging and timing).
 //
+// A check that meshes in its own process, if at all (no worker pool: `inProcess`), gets a child per thread but one
+// instead, as memory allows at its `childMemory` each, and no meshing workers: a third of the threads would leave the
+// rest idle.
+//
 // Watchdogs: a child can hang in Node's own exit (its main thread blocked in a futex with most of its threads gone,
-// after its last result), so one that hasn't exited EXIT_GRACE_MS (default 30 s) after its final stats is killed; and one silent on a
-// file for IDLE_MS (default 5 minutes; 0 none) is killed and the file given once more to a new child (a second
-// time, the file fails), each kill logged on standard error. A check whose file takes long says it's alive through
-// its context's `progress` (each call restarts the idle clock, and a kill names the last thing it said: where it was).
-// The messages arrive while the child is busy: a send writes to the channel at once.
+// after its last result), so one that hasn't exited EXIT_GRACE_MS (default 30 s) after its final stats is killed; and
+// one silent on a file for IDLE_MS (default 5 minutes; 0 none) is killed and the file given once more to a new child (a
+// second time, the file fails), each kill logged on standard error. A check whose file takes long says it's alive
+// through its context's `progress` (each call restarts the idle clock, and a kill names the last thing it said: where
+// it was). The messages arrive while the child is busy: a send writes to the channel at once.
 //
 // A child whose setup fails (a backend that won't start), or that ends before it's ready, fails the run: the other
 // children are killed and runFiles rejects naming the error, so a check never reports a run in which no file ran as
@@ -45,11 +49,25 @@ export interface FileCheck<J, R> {
   file(path: string, job: J, ctx: FileContext): Promise<R>;
   /** Once per process, after its last file. */
   teardown?(): void | Promise<void>;
+  /** Meshes in its own process if at all, with no worker pool: a child per thread but one (division). */
+  inProcess?: boolean;
+  /** The memory a child is given room for (default CHILD_MEMORY), from its peak over the corpus. */
+  childMemory?: number;
 }
 
 /** What a check's file is given: `progress(what)` restarts the child's idle clock, `what` named if it's killed. */
 export interface FileContext {
   progress(what: string): void;
+}
+
+/**
+ * importStep's options that tell the idle clock where a file's import is (its phase, and healing's part and step), so
+ * a long import, healing a large part for minutes, isn't taken for a hung child.
+ */
+export function importProgress(ctx: FileContext): { onProgress(p: { phase: string; done?: number; total?: number;
+  detail?: string }): void } {
+  return { onProgress: (p) => ctx.progress(`${p.phase}${p.done !== undefined ? ` ${p.done}/${p.total}` : ''}`
+    + `${p.detail ? `: ${p.detail}` : ''}`) };
 }
 
 /**
@@ -102,10 +120,19 @@ export function admit(queue: readonly number[], estimate: (file: number) => numb
 /** How long (ms) a child that has sent its final stats may take to exit before it's killed (EXIT_GRACE_MS). */
 const exitGrace = () => Number(process.env.EXIT_GRACE_MS ?? 30_000);
 
-/** How the machine is divided (above): `threads` and `memory` (bytes) the host's, by default this one's. */
-export function division(threads = os.availableParallelism(), memory = usableMemory()):
+/**
+ * How the machine is divided (above): `threads` and `memory` (bytes) the host's, by default this one's; `kind` the
+ * check's (FileCheck's `inProcess`, `childMemory`).
+ */
+export function division(threads = os.availableParallelism(), memory = usableMemory(),
+  kind: { inProcess?: boolean; childMemory?: number } = {}):
   { children: number; meshWorkers: number } {
-  const fallback = Math.max(1, Math.min(Math.floor(threads / 3), Math.floor(memory / CHILD_MEMORY)));
+  const room = Math.floor(memory / (kind.childMemory ?? CHILD_MEMORY));
+  if (kind.inProcess) {
+    const children = Math.max(0, Number(process.env.CHILDREN ?? Math.max(1, Math.min(threads - 1, room))));
+    return { children, meshWorkers: 0 };
+  }
+  const fallback = Math.max(1, Math.min(Math.floor(threads / 3), room));
   const children = Math.max(0, Number(process.env.CHILDREN ?? fallback));
   const meshWorkers = Number(process.env.MESH_WORKERS ?? Math.max(1,
     Math.floor((threads - 1 - Math.max(1, children)) / Math.max(1, children))));
@@ -131,7 +158,7 @@ export async function initAll(pools: Record<string, { init(): Promise<unknown> }
  */
 export async function runFiles<J, R>(moduleUrl: string, check: FileCheck<J, R>, files: { path: string; job: J }[],
   args: string[], merge: (path: string, r: { result: R } | { error: string }) => void): Promise<void> {
-  const { children, meshWorkers } = division();
+  const { children, meshWorkers } = division(undefined, undefined, check);
   const peak = new Peak();
   if (children === 0) {
     await check.setup?.({ meshWorkers, args });

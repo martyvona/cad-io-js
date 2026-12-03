@@ -15,7 +15,7 @@ import { importStep } from '../packages/step-import/src/index.ts';
 import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
 import { StepTessellator } from '../packages/step-export/src/index.ts';
 import { corpusDir, corpusFiles, shortName } from './corpus.ts';
-import { addInto, runFiles, type FileCheck } from './runner.ts';
+import { addInto, type FileCheck, importProgress, runFiles } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
 const require = createRequire(import.meta.url);
@@ -60,14 +60,16 @@ const fresh = () => ({ totals: { files: 0, skipped: 0, occtFailed: 0, parts: 0, 
   colourSamples: 0, colourMatch: 0 }, rows: [] as string[] });
 type Tallies = ReturnType<typeof fresh>;
 
+// (Our OCCT backend and occt-import-js in each child, no pool: a child per thread but one, at about 3 GiB each.)
 export const check: FileCheck<undefined, Tallies> = {
+  inProcess: true,
   async setup({ args }) {
     maxBytes = Number(args[1] ?? 2) * 1e6;
     occt = await loadOcct();
     tess = new OcctTessellator();
     await tess.init();
   },
-  async file(f) {
+  async file(f, _job, ctx) {
     const A = fresh(), { totals, rows } = A;
     const bytes = fs.readFileSync(f);
     if (bytes.length > maxBytes) { totals.skipped++; return A; }
@@ -142,7 +144,7 @@ export const check: FileCheck<undefined, Tallies> = {
       hi[k] = Math.max(hi[k]!, x[k]!);
     }
     const deflection = RATIO * Math.hypot(...sub(hi, lo));
-    const { scene } = await importStep(bytes);
+    const { scene } = await importStep(bytes, importProgress(ctx));
     const { meshes } = await tessellateScene(scene, new StepTessellator(tess),
       { linearDeflection: deflection, angularDeflection: 0.5 });
     totals.parts += scene.parts.length;

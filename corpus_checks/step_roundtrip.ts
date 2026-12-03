@@ -39,7 +39,7 @@ import { listItems, openModel, parseStep, Reader, type StepModel } from '../pack
 import { differences, modelSize, walk } from '../packages/step-export/test/compare.ts';
 import { AreaOracle, trusted } from './area_oracle.ts';
 import { corpusDir, corpusFiles, partSubset, plantedPart, shortName } from './corpus.ts';
-import { addInto, runFiles, type FileCheck } from './runner.ts';
+import { addInto, type FileCheck, importProgress, runFiles } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
 const EXAMPLES = 3;
@@ -278,13 +278,15 @@ const readOcct = async (bytes: Uint8Array): Promise<OcctResult> => {
   }
 };
 
+// (OCCT's import and probe in each child, no pool: a child per thread but one, at about 3 GiB each.)
 export const check: FileCheck<undefined, Result> = {
+  inProcess: true,
   async setup({ args }) {
     maxMB = Number(args[1] ?? 1000);
     await loadOcct();
     await loadProbe();
   },
-  async file(file) {
+  async file(file, _job, ctx) {
     const R = fresh();
     const note = (k: string, ex: string) => {
       const t = R.tally.get(k) ?? { n: 0, ex: [] };
@@ -296,7 +298,7 @@ export const check: FileCheck<undefined, Result> = {
     if (bytes.length > maxMB * 1e6) { R.skipped++; return R; }
     R.files++;
     const name = shortName(file);
-    const { scene: a, model: modelA, semantics: semA } = await importStep(bytes);
+    const { scene: a, model: modelA, semantics: semA } = await importStep(bytes, importProgress(ctx));
     const before = placements(a), ours = colours(a);
     // Parts whose model has a body beside loose curves or points, and parts a face of which an instance colours.
     const solidBeside = a.parts.some((p) => {
@@ -322,7 +324,7 @@ export const check: FileCheck<undefined, Result> = {
     for (let p = 0; p < bound.file.count; p++) for (const d of bound.bind(p, { check: true }).diagnostics) {
       note(`bind ${d.severity}: ${norm(d.message)}`, `${name} #${bound.file.index.ids[p]}`);
     }
-    const { scene: b, model: modelB } = await importStep(written);
+    const { scene: b, model: modelB } = await importStep(written, importProgress(ctx));
     for (const d of b.diagnostics) if (d.severity !== 'info') note(`read back ${d.severity}: ${norm(d.message)}`, name);
 
     // (1) The scenes.
