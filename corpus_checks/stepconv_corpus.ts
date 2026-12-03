@@ -3,7 +3,7 @@
 // imported and tessellated here (as stepconv's defaults: tess-workers pools of tess-kerne with SMLib its fallback, each
 // cached, the medium profile, no edges or curves) for the export view each output should come from; then, per format:
 //   - the exit code the format's default target asks (rendering for three.js and glTF, manufacturing for 3MF:
-//     packages/tess-kerne/README.md): 4 with nothing written where a part fails it (a face withheld, or no mesh),
+//     packages/cad-scene/README.md): 4 with nothing written where a part fails it (a face withheld, or no mesh),
 //     else 0; nothing on standard output; and the summary's parts, tessellated parts, placed parts and triangles those
 //     of the scene and the target's view;
 //   - the output read back with that format's own tools: three.js's ObjectLoader; the Khronos glTF-Validator (its

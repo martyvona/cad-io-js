@@ -1,4 +1,4 @@
-// The choice of each face's mesh by a target (packages/tess-kerne/README.md, choosing a mesh): FallbackTessellator's
+// The choice of each face's mesh by a target (the package's README.md, choosing a mesh): FallbackTessellator's
 // per-face choice with TessellationRequest.target, and tessellateScene's `target` (its limits asked, faces in error
 // withheld, the level keyed by the target).
 import assert from 'node:assert/strict';

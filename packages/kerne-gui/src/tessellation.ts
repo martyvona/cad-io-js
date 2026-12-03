@@ -47,7 +47,7 @@ export interface TessellationSettings {
   /** Degrees an edge's tangent may turn across a chord: the profile's, or custom (independent of the faces' angle). */
   edgeAngularDeflection: number;
   /**
-   * What the meshes are for (cad-scene's targets.ts, packages/tess-kerne/README.md): its meshing limits asked of the
+   * What the meshes are for (cad-scene's targets.ts and README.md): its meshing limits asked of the
    * backends, the fallback asked where it says (a face in error; under analysis, any face missing a true limit), and a
    * face in error under it withheld (no triangles: drawn as failed) with an error naming it.
    */

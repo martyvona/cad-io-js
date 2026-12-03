@@ -1,4 +1,4 @@
-// Each face's record for mesh triage (packages/tess-kerne/README.md's criteria): what a backend's mesh of the face
+// Each face's record for mesh triage (the package's README.md's criteria): what a backend's mesh of the face
 // measures by criteria k, a, b, c, d, e, m, f, g, h and l, whoever made it. faceRecords measures a result as its
 // backend shipped it (tess-workers' worker, after the request, with TessellationRequest.records); a.2 (sewn) and j
 // (oriented) exist only once the result is joined and its shells oriented, so whoever joins it writes them (recordSewn,

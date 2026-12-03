@@ -40,7 +40,7 @@ flowchart TD
   res --> fb
 ```
 
-How the layers around it compose (the cache's key, the pool's limits, the fallback's judge) is the kerne README's "Tessellation" section; how meshes are judged and chosen is "Judging meshes and the fallback (triage)" below.
+How the layers around it compose (the cache's key, the pool's limits, the fallback's judge) is the kerne README's "Tessellation" section; how meshes are judged and chosen is cad-scene's ("Its part in triage", below).
 
 ### How a part is meshed
 
@@ -199,86 +199,9 @@ The module (`native/src/tess_kerne_api.cpp`, its functions exported with a leadi
 - **`int tc_expected_counts(data, size, linear, angular)`**: each face's expected count with the current settings, into `tc_expected_out()` (2 doubles a face: id, count; 0 none); the number of faces, or -1 if not a model. The last `tc_tessellate` result is kept.
 - **Progress**: the module calls `Module.tcProgress(phase, id, row, round, done, total)` where the host has set it (in WebAssembly only).
 
-## Judging meshes and the fallback (triage)
+## Its part in triage
 
-What follows is backend-neutral: cad-scene judges and chooses among meshes whoever made them, so it applies to kerne-smlib's and kerne-occt's results as much as to tess-kerne's. It lives in cad-scene (`targets.ts`, `records.ts`, `fallback.ts`, `tessellate.ts`), cad-oracle (`judge.ts`, the area oracle) and kerne-cli (`stepconv --target`); it's described here because tess-kerne is the default primary backend. What users see of it is its profile, the **target**: rendering, manufacturing or analysis (the viewer's B-Rep Meshing Target pulldown, `stepconv --target`).
-
-### The rules
-
-- **Triage only selects:** it picks among the meshes the backends deliver and never asks for another meshing; what a backend can do about its own failures (tess-kerne's retries, its point-cap freeze, its repairs of turned triangles) it does inside itself before it reports.
-- **Backends are told the true limits:** the profile's deflections, and where a target sets them the smallest angle, the longest edge, elementary faces' stretch cap and shape flips, in each request; a backend that can't aim at a limit (OCCT and SMLib have no longest edge) is only judged by it.
-- **A backend reports, it doesn't refuse:** tess-kerne delivers its best manifold mesh of every face it can mesh manifold, with its record; triage decides whether it's used. A face no backend meshes manifold is a hole.
-- **A fallback mesh that meets every true limit is used.** The rest of the rules matter only where neither mesh does.
-
-### The criteria
-
-Each face's mesh is measured by these, in this order (the tie-break's order too). The true limit is what a mesh should meet; the target sets the multiple of it past which a mesh is warned of and the one past which it is an error.
-
-| | Criterion | True limit | For OCCT and SMLib |
-|---|---|---|---|
-| k | Complete: the face has triangles (warned of where only the sliver fill meshed it, judged on the filled mesh) | | measured |
-| a | Manifold: (a.1) within the face; (a.2) sewn into its shell after the exact join | | measured |
-| j | Oriented: a closed shell's mesh faces out (turned over and warned of where it doesn't) | | measured |
-| b | Area against the area oracle's, where it trusts one (its error within 1% of it, `JUDGE_RELATIVE`) | short by more than max(3% of A, d x P), over by more than max(10% of A, d x P); a face one shell uses, over by more than 10% but within d x P, over by more than 1.5 x its boundary chords' bulge where that can be measured (`MISSING_FRACTION`, `EXCESS_FRACTION`, `BULGE_FACTOR`) | measured |
-| c | Distance from the surface | max(d, the face's tolerance) | unchecked by default |
-| d | Angle between normals | the angular deflection | unchecked by default |
-| e | Turned triangles: a facet against the mean of its corners' normals, as shipped | none | measured |
-| m | Folds: two triangles sharing an edge, wound consistently, their facets more than 90 degrees apart; judged by the folded triangles' share of the face's mesh area | none | measured |
-| f | Smallest triangle angle (in 3D) | the target's minAngle, 10 degrees | measured |
-| g | Longest edge | none, or 5% of the part's size under analysis | measured |
-| h | Triangles per face | min(ceiling, max(200,000, 64 x the face's expected count)); the ceiling 10M on desktops, 2M on phones and tablets (`H_FLOOR`, `H_MULTIPLE`) | where an expected count is known |
-| l | Degenerate triangles (two corners at one position) | none | measured; dropped and counted |
-| i | Geometric self-intersection | not checked | |
-
-(c) and (d) of a backend other than tess-kerne are "unchecked", never "passed"; where the oracle trusts no area, (b) is "unverified", and "unmeasurable" (an error in every target) where besides the backend's own measure finds the face unsound (OCCT's `valid`). The expected count (h) is tess-kerne's size metric's (`expectedCounts`), computable for any backend's face; tess-kerne's own faces carry the count their cap meshed to, so they can't fail (h).
-
-### The targets
-
-| Criterion | Rendering | Manufacturing | Analysis |
-|---|---|---|---|
-| k, complete | error | error | error |
-| a, manifold | warn | error | error |
-| j, oriented | warn | warn | warn |
-| b, area | warn past the true limit; error past 25% | warn; error past 15% | error past the true limit |
-| c, distance | warn past 1 x; error past 10 x | warn past 1 x; error past 2 x | warn past 1 x; error past 2 x |
-| d, angle | warn past 1 x | warn past 1 x; error past 2 x | warn past 1 x; error past 2 x |
-| e, turned | warn | warn | warn |
-| m, folds | warn past 0.1% of the area; error past 5% | warn; error past 1% | warn; error past 0.1% |
-| f, smallest angle | not judged (10 degrees still asked of the backends) | warn | warn past 1 x; error past 1.5 x |
-| g, longest edge | warn | warn | warn past 1 x; error past 1.5 x (true limit 5% of the part's size) |
-| h, triangles | error past 1 x | error past 1 x | error past 1 x |
-| l, degenerate | warn | warn | warn |
-| i, self-intersection | not checked | not checked | not checked |
-| meshing asked | minAngle 10 degrees | and elementary faces' stretch capped at 16 | and the longest edge 5%, shape flips |
-| fallback asked | where a face is in error | where a face is in error | where a face misses any true limit |
-
-Rendering is for interactive viewing (the viewer's default), collision meshes and offline rendering; manufacturing for slicers (3MF) and mesh booleans (such as Manifold); analysis for simulation (CFD, FEA), where the smallest angle and the longest edge matter. The targets are data, cad-scene's `TARGETS`; `stepconv --describe-target <name>` prints one's levels, each true limit's formula, its meshing limits and when it asks the fallback.
-
-### Choosing a mesh
-
-```mermaid
-flowchart TD
-  p["the primary's result (tess-kerne by default):<br/>joined, filled, oriented, its records classed under the target"] --> fail{"the part failed<br/>(an error, no triangles)?"}
-  fail -->|"yes"| whole["the fallback's whole result,<br/>where it has triangles"]
-  fail -->|"no"| want{"faces the trigger names?<br/>(in error; under analysis, missing any true limit)"}
-  want -->|"none"| keep["the primary's mesh"]
-  want -->|"some"| fbk["the fallback (SMLib by default) meshes the part"]
-  fbk --> choose["per named face (chooseFace):<br/>1. a mesh meeting every true limit (the primary's first)<br/>2. else one with warnings, no errors<br/>3. else both warned: criterion by criterion, class then value<br/>4. else both in error: the primary's"]
-  choose --> compose["the faces taken composed into the primary's:<br/>seam zip, exact join; a face in error once composed put back"]
-  compose --> wh["tessellateScene: a face in error under the target withheld<br/>(no triangles), each bad face a diagnostic"]
-  keep --> wh
-  whole --> wh
-```
-
-Only the faces the trigger names choose between the two meshes; a face merely warned of under rendering or manufacturing keeps the primary's. The fallback's whole mesh is never taken where the primary has one. Without a target, `FallbackTessellator` uses the rules before targets (`judgeResult`, `compareVerdicts`: the kerne README's "Tessellation"), which the corpus checks still use.
-
-### What users see
-
-- **Diagnostics** (`tessellateScene`): each face in error an error, each face warned of a warning, its source the face and its message the criteria past their levels with their values and whose mesh it is (`"face #91425: its mesh can't be checked against its area (occt finds its geometry unsound) (occt's mesh; an error under the rendering target's limits, so withheld)"`; a face without triangles names who didn't mesh it); and a warning per part counting the faces withheld and warned of by criterion, (f) and (g) counted there alone unless the face is also warned of or in error for something else. A face the fallback mends has none; the fallback's own warning names the faces it took.
-- **The viewer:** an error withholds the face's mesh and opens the problems dialog; a warning keeps the face, reachable later through the About box.
-- **`stepconv`**: every mesh output has a target, by default manufacturing for 3MF, rendering for glTF and three.js, none for STEP (`--target` gives one, with `--step-meshes`). A part with a face withheld, or with no mesh, fails the target: the run exits 4 with nothing written, the summary naming the parts; `--exclude-failing` leaves those parts out and writes the rest (exit 0, or 3 with `--strict`), their errors still said. Under manufacturing and analysis a mesh that isn't a closed, oriented manifold fails the same way.
-- **Levels and records:** a level records its target and its withheld faces (`Lod.target`, `Lod.withheld`) and answers only that target (`chooseLod`, `exportView`'s `target`). The per-face record behind the classes (`TessellationRequest.records`, `TessellationResult.records`, cad-scene's `records.ts`) is described in [`docs/dev-notes.md`](docs/dev-notes.md).
-
+How meshes are judged and chosen by target (rendering, manufacturing, analysis), whoever made them, is cad-scene's: [its README](https://github.com/ncotb/kerne/tree/main/packages/cad-scene#targets-judging-meshes-and-the-fallback-triage). tess-kerne is the default primary backend there, and gives triage more than the others: it aims at the true limits each request carries (the deflections, the smallest angle, the longest edge, elementary faces' stretch cap and shape flips), reports its own distance and angle (c, d), which other backends leave unchecked, and records the count its cap meshed each face to, so it can't fail the triangle count (h). It delivers its best manifold mesh of every face it can, with its record, and leaves the choice to triage.
 ## Documentation
 
 The [kerne README](https://github.com/ncotb/kerne#readme) documents the packages (its "Package APIs" section), the tools and the architecture. This package's design rules, with their alternatives, and the design of triage are in [`docs/dev-notes.md`](docs/dev-notes.md).
