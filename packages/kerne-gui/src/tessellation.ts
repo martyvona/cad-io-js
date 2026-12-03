@@ -24,8 +24,8 @@ export type Backend = 'occt' | 'smlib' | 'kerne';
 export const BACKEND_NAMES: readonly Backend[] = ['occt', 'smlib', 'kerne'];
 
 /**
- * Settings with a backend or fallback the viewer no longer has (an older recording's truck) given the default's
- * instead, quietly; the rest as they are.
+ * Settings with a backend or fallback the viewer no longer has (in an older recording) given the default's instead,
+ * quietly; the rest as they are.
  */
 export function knownBackends<T extends Partial<Pick<TessellationSettings, 'backend' | 'fallback'>>>(m: T): T {
   const known = (b: unknown) => (BACKEND_NAMES as readonly unknown[]).includes(b);

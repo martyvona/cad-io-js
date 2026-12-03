@@ -1,7 +1,7 @@
 // An area oracle independent of every mesher and kernel: a STEP face's exact area from the file's own geometry, for
 // faces on planes, cylinders, cones, spheres and tori. What it covers, how it works and where it can be wrong:
-// docs/backends.md. The integral, and the same oracle on the B-rep model, are cad-scene's (area-oracle.ts); this reads
-// the file through step-parser alone, so the two checked against each other check the model's conversion.
+// packages/cad-scene/README.md. The integral, and the same oracle on the B-rep model, are cad-scene's (area-oracle.ts);
+// this reads the file through step-parser alone, so the two checked against each other check the model's conversion.
 import type { StepFile, Value } from '../packages/step-parser/src/index.ts';
 import { CONIC_SAMPLES, cross, dist, dot, elementarySurf, faceIntegral, MAX_EDGE_SAMPLES, MIN_CURVED_SAMPLES, norm,
   type OracleArea, type OracleLoop, type OracleResult, type OracleSurface, OracleUnsupportedError as Unsupported,

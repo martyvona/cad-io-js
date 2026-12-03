@@ -1,5 +1,5 @@
 // Serial stand-in for the parts of oneTBB that SMLib uses (parallel_for over an index range, task_arena::execute):
-// our modules are single-threaded, one per worker (docs/backends.md, "Threads and SharedArrayBuffer").
+// our modules are single-threaded, one per worker (tess-workers' docs/dev-notes.md).
 #pragma once
 #include <cstddef>
 namespace tbb {

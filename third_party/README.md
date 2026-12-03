@@ -85,5 +85,3 @@ Read for background, never built against. The commits are the ones reviewed (see
 | engine_web-ifc | https://github.com/ThatOpen/engine_web-ifc | `e408b65` (2026-10-16) | That Open Company's IFC engine: a WebAssembly parser and tessellator for a STEP-family format. |
 | STP2X3D | https://github.com/usnistgov/STP2X3D | `f86980e` (2026-10-15) | NIST's STEP-to-X3D converter (built on OCCT): semantic extraction and presentation. |
 | SFA | https://github.com/usnistgov/SFA | `72375d1` (2026-09-14) | NIST STEP File Analyzer and Viewer: semantic checks, validation properties, PMI reporting. |
-
-monstertruck (https://github.com/virtualritz/monstertruck, `d2ad1ed7aa`, 2026-10-07), evaluated and not chosen in phase 0, was dropped from `pull.sh` on 2026-10-23: only the spike's `mtruck_spike` used it (`phase0_tessellation_spike/` at tag `V0.1.0`; "Phase 0" in `../CLAUDE.md`). To build that again, clone it at that commit into `monstertruck/`.

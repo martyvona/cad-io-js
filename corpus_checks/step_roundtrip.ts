@@ -19,8 +19,8 @@
 //       original; their distances by bucket, relative to the part's size, those over 1e-9 listed: this is what sees a
 //       geometry the importer and the writer get wrong alike on surfaces the area oracle doesn't take (B-splines,
 //       sweeps). A face or edge whose geometry's placement has no ref_direction in the original is told apart: OCCT
-//       takes its own x axis there, the writer Part 42's (docs/backends.md), so the same geometry starts its parameters
-//       elsewhere;
+//       takes its own x axis there, the writer Part 42's (packages/kerne-occt/docs/dev-notes.md), so the same geometry
+//       starts its parameters elsewhere;
 //   (3) the area oracle (area_oracle.ts, step-parser alone) on both files, face by face where both trust it, each
 //       file's areas in millimetres by its representation's unit.
 // Expected differences are counted apart, not failed: parts without a B-rep in AP214 (no tessellated geometry), what

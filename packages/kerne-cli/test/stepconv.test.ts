@@ -241,7 +241,7 @@ test('stepconv: --fallback: a part OCCT meshes badly meshed by SMLib (the defaul
   assert.equal(sm.code, 0, sm.stderr);
   assert.doesNotMatch(sm.stderr, /error:|fallback/);
   for (const [args, msg] of [[['--fallback', 'kerne'], /the fallback backend can't be the backend \(kerne\)/],
-    [['--fallback', 'nope'], /unknown fallback backend 'nope'/], [['-b', 'truck'], /unknown backend 'truck'/],
+    [['--fallback', 'nope'], /unknown fallback backend 'nope'/], [['-b', 'gone'], /unknown backend 'gone'/],
     [['-v', '-q'], /--verbose and --quiet together/]] as const) {
     const u = await run([cube, '-o', out, ...args]);
     assert.equal(u.code, 1);

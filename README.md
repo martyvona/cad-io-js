@@ -97,7 +97,7 @@ None of these comes with the repository. `source env.sh` (below) checks every on
 | python3 with `venv` | 3.8+, optional | extracting the JT, QIF and IGES specifications' text; the `VBernstein` patch's tests |
 | Typst | 0.15.1, fetched | `scripts/md2pdf.sh` (PDFs of the Markdown documents); not installed on the system: `scripts/fetch-typst.sh` fetches the official binary and the Typst packages it uses, pinned and checksummed, into `third_party/typst/` (`md2pdf.sh` does so itself on first use) |
 
-The toolchains that make the WebAssembly modules are pinned exactly, so every host builds the same bytes from the same sources (`docs/backends.md`). It needs Node 24.6 or later (`tess-workers` reads a worker's CPU time with `Worker.cpuUsage`). The project was built and tested with Node 26.13 on an M-series Mac, and with Node 24.22 on Debian 13 (x86-64). On Linux without root, Node and CMake run from their official tarballs unpacked anywhere on `PATH`, and Debian's python3 lacks `ensurepip` (package `python3-venv`), so the optional PDF text step is skipped.
+The toolchains that make the WebAssembly modules are pinned exactly, so every host builds the same bytes from the same sources (each module's build: `packages/kerne-occt/README.md`, `packages/kerne-smlib/README.md`). It needs Node 24.6 or later (`tess-workers` reads a worker's CPU time with `Worker.cpuUsage`). The project was built and tested with Node 26.13 on an M-series Mac, and with Node 24.22 on Debian 13 (x86-64). On Linux without root, Node and CMake run from their official tarballs unpacked anywhere on `PATH`, and Debian's python3 lacks `ensurepip` (package `python3-venv`), so the optional PDF text step is skipped.
 
 ### Steps
 
@@ -614,14 +614,14 @@ flowchart TD
 ```
 
 - **The request** (`TessellationRequest`): the payload's format and data (a part's B-rep model as `cad-brep`; OCCT's STEP route gets it written by `step-export`'s `StepTessellator`), a root id for STEP, the origin, and the deflections, in millimetres as the model is; `tessellateScene` takes the deflections, whether to return edges, and how many requests to keep in flight.
-- **The cache** keys each result by a SHA-256 of the backend's name and version (with its module's hash and the STEP writer's version), the request and the payload (the model); its stores are memory, a directory (Node) or IndexedDB (browsers), least-recently-used within a maximum size (0 turns it off), and failures and timeouts are cached too.
+- **The cache** keys each result by a SHA-256 of the backend's name and version (with its module's hash and the STEP writer's version), the request and the payload (the model); its stores are memory, a directory (Node) or IndexedDB (browsers), within a maximum size by GreedyDual-Size-Frequency (0 turns it off), compressed; failures are cached, timeouts not.
 - **The worker pool** runs one request per worker (`worker_threads` or Web Workers), terminates a worker whose request runs over the time limit, and replaces a worker after a trap or above 256 MiB; results' buffers are transferred, not copied.
 - **The result:** positions, normals, indices, faces (index ranges with STEP face ids), edges (polylines with ids, their kinds (shared, seam, free, degenerate) and dihedral angles), and wireframe curves and points with their ids. Every backend says when its mesh is open along a model edge (an error: the faces' meshes don't meet there), OCCT's by `cad-scene`'s `openEdges` on the result (in `kerne-occt`'s adapter, and in `StepTessellator` for backends reading STEP), SMLib's by its own joining; and, in `tessellateScene`, when its mesh isn't a closed, oriented manifold over the model's closed shells (an error naming the edges and faces: `cad-scene`'s `shellDefects`).
 - **The fallback** (`FallbackTessellator`, `stepconv --fallback`, the viewer's Fallback; by default SMLib, for tess-kerne in `stepconv`): a part whose result from the first backend, joined (`joinResult`), fails (`judgeResult`: the request threw or timed out, no triangles, an error diagnostic, a face of the model without triangles, or short or over its area) is meshed by the other, and keeps the better result (`compareVerdicts`, kind by kind: a request that threw, a part without triangles, faces without triangles, faces short of or over their area, open edges, other errors), the primary's on a tie; before that, the faces the first backend meshes wrongly (or a face it leaves an edge open for) are taken from the other where it meshes them right, the rest kept, and that mix joined and kept where better than the first's and as good as the other's whole mesh (`perFace: false` turns it off); the result names its backend (`TessellationResult.backend`), which the part's level and measures record. Results are tidied (zipped, joined, filled, oriented) on the calling thread, or in a pool's workers with a `tidier` (`poolTidier`; `stepconv` tidies in the primary's pool). A face's area is the area oracle's where it trusts one (planes, cylinders, cones, spheres, tori: `TessellationResult.oracle`, which the backends' adapters add to results with measures), else the backend's own measure, since a backend can mesh a face wrongly and measure it as wrongly (OCCT's sphere faces meshed as their complements).
 
 Each layer is itself a `Tessellator`, so they compose, and each can be used alone (a backend on the main thread, a pool without a cache).
 
-**The OCCT backend** (`native/occt_tess.cpp`, C ABI, Emscripten): reads the STEP (a part's model as `step-export` writes it) from memory with product mode off (a bare shape representation is a root), sets the system length unit from the root's context so output is in file units, transfers, maps every resulting face back to its `ADVANCED_FACE` through the transfer bindings (faces ShapeFix split included), meshes with `BRepMesh_IncrementalMesh`, subtracts the origin in double precision, and returns faces, edges (each with its polyline on the face triangulation, so edge points are mesh vertices), wireframe curves and points, plus OCCT's printed messages as warnings.
+How each backend works: [`kerne-occt`](packages/kerne-occt/README.md#how-it-works), [`kerne-smlib`](packages/kerne-smlib/README.md#how-it-works); the fallback, the repairs and the judging of faces: [`cad-scene`](packages/cad-scene/README.md#tessellating-tessellatescene).
 
 ### Exporters
 
@@ -932,98 +932,15 @@ console.log(viewDifferences({ scene, view: exportView(scene) }, { scene: back, v
 
 ### `kerne-occt`, `kerne-smlib`
 
-The backends, each a `Tessellator`: give it one part's model (OCCT takes STEP too: a part's model as `step-export` writes it, or a subset of a file), get back its triangles with the face each came from. OCCT's STEP route (`route: 'step'`) takes STEP only, kept as its native route's oracle: put `step-export`'s `StepTessellator` in front of it (after any cache), since `tessellateScene` sends models; in front of a backend taking models it passes them through.
-
-```ts
-import fs from 'node:fs';
-import { buildSubset, parseStep } from '@ncotb/step-parser';
-import { OcctTessellator } from '@ncotb/kerne-occt';
-
-const file = parseStep(fs.readFileSync('assembly.stp'));
-const data = buildSubset(file, [file.index.position(3812)]).bytes;   // a shape representation and its closure
-{
-  const tess = new OcctTessellator();
-  await tess.init();                 // loads and compiles the module: from the file system in Node, by fetch elsewhere
-  console.log(tess.info);            // name, version (with the module's hash), license, what it supports
-  const r = await tess.tessellate({ format: 'step', data, rootId: 3812, linearDeflection: 0.1,
-    angularDeflection: 0.5, edges: true, origin: [0, 0, 0] });   // deflection and origin in the file's units
-  console.log(r.positions.length / 3, r.indices.length / 3, r.faces.length, r.edges?.length, r.diagnostics);
-  console.log(tess.memoryBytes?.());  // the WebAssembly heap, which never shrinks
-  tess.dispose();
-}
-```
-
-OCCT returns face and edge ids, edges, wireframe curves and points. Each backend says, as an error, where its mesh is open along a model edge: OCCT's native route itself (its edges read whether asked for or not), backends reading STEP through `StepTessellator` (which asks them for edges and drops them after if they weren't asked for).
-
-**SMLib** (`SmlibTessellator`, `kerne-smlib`) takes models only (`format: 'cad-brep'`), like OCCT's native route: its builder (`native/smlib_build.cpp`) makes SMLib's B-rep from the model, SMLib rebuilds the trims from the 3D edges and heals it (`new SmlibTessellator({ heal: false })` doesn't), and its tessellator meshes it. It returns face and edge ids, edges with kinds and dihedral angles, wireframe curves and points, and exact face measures (SMLib's areas). A face that meshes badly in its healed shell (by its exact area: failing as `faceFailures` judges, or over 5% off), or that the healer removes, is meshed again alone and unhealed, with shorter edges if need be, then healed and with the model 1024 times larger while it still fails (SMLib has absolute constants), the closest mesh kept (an info diagnostic says how many); faces meshed apart are then joined along the edges they share, each side's boundary split at the other's points so that both have the same vertices, and an edge that can't be joined is an error diagnostic (the mesh is open there); `new SmlibTessellator({ scale })` builds whole parts larger by a power of two, results at their own size; what the builder doesn't build yet is left out with a warning (`docs/backends.md`, SMLib). Its init options are OCCT's (`glue`, `wasm`, `version`).
-
-**OCCT's routes** (`docs/brep-model.md` phase 7 and decision 8): by default (`route: 'native'`) `OcctTessellator` takes models (`format: 'cad-brep'`, the part's buffer) and builds OCCT's shapes from them directly, without writing or reading STEP, then heals and meshes them as OCCT's STEP reader does; it takes STEP too. A part with a kind it doesn't build (a composite curve as an edge's curve, which OCCT's reader doesn't read either; none in the corpus) fails with an error naming it. `new OcctTessellator({ route: 'step' })` takes STEP only (models through `StepTessellator`): OCCT's reader on our writer's output, kept as the native route's oracle (`corpus_checks/native_route.ts`) and for a host's OCCT build without the builder.
-
-**A host's own build.** By default each backend loads the module beside its package (`dist/`). A host that already loads WebAssembly of its own can hand a backend its build instead (a sketch: `compiledModule` and `glueUrl` are the host's):
-
-```ts
-// OCCT: the Emscripten glue (its factory, or the .mjs's URL) and the module (bytes, URL or compiled), from one build.
-await occt.init({ glue: 'https://example.com/occt/host_occt.mjs', wasm: compiledModule,
-  version: 'host-occt 2026.10' });
-// In a worker pool, the same as the backend's options (URLs or a compiled module; a function can't be posted).
-new WorkerTessellator({ backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator',
-  options: { glue: glueUrl, wasm: compiledModule, version: 'host-occt 2026.10' } } });
-```
-
-- **An OCCT build must link our wrapper**, `native/occt_tess.cpp`, with the exports and settings [`third_party/README.md`](third_party/README.md#a-custom-occt-build-for-tess-occt) lists (OCCT 8, `-fwasm-exceptions`, `-UOCC_CONVERT_SIGNALS`, a modular ES-module build, the wrapper's functions exported). An OCCT module without it (`occt-import-js`, `opencascade.js`) can't be used: the backend calls the wrapper, not OCCT's classes. `init` checks the exports and fails naming what's missing. truck's module is likewise our wrapper (`native/`) and truck built as one.
-- **The cache key:** `info.version`, which `tess-cache` keys include, names the module by a hash of its bytes, so a cache never answers from another build's results. A compiled `WebAssembly.Module` has no bytes to hash, so `version` is then required, and must change whenever the module does; with bytes, `version` replaces the default name and the hash is kept.
-- **What's shared** is the download and the compilation, not a running instance: each tessellator (each worker's, in a pool) instantiates the module with its own memory.
+The backends, each a `Tessellator`: give it one part's model, get back its triangles with the face each came from, edges, wireframe curves and points, and measures. [`kerne-occt`](packages/kerne-occt/README.md) wraps OCCT 8.1 (LGPL-2.1, our build and patches; its native route builds OCCT's shapes from the model, its STEP route reads our written STEP as its oracle); [`kerne-smlib`](packages/kerne-smlib/README.md) wraps SMLib (NVIDIA's usd-brep, Apache-2.0: exact face areas, healed faces meshed again alone, faces meshed apart joined exactly), kerne's default fallback. tess-kerne, our own, is the third.
 
 ### `tess-workers`
 
-Any backend in a pool of workers: `worker_threads` in Node, module Web Workers in browsers (the package's export conditions choose). Each worker loads the backend from `backend.module` (a URL or resolvable specifier) and `backend.export` (the class name), with `backend.options` passed to its `init`. A request that takes longer than `timeoutMs` terminates its worker and fails with a `TessellationError`; the part fails alone, and a fresh worker takes its place. A backend that reports progress (`tessellate(req, onProgress)`, a `TessellationProgress`: a message and, where it can say, the face it's on and how many of the round's faces are done; tess-kerne does, throttled to one report per 100 ms) has its last report passed to the caller's `onProgress` and named in the timeout's message (`... timed out after 120000 ms (last: face #812 (row 40), split round 2, 3 of 9 faces done)`). `cpuTimeoutMs` limits a request by its worker thread's CPU time instead (none in browsers), so a loaded host doesn't change which parts time out: it's checked at each progress report (the worker's `process.threadCpuUsage`) and every `cpuPollMs` (default 1 s) from outside the worker (Node's `Worker#cpuUsage`), so a long step that reports nothing is stopped too, by at most about a poll past the limit; `timeoutMs` stays the backstop for a worker that waits rather than computes, and for browsers (set it to a multiple). `timesOf(result)` gives a result's wall time from its start in a worker and its CPU time. Workers are also replaced after a backend trap, after `maxPartsPerWorker` parts, or when the backend's memory grows beyond `maxMemoryBytes` (WebAssembly memory never shrinks). Defaults: cores - 1 workers, 120 s timeout, recycling above 256 MiB, no limit on parts. The same workers run jobs: `run(job, input, { onProgress, timeoutMs })` calls the function `job.export` of `job.module` on `input` (structured-clonable) in a worker, queued with the tessellation requests, resolving to its output (its typed arrays' buffers transferred); progress is the job's messages; no timeout unless given (`timeoutMs` on wall time, `cpuTimeoutMs` on the worker thread's CPU time, checked at each progress message the job sends and every `cpuPollMs`, so only on hosts that give thread CPU time); a job that throws rejects with its message and its worker is replaced. A pool made without `backend` only runs jobs (its `info` is `NO_BACKEND`). cad-heal's `healJob` heals a part this way (step-import's `heal`, above).
-
-```ts
-import fs from 'node:fs';
-import { tessellateScene } from '@ncotb/cad-scene';
-import { importStep } from '@ncotb/step-import';
-import { WorkerTessellator } from '@ncotb/tess-workers';
-
-const { scene } = await importStep(fs.readFileSync('assembly.stp'));
-const pool = new WorkerTessellator({
-  backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator' },
-  workers: 4, timeoutMs: 30_000, maxMemoryBytes: 512 * 2 ** 20,
-});
-await pool.init();                   // starts the workers, each loading the backend
-const { meshes } = await tessellateScene(scene, pool,
-  { linearDeflection: 0.1, angularDeflection: 0.5, concurrency: 4 });   // as many in flight as there are workers
-pool.dispose();                      // terminates the workers
-```
-
-In a browser, the backend's module is fetched by each worker, and the pool's results' buffers are transferred, not copied. A bundled application (the viewer, with Vite) can't have its workers import a backend by a URL known only at run time: it gives the pool its own worker entry instead, which imports the backends statically and passes them to `serveWebWorker` (from `tess-workers/web-worker`), and spawns it with `webWorkerHandle(new Worker(new URL('./tess-worker.ts', import.meta.url), { type: 'module' }))` and `PoolTessellator` (from `tess-workers/browser`); `backend.module` then names one of the modules it passed (see `packages/kerne-gui/src/tess-worker.ts`).
+Any backend in a pool of workers (`worker_threads` in Node, module Web Workers in browsers): a timeout per request on wall or CPU time, workers replaced after a trap or above a memory limit, results' buffers transferred; the same workers run jobs (cad-heal's healing, cad-scene's tidying). [Its README](packages/tess-workers/README.md).
 
 ### `tess-cache`
 
-A `Tessellator` in front of another that keeps its results, keyed by a SHA-256 of the backend's name and version (which includes its module's hash, and the STEP writer's version behind a `StepTessellator`), the request and the payload (a part's model): a part asked for again, with the same deflections, is answered from the store. Whether a request asks for edges or measures isn't in the key: a result asked for them also answers requests without them (edges taken off), and one asked without them is meshed again for a request with them. Entries are stored compressed (deflate-raw, lossless: `packEntry`, `unpackEntry`). `storageLimit(handheld)` is a browser store's limit by the storage the browser grants (5 % of the quota, 256 MiB to 1 GiB, 256 MiB on phones and tablets). A store holding entries of an older cache format is cleared when a `CachedTessellator` first uses it. Stores: `MemoryStore(maxBytes)`, `FileStore({dir, maxBytes})` (Node; a directory, so it survives the process) and `IndexedDbStore({name, maxBytes})` (browsers; `tess-cache/browser` names the browser entry for type checking under Node), each within its maximum size by GreedyDual-Size-Frequency (tess-cache's `Gdsf`: each entry ranked by its uses times its cost, the request's time, per byte, aged; the least evicted), 0 disabling it. `CachedTessellator.holds(req)` says whether the store has a request's key (`tessellateScene`'s `order: 'cached'` sends such parts first).
-
-```ts
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { tessellateScene } from '@ncotb/cad-scene';
-import { importStep } from '@ncotb/step-import';
-import { CachedTessellator, FileStore } from '@ncotb/tess-cache';
-import { WorkerTessellator } from '@ncotb/tess-workers';
-
-const { scene } = await importStep(fs.readFileSync('assembly.stp'));
-const pool = new WorkerTessellator(
-  { backend: { module: import.meta.resolve('@ncotb/kerne-occt'), export: 'OcctTessellator' } });
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tess-cache-'));
-const tess = new CachedTessellator(pool, new FileStore({ dir, maxBytes: 256 * 2 ** 20 }));
-await tess.init();
-for (const run of [1, 2]) {
-  await tessellateScene(scene, tess, { linearDeflection: 0.1, angularDeflection: 0.5, concurrency: 4 });
-  console.log(tess.stats());         // run 1: { hits: 0, failureHits: 0, misses: 5, errors: 0 }; run 2: 5 hits
-}
-tess.dispose();
-```
-
-Failures are cached too (failed parts' results, an error and no triangles, as cad-scene's `failedPart` says; and backend traps), timeouts not: how long a part takes depends on the machine and its load; `retryFailures: true` sends them to the backend again. The first time a cache sees a backend version, it deletes that backend's entries for other versions, which would never be read again (`keepOtherVersions: true` keeps them); other backends' entries are kept. A store's failures never fail a request: the backend answers instead, and `stats().errors` counts them. A miss costs nothing measurable, a hit about 0.4 ms.
+A `Tessellator` in front of another that keeps its results, keyed by a SHA-256 of the backend's version (with its module's hash), the request and the model: in memory, a directory (Node) or IndexedDB (browsers), compressed, evicted by GreedyDual-Size-Frequency, failures cached but not timeouts. [Its README](packages/tess-cache/README.md).
 
 ### `threejs-export`, `gltf-export`, `3mf-export`
 
@@ -1174,7 +1091,7 @@ Several checks run together as a **round** share one mesh cache: `node corpus_ch
 
 ## Roadmap
 
-Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT and truck backends with workers and caching (truck removed since, after 0.3.0); the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model (phases 1-14, `docs/brep-model.md`), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT, truck and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux.
+Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT backend with workers and caching; the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model (phases 1-14, `docs/brep-model.md`), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux.
 
 Next, roughly in order:
 
@@ -1216,10 +1133,10 @@ Known work not yet scheduled; the detail behind each is in the topic notes in `d
 - Healing's fit of a p-curve for a curve already off its surface: to a tenth of how far off it is rather than a quarter of the fit tolerance, which healing then covers by growing the edge's tolerance anyway; most of `bug29979_firetherm_12.step` #206858's 57 s of fits, nothing on the user's models (LMP1's curves step is thousands of cheap edges), at the cost of p-curve errors and some edge tolerances growing by up to that tenth.
 - tess-kerne's deviation bound on free-form surfaces along the triangle, the precondition for the 3D floor there: the normal part of D2S[d, d] along each edge direction d, over a region that follows the triangle rather than its (u, v) box. `Local::bounds()` bounds the parametric deviation |S(x) - L(x)| from max |S_uu|, |S_uv|, |S_vv| over the box (or its pieces), and a sliver the 3D floor allows (1000:1) laid diagonally in (u, v) along a direction of low curvature has a box about 1000 times its area: the bound takes the curvature across the sliver from points far off it, and the parameterization's tangential acceleration (which moves points along the surface, not off it), so such triangles are refused whatever the metric says and refined round after round. Elementary surfaces escape it by their closed-form distances. Measured with the floor in 3D on every surface (a9's sweep probe, the head's criteria otherwise): projector-lift-ap242 #1677 4 s to 96 s with faces #12889 and #12890 past d, sit-stand-ap203 #1628 10 s to 175 s with 2 faces turned, bug32239 #109721 7 s to 214 s; with a twist term in the metric as well (sizes capped by nabla II along the principal directions) no better (195 s, 38 turned on #1677), so the metric isn't the floor's obstacle there. What makes the bound loose, measured on those parts' refusals that dense samples put within d (their free-form faces all rational B-splines): bounds each at most the one before, from the box's (B0) to the partials' sampled maxima in the same formula (B1), their exact form over the triangle in place of the cross term's AM-GM and the enclosing circle (B2), the directional |D2S(y)[d_i, d_i]| at its sampled maximum per corner (B3), and its normal part (B4); the first within d B1 for 30 to 73% of them, B3 for 17 to 56%, B4 for 8 to 15%. Each step's factor: the boxes 1.4 to 11.6 x (across knots 2.2 to 18 x), the cross term and circle 1.00, the magnitudes against the directional form 1.1 to 1.2 x, the remainder against the error about 2 x. So the derivative boxes come first, the normal part last. A bound over a cover of the triangle by its sub-triangles' boxes (halved at their longest side, up to 32), cut at the surface's breaks, mends nothing on the 656: 233 -> 239 failed faces, -0.65% triangles, +31% CPU (uncut 234, +17%). The rational boxes about each rectangle's own origin (cad-geom) took sit-stand's from 11.6 x to 2.6 x, neutral on the 656's meshes; what's left on rational strips is S_uv's term w_u S_v, which intervals don't cancel.
 - OCCT at tighter angles: `bug30790.step`'s parts #11-21 and #24 take 0.5 s each at 28.6 degrees, 24-44 s at 15 (medium) and time out at 12.5 and below, whatever the distance; find out why (the same file has the corpus's most unmeshed faces).
-- **The SMLib backend** (`kerne-smlib`, `docs/backends.md`, SMLib): built for what it leaves out (edges with p-curves only, Part 42's swept surfaces, composite and offset edge curves); its memory (6 kB a triangle; parts past 2 GB fail); the faces its tessellator still fails or meshes off (`corpus_checks/smlib_occt.log`; `docs/backends.md` has the causes found, and a triangulator defect a patch didn't safely fix); the edges its meshes are still open along (an error per part: SMLib putting a corner off the model's vertex, chains of different shapes; edges a closed shell shares with another shell are left unjoined, for the importer to normalize such shells); the scale option and the larger retries to measure again once lengths are millimetres at load; its exact areas as a second area oracle for B-spline and swept faces, once those are trusted.
+- **The SMLib backend** (`kerne-smlib`, its dev notes): built for what it leaves out (edges with p-curves only, Part 42's swept surfaces, composite and offset edge curves); its memory (6 kB a triangle; parts past 2 GB fail); the faces its tessellator still fails or meshes off (`corpus_checks/smlib_occt.log`; its dev notes have the causes found, and a triangulator defect a patch didn't safely fix); the edges its meshes are still open along (an error per part: SMLib putting a corner off the model's vertex, chains of different shapes; edges a closed shell shares with another shell are left unjoined, for the importer to normalize such shells); the scale option and the larger retries to measure again once lengths are millimetres at load; its exact areas as a second area oracle for B-spline and swept faces, once those are trusted.
 - OCCT: ShapeFix's split of a face whose hole touches its seam (bicycle #23723, left as is); Delabella for faces with thousands of holes (6 times as fast on `bug24024_slow_import.stp`); size cuts (CJK code-page tables, writer code).
 - SMLib crashes on `as1_motor.step` #7316 ("memory access out of bounds"), as imported and healed alike when run alone, yet has meshed it as imported in a pool worker that ran other parts first: an outcome that depends on the worker's history, which matters for the default fallback (a part's result shouldn't depend on what its worker did before; `corpus_checks/README.md`'s `heal_effect` row counts its 20 faces as noise). Not looked into.
-- `backend_speed.ts` and `cache_check.ts` run again and their logs committed (the last were with truck, removed since: `git show V0.3.0:corpus_checks/backend_speed.log`), with low power mode off and the CPU idle.
+- `backend_speed.ts` and `cache_check.ts` run again and their logs committed, with low power mode off and the CPU idle.
 
 **Geometry** (`docs/shape-interrogation.md`)
 
@@ -1256,7 +1173,7 @@ Known work not yet scheduled; the detail behind each is in the topic notes in `d
 - The viewer's healing limited to the parts it meshes: Heal B-reps heals every part with a B-rep (cad-heal's `healScene`), while the model worker meshes only the parts placed in the tree (`model-load.ts`'s `meshable`), so a part no product places would be healed and never drawn (its B-rep model also stays in the worker, never handed to the page). The STEP importer makes a part of every shape representation with geometry, placed or not; none of the corpus's 486 STEP files under 30 MB has one (3,184 parts, all placed, 2026-11-23).
 **Tests**
 
-- Checks that pass or fail with the machine's load, to be made deterministic (a condition waited for, not a time; or timings measured relative to a calibration): the viewer's browser check "zoom while loading" ("zoomed more than once a second") and "step ids" ("select by id") failed in a full run under load and passed alone; "replay in real time" ("the pause cut", its steps late against the recording's times) failed alone under load, at `6a0f062` too, not yet run on an idle machine. Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export", `truck_occt`'s timeouts).
+- Checks that pass or fail with the machine's load, to be made deterministic (a condition waited for, not a time; or timings measured relative to a calibration): the viewer's browser check "zoom while loading" ("zoomed more than once a second") and "step ids" ("select by id") failed in a full run under load and passed alone; "replay in real time" ("the pause cut", its steps late against the recording's times) failed alone under load, at `6a0f062` too, not yet run on an idle machine. Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export").
 - The viewer on iOS itself: Mobile Safari in the iOS Simulator (Xcode and its iOS runtimes, macOS only), driven by safaridriver or Appium, running `safari-check.ts`'s checks and phone-specific ones (touch, the phone's viewport, a phone's memory and worker limits); today's Safari check runs desktop Safari, the same WebKit engine.
 
 **Open questions**

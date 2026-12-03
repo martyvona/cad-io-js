@@ -84,7 +84,7 @@ The last version is IGES 5.3 (1996, ANSI 1996-2006; nothing since): `third_party
 - **Trimmed surfaces** (type 144, or 143 with type 141 boundaries): a surface and its outer and inner boundaries, each a curve on the surface (type 142) holding a parameter-space curve, a model-space curve or both, with a flag for which the sender prefers. No vertices, edges or shells: each face's boundary is its own, and adjacent faces aren't connected, so a solid has to be sewn. Nearly all the OCCT dataset's files (CATIA V4 and V5, NX, Pro/ENGINEER, SolidWorks 2010, Rhino, ANSA, Euclid; IGES 5.1-5.3).
 - **Manifold solid B-rep object** (MSBO, type 186, 4.49; with vertex lists 502, edge lists 504, loops 508, faces 510 and shells 514, 4.143-4.147; all marked "untested" in 5.3): full topology, close to STEP's. Every Onshape export (written by HOOPS Exchange as IGES 5.1: 432 solids, 23692 faces, no type 144), and a few in the dataset (Inventor, I-DEAS, Spatial, C3D, OCCT).
 
-OCCT's IGES reader doesn't sew: its shape processing (`resources/XSTEPResource/IGES`) is `FixShape` only, and nothing in `TKDEIGES` calls `BRepBuilderAPI_Sewing`, so type 144 faces come in unconnected. Viewing would do without sewing (each face meshes alone, cracks along shared boundaries possible), but the other uses wouldn't: a manifold mesh for 3MF, B-rep operations on the loaded solid, or writing it out as a STEP solid all need high-quality sewing. OCCT's sewing (`BRepBuilderAPI_Sewing`, in `TKTopAlgo`, which our build already links) is unproven for us: its own suite, `tests/sewing/`, has 700 cases (nearly all on its `.rle` shape files, none read from IGES; 17 `TODO` markers of known failures), and OCCT's mesher already fails on a share of real faces (`backends.md`). Measuring it on the dataset's type 144 files (free edges left, shells closed, solids made) would be the first step if IGES were taken up.
+OCCT's IGES reader doesn't sew: its shape processing (`resources/XSTEPResource/IGES`) is `FixShape` only, and nothing in `TKDEIGES` calls `BRepBuilderAPI_Sewing`, so type 144 faces come in unconnected. Viewing would do without sewing (each face meshes alone, cracks along shared boundaries possible), but the other uses wouldn't: a manifold mesh for 3MF, B-rep operations on the loaded solid, or writing it out as a STEP solid all need high-quality sewing. OCCT's sewing (`BRepBuilderAPI_Sewing`, in `TKTopAlgo`, which our build already links) is unproven for us: its own suite, `tests/sewing/`, has 700 cases (nearly all on its `.rle` shape files, none read from IGES; 17 `TODO` markers of known failures), and OCCT's mesher already fails on a share of real faces (`packages/kerne-occt/docs/dev-notes.md`). Measuring it on the dataset's type 144 files (free edges left, shells closed, solids made) would be the first step if IGES were taken up.
 
 **The MSBO form against STEP:**
 
@@ -137,15 +137,23 @@ In `third_party/jt/`, fetched by `third_party/pull.sh`, with text versions.
 
 ## Reference projects and prior art
 
-Reviewed 2026-10-16 (commits in `third_party/README.md`); none is a dependency except OCCT and stepcode (and truck, a backend through 0.3.0, removed since).
+Reviewed 2026-10-16 (commits in `third_party/README.md`); none is a dependency except OCCT and stepcode.
 
-- **truck** (Rust, Apache-2.0): a full independent pipeline (ruststep, B-rep, NURBS, `spade` CDT meshing, assemblies). **ruststep**: Part 21 parser and `espr`; experimental.
 - **web-ifc** (C++ -> WASM, MPL-2.0): fast browser Part 21 parser for IFC and trimmed NURBS; the closest architectural analogue.
 - **verb** (MIT): NURBS, no trimmed surfaces. **tinyspline** (MIT), **tinynurbs** (BSD-3): NURBS evaluation. **BRL-CAD `step-g`** (LGPL), **SISL/GoTools** (AGPL), **SolveSpace** (GPL): reference only. **cdt2d**, **poly2tri.js**, **earcut**: 2D triangulation.
 - **No open-source equivalent of OCCT's `ShapeFix`** exists: healing is where a pure-JS tessellator would need original work or accept lower robustness.
 - **SFA** (NIST, Tcl) walks product structure through closed IFCsvr and tessellates through STP2X3D (OCCT).
 - Other OCCT WASM packages: `occt-wasm`, `@bitbybit-dev/occt`, `opencascade.js` (last published 2023).
 - Not obtainable: the CAx-IF round-robin files (members only) and the ISO standards; the corpus stands in for the first, the EXPRESS schemas and OCCT's behaviour for the second.
+
+
+## Kernels evaluated as backends
+
+Each was read (and BRL-CAD run) as a possible tessellation backend and not taken; the full evaluations are in `git show V0.4.1:docs/backends.md`.
+
+- **BRL-CAD** (`libbrep`'s CDT through `step-g`, reviewed 2026-11-07; LGPL-2.1 only, usable as `kerne-occt` is, a separate LGPL package): not pursued. A native spike over the corpus: its fast mesher meshes most of the faces OCCT fails, but `step-g` loses 18 % of faces in conversion, gets over a thousand analytic faces' geometry wrong (as `ON_RevSurface`s), and the fast mesher doesn't honour the requested tolerance; the rigorous one meshes all or nothing per B-rep and refused most. No clean subsystem compiles alone (STEPcode, `libbu` and its base libraries). What would reopen it: a wrapper building openNURBS B-reps from our model (skipping `step-g` and STEPcode), with the fast mesher holding the tolerance; its `trim_sample` callbacks let a host give two backends the same edge discretization, for a per-face fallback without cracks.
+- **Solid Core** (tangency-labs, a Rust port of SMLib, Apache-2.0, reviewed 2026-11-07): about 900 k lines of safe Rust checked against the C++, `wasm32-unknown-unknown` a target, its own STEP reader and tessellator, API 0.0.x; its builder keeps faces' STEP ids but doesn't expose them. Undecided, not measured on our corpus (it would need face ids exposed, or our model's builder ported to it). Its log of SMLib defects (over a thousand entries) is worth reading for kerne-smlib.
+- **SINTEF's GoTools, SISL and TTL** (read 2026-11-12, nothing built): SISL has NURBS curves and surfaces but no trimmed faces, B-rep or meshing; GoTools has trimmed faces (`CurveOnSurface`, a home for p-curve-only edges) but meshes for viewing only (a grid in (u, v), no chord height or angle, faces not sharing boundary points); TTL is a 2D constrained Delaunay building block with plain floating-point predicates and no refinement. All three are AGPL-3.0-or-later with a section 7(b) term requiring "the producer line" in every data file made with them, which would reach every mesh and export: a question for counsel before any use beyond an oracle in checks. Reopen for an oracle (`shape-interrogation.md`), not a backend.
 
 ## Open questions
 
