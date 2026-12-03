@@ -262,8 +262,9 @@ export interface Lod {
   /** The tessellator that made it: its name and version. */
   backend?: string;
   /**
-   * Its faces' triage records (docs/triage.md), where tessellateScene was asked for them (`records`): as the
-   * backend's result had them, else measured on this thread (then without the part's size or expected counts).
+   * Its faces' triage records (packages/tess-kerne/docs/dev-notes.md), where tessellateScene was asked for them
+   * (`records`): as the backend's result had them, else measured on this thread (then without the part's size or
+   * expected counts).
    */
   records?: FaceRecords;
   /**

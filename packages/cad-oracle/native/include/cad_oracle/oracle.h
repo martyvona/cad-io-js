@@ -4,7 +4,7 @@
 // whose error is the quadrature's a posteriori estimate; a face's measure also carries flags, which say why it may be
 // wrong although it was computed. Rely on a measure only where trusted() says so.
 //
-// The methods, by surface (docs/own-tessellator.md's oracle; docs/backends.md's area oracle):
+// The methods, by surface (packages/cad-oracle/docs/dev-notes.md; docs/backends.md's area oracle):
 // - planes, cylinders, cones, spheres, tori: Green's theorem in (u, v) with the area element's antiderivative in
 //   closed form, area = oint P(v) du, the boundary the 3D edge curves mapped by the surface's closed-form inverse
 //   (no projection, so independent of the face API's p-curves);

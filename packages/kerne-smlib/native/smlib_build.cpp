@@ -1,8 +1,8 @@
 // The builder: a part's cad-brep buffer (cad_brep.h) as SMLib B-reps, through SMLib's flattened B-rep tables
 // (SmBrepData) and SmBrep::MakeTopologyFromData, which links the topology and heals, the healer's last steps making
 // each coedge's (u, v) trim from its 3D edge and the face's surface (unhealed, the tessellator makes them as it needs
-// them; docs/healing.md). Written from docs/brep-reference.md (the model) and SMLib's headers and
-// documentation (third_party/usd-brep: source/SMLib/inc, .agents/skills/smlib-brep-model).
+// them; packages/cad-heal/docs/reference-healers.md). Written from docs/brep-reference.md (the model) and SMLib's
+// headers and documentation (third_party/usd-brep: source/SMLib/inc, .agents/skills/smlib-brep-model).
 //
 // What SMLib needs that the model doesn't say, and how it's made here:
 //   - Each B-rep is one shell (or one face item) in SMLib's open-sheet form: one region (the infinite one) holding one
@@ -175,7 +175,8 @@ struct EdgeGeom
 
 // The shared context back to its default model size estimate and zone tolerance. SMLib's healer writes the band it
 // picks for a B-rep (from its longest edge) into the context, where it stays for whatever is built next: reset before
-// each build and each B-rep, so a part's result doesn't depend on what the worker built before it (docs/healing.md).
+// each build and each B-rep, so a part's result doesn't depend on what the worker built before it
+// (packages/cad-heal/docs/reference-healers.md).
 // (The context's setter is for SmBrep alone, and SmBrep's protected: through a B-rep of a class made for it.)
 struct ContextResetter : SmBrep
 {

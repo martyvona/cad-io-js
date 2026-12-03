@@ -177,7 +177,6 @@ function faceMeasure(o: Float64Array, why: string): FaceMeasure {
 
 export const flagsOf = (bits: number) => (Object.keys(FLAGS) as OracleFlag[]).filter((k) => bits & FLAGS[k]);
 
-/** The oracle of one model: its own copy of the buffer in the module, until dispose. */
 /** One monomial's moments over a face: the integral of (p - c)^exponent n_j for j = x, y, z. */
 export interface Moment {
   exponent: [number, number, number];
@@ -226,6 +225,7 @@ function pointClass(o: Float64Array, why: string): PointClass {
     checked: o[12]! !== 0 };
 }
 
+/** The oracle of one model: its own copy of the buffer in the module, until dispose. */
 export class Oracle {
   private readonly x: OracleExports;
   private h: number;

@@ -12,10 +12,10 @@
 //     bucket; in about one edge in 20 (by a hash of where it is) the estimate's honesty against chord sums
 //     (Richardson-extrapolated over 2^10, 2^11 and 2^12 chords a span);
 //   - OCCT=1: each face's perimeter (kerne-occt's measures: BRepGProp over OCCT's healed pieces) against the sum of
-//     cad-geom's lengths over the face's coedges, differences classified by cause (docs/healing.md: a seam healing
-//     adds is counted twice; a face with several outer loops is split, its pieces' perimeters summed; a face OCCT
-//     finds invalid; ours incomplete; OCCT longer on ellipse edges; chord sums unresolved; whether chord sums confirm
-//     ours where OCCT differs).
+//     cad-geom's lengths over the face's coedges, differences classified by cause
+//     (packages/cad-heal/docs/reference-healers.md: a seam healing adds is counted twice; a face with several outer
+//     loops is split, its pieces' perimeters summed; a face OCCT finds invalid; ours incomplete; OCCT longer on
+//     ellipse edges; chord sums unresolved; whether chord sums confirm ours where OCCT differs).
 // Planted bugs in about one part in 10 (corpus.ts's plantedPart), each of which must show (those that don't are
 // listed): PLANT=curve changes cad-geom's copy of the part's first line, circle or B-spline (a line's point by
 // 1e-3 mm, a radius by 1e-3 of it, the middle pole by 1e-3 mm: seen where a point differs by over 1e-5 mm),

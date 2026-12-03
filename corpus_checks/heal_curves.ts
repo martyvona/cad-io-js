@@ -452,11 +452,11 @@ function countTraces(diagnostics: { message: string }[], where: string, R: Resul
 }
 
 /**
- * HEAL: the part classed by how far healing grew its tolerances (the rule in docs/own-tessellator.md, written here
- * apart from cad-heal's growth.ts, from the source's and the healed model's rows alone): each edge or vertex whose
- * tolerance grew, its ratio to the source's starting tolerance; an error past 5 x and past 0.01 x the part's size,
- * else a warning. Tallied by whether the part states a tolerance, with the parts the size rule moves from error to
- * warning apart, and any part whose diagnostic's severity differs.
+ * HEAL: the part classed by how far healing grew its tolerances (the rule in packages/cad-heal/docs/dev-notes.md,
+ * written here apart from cad-heal's growth.ts, from the source's and the healed model's rows alone): each edge or
+ * vertex whose tolerance grew, its ratio to the source's starting tolerance; an error past 5 x and past 0.01 x the
+ * part's size, else a warning. Tallied by whether the part states a tolerance, with the parts the size rule moves from
+ * error to warning apart, and any part whose diagnostic's severity differs.
  */
 function classifyGrowth(source: BrepData, healed: BrepData, diagnostics: { severity: string; message: string }[],
   where: string, R: Result) {

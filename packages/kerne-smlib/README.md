@@ -22,7 +22,7 @@ Its WebAssembly module (`dist/kerne_smlib.{mjs,wasm}`) holds kerne's wrapper (AG
 
 It returns face and edge ids (as the model has them, `uint32` with 0 for none), edges with kinds and dihedral angles, wireframe curves and points, and with `measures` exact face measures: SMLib's areas (`SmApiFaceComputeArea`, to 1e-6 relative) and perimeters (`SmApiEdgeComputeLength`, seams counted twice); faces without an id aren't measured. Options:
 
-- `heal` (default true): SMLib's healer runs as the B-rep is built (what it does: [`docs/healing.md`](https://github.com/ncotb/kerne/blob/main/docs/healing.md)).
+- `heal` (default true): SMLib's healer runs as the B-rep is built (what it does: [cad-heal's `docs/reference-healers.md`](https://github.com/ncotb/kerne/blob/main/packages/cad-heal/docs/reference-healers.md)).
 - `scale` (a power of two from 1 up): the whole part built with its lengths times the scale, results at the part's own size (measures divided back, the transforms carrying the inverse). SMLib has absolute constants, so which faces mesh depends on the size of the numbers; not a default.
 
 **Diagnostics:** "N faces failed to mesh" is an error, counting the faces the builder left out too (the builder's warnings say why), and so is "N edges along which the meshes of the faces they join don't meet"; a part with triangles isn't failed by either (cad-scene's `failedPart`). What the builder doesn't build yet is left out with a warning: edges with p-curves only, faces SMLib refuses on degenerate or unplaceable edges, unbounded geometry (a plane face without loops, loose planes and lines), and kinds no file we've seen has (edges on composite or offset curves, Part 42's swept surfaces, offset surfaces SMLib refuses).

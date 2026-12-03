@@ -1,6 +1,6 @@
 // geom2d.h: 2D curve intersection, self-intersection, area, point classification and nesting, generic on the Curve
-// interface (any 2D kind), with the tolerance deciding "on", "tangent" and "overlapping" (docs/own-tessellator.md,
-// "Degenerate and ambiguous cases").
+// interface (any 2D kind), with the tolerance deciding "on", "tangent" and "overlapping"
+// (packages/cad-geom/docs/dev-notes.md).
 //
 // Intersection. Candidates come from polyline approximations (each smooth span bisected until its sagitta is within a
 // coarse deviation; bound() isn't relied on to shrink), paired through a box hierarchy inflated by the deviations and

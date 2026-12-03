@@ -8,8 +8,10 @@
 // ("Off-centers: a new type of Steiner points for computing size-optimal quality-guaranteed Delaunay
 // triangulations", LATIN 2004). A triangle is bad where an edge is longer than sqrt 2 in the metric, its smallest
 // angle there is under the minimum, or the caller's accept() refuses it. Decisions use no C library function that
-// isn't correctly rounded (sqrt is; sin, tan and acos aren't, and differ between targets), so every target meshes
-// alike.
+// isn't correctly rounded (sqrt is; sin, tan and acos aren't, and differ between targets), and no multiply-add is
+// fused (-ffp-contract=off), so given the same input the mesher decides alike on every target. Its input (points,
+// metrics) comes through libm's functions elsewhere, which may differ in the last bits, so native and WebAssembly
+// meshes needn't be bit-identical (packages/tess-kerne/docs/dev-notes.md).
 // The boundary can't be split, so a candidate that would encroach a constrained segment (inside its diametral circle in
 // the metric, or MeshOptions::lensAngle's lens) or fall outside the domain is moved back along the ray from the
 // triangle's centroid to the last point that does neither; a triangle no point improves is final. A segment is reported
@@ -473,7 +475,8 @@ Mesh2 mesh2Detailed(const Domain2& domain, const SizeField& field, const MeshOpt
     // walks points onto it, edge by edge along it), nor where it crowds a segment (SizeField::crowds), nor on a
     // triangle flatter than kFlatBisect (its corners then a run of earlier middles along one line: the halves as flat,
     // folding as shipped); kept from vertices as any candidate is. (On by default it turns more triangles on curved
-    // B-splines, the points it adds beside the boundary making slivers that turn as shipped: docs/own-tessellator.md.)
+    // B-splines, the points it adds beside the boundary making slivers that turn as shipped:
+    // packages/tess-kerne/docs/dev-notes.md.)
     auto staysWhole = [&](int32_t u, int32_t v) {
       if (!frozen.empty() && frozen.count(pairKey(u, v))) return true;
       const Metric2 Mu = metricAt(u), Mv = metricAt(v);

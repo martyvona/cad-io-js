@@ -1,7 +1,7 @@
 // 2D geometry in a face's (u, v): curve-curve and self-intersection, a point against loops, loops' orientation and
 // nesting, for exact 2D curves (Curve with dim() 2). Results say "on", "tangent" and "overlapping" where the geometry
-// does, within the tolerance given, in the curves' own (u, v) units (docs/own-tessellator.md, "Degenerate and
-// ambiguous cases"). Periodic directions: a loop on a cylinder or torus may wind around a period, so classification
+// does, within the tolerance given, in the curves' own (u, v) units (packages/cad-geom/docs/dev-notes.md). Periodic
+// directions: a loop on a cylinder or torus may wind around a period, so classification
 // takes the periods and unwraps.
 #pragma once
 

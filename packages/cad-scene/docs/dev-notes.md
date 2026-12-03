@@ -51,7 +51,7 @@ The full record of what's summarized here (the surveys, every count) is in `git 
 - **Cost:** at runtime density about a tenth of OCCT's meshing time; at 1/8 of the full samples the trusted areas were within about 2e-4 of full density's.
 - **Pitfalls found:** a thin cone's radius at v = 0 is no scale for its apex (`cnc-box-ap242.step` #92's spikes: the apex test is relative to the cone's extent from its origin to its apex); a sphere's loop the other way round reads as the complement (`ec_turbine-A.stp` #11034, hence `sphere-side`); a file mixing plane angle units across contexts would get some cones wrong in the file form (it takes the first context's).
 - **What the check found** (`area_occt.log`): OCCT's measure within 1e-4 of the oracle's on about 97 % of compared faces; a few sphere faces meshed and measured as their complement (kerne-occt's dev notes); a handful of faces only OCCT's measures fail.
-- **cad-oracle, its successor** (the same closed forms in C++ on cad-geom's core, adaptive Gauss-Kronrod per span, extended to swept and free-form faces): where both trust a face they agree on all but a few hundred of 63,881, and on those the differences favour cad-oracle (a line edge off its cylinder run along the line's image, not straight in (u, v); this oracle's error estimate exceeded on 33 faces, OCCT's measure nearer cad-oracle's on all; B-spline perimeters short as polylines). Its time on the corpus about twice this one's on the elementary faces.
+- **cad-oracle, its successor** (the same closed forms in C++ on cad-geom's core, extended to swept and free-form faces): how it compares with this oracle, OCCT and SMLib is in [cad-oracle's dev notes](../../cad-oracle/docs/dev-notes.md).
 
 ## Backlog
 

@@ -1,6 +1,6 @@
 # kerne-smlib: developer notes
 
-For work on `kerne-smlib`. What it does is in its [`README.md`](../README.md); SMLib's healer in [`docs/healing.md`](../../../docs/healing.md). SMLib's source is `third_party/usd-brep` (`third_party/pull.sh`), its `.agents/` notes documenting its B-rep model. The full record of the measurements summarized here is in `git show V0.4.1:docs/backends.md`.
+For work on `kerne-smlib`. What it does is in its [`README.md`](../README.md); SMLib's healer in [cad-heal's `docs/reference-healers.md`](../../cad-heal/docs/reference-healers.md). SMLib's source is `third_party/usd-brep` (`third_party/pull.sh`), its `.agents/` notes documenting its B-rep model. The full record of the measurements summarized here is in `git show V0.4.1:docs/backends.md`.
 
 ## The builder's workarounds
 

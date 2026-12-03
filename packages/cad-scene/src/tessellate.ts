@@ -87,11 +87,11 @@ export interface TessellateOptions {
    */
   records?: boolean;
   /**
-   * The target (targets.ts, docs/triage.md) each part's mesh is for: its meshing limits sent in each request (its
-   * minAngle unless `minAngle` is given, its longest edge and elementary faces' stretch cap), records asked for
-   * (`records`), a tessellator choosing among backends choosing each face's mesh by it (FallbackTessellator), and
-   * each face classed by it (classifyAll) on the result: a face in error under it withheld (its triangles left out),
-   * with an error per part naming them, and a warning per part counting the faces warned of. The level keeps the
+   * The target (targets.ts, packages/tess-kerne/README.md) each part's mesh is for: its meshing limits sent in each
+   * request (its minAngle unless `minAngle` is given, its longest edge and elementary faces' stretch cap), records
+   * asked for (`records`), a tessellator choosing among backends choosing each face's mesh by it (FallbackTessellator),
+   * and each face classed by it (classifyAll) on the result: a face in error under it withheld (its triangles left
+   * out), with an error per part naming them, and a warning per part counting the faces warned of. The level keeps the
    * target's name (Lod.target) and the faces withheld. Default none: nothing classed or withheld.
    */
   target?: TargetName | Target;

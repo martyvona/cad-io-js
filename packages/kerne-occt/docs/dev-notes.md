@@ -1,6 +1,6 @@
 # kerne-occt: developer notes
 
-For work on `kerne-occt`. What it does is in its [`README.md`](../README.md); OCCT's healing in [`docs/healing.md`](../../../docs/healing.md); the B-rep model and its routes' decisions (phases 4, 6 and 7, decisions 8, 15 and 19) in [`docs/brep-model.md`](../../../docs/brep-model.md). The full record of the measurements summarized here is in `git show V0.4.1:docs/backends.md`.
+For work on `kerne-occt`. What it does is in its [`README.md`](../README.md); OCCT's healing in [cad-heal's `docs/reference-healers.md`](../../cad-heal/docs/reference-healers.md); the B-rep model and its routes' decisions (phases 4, 6 and 7, decisions 8, 15 and 19) in [`docs/brep-model.md`](../../../docs/brep-model.md). The full record of the measurements summarized here is in `git show V0.4.1:docs/backends.md`.
 
 ## OCCT's quirks, and what we do about them
 

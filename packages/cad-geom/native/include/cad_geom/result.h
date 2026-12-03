@@ -1,5 +1,5 @@
 // What every query in cad-geom returns besides its value: whether it succeeded, how sure it is, how accurate. No query
-// hides an ambiguity or a failure in a single number (docs/own-tessellator.md, "Degenerate and ambiguous cases").
+// hides an ambiguity or a failure in a single number (packages/cad-geom/docs/dev-notes.md).
 #pragma once
 
 #include <cstdint>

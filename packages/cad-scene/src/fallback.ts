@@ -390,13 +390,13 @@ export class FallbackTessellator implements Tessellator {
   }
 
   /**
-   * The part's faces chosen by `target` (docs/triage.md, "Choosing a mesh"): the primary's result, classed by its
-   * records; where a face of it sends the part to the fallback (wantsFallback) or the part failed, the fallback's too,
-   * and for each face the trigger names the mesh chooseFace picks (one it doesn't name stays the primary's), composed
-   * into the primary's and joined. A face taken from the fallback (whose own mesh isn't in error) that is in error once
-   * composed (an edge the join leaves unsewn) is put back, and the rest composed again. Faces both meshes have in error
-   * keep the primary's (tessellateScene withholds them). A part the primary failed (an error, no triangles) is the
-   * fallback's whole where the fallback's has triangles.
+   * The part's faces chosen by `target` (packages/tess-kerne/README.md, choosing a mesh): the primary's result, classed
+   * by its records; where a face of it sends the part to the fallback (wantsFallback) or the part failed, the
+   * fallback's too, and for each face the trigger names the mesh chooseFace picks (one it doesn't name stays the
+   * primary's), composed into the primary's and joined. A face taken from the fallback (whose own mesh isn't in error)
+   * that is in error once composed (an edge the join leaves unsewn) is put back, and the rest composed again. Faces
+   * both meshes have in error keep the primary's (tessellateScene withholds them). A part the primary failed (an error,
+   * no triangles) is the fallback's whole where the fallback's has triangles.
    */
   private async byTarget(req: TessellationRequest, target: Target, model: BrepData,
     run: (t: Tessellator) => Promise<TessellationResult | Error>,

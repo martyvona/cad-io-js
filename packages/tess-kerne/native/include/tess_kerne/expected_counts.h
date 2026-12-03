@@ -1,5 +1,5 @@
-// Each face's expected triangles for judging any backend's mesh of it (docs/triage.md's criterion h): the count
-// tess-kerne's point cap takes on the face's first meshing (FaceMesh::capExpected), found by meshing up to it
+// Each face's expected triangles for judging any backend's mesh of it (criterion h in packages/tess-kerne/README.md):
+// the count tess-kerne's point cap takes on the face's first meshing (FaceMesh::capExpected), found by meshing up to it
 // (PartOptions::expectedOnly), so the judge and the cap share one count over one domain.
 #pragma once
 

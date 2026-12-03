@@ -209,10 +209,6 @@ extern "C" {
 /** The API's version (src/index.ts's API_VERSION). */
 int tc_api_version() { return 23; }
 
-/**
- * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
- * `wantEdges`, its model edges as polylines too. 0, or -1 where the bytes aren't a model.
- */
 /** Whether the next calls project uses without p-curves (PartOptions::projectMissingPcurves; default 1). */
 void tc_set_project(int on) { project = on != 0; }
 
@@ -329,6 +325,10 @@ void tc_set_analysis(const uint8_t* data, int size) {
   analysisSize = size > 0 ? static_cast<size_t>(size) : 0;
 }
 
+/**
+ * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
+ * `wantEdges`, its model edges as polylines too. 0, or -1 where the bytes aren't a model.
+ */
 int tc_tessellate(const uint8_t* data, int size, double linear, double angular, double ox, double oy, double oz,
   int wantEdges) {
   result = {};

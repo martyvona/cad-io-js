@@ -49,13 +49,13 @@ export interface ShellModel extends ModelLike {
 
 /**
  * Every shell of the model's solids: its signed volume and error, known where its kind is closed, every face's area
- * trusted within 1e-3 (cad-oracle's trusted: no flags but projectedBoundary, its boundary's bound known) and
- * |V| > 4 x its error; and `sides`' answer (none given: 'unknown'). The error is the moments' quadrature errors
- * plus, per face, its boundary's bound (mm^2: FaceMeasure.boundary) times the largest distance from the centre / 3
- * (a boundary moved sweeps at most that area, each point of it at most that far from c). The quadrature's tolerance
- * `relTol`, by default judging's (JUDGE_REL_TOL). `faces`: a face row's measure already taken on this model at that
- * relTol (an Oracle's `face`, or `faceAndFlux`'s measure), reused instead of measured again; `flux`: its faceFlux
- * about `center` (shellBox's c) taken so (faceAndFlux's); each undefined where it hasn't one.
+ * trusted within 1e-3 (cad-oracle's trusted: no flags but projectedBoundary, edgesPlaced and winds, its boundary's
+ * bound known) and |V| > 4 x its error; and `sides`' answer (none given: 'unknown'). The error is the moments'
+ * quadrature errors plus, per face, its boundary's bound (mm^2: FaceMeasure.boundary) times the largest distance from
+ * the centre / 3 (a boundary moved sweeps at most that area, each point of it at most that far from c). The
+ * quadrature's tolerance `relTol`, by default judging's (JUDGE_REL_TOL). `faces`: a face row's measure already taken on
+ * this model at that relTol (an Oracle's `face`, or `faceAndFlux`'s measure), reused instead of measured again; `flux`:
+ * its faceFlux about `center` (shellBox's c) taken so (faceAndFlux's); each undefined where it hasn't one.
  */
 export function shellVolumes(module: OracleModule, model: ShellModel, opts: { sides?: ShellSide; eps?: number;
   relTol?: number; faces?: (face: number) => FaceMeasure | undefined;

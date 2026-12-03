@@ -1,6 +1,6 @@
-// The choice of each face's mesh by a target (docs/triage.md, "Choosing a mesh"): FallbackTessellator's per-face
-// choice with TessellationRequest.target, and tessellateScene's `target` (its limits asked, faces in error withheld,
-// the level keyed by the target).
+// The choice of each face's mesh by a target (packages/tess-kerne/README.md, choosing a mesh): FallbackTessellator's
+// per-face choice with TessellationRequest.target, and tessellateScene's `target` (its limits asked, faces in error
+// withheld, the level keyed by the target).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cube } from '../../cad-brep/test/models.ts';

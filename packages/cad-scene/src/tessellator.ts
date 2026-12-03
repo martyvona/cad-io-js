@@ -50,8 +50,8 @@ export interface TessellationRequest {
    */
   minAngle?: number;
   /**
-   * The longest a triangle's edge may be, as a fraction of the part's size (tess-kerne's partSize; docs/triage.md's
-   * g), for a backend that can aim at it (tess-kerne); others ignore it. Absent: none.
+   * The longest a triangle's edge may be, as a fraction of the part's size (tess-kerne's partSize; criterion g in
+   * packages/tess-kerne/README.md), for a backend that can aim at it (tess-kerne); others ignore it. Absent: none.
    */
   maxEdge?: number;
   /**
@@ -92,15 +92,15 @@ export interface TessellationRequest {
   records?: boolean;
   /**
    * With `records`, a foreign backend's faces' (h) counted by tess-kerne's first meshing (`KerneTessellator.
-   * expectedCounts`), at about one tess-kerne edge phase a part (docs/triage.md); without, (h) is a tess-kerne
-   * meshing's of the same part where FallbackTessellator has one, else unmeasured. Default false.
+   * expectedCounts`), at about one tess-kerne edge phase a part (packages/tess-kerne/docs/dev-notes.md); without, (h)
+   * is a tess-kerne meshing's of the same part where FallbackTessellator has one, else unmeasured. Default false.
    */
   recordExpected?: boolean;
 }
 
 /**
- * Each face's triage record (docs/triage.md's criteria), a row per source face id, columns per value (so a worker
- * transfers them). Counts and lengths in the payload's units, angles in radians; NaN or -1 where absent.
+ * Each face's triage record (packages/tess-kerne/README.md's criteria), a row per source face id, columns per value (so
+ * a worker transfers them). Counts and lengths in the payload's units, angles in radians; NaN or -1 where absent.
  */
 export interface FaceRecords {
   entityId: Float64Array;
