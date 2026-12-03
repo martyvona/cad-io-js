@@ -1,6 +1,6 @@
 # cad-geom: notes for its developers
 
-The rules cad-geom is built by, each with its main alternative and why it lost, and what's open. What the package is and its pieces: [`../README.md`](../README.md); how sound each query is and the libraries surveyed: kerne's `docs/shape-interrogation.md`; the clean-room rules: kerne's `docs/licensing.md`. A rule marked "(the user's decision)" was put to the user and decided; don't reopen it without new evidence.
+The rules cad-geom is built by, each with its main alternative and why it lost, and what's open. What the package is and its pieces: [`../README.md`](../README.md); the clean-room rules: kerne's `docs/licensing.md`. A rule marked "(the user's decision)" was put to the user and decided; don't reopen it without new evidence.
 
 ## The package
 
@@ -76,10 +76,33 @@ The rules cad-geom is built by, each with its main alternative and why it lost, 
 - **Native tests twice:** under AddressSanitizer and UBSan natively and as WebAssembly (`./build.sh test`); `test/native.test.ts` runs them as Node subtests. After planting bugs in native code, rebuild the test binaries and the module from the restored sources.
 - **Corpus checks** that exercise cad-geom: `brep_geometry`, `geom_curves`, `geom2d_corpus`, `pcurve_corpus` (kerne's `corpus_checks/`), with OCCT's results as a reference where it has one.
 
+## What a fully rigorous implementation needs
+
+What cad-geom builds toward where its queries aren't yet certain (the rules above say which are):
+
+- **Branch and bound on conservative bounds.** A B-spline patch lies in the convex hull of its control points (for rational ones, with positive weights), so each knot span's control points bound its patch; a span whose bound is farther than the best distance found can be pruned. Many spans call for a bounding-volume tree over them for the broad phase; a single span of large extent can be split further by knot insertion until its bound is tight.
+- **The objective in Bernstein form.** Polynomials, including the objective whose zeros or minima are sought, in Bernstein (B-spline) form where possible: the squared distance from a point to a surface is itself a scalar spline of twice the degree, whose coefficients bound it, so subdivision can prune by sign or by value ([Patrikalakis, Maekawa and Cho, Shape Interrogation for Computer Aided Design and Manufacturing, the Bernstein basis](https://web.mit.edu/hyperbook/Patrikalakis-Maekawa-Cho/node13w.html)).
+- **Arithmetic.** Manipulations such as knot insertion may need rounded interval or exact rational arithmetic, which is part of why cad-geom is C++ (user-defined numeric types and operator overloading).
+- **Guarded local methods.** Newton's method can fall into the wrong local minimum, fail to converge, or become ill conditioned. More robust methods such as the interval projected polyhedron algorithm ([IPP](https://web.mit.edu/hyperbook/Patrikalakis-Maekawa-Cho/node35.html)) applied judiciously, combined with Gauss-Newton for speed once a root is isolated.
+- **Caching.** Bounds, trees and sample points (Newton's seeds) computed once per curve or surface, not per query.
+
+## Libraries surveyed (not adopted)
+
+A corpus check should be independent of the backend it checks, and a cross-check through another backend would commit us to always having two backends with reliable interrogation, so OCCT and SMLib were left out. Surveyed:
+
+- **[SISL](https://github.com/SINTEF-Geometry/SISL)** (SINTEF; C; AGPL-3.0-or-later, plus a Section 7(b) term that every data file created or manipulated using SISL keep SINTEF's producer line): its point-surface closest point, `s1954`, is global: it substitutes the surface into the equation of a sphere of radius zero about the point, giving the squared distance as a scalar spline, and finds its extrema (`s1921`, `s1161`: the boundary edges recursively, the interior by recursive subdivision `s1162` with box tests `s1190`); rational surfaces handled (`s1921` projects the spatial coefficients and keeps the weights). Its point-curve `s1774` is local Newton from a guess, its header warning of local minima; a global curve routine not yet confirmed. It would build to WebAssembly with our Emscripten toolchain for the Node checks. The strongest candidate, for the checks at least; its parent GoTools may also be considered as a backend.
+- **[GoTools](https://www.sintef.no/globalassets/upload/ikt/9011/geometri/gotools_core/gotools_core_doc/closest_pt_curve_surf_8h-source.html)** (SINTEF; C++; AGPL): closest points by Newton iteration from seeds.
+- **[openNURBS](https://developer.rhino3d.com/guides/opennurbs/what-is-opennurbs/)**: no closest-point calculations (they're in the Rhino SDK, not the open toolkit).
+- **[LNLib](https://github.com/BIMCoderLiang/LNLib)** (C++, GPL-3.0), **[libnurbs](https://github.com/cyanray/libnurbs)**, **[light_NURBS](https://github.com/xuehy/light_NURBS)**: *The NURBS Book*'s point inversion by Newton's method, no global stage: no more robust than ours.
+- **[verb](https://npmjs.com/package/verb-nurbs)** (JavaScript, MIT): its closest-point method not confirmed.
+- **[IRIT](https://gershon.cs.technion.ac.il/irit/)** (Gershon Elber; C): subdivision solvers in Bernstein form, but documented as free for non-commercial use only.
+
+Not searched yet: G+Smo and academic libraries. Delegation would suit the corpus checks (an oracle independent of the backends); for runtime code cad-geom is our own implementation. SISL is also the candidate kerne's `docs/future.md` names to reopen as an oracle.
+
 ## Open
 
 - **A revolution's pole where a line profile crosses its axis:** `closeInFact` and the revolution's `singularities` list no pole there, because the line's range is unbounded and there is no side to collapse. cad-oracle finds the pole in closed form; tess-kerne may need it from cad-geom.
 - **Creases and folds are sampled, not certain** (`creases.h`, `folds.h`): a stretch narrower than the grid's spacing can be missed. A certified version would bound the normal's jump or the Jacobian's sign per cell.
 - **Simulation of simplicity** (Edelsbrunner and Muecke) for exact ties is tess-kerne's triangulator's; cad-geom's searches break exact ties by order (the smaller parameter first, `invertCurve`). Whether any cad-geom decision needs a consistent symbolic tie-break is to be decided per component if a case appears.
 - **A strict cross-platform mode** (see "Results across platforms"): not built; a separate build if wanted.
-- **Projected p-curves crossing on slivers and pinches:** kerne's `docs/shape-interrogation.md`.
+- **Projected p-curves crossing on slivers and pinches:** on some slivers and pinches toward a pole, a traced p-curve of one long edge swings across the face and crosses the opposite edge's, so the mesher refuses the face's boundary (LMP1 #1039840, #1039871, #1039657, #1039658: 36 mm long, 0.11-0.18 mm wide, tolerances 0.24-0.29 mm; `workdir/2026-11-29_lmp1/`). The cause is unresolved: the curves lie mostly close to their surfaces, so the exact foot isn't ill-conditioned by distance. Holding the coordinate across wherever the whole iso there is within half the tolerance of the curve's point (`workdir/2026-11-29_held/`) kept LMP1's long edges apart but didn't mesh the faces, and was dropped: on narrow surfaces within a loose tolerance it holds where the exact foot is sound (trj7_b1 and trj8_b1: uses from fitted to noConvergence, the held foot 0.5 mm off), and it changed 946 uses on 27 of 654 parts. A fix needs a test of the foot's conditioning itself. The loop's corners and end edges beside a pinch are open too: a vertex there has no one (u, v), so each use needs its own, which takes loop context the projection of one curve lacks (the callers: tess-kerne's `edges.cpp`, the face API in `cad_geom_api.cpp`).

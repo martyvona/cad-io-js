@@ -40,7 +40,7 @@ flowchart TD
   res --> fb
 ```
 
-How the layers around it compose (the cache's key, the pool's limits, the fallback's judge) is the kerne README's "Tessellation" section; how meshes are judged and chosen is cad-scene's ("Its part in triage", below).
+How the layers around it compose (the cache's key, the pool's limits, the fallback's judge) is in cad-scene's README (`tessellateScene`, the fallback) and tess-workers' and tess-cache's; how meshes are judged and chosen is cad-scene's ("Its part in triage", below).
 
 ### How a part is meshed
 

@@ -30,10 +30,10 @@ function merge(all: Result, r: Result): void {
   }
 }
 
-// (Meshes nothing: a child per thread but one, as memory allows; LMP1's import alone takes about 3.8 GiB.)
+// (Meshes nothing: a child per thread but one, as memory allows; its children peak at about 1.5 GiB.)
 export const check: FileCheck<undefined, Result> = {
   inProcess: true,
-  childMemory: 5 * 2 ** 30,
+  childMemory: 2 * 2 ** 30,
   async setup({ args }) {
     checkModels = args[1] !== 'none';
   },

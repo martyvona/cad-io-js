@@ -5,7 +5,7 @@
 #                         T=native (the host's compiler, -O2)
 #   ./build.sh module     the WebAssembly module src/index.ts loads: dist/tess_kerne.{mjs,wasm}, the C API of
 #                         native/src/tess_kerne_api.cpp linked with cad-geom's library, both at -O3 -flto (cad-geom's
-#                         T=wasm-lto; docs/backends.md says why), in build/tess-kerne-wasm-lto/
+#                         T=wasm-lto; docs/dev-notes.md says why), in build/tess-kerne-wasm-lto/
 #   ./build.sh test       builds and runs native/test/*_test.cpp (one binary each, cad-geom's harness check.h)
 #                         natively with AddressSanitizer and UBSan (cad-geom's sources compiled again with them) and
 #                         as WebAssembly against cad-geom's wasm library, run by node

@@ -143,7 +143,7 @@ struct PartOptions {
   /**
    * Elementary faces' (planes, cylinders, cones, spheres, tori) size metric's stretch capped at this from their first
    * meshing (Deflections::stretchCap in their first criteria; the retry's stays retryStretch): fewer long, thin
-   * triangles, for consumers that need their shape (the manufacturing and analysis targets: tess-kerne's README).
+   * triangles, for consumers that need their shape (the manufacturing and analysis targets: cad-scene's README).
    * Free-form faces aren't capped, as their stretch is what lets many mesh within the point cap. 0: never.
    */
   double elementaryStretchCap = 0;
