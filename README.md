@@ -299,7 +299,8 @@ Options:
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
                            pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
                            trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse,
-                           sliverCollapse (all on by default but shortEdgeCollapse, sliverCollapse and the
+                           sliverCollapse, segmentJoin (all on by default but shortEdgeCollapse, sliverCollapse
+                           and the
                            pcurveMissing ones, which make a p-curve for
                            every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
                            pcurveMissing: the last two;
@@ -313,7 +314,8 @@ Options:
                            face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
                            shorter than their tolerance, merging their vertices, removing a face left with none;
                            sliverCollapse removes a face narrower than its tolerance along its whole length, its
-                           sides made one edge)
+                           sides made one edge; segmentJoin joins a curve-bounded face's boundary segments that meet
+                           in another order or sense than the source gives)
       --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
                            than its edge's (default 0.0025: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default: cores - 1); 0: one at a time

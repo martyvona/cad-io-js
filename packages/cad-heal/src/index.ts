@@ -35,6 +35,7 @@ import { type TrimResult, trimOvershoots } from './fix/overshoot.ts';
 import { settleEnds } from './fix/settle.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
 import { looseSides, type SideResult } from './fix/side.ts';
+import { type JoinResult, joinSegments } from './fix/join.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
 import { type CloseResult, closeAtPoles } from './fix/close.ts';
 import { collapseShortEdges, type CollapseResult } from './fix/collapse.ts';
@@ -115,6 +116,14 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
   const moved = fixes.has('strayPole') ? movePoles(given, pre, diagnostics) : 0;
   let fixed = pre.finish();
   const geom = module ?? await init();
+  // A curve-bounded face's segments joined in the order and senses they meet in, first: the face API derives no range
+  // for an edge with a curve and no vertices, so every later fix needs the joins (rows change).
+  let join: JoinResult | undefined;
+  if (fixes.has('segmentJoin')) {
+    progress('segmentJoin');
+    join = joinSegments(geom, fixed);
+    if (join) joinSaid(join, diagnostics), fixed = join.model;
+  }
   // Vertices whose uses meet at points apart split before the curves' fixes: on the source's tolerances, before
   // vertexTolerance grows them to cover the gap (rows change from here; the curves' fixes run on the split rows).
   let split: SplitResult | undefined;
@@ -346,12 +355,12 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
   const judged = await judgingMeasures(healed, progress);
   progress('the healed model and its analysis');
   const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!collapse
-    || !!slivers || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length
+    || !!join || !!slivers || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length
     || !!shells?.turnedFaces.length || !!loose;
-  const rows = rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(slivers, rowsFrom(merge, touch)))));
+  const rows = rowsFrom(join, rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(slivers, rowsFrom(merge, touch))))));
   const out = await analysisOf(healed, givenRows(given, rows), curves,
     { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells,
-    split || close || collapse || slivers || merge || trim || touch ? given : undefined, loose);
+    join || split || close || collapse || slivers || merge || trim || touch ? given : undefined, loose);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
 }
@@ -688,6 +697,15 @@ function collapseSaid(r: CollapseResult, diagnostics: Diagnostic[]): void {
 }
 
 /** sliverCollapse's diagnostics: a warning per face removed, and an info per sliver left, with why. */
+function joinSaid(r: JoinResult, diagnostics: Diagnostic[]): void {
+  for (const j of r.joined) {
+    diagnostics.push({ severity: 'warning', message: `segmentJoin: face ${j.face ? `#${j.face}` : 'one without an id'}'s `
+      + `boundary segments joined in the order and senses they meet in (${j.loops} ${j.loops === 1 ? 'loop' : 'loops'}`
+      + `, ${j.turned} ${j.turned === 1 ? 'use' : 'uses'} turned, ${j.moved} moved; the widest join `
+      + `${j.gap.toPrecision(2)} mm, within ${j.tolerance.toPrecision(2)})` });
+  }
+}
+
 function sliversSaid(r: SliverResult, diagnostics: Diagnostic[]): void {
   const id = (x: number) => x ? `#${x}` : 'one without an id';
   for (const s of r.slivers) {
