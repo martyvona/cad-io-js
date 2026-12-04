@@ -1,4 +1,10 @@
-// looseSide: which side of its one loop a loose face on a sphere or torus is. Part 42 puts a face (a geometric set's
+// looseSide: which side of its loops a loose face is. On a sphere or torus with one loop, as follows; on a surface not
+// closed both ways (a plane, cylinder, cone, B-spline patch...), the region its loops bound is its only bounded
+// reading, so loops running against its sense there (the oracle's orientation flag: their signed integral negative)
+// are reversed with no neighbours asked (looseAgainstSense). Only loose faces are measured: a part without (every
+// solid) pays the scan for them and nothing more.
+//
+// On a sphere or torus with one loop: Part 42 puts a face (a geometric set's
 // CURVE_BOUNDED_SURFACE included) to the left of its boundary seen from its normal, and both sides of a loop on a
 // closed surface are bounded, so the loop's direction alone says which; files write it either way
 // (wgehaeuse_surface's curve-bounded faces on planes: 172 of 392 run backwards, their Part 42 side the unbounded rest).
@@ -16,6 +22,7 @@
 
 import { type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, rowCount, SURFACE_KIND } from '@ncotb/cad-brep';
 import { Geometry, type GeomModule } from '@ncotb/cad-geom';
+import { JUDGE_PROJECT, JUDGE_REL_TOL, Oracle, type OracleModule } from '@ncotb/cad-oracle';
 import { tolerances } from '../measure.ts';
 import { turnFaces } from './shells.ts';
 
@@ -44,13 +51,15 @@ export interface SideResult {
   model: BrepData;
   /** The healed model's coedge row r was the given model's perm[r] (loops reversed in place: its own inverse). */
   perm: Int32Array;
-  /** The faces whose loops were reversed. */
+  /** The faces whose loops were reversed (by their neighbours' side, or against their sense). */
   reversed: number[];
-  /** The faces the rule applies to whose neighbours didn't decide (left as their loops have them). */
+  /** Of those, the ones reversed for running against their sense on a surface not closed both ways. */
+  againstSense: number[];
+  /** The faces the neighbours' rule takes whose neighbours didn't decide (left as their loops have them). */
   undecided: number[];
   /** The faces whose neighbours decided the side their loops already bound (left, settled). */
   kept: number[];
-  /** How many faces the rule applies to. */
+  /** How many faces either rule takes (the neighbours' faces, and those against their sense). */
   considered: number;
 }
 
@@ -166,15 +175,38 @@ function regionSign(g: Geometry, d: BrepData, f: number, tol: number): number {
   return (area > 0) === (d.face.sameSense[f] === 1) ? 1 : -1;
 }
 
-/** The faces the rule takes: loose (face items no shell uses), one edge loop, on a sphere or torus. */
-export function looseSingleLoops(d: BrepData): number[] {
+/** The loose faces: face items no shell uses, each once, in item order. */
+export function looseFaces(d: BrepData): number[] {
   const inShell = new Uint8Array(rowCount(d, 'face'));
   for (const f of d.faceUse.face) inShell[f] = 1;
   const out: number[] = [];
   for (let k = 0; k < rowCount(d, 'item'); k++) {
     if (d.item.kind[k] !== ITEM_KIND.face) continue;
     const f = d.item.ref[k]!;
-    if (inShell[f] || d.face.loopCount[f] !== 1) continue;
+    if (!inShell[f]) out.push(f), inShell[f] = 1;
+  }
+  return out;
+}
+
+/**
+ * Of the loose faces `faces`, those whose loops run against their sense on a surface not closed both ways: the
+ * oracle's measure (as judging takes it) flags its orientation (the loops' signed integral negative) and not loose
+ * (which it raises on a loose face only where its surface is closed both ways, a loop bounding two regions there).
+ */
+export function looseAgainstSense(om: OracleModule, d: BrepData, faces: number[]): number[] {
+  if (!faces.length) return [];
+  using o = new Oracle(om, d.buffer, { relTol: JUDGE_REL_TOL, projectMissing: JUDGE_PROJECT });
+  return faces.filter((f) => {
+    const flags = o.face(f).flags;
+    return flags.includes('orientation') && !flags.includes('loose');
+  });
+}
+
+/** The faces the neighbours' rule takes: loose (face items no shell uses), one edge loop, on a sphere or torus. */
+export function looseSingleLoops(d: BrepData): number[] {
+  const out: number[] = [];
+  for (const f of looseFaces(d)) {
+    if (d.face.loopCount[f] !== 1) continue;
     const l = d.face.firstLoop[f]!, kind = d.surface.kind[d.face.surface[f]!];
     if (d.loop.kind[l] !== LOOP_KIND.edge || !d.loop.count[l]) continue;
     if (kind !== SURFACE_KIND.sphere && kind !== SURFACE_KIND.torus) continue;
@@ -183,7 +215,7 @@ export function looseSingleLoops(d: BrepData): number[] {
       const o = d.coedge.orientation[c];
       if (o !== ORIENTATION.forward && o !== ORIENTATION.reversed) plain = false;
     }
-    if (plain && !out.includes(f)) out.push(f);
+    if (plain) out.push(f);
   }
   return out;
 }
@@ -241,10 +273,24 @@ function vote(g: Geometry, d: BrepData, f: number, bound: { x: number; f: number
   return votes.length ? votes.reduce((x, y) => x + y, 0) / votes.length : NaN;
 }
 
-/** looseSide over the model: undefined where no face is one the rule takes. */
-export function looseSides(module: GeomModule, d: BrepData): SideResult | undefined {
+/**
+ * looseSide over the model, `against` the faces looseAgainstSense found (reversed with the neighbours' reversals):
+ * undefined where no face is one either rule takes.
+ */
+export function looseSides(module: GeomModule, d: BrepData, against: number[] = []): SideResult | undefined {
   const faces = looseSingleLoops(d);
-  if (!faces.length) return;
+  if (!faces.length && !against.length) return;
+  const { reversed, undecided, kept } = faces.length ? byNeighbours(module, d, faces)
+    : { reversed: [], undecided: [], kept: [] };
+  reversed.push(...against);
+  const out = reversed.length ? turnFaces(d, new Set(reversed), false)
+    : { model: d, perm: Int32Array.from({ length: rowCount(d, 'coedge') }, (_, i) => i) };
+  return { model: out.model, perm: out.perm, reversed, againstSense: against, undecided, kept,
+    considered: faces.length + against.length };
+}
+
+/** The neighbours' votes on `faces` (looseSingleLoops'): the faces to reverse, those undecided, those settled. */
+function byNeighbours(module: GeomModule, d: BrepData, faces: number[]) {
   const g = new Geometry(module, new Uint8Array(d.buffer));
   const reversed: number[] = [], undecided: number[] = [], kept: number[] = [];
   try {
@@ -270,7 +316,5 @@ export function looseSides(module: GeomModule, d: BrepData): SideResult | undefi
   } finally {
     g.dispose();
   }
-  const out = reversed.length ? turnFaces(d, new Set(reversed), false)
-    : { model: d, perm: Int32Array.from({ length: rowCount(d, 'coedge') }, (_, i) => i) };
-  return { model: out.model, perm: out.perm, reversed, undecided, kept, considered: faces.length };
+  return { reversed, undecided, kept };
 }

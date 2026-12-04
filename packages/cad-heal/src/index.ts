@@ -34,7 +34,7 @@ import { type CoincidentResult, mergeCoincident } from './fix/coincident.ts';
 import { type TrimResult, trimOvershoots } from './fix/overshoot.ts';
 import { settleEnds } from './fix/settle.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
-import { looseSides, type SideResult } from './fix/side.ts';
+import { looseAgainstSense, looseFaces, looseSides, type SideResult } from './fix/side.ts';
 import { type JoinResult, joinSegments } from './fix/join.ts';
 import { type SenseResult, senseLoops } from './fix/sense.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
@@ -347,12 +347,14 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
         + `${wrong.length > 10 ? '; ...' : ''})` });
     }
   }
-  // Loose faces on spheres and tori given the side their neighbours say, last: on the faces as healed (no shell uses
-  // them, so no other fix turns them).
+  // Loose faces on spheres and tori given the side their neighbours say, and loose faces elsewhere whose loops run
+  // against their sense reversed, last: on the faces as healed (no shell uses them, so no other fix turns them). A part
+  // without loose faces measures nothing here.
   let loose: SideResult | undefined;
   if (fixes.has('looseSide')) {
     progress('looseSide');
-    loose = looseSides(geom, healed);
+    const lf = looseFaces(healed);
+    loose = looseSides(geom, healed, lf.length ? looseAgainstSense(await initOracle(), healed, lf) : []);
     if (loose) {
       looseSaid(healed, loose, diagnostics);
       // (Kept where none was reversed too: the faces it settled go in the analysis.)
@@ -643,16 +645,21 @@ function overshootSaid(r: TrimResult, diagnostics: Diagnostic[]): void {
 }
 
 /**
- * looseSide's diagnostics: a warning with the faces whose loops were reversed, an info with those no neighbour
- * decided (left as their loops have them).
+ * looseSide's diagnostics: a warning with the faces whose loops were reversed by their neighbours' side, one with those
+ * reversed for running against their sense, an info with those no neighbour decided (left as their loops have them).
  */
 function looseSaid(d: BrepData, r: SideResult, diagnostics: Diagnostic[]): void {
   const name = (f: number) => d.face.id[f] ? `#${d.face.id[f]}` : `row ${f}`;
   const list = (fs: number[]) => `${fs.slice(0, 10).map(name).join(', ')}${fs.length > 10 ? ', ...' : ''}`;
-  const n = r.reversed.length, u = r.undecided.length;
+  const against = new Set(r.againstSense), byNeighbours = r.reversed.filter((f) => !against.has(f));
+  const n = byNeighbours.length, u = r.undecided.length, a = r.againstSense.length;
   if (n) diagnostics.push({ severity: 'warning', message: `looseSide: ${n} loose ${n === 1 ? 'face' : 'faces'} on `
     + `spheres or tori whose one loop ran the other way from the side their neighbours say (Part 42 puts a face to its `
-    + `loop's left) given that side, ${n === 1 ? 'its loop' : 'their loops'} reversed: ${list(r.reversed)}` });
+    + `loop's left) given that side, ${n === 1 ? 'its loop' : 'their loops'} reversed: ${list(byNeighbours)}` });
+  if (a) diagnostics.push({ severity: 'warning', message: `looseSide: ${a} loose ${a === 1 ? 'face' : 'faces'} on `
+    + `surfaces not closed both ways whose loops ran against ${a === 1 ? 'its' : 'their'} sense (the region they bound `
+    + `the only bounded one there) given that region, ${a === 1 ? 'its loops' : 'their loops'} reversed: `
+    + `${list(r.againstSense)}` });
   if (u) diagnostics.push({ severity: 'info', message: `looseSide: ${u} loose ${u === 1 ? 'face' : 'faces'} on `
     + `spheres or tori with one loop left on the side ${u === 1 ? 'its loop says' : 'their loops say'} (no neighbour `
     + `with a region of its own decides): ${list(r.undecided)}` });

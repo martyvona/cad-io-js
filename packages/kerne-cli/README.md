@@ -161,9 +161,11 @@ Options:
                            trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
                            gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
                            vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
-                           with one loop on a sphere or torus the side away from its neighbours; poleClose closes a
-                           face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
-                           shorter than their tolerance, merging their vertices, removing a face left with none;
+                           with one loop on a sphere or torus the side away from its neighbours, and reverses the
+                           loops of a loose face on a surface not closed both ways that run against its sense;
+                           poleClose closes a face's loop left open at a pole through the pole; shortEdgeCollapse
+                           collapses edges shorter than their tolerance, merging their vertices, removing a face
+                           left with none;
                            sliverCollapse removes a face narrower than its tolerance along its whole length, its
                            sides made one edge; segmentJoin joins a curve-bounded face's boundary segments that meet
                            in another order or sense than the source gives; loopSense takes a face's free edge on
