@@ -127,25 +127,26 @@ Its cost, measured on the user's healed models meshed by OCCT: the records about
 
 ### The survey
 
-Every face judged as `tessellateScene` judges it (`classifyAll` and `wantsFallback` on each level's records, after join, fill and orient), each backend alone with no fallback, for each target and profile, healed, on a9's 654-part list (49,820 faces) and the user's models (2,811 parts, 141,102 faces). Counts only; (c) and (d) are unchecked for OCCT and SMLib, which favours them. The survey's script was checked with 12 planted bugs on a 20-part subset; (d)'s context wasn't exercised.
+Every face judged as `tessellateScene` judges it (`classifyAll` and `wantsFallback` on each level's records, after join, fill and orient), for each target and profile, healed, on a9's 654-part list (49,820 faces) and the user's models (2,811 parts, 141,102 faces): each backend alone with no fallback, and the default chain (tess-kerne with SMLib's fallback, chosen per face). Counts only; (c) and (d) are unchecked for OCCT and SMLib, which favours them. The survey's script was checked with 12 planted bugs on a 20-part subset; (d)'s context wasn't exercised. tess-kerne's and the chain's rows are from 2026-12-04 (tree 8a483e2c), OCCT's and SMLib's from 2026-11-29, not run again.
 
-At medium, faces in error (parts with any; under analysis, faces wanting the fallback), and faces past 2% of the oracle's area:
+At medium, faces in error (parts with any; under analysis, faces wanting the fallback), and faces past 2% of the oracle's area (under rendering):
 
 | | rendering | manufacturing | analysis | past 2% |
 |---|---|---|---|---|
-| 654, tess-kerne | 48 (21) | 149 (30) | 30,631 (1,147) | 129 |
+| 654, tess-kerne | 28 (15) | 54 (23) | 32,195 (1,844) | 120 |
 | 654, OCCT | 349 (25) | 406 (35) | 37,155 (2,474) | 334 |
 | 654, SMLib | 119 (32) | 412 (77) | 39,015 (2,462) | 303 |
-| models, tess-kerne | 16 (11) | 84 (36) | 80,507 (2,177) | 225 |
+| 654, chain | 3 (3) | 42 (16) | 29,263 (1,844) | 111 |
+| models, tess-kerne | 2 (1) | 40 (17) | 85,808 (2,708) | 144 |
 | models, OCCT | 48 (33) | 308 (67) | 109,119 (2,805) | 796 |
 | models, SMLib | 92 (54) | 380 (106) | 112,734 (2,805) | 928 |
+| models, chain | 0 | 18 (14) | 79,719 (2,705) | 144 |
 
-Coarse and fine, faces in error (rendering, manufacturing) and wanting the fallback (analysis), coarse / fine: the 654, tess-kerne 42 / 51, 147 / 209, 25,983 / 34,461; OCCT 377 / 351, 453 / 407, 32,981 / 40,677; SMLib 133 / 3,782, 343 / 3,874, 35,865 / 41,986. The models, tess-kerne 37 / 16, 139 / 723, 69,983 / 92,214; OCCT 114 / 54, 346 / 320, 104,513 / 114,230; SMLib 134 / 8,214, 615 / 8,399, 107,899 / 116,918 (SMLib's fine counts are six large parts out of memory). Triangles at medium (total, the median part's): the 654, tess-kerne 16.1 M (104), OCCT 23.7 M (92), SMLib 7.6 M (86); the models 24.1 M (1,974), 18.2 M (1,572), 19.6 M (1,968).
+Coarse and fine, faces in error (rendering, manufacturing) and wanting the fallback (analysis), coarse / fine: the 654, tess-kerne 26 / 32, 50 / 122, 28,468 / 34,996; OCCT 377 / 351, 453 / 407, 32,981 / 40,677; SMLib 133 / 3,782, 343 / 3,874, 35,865 / 41,986; the chain 2 / 3, 37 / 44, 25,431 / 32,527. The models, tess-kerne 24 / 5, 55 / 42, 78,860 / 95,710; OCCT 114 / 54, 346 / 320, 104,513 / 114,230; SMLib 134 / 8,214, 615 / 8,399, 107,899 / 116,918 (SMLib's fine counts are six large parts out of memory); the chain 3 / 1, 15 / 26, 71,655 / 90,674. Triangles at medium (total, the median part's): the 654, tess-kerne 16.2 M (104), OCCT 23.7 M (92), SMLib 7.6 M (86); the models 24.8 M (1,968), 18.2 M (1,572), 19.6 M (1,968).
 
-- **Rendering:** tess-kerne has the fewest faces in error at every profile on both sets; its largest class is (k), faces without triangles; on the models (b) at coarse.
-- **Manufacturing:** (a), the open edges, is tess-kerne's largest on the 654, at medium about OCCT's and below SMLib's; on the models far below both. (m), folds, is its largest on the models, most at fine.
-- **Analysis:** (f), the smallest angle, dominates every backend and grows with fineness, then (m) and (a). OCCT and SMLib also fail (g) on tens of thousands of faces; tess-kerne meshes to it.
-- **Folds at fine:** tess-kerne's under manufacturing on the models are concentrated on B-spline faces of a few parts, from the fine distance, not the edges' angle. Of the faces any run finds folded, most are B-splines and the rest mostly tori.
+- **Rendering:** tess-kerne has the fewest faces in error at every profile on both sets; its largest class is (k), faces without triangles, on the 654, and (b) at coarse on the models. The chain leaves 2 faces without triangles on the 654 at medium and none on the models.
+- **Manufacturing:** tess-kerne's largest classes are (a), the open edges, and (k) on the 654 (21 (k) and 20 (a) at medium, 80 (a) at fine), (a) on the models at medium and fine and (b) at coarse; (m), folds, is at most 11 faces in any run.
+- **Analysis:** (f), the smallest angle, dominates every backend and grows with fineness, then (g), the longest edge: tess-kerne misses (g) on about 3,000 faces of the 654 and 10,000 of the models, the longest edge inside the face. OCCT and SMLib miss (g) on tens of thousands of faces.
 
 ### Open
 
