@@ -15,6 +15,7 @@
 //     face listed (file, part, face, surface kind, class, cause or defect, whether the fallback meshes it).
 // Usage: node --max-old-space-size=12000 corpus_checks/kerne_models.ts [list, default test_corpus/models.txt]
 //   WORKERS=<n> workers per backend (default 4); CPU_MS=<ms> ours's limit per part in CPU time (default 600000)
+//   HEAL_ON=<fixes> healing's fixes on beyond the defaults (cad-heal's names or FIX_ALIASES')
 //   PLANT=hole  each file's first part's first face ours meshes emptied in ours's result and in the chain's mesh: it
 //               must be counted failed by ours ("not in our diagnostics") and as a hole after the fallback
 //   PLANT=part  each file's first part with faces left without a mesh after the chain: it must be counted among the
@@ -30,7 +31,7 @@ import type { Mesh, TessellationProgress, TessellationRequest, TessellationResul
   '../packages/cad-scene/src/index.ts';
 import { FallbackTessellator, MESH_PROFILES, tessellateScene } from '../packages/cad-scene/src/index.ts';
 import { BODY_KIND, type BrepData, decode, ITEM_KIND } from '../packages/cad-brep/src/index.ts';
-import { poolHealer } from '../packages/cad-heal/src/index.ts';
+import { fixesNamed, poolHealer } from '../packages/cad-heal/src/index.ts';
 import { healImported, importStep } from '../packages/step-import/src/index.ts';
 import { WorkerTessellator } from '../packages/tess-workers/src/node.ts';
 import { beyondRepair, failedCauses, KEPT_HEAD, keptDefects } from './kerne_causes.ts';
@@ -38,6 +39,11 @@ import { corpusFiles, shortName } from './corpus.ts';
 import { hostLine } from '../scripts/host.ts';
 
 const WORKERS = Number(process.env.WORKERS ?? 4);
+/** HEAL_ON=<fixes>: fixes turned on beyond the defaults. */
+const healOn = Object.fromEntries((process.env.HEAL_ON ?? '').split(',').filter(Boolean).flatMap((f) => {
+  if (!fixesNamed(f).length) throw new Error(`HEAL_ON: no fix named ${f}`);
+  return fixesNamed(f).map((x) => [x, true]);
+}));
 const CPU_MS = Number(process.env.CPU_MS ?? 600000);
 const PLANT = process.env.PLANT ?? '';
 const PROFILE = MESH_PROFILES.medium;
@@ -112,7 +118,8 @@ const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1
 
 console.log(await hostLine());
 console.log(`profile medium (linear ${PROFILE.linearDeflection} mm, angular ${PROFILE.angularDeflection}), healed, `
-  + `chain ours -> SMLib -> OCCT; WORKERS=${WORKERS} CPU_MS=${CPU_MS}${PLANT ? ` PLANT=${PLANT}` : ''}`);
+  + `chain ours -> SMLib -> OCCT; WORKERS=${WORKERS} CPU_MS=${CPU_MS}${PLANT ? ` PLANT=${PLANT}` : ''}`
+  + `${Object.keys(healOn).length ? ` HEAL_ON=${Object.keys(healOn).join(',')}` : ''}`);
 const pool = (pkg: string, cls: string, cpu?: number) => new WorkerTessellator({
   backend: { module: import.meta.resolve(`../packages/${pkg}/src/index.ts`), export: cls }, workers: WORKERS,
   timeoutMs: 4 * 3600e3, ...(cpu ? { cpuTimeoutMs: cpu } : {}) });
@@ -155,7 +162,7 @@ for (const f of corpusFiles(process.argv[2] ?? 'test_corpus/models.txt')) {
   let bytes = new Uint8Array(fs.readFileSync(f));
   if (/\.stpZ$/i.test(f)) bytes = new Uint8Array(zlib.gunzipSync(bytes));
   const { scene } = await importStep(bytes, { heal: { heal: false } });
-  await healImported(scene, { heal: { heal: true, concurrency: WORKERS,
+  await healImported(scene, { heal: { heal: true, concurrency: WORKERS, fixes: healOn,
     healer: poolHealer(kernePool, import.meta.resolve('../packages/cad-heal/src/index.ts')) } });
   process.stderr.write(`${name}: healed, meshing ${scene.parts.filter((p) => p.brep).length} parts\n`);
   ours.results.clear();

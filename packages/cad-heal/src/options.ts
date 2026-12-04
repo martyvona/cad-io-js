@@ -34,21 +34,24 @@
  * runs after vertexSplit, before the curves' fixes: a face whose one loop is one use of an edge between two vertices
  * within their tolerance of a pole closed through the pole by two lines (fix/close.ts). `shortEdgeCollapse` (off by
  * default) runs after poleClose: an edge shorter than its tolerance collapsed, its vertices merged, a face left with no
- * loop removed (fix/collapse.ts). (The order is also the healing row's bit order: a fix added goes last.)
+ * loop removed (fix/collapse.ts). `sliverCollapse` (off by default) runs after shortEdgeCollapse: a face narrower than
+ * its tolerance along its whole length removed, its long sides made one edge, its short ends collapsed to vertices
+ * (fix/sliver.ts). (The order is also the healing row's bit order: a fix added goes last.)
  */
 export const HEAL_FIXES = ['strayPole', 'pcurveMissingOnPlane', 'pcurveMissingOnElementary', 'pcurveMissingOnFreeForm',
   'pcurveReparam', 'pcurveReplace', 'pcurveEnds', 'edgeTolerance', 'vertexTolerance', 'orientShells', 'pcurveTight',
   'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide', 'poleClose',
-  'shortEdgeCollapse'] as const;
+  'shortEdgeCollapse', 'sliverCollapse'] as const;
 export type HealFix = (typeof HEAL_FIXES)[number];
 
 /**
  * The fixes off unless asked for: the pcurveMissing fixes, since the face API and the tessellator project a missing
  * p-curve on demand, and the healed model stores one only where healing changes its edge; and shortEdgeCollapse, since
- * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance.
+ * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance; and sliverCollapse,
+ * which moves topology by up to the tolerance too, until the user chooses its default.
  */
 export const FIXES_OFF_BY_DEFAULT: readonly HealFix[] = ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-  'pcurveMissingOnFreeForm', 'shortEdgeCollapse'];
+  'pcurveMissingOnFreeForm', 'shortEdgeCollapse', 'sliverCollapse'];
 
 /**
  * Names a host's settings take for several fixes at once (a viewer's healOn=, stepconv's --heal-on): `pcurveMissing`,
