@@ -33,7 +33,8 @@ Oracle::Impl::Impl(const uint8_t* buf, size_t size, Options o) : model(buf, size
   made_.assign(model.curves(), 0);
   lengths_.assign(model.edges(), Estimate{NAN, INFINITY, Status::unsupported});
   lengths_done_.assign(model.edges(), 0);
-  // Loose faces: face items, unless a shell uses them.
+  // Loose faces: face items, unless a shell uses them; their side in question only on a closed surface, unless
+  // looseSide settled it (below).
   loose.assign(model.faces(), false);
   const int items = model.rows(CBR_ITEM_KIND), uses = model.rows(CBR_FACE_USE_FACE);
   for (int i = 0; i < items; i++) {
@@ -44,11 +45,16 @@ Oracle::Impl::Impl(const uint8_t* buf, size_t size, Options o) : model(buf, size
     const int f = model.i32(CBR_FACE_USE_FACE)[i];
     if (f >= 0 && f < model.faces()) loose[f] = false;
   }
-  // The analysis's deviations of the p-curves healing made (an analysis of other rows ignored).
+  // The analysis's deviations of the p-curves healing made, and the loose faces looseSide settled (bit 4 its loop
+  // reversed, 8 kept as it ran); an analysis of other rows ignored.
   healedDeviation.assign(model.coedges(), NAN);
   closedOff.assign(model.coedges(), NAN);
-  if (cba_view v[CBA_COLUMN_COUNT]; o.analysis && cba_open(o.analysis, o.analysisSize, v) == 0
-      && static_cast<int>(v[CBA_COEDGE_PCURVE_FROM].count) == model.coedges()
+  cba_view v[CBA_COLUMN_COUNT];
+  const bool analysed = o.analysis && cba_open(o.analysis, o.analysisSize, v) == 0;
+  const bool settled = analysed && static_cast<int>(v[CBA_FACE_TURNED].count) == model.faces();
+  for (int f = 0; f < model.faces(); f++)
+    if (loose[f]) loose[f] = !(settled && (CBA_U8(v[CBA_FACE_TURNED])[f] & 12)) && closedBothWays(f);
+  if (analysed && static_cast<int>(v[CBA_COEDGE_PCURVE_FROM].count) == model.coedges()
       && static_cast<int>(v[CBA_COEDGE_DEVIATION].count) == model.coedges()) {
     for (int c = 0; c < model.coedges(); c++) {
       if (CBA_U8(v[CBA_COEDGE_PCURVE_FROM])[c] == CBA_PROVENANCE_HEALED) {
@@ -56,6 +62,24 @@ Oracle::Impl::Impl(const uint8_t* buf, size_t size, Options o) : model(buf, size
       }
     }
   }
+}
+
+bool Oracle::Impl::closedBothWays(int f) {
+  // (Closed as the face API takes the surface, in fact at the face's tolerance: periods, then pole lines and apexes as
+  // (isoU, at) pairs in the scratch; a direction without a period closed where two such lines fix it, at its ends.
+  // Not told: taken as closed, the face flagged.)
+  double info[2];
+  const int n = h < 0 ? -1 : cg_face_closure(h, f, info);
+  if (n < 0) return true;
+  const double* p = cg_scratch();
+  auto closed = [&](int isoU, double period) {
+    if (period > 0) return true;
+    double lo = INFINITY, hi = -INFINITY;
+    for (int k = 0; k < n; k++)
+      if (static_cast<int>(p[2 * k]) == isoU) lo = std::min(lo, p[2 * k + 1]), hi = std::max(hi, p[2 * k + 1]);
+    return hi > lo;
+  };
+  return closed(1, info[0]) && closed(0, info[1]);
 }
 
 Oracle::Impl::~Impl() {

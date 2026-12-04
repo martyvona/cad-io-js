@@ -458,6 +458,23 @@ test('a face item in no shell is loose; one a shell uses too isn\'t', { skip }, 
   assert.deepEqual(used.flags, []);
 });
 
+test('a loose face on a surface closed one way (a cone, its one apex) bounds one region: not loose', { skip },
+  async () => {
+    const b = new BrepBuilder();
+    const up = { origin: [0, 0, 5], axis: [0, 0, 1], xDir: [1, 0, 0] };
+    const cone = b.addSurface({ kind: 'cone', position: up, radius: 5, semiAngle: PI / 4 });
+    const v = b.addVertex({ point: [5, 0, 5] });
+    const e = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: up, radius: 5 }), start: v, end: v,
+      sameSense: true, range: [0, 2 * PI] });
+    // (Counter-clockwise about +z, the cone's normal outward and down: its left the part towards the apex.)
+    const face = b.addFace({ surface: cone, sameSense: true, loops: [{ kind: 'edge', bound: 'outer',
+      coedges: [{ edge: e, orientation: 'reversed' }] }] });
+    b.addItem({ kind: 'face', ref: face });
+    const m = await measure(b.finish());
+    assert.ok(!m.flags.includes('loose'), JSON.stringify(m));
+    assert.ok(Math.abs(m.area.value - PI * 5 * 5 * Math.SQRT2) < 1e-6 * m.area.value, JSON.stringify(m));
+  });
+
 /**
  * A hemisphere bounded by one great circle through both poles (the circle's crossings of the axis inside its one
  * edge, where u jumps by pi): area 2 pi R^2. The circle in the plane at angle phi through the axis, from (and to) a

@@ -95,7 +95,7 @@ Every measure is an **`Estimate`** `{ value, error, status }`: `error` an a post
 |---|---|---|
 | `orientation` | 1 | the loops' signed integral came out negative (loops against the face's sense): the absolute value is reported |
 | `sphereSide` | 2 | past half a sphere, or of a revolution closed by two poles: the area is known modulo the whole surface's, so loops the other way round give the complement; the smaller side is the likelier face |
-| `loose` | 4 | a face in no shell (a face item): nothing fixes which side of the surface its loops bound |
+| `loose` | 4 | a face in no shell (a face item) on a surface closed both ways (by periods, or by pole lines or apexes at both ends: a sphere, a torus), where its loops bound two regions and nothing fixes which is the face, unless healing's looseSide settled it (the analysis's face `turned` bit 4 or 8, read where `OracleOptions.analysis` is given); a loose face on any other surface bounds one region and is measured and trusted as a shelled one |
 | `winds` | 8 | a loop winds a period (round a torus's minor circle, a revolution's closed profile, a band round a tube). Where the surface is closed in the direction wound and the windings cancel, the area takes the seam's term and is a value, known modulo the whole surface's (a face against its sense then gives its complement, unflagged); elsewhere, and for moments and fluxes, unsupported with the reason |
 | `noLoops` | 16 | no edge loops: 0 on an open surface; a whole sphere, torus or closed revolution gets its whole area |
 | `offSurface` | 32 | a loop's point farther from the surface than 1e-2 of the loops' size (an edge not on its face) |
