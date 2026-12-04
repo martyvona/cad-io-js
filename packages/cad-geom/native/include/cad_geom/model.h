@@ -1,7 +1,7 @@
 // A read-only view of one part's B-rep buffer (packages/cad-brep/src/layout.ts, read through cad_brep.h): row counts
 // and typed access to each table's columns and its pools. It copies nothing: the buffer must outlive the view and
 // everything made from it (curves, surfaces). What a kind keeps in the pools: layout.ts's CURVE_LAYOUTS and
-// SURFACE_LAYOUTS; the parameterizations: docs/brep-reference.md.
+// SURFACE_LAYOUTS; the parameterizations: cad-brep's README.md.
 #pragma once
 
 #include <cmath>

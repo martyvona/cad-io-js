@@ -1,6 +1,6 @@
 # cad-heal: notes for its developers
 
-The rules cad-heal is built on, each with its main alternatives and why they weren't taken. The package's [README](../README.md) describes the pass and its API as built; [`reference-healers.md`](reference-healers.md) what OCCT's and SMLib's healers do, and kerne's `docs/brep-reference.md` the model healing works on. A rule marked "the user's decision" was put to the user and decided: don't reopen it without asking. Clean room: OCCT's and SMLib's healers are references for behaviour only (`docs/licensing.md`).
+The rules cad-heal is built on, each with its main alternatives and why they weren't taken. The package's [README](../README.md) describes the pass and its API as built; [`reference-healers.md`](reference-healers.md) what OCCT's and SMLib's healers do, and cad-brep's `README.md` the model healing works on. A rule marked "the user's decision" was put to the user and decided: don't reopen it without asking. Clean room: OCCT's and SMLib's healers are references for behaviour only (`docs/licensing.md`).
 
 ## The pass and where its results live
 
