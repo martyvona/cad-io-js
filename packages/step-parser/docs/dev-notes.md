@@ -13,5 +13,5 @@ For work on `step-parser`. What it does with files is in its [`README.md`](../RE
 
 ## Backlog
 
-- **Large files:** byte offsets are `Uint32Array` (4 GiB); 64-bit costs about 8 bytes per instance. On-demand range reading (`Blob.slice`, `fs.read` at an offset) would bound memory, with pass 1 chunked; the user wants large files in the browser as far as possible.
+- **Large files:** byte offsets are `Uint32Array` (4 GiB); 64-bit costs about 8 bytes per instance. On-demand range reading (`Blob.slice`, `fs.read` at an offset) would bound memory, with pass 1 chunked; the user wants large files in the browser as far as possible. Raw conversion (`step2json`) streaming too.
 - **Part 21 edition 3:** anchors, references and signatures are skipped with a warning; `@name` and `<uri>` values fail their instance's decode.
