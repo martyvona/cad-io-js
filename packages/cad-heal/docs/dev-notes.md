@@ -31,7 +31,7 @@ flowchart TD
 - **A healed model as a fresh source.** A healed model exported and imported again has no analysis, and healing it again should find nothing left to do. So the curves' fixes measure every p-curve the pass writes as they measure a kept one (its ends against its edge's vertices, its move onto the domain against the tolerance its own error grows its edge to), and after the topology fixes every edge's curve's ends and every use's p-curve's ends are measured again against their vertices (`src/fix/settle.ts`, said as "after the topology fixes: ..."). A few cases remain: see Open.
 - **No leak (decided).** At the end of `healPart`, and after putting the source's values back, the curve rows healing appended that nothing references are dropped and references renumbered (`compactCurves`, `src/compact.ts`); the source's rows are never dropped (a replaced source p-curve stays live through `givenPcurve`). A model healed again and again is the size of healing its source once with the last options.
 - **`HEAL_VERSION`.** Bumped whenever the same model and options heal to other bytes, so a model healed by another version heals again from its source instead of being taken as healed.
-- **Re-healing in place (decided).** kerne-gui heals again in place when its healing settings change, never loading the file again for it (`docs/viewer.md`).
+- **Re-healing in place (decided).** kerne-gui heals again in place when its healing settings change, never loading the file again for it (kerne-gui's `docs/dev-notes.md`).
 
 ## Tolerances
 
