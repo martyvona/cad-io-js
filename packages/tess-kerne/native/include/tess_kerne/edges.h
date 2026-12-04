@@ -16,7 +16,11 @@
 // doesn't wind (a hole) spans it, and then at the middle of the widest gap between all the loops' samples' values in
 // that direction (taken modulo the period, points at a pole left out); either only where every winding loop crosses
 // it once away from a pole (a vertex off its curve can take a loop back across; a loop through a pole crosses the
-// whole pole line there), else the next widest gap's. Each loop gets a sample where the cut crosses it.
+// whole pole line there), else the next widest gap's. Where no iso-line will do between two winding loops (a thread's
+// land between its flanks' helices), the cut leans: a line of constant slope in (u, v), slopes over a few periods
+// across the band tried first, then each long use's own. Each loop gets a sample where the cut crosses it. A change to
+// the edges that loses a crossing (a pole's ring emptying the span it lay in, for another face's fan) makes the cut
+// again, never through a span inside a ring.
 // Pseudo-edges are numbered after the model's edges.
 #pragma once
 
@@ -150,11 +154,12 @@ struct CoedgeSamples {
 
 /**
  * The uses without p-curves whose edges have 3D curves, by how they were sampled: through a projection within 0.05
- * x the deflection of their feet, through one at the edge's tolerance (the curve farther off its surface than
- * that), or by inversion (no projection ok).
+ * x the deflection of their feet (the tight tolerance), through one made within more than that (fitted near the
+ * feet past it, the curve farther off its surface, or at the edge's tolerance), or by inversion (no projection ok).
+ * Each use once, as it was last projected (EdgeMesh::loosen's again).
  */
 struct ProjectionCounts {
-  int withinMesh = 0, atEdgeTolerance = 0, byInversion = 0;
+  int withinMesh = 0, pastTight = 0, byInversion = 0;
   /** Of those placed, how many lay far off their surface (past offSurfaceLimit), on their feet's p-curve. */
   int farOff = 0;
 };

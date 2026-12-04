@@ -12,6 +12,39 @@ Fetch the corpus once with `../test_corpus/third_party/pull.sh`. The scripts fin
 
 `cache_check.ts` tessellates phase 0's per-part subsets instead: make them once with `make_subsets.ts` (the commands are in its header) into `../test_corpus/subsets/` (git-ignored).
 
+## Command lines
+
+From the repository's root, as each check is usually run (the others: `node --max-old-space-size=8192 corpus_checks/<check>.ts test_corpus/files.txt 1000`, the list, then the maximum file size in MB; several as a round: `node corpus_checks/round.ts [--list <file>] [--max-mb <n>] [--out <dir>] <check> ...`):
+
+```sh
+node corpus_checks/parser_corpus.ts
+node corpus_checks/parser_lenient_quotes.ts
+node corpus_checks/parser_bench.ts gkv311-opencascade-dataset/step/Median_cx-fs01_bicycle.stp
+node corpus_checks/writer_corpus.ts
+node corpus_checks/json_corpus.ts
+node corpus_checks/number_kinds.ts
+node corpus_checks/schema_corpus_check.ts > corpus_checks/schema_corpus_check.log
+node corpus_checks/schema_xdict.ts corpus_checks/schema_corpus_check.log
+node corpus_checks/bind_corpus.ts
+node corpus_checks/semantic_corpus.ts
+node corpus_checks/products_occt.ts test_corpus/files.txt 30
+node corpus_checks/validation_occt.ts test_corpus/files.txt 5
+node corpus_checks/subset_corpus.ts
+node corpus_checks/import_corpus.ts
+node corpus_checks/dangling_refs.ts
+node corpus_checks/scene_occt.ts test_corpus/files.txt 5
+node --max-old-space-size=8192 corpus_checks/backend_speed.ts test_corpus/files.txt 1000
+node corpus_checks/cache_check.ts
+node --max-old-space-size=8192 corpus_checks/weld_survey.ts test_corpus/files.txt 1000
+node corpus_checks/export_view.ts test_corpus/files.txt 1000
+node --max-old-space-size=12000 corpus_checks/roundtrip_corpus.ts test_corpus/files.txt 1000
+node --max-old-space-size=8192 corpus_checks/threejs_corpus.ts test_corpus/files.txt 1000
+node --max-old-space-size=8192 corpus_checks/gltf_corpus.ts test_corpus/files.txt 1000
+node --max-old-space-size=8192 corpus_checks/threemf_corpus.ts test_corpus/files.txt 1000
+node --max-old-space-size=8192 corpus_checks/stepconv_corpus.ts test_corpus/files.txt 1000
+node --max-old-space-size=12000 corpus_checks/step_roundtrip.ts test_corpus/files.txt 1000
+```
+
 ## The checks
 
 | Script | Step | What it does | Time |

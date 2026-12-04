@@ -174,7 +174,8 @@ Each `{ severity, message }`; none throws. In the order they're added:
 | warning | `<n> faces smaller than the part's tolerance fanned ... (fanUnderTolerance): #id, ...` | |
 | warning | `<n> faces overlapping themselves ... (meshCurls): #id, ...` | |
 | warning | `<n> faces failed with refinement stopped at their point cap` | |
-| info | `<n> uses without p-curves: ...` | where any use was projected at the edge's tolerance or inverted rather than projected within 0.05 x the deflection |
+| info | `<n> uses without p-curves: ...` | where any use was projected within more than 0.05 x the deflection (fitted near its feet past it, or at the edge's tolerance) or inverted |
+| info | `<n> faces whose boundary crossed itself in (u, v) ...: faces id, ...` | the faces whose uses were fitted again at their edges' tolerance (`EdgeMesh::loosen`) |
 | info | `<n> samples of uses traced sample by sample fell back on the global search ...` | |
 | info | `<n> boundary folds repaired in <m> faces ...` | a boundary point convex in (u, v) but turning the other way in 3D, moved onto its neighbours' chord within the tolerance |
 | info | `<n> faces bounded by holes only, meshed as their surface's natural extent less them ...` | |

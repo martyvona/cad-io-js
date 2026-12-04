@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrepBuilder } from '@ncotb/cad-brep';
+import fs from 'node:fs';
+import path from 'node:path';
+import { BrepBuilder, decode, openBrep, rowCount } from '@ncotb/cad-brep';
 import { box, cube } from '../../cad-brep/test/models.ts';
 import { quads } from './meshes.ts';
 import { areaMessage } from '../src/tessellate.ts';
@@ -300,4 +302,24 @@ test('the oracle on a sphere: a face over a hemisphere flagged (its loops bound 
     JSON.stringify(byArea[0]));
   assert.ok(byArea[1]!.ok && Math.abs(byArea[1]!.area - big) < 1e-6 && byArea[1]!.flags.includes('sphere-side'),
     JSON.stringify(byArea[1]));
+});
+
+test('trj6_k1-md-214 #10\'s cylinder #581, an edge across its closed B-spline\'s junction: measured once the '
+  + 'builder splits it there, as OCCT has it (3603.0)', () => {
+  const given = openBrep(new Uint8Array(fs.readFileSync(path.join(import.meta.dirname, 'data', 'trj6-junction.cbr'))));
+  assert.deepEqual(oracleMeasures(given).filter((m) => m.entityId === 581), []);
+  // (The model given to a builder again, row by row: the canonical model's rules applied.)
+  const b = new BrepBuilder(decode.part(given));
+  for (let k = 0; k < rowCount(given, 'curve'); k++) b.addCurve(decode.curve(given, k));
+  for (let k = 0; k < rowCount(given, 'surface'); k++) b.addSurface(decode.surface(given, k));
+  for (let k = 0; k < rowCount(given, 'vertex'); k++) b.addVertex(decode.vertex(given, k));
+  for (let k = 0; k < rowCount(given, 'edge'); k++) b.addEdge(decode.edge(given, k));
+  for (let k = 0; k < rowCount(given, 'face'); k++) b.addFace(decode.face(given, k));
+  for (let k = 0; k < rowCount(given, 'shell'); k++) b.addShell(decode.shell(given, k));
+  for (let k = 0; k < rowCount(given, 'body'); k++) b.addBody(decode.body(given, k));
+  for (let k = 0; k < rowCount(given, 'item'); k++) b.addItem(decode.item(given, k));
+  const split = b.finish();
+  assert.equal(rowCount(split, 'edge'), rowCount(given, 'edge') + 1);
+  const [m] = oracleMeasures(split).filter((x) => x.entityId === 581);
+  assert.ok(m && Math.abs(m.area - 3603.0) < 0.5, `${m?.area}`);
 });

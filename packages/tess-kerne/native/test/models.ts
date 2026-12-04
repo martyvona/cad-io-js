@@ -2432,7 +2432,8 @@ export function quarterDiscPatch(skew: boolean): BrepBuilder {
  * along the arc at radius 5 + `off` (the Bezier arc's poles), z wiggling by +/-0.5 at its inner poles, its tolerance
  * 0.01; the top the circle's arc at z = 10, the sides lines down to the bottom's ends. No p-curves. coarseProjection:
  * 0.004 off, farther off the surface than the mesh's projection tolerance (0.05 x a deflection of 0.01) but within
- * its own, so its use is projected at the edge's tolerance, the p-curve within 0.01 of its points' feet.
+ * its own, so its use (and the sides', which end at its ends) is fitted near its feet past the tight tolerance, the
+ * p-curve within 0.01 of its points' feet.
  */
 function offCylinder(off: number): BrepBuilder {
   const b = new BrepBuilder();
@@ -2465,6 +2466,11 @@ export const coarseProjection = (): BrepBuilder => offCylinder(0.004);
  * p-curve within that of its points' feet.
  */
 export const fineProjection = (): BrepBuilder => offCylinder(1e-4);
+/**
+ * The same 0.05 off: past its tolerance (0.01) but within 100 x it, so no projection is ok and its use (and the
+ * sides', off by as much at their ends) is placed by inversion.
+ */
+export const farProjection = (): BrepBuilder => offCylinder(0.05);
 
 /**
  * A quarter of bsplineTube's surface, u from 1 to 2 (its knots: (0, 2) to (-2, 0) round the axis), bounded by its two
@@ -3648,6 +3654,18 @@ function cut(file: string): BrepBuilder {
  */
 export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
 /**
+ * LMP1 #173233's B-spline #1082378 with every face sharing an edge with it, healed: at the profiles' edge angle (7.5
+ * degrees) two triangles turned as shipped at the boundary, each collapse of their corners leaving one of the
+ * triangles it touches turned, so only collapseTurned's sweeps that take fewer turned mend them.
+ */
+export const lmp1FewerTurned = (): BrepBuilder => cut('lmp1-fewer-turned.cbr');
+/**
+ * LMP1 #172427's B-spline #1039663 with every face sharing an edge with it, healed (#1039657 among them, its boundary
+ * crossing itself, failing): #1039663 meshed after EdgeMesh::loosen, at the profiles' edge angle 5 triangles turned
+ * after collapseTurned's first sweep, 3 after the sweeps taking fewer.
+ */
+export const lmp1FewerLeft = (): BrepBuilder => cut('lmp1-fewer-left.cbr');
+/**
  * bug24383 #11's B-spline faces #11252 and #11253, smaller than its uncertainty of 0.0508 (their boundaries crossing
  * themselves in (u, v)), with every face sharing an edge with them, unhealed.
  */
@@ -3688,6 +3706,31 @@ export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
  */
 export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
 /**
+ * trj5_s1-ug-214 #75's cylinder #695 with every face sharing an edge with it, healed: its loops wind round it, one a
+ * whole circle (edge row 0) whose vertex is the pole of the hemisphere #697 beside it; the cut first crosses that
+ * circle in its span next to the vertex, inside the pole's ring.
+ */
+export const ringCut = (): BrepBuilder => cut('trj5-ring-cut.cbr');
+/**
+ * trj5_k1-sh-203 #1489's cylinder #1481 with every face sharing an edge with it, healed: two whole circles at its
+ * ends, each through a pole of the sphere beside it, the cut first crossing both inside their rings.
+ */
+export const ringCutB = (): BrepBuilder => cut('trj5-ring-cut-b.cbr');
+/**
+ * trj6_k1-md-214 #10's cylinder #581 with every face sharing an edge with it, healed, as built before the builder split
+ * edges at closed curves' junctions: one of its loops runs along edge row 17, on a closed B-spline (closed in fact, its
+ * knots not in periodic form) whose given range [0.975, 0.105] runs against its sameSense, so across the curve's
+ * junction (10.6 mm; as an interval the other way, 70.6). Built again here, it's split there.
+ */
+export const junctionCut = (): BrepBuilder => cut('trj6-junction.cbr');
+/**
+ * 2.stp #342's cylinder #3172, healed: the land of a thread some 70 turns long, between a whole circle and a loop down
+ * one flank's helix, across the bottom and up the next, joined at the top by a line edge along the axis. No iso-line
+ * crosses each loop once; a line with the flanks' slope does, crossing the line edge, which spans over half a period
+ * of the sheared coordinate.
+ */
+export const threadSteep = (): BrepBuilder => cut('thread-steep.cbr');
+/**
  * bug24594 #13's cylinder #49 (radius 5), healed, alone: a thread's band between a circle and a loop of V notches
  * (each one edge down one flank's helix and up the next's, 4.8 radians round), no line along the axis crossing it
  * once; a line leaning with the helices crosses the band 13.5 radians round. Its area r times its loop's in (u, v),
@@ -3700,6 +3743,24 @@ export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
  * nearest, 0.55 mm along #550137) under a tolerance of 0.137, their chords crossing in (u, v).
  */
 export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
+/**
+ * LMP1 #172433's B-spline slivers #1039840 and #1039871 (healed), each 34.5 mm long, 0.005 to 0.04 mm wide under a
+ * tolerance of 0.29 and 0.245, pinched toward the surface's pole lines u = 0 and 1, where one unit of u spans the
+ * length and one of v the width. Their long sides cross in (u, v) near the pinches within the tolerance in 3D; on
+ * #1039871 they cross mid-length too, twisted in 3D (0.0008 mm apart at their nearest).
+ */
+export const pinchCut = (): BrepBuilder => cut('lmp1-pinch.cbr');
+/**
+ * bug32596 #113's face #145 (healed) alone: no tolerance of its own (the part's uncertainty 1e-14, so the floor,
+ * 5.9e-8), its edges' 6e-5 to 6.1e-4; two of its uses crossing in (u, v) where the curves come within their edges'
+ * tolerance of each other in 3D, past the face's.
+ */
+export const looseEdgesCut = (): BrepBuilder => cut('bug32596-loose-edges.cbr');
+/**
+ * bug32596 #113's face #281 (healed) alone: no tolerance of its own (the floor, 7e-9), one edge's 0.0018 and the
+ * others' 2.9e-4 to 7.2e-4; touches in later rounds' boundaries that only the loose edge's tolerance covers.
+ */
+export const oneLooseEdgeCut = (): BrepBuilder => cut('bug32596-one-loose-edge.cbr');
 /**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
  * two circles (tolerance 0.02): its circles small, at the coarse profile (0.2 mm) a sample beside a circle's vertex
@@ -3750,6 +3811,7 @@ export function underToleranceTriangles(): BrepBuilder {
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
 export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
+  lmp1FewerTurned, lmp1FewerLeft,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
   capBelow: () => cap(false, false, true),
@@ -3791,13 +3853,14 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   lanternSliver: () => lanternBand(0.3), meridianHemisphereLoose, offPoleRest: () => offPoleRest(),
   seamHemisphere: () => seamHemisphere(true), seamHemisphereBare: () => seamHemisphere(false),
   seamCone: () => seamCone(true), seamConeBare: () => seamCone(false),
-  offPoleRestLoose: () => offPoleRest(1e-3), wigglyBand, notchBand, bsplineTube, tubeQuarterPeriodUp, coarseProjection,
+  offPoleRestLoose: () => offPoleRest(1e-3), wigglyBand, notchBand, bsplineTube, tubeQuarterPeriodUp, coarseProjection, farProjection,
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut,
+  poleLoopsCut, spikeCut, ringCut, ringCutB, threadSteep, junctionCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

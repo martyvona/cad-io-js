@@ -11,7 +11,7 @@ import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from '@ncotb/c
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 23;
+const API_VERSION = 24;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -593,13 +593,19 @@ export class KerneTessellator implements Tessellator {
         + curled.map((i) => `#${i}`).join(', ') });
     }
     note('capped', 'failed with refinement stopped at their point cap');
-    // The uses without p-curves, by how they were sampled: [within 0.05 x the deflection, at the edge's tolerance,
-    // by inversion]; said where any fell back from the first.
+    // The uses without p-curves, by how they were sampled: [within 0.05 x the deflection, within more than that,
+    // by inversion]; said where any isn't the first.
     const pc = list('projections');
     if (pc.length === 3 && pc[1]! + pc[2]! > 0) {
       diagnostics.push({ severity: 'info', message: `${pc[0]! + pc[1]! + pc[2]!} uses without p-curves: ${pc[0]} `
-        + `projected within 0.05 x the deflection, ${pc[1]} at the edge's tolerance (the curve farther off its `
-        + `surface), ${pc[2]} by inversion (no projection ok)` });
+        + `projected within 0.05 x the deflection, ${pc[1]} past it (the curve farther off its surface), ${pc[2]} `
+        + 'by inversion (no projection ok)' });
+    }
+    const loosened = list('loosened');
+    if (loosened.length) {
+      diagnostics.push({ severity: 'info', message: `${loosened.length} faces whose boundary crossed itself in `
+        + `(u, v), their uses projected past 0.05 x the deflection fitted again at their edges' tolerance: faces `
+        + `${loosened.slice(0, 10).join(', ')}${loosened.length > 10 ? ', ...' : ''}` });
     }
     // The local steps of uses traced sample by sample that fell back on the global search (edges.h's TraceFallback):
     // said with the first few, [edge id, t, distance, why].

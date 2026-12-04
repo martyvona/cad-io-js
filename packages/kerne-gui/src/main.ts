@@ -1,4 +1,4 @@
-// The viewer's entry point. See README.md and docs/viewer.md.
+// The viewer's entry point. See README.md and docs/dev-notes.md.
 
 import './dispose-symbols.ts';
 import { buildAutomation } from './automation.ts';

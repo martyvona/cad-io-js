@@ -1608,10 +1608,13 @@ TEST_CASE("a curve's break at an end's point within rounding is that point: no s
   CHECK(em.face(0).status == cadgeom::Status::ok);
 }
 
-TEST_CASE("a projected use's inside samples at their points' feet, not the p-curve's: at the edge's tolerance or not") {
+TEST_CASE("a projected use's inside samples at their points' feet, not the p-curve's: past the tight tolerance or "
+  "not, counted so") {
   // coarseProjection's bottom edge, 0.004 off its cylinder under a tolerance of 0.01: fitted at the mesh's (5e-4),
   // its p-curve ok within the edge's, its samples polished to the feet, (atan2(y, x), z). fineProjection's, 1e-4 off,
-  // within the mesh's tolerance: polished the same. Neither falls back to a fit at the edge's tolerance.
+  // within the mesh's tolerance: polished the same. The first's three uses off the surface past the tight tolerance
+  // (the bottom and the sides, which end at its ends) counted as made past it, the second's none; loosened (fitted
+  // again at the edge's tolerance) those three move no count, and none of the second's is refitted.
   for (const char* name : {"coarseProjection", "fineProjection"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
@@ -1630,10 +1633,28 @@ TEST_CASE("a projected use's inside samples at their points' feet, not the p-cur
     if (!(worst <= 1e-9)) std::printf("  %s: a sample %.3g from its foot\n", name, worst);
     CHECK(worst <= 1e-9);
     CHECK(em.face(0).status == cadgeom::Status::ok);
+    const bool coarse = std::string(name) == "coarseProjection";
     const ProjectionCounts& pc = em.projections();
-    CHECK(pc.atEdgeTolerance == 0);
-    CHECK(pc.withinMesh > 0);
+    const int uses = pc.withinMesh + pc.pastTight + pc.byInversion;
+    CHECK_EQ(pc.pastTight, coarse ? 3 : 0);
+    CHECK_EQ(pc.byInversion, 0);
+    CHECK(uses > 0);
+    CHECK_EQ(em.loosen(0), coarse ? 3 : 0);
+    CHECK_EQ(em.loosen(0), 0);
+    CHECK_EQ(pc.pastTight, coarse ? 3 : 0);
+    CHECK_EQ(pc.withinMesh + pc.pastTight + pc.byInversion, uses);
   }
+  // farProjection's bottom, 0.05 off (5 x its tolerance): no projection ok, by inversion, with the sides that end at
+  // its ends; the top projected within the tight tolerance.
+  cadgeom::Model m = load("farProjection");
+  REQUIRE(m.ok());
+  EdgeOptions o;
+  o.deflection = 0.01;
+  EdgeMesh em(m, o);
+  const ProjectionCounts& pc = em.projections();
+  CHECK_EQ(pc.byInversion, 3);
+  CHECK_EQ(pc.withinMesh, 1);
+  CHECK_EQ(pc.pastTight, 0);
 }
 
 TEST_CASE("a use's given p-curve a whole period off its surface's own range, the surface closed in fact: used") {
@@ -1889,6 +1910,159 @@ TEST_CASE("a seam's vertices, each visited twice, keep their copies (seamPcurves
     FaceBoundary fb = em.face(0);
     CHECK(fb.status == cadgeom::Status::ok);
   }
+}
+
+namespace {
+
+/**
+ * Face f's cut crossings, (edge, parameter): its first loop is the cut's (FaceBoundary), from loop A's crossing round
+ * to it again, up the cut, then loop B from its crossing.
+ */
+std::vector<std::pair<int, double>> cutCrossings(const EdgeMesh& em, int f) {
+  std::vector<std::pair<int, double>> out;
+  const FaceBoundary fb = em.face(f);
+  if (fb.loops.empty() || fb.loops[0].empty()) return out;
+  const std::vector<BoundaryPoint>& L = fb.loops[0];
+  auto of = [&](const BoundaryPoint& q) {
+    return std::pair<int, double>{q.edgeIndex, em.edge(q.edgeIndex).t[q.sample]};
+  };
+  if (L[0].kind != BoundaryPoint::edgeSample) return out;
+  out.push_back(of(L[0]));
+  for (size_t j = 1; j < L.size(); j++)
+    if (L[j].kind == BoundaryPoint::edgeSample && of(L[j]) == out[0]) {
+      size_t k = j + 1;
+      while (k < L.size() && L[k].kind == BoundaryPoint::pseudoSample) k++;
+      if (k < L.size() && L[k].kind == BoundaryPoint::edgeSample) out.push_back(of(L[k]));
+      break;
+    }
+  return out;
+}
+
+/** Samples of the model's edges strictly inside one of their rings. */
+int samplesInRings(const EdgeMesh& em, int edges) {
+  int n = 0;
+  for (int e = 0; e < edges; e++)
+    for (const cadgeom::Range& g : em.edge(e).rings)
+      for (double t : em.edge(e).t) n += t > g.lo && t < g.hi;
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("a cut whose crossing a ring empties (EdgeMesh::cutRings, ringCut's cylinder #695): made again, the face "
+  "kept a domain, every crossing outside the rings, no pseudo-edge added; again after the edge is restored; rings "
+  "over a whole loop leave none to make, the face failing as makeCut says") {
+  cadgeom::Model m = load("ringCut");
+  REQUIRE(m.ok());
+  EdgeOptions o;
+  o.deflection = 0.1;
+  int f = -1;
+  for (int k = 0; k < m.faces(); k++)
+    if (m.u32(CBR_FACE_ID)[k] == 695) f = k;
+  REQUIRE(f >= 0);
+  std::vector<std::pair<int, double>> first;
+  {
+    EdgeMesh em(m, o);
+    REQUIRE(em.face(f).status == cadgeom::Status::ok);
+    first = cutCrossings(em, f);
+  }
+  REQUIRE(first.size() == 2);
+  // (Each loop's crossing alone, under a ring a quarter of its edge wide: the gaps there are the ring's.)
+  for (const auto& [e, t] : first) {
+    EdgeMesh em(m, o);
+    const int count = em.edgeCount();
+    const EdgeSamples saved = em.edge(e);
+    const double lo = std::min(saved.t.front(), saved.t.back()), hi = std::max(saved.t.front(), saved.t.back());
+    const double w = 0.125 * (hi - lo), a = std::max(lo, t - w), b = std::min(hi, t + w);
+    REQUIRE(em.cutRings({{e, a, b, true}}) == cadgeom::Status::ok);
+    const FaceBoundary fb = em.face(f);
+    if (fb.status != cadgeom::Status::ok) std::printf("  ringCut: edge %d's ring: %s\n", e, fb.cause.c_str());
+    CHECK(fb.status == cadgeom::Status::ok);
+    CHECK_EQ(samplesInRings(em, m.edges()), 0);
+    for (const auto& [e2, t2] : cutCrossings(em, f)) CHECK(!(e2 == e && t2 > a && t2 < b));
+    CHECK_EQ(em.edgeCount(), count);
+    // (Restored as before the ring: the cut made again where it now crosses no sample.)
+    em.restore(e, saved);
+    CHECK(em.face(f).status == cadgeom::Status::ok);
+    CHECK_EQ(em.edgeCount(), count);
+  }
+  // Rings over the whole of loop B's arcs (rows 2 and 4, where an iso-u cut crosses it), loop A's crossing kept: no
+  // cut to make again, the face failing, its stale cut not joined.
+  {
+    EdgeMesh em(m, o);
+    std::vector<RingCut> cuts;
+    for (int e : {2, 4}) {
+      const EdgeSamples& s = em.edge(e);
+      cuts.push_back({e, s.t.front(), s.t.back(), true});
+    }
+    REQUIRE(em.cutRings(cuts) == cadgeom::Status::ok);
+    const FaceBoundary fb = em.face(f);
+    CHECK(fb.status != cadgeom::Status::ok);
+  }
+  // A ring over the whole of the circle's one edge (row 0): no gap in that loop outside it.
+  EdgeMesh em(m, o);
+  const EdgeSamples& s0 = em.edge(0);
+  REQUIRE(s0.t.size() > 4);
+  REQUIRE(em.cutRings({{0, s0.t.front(), s0.t[s0.t.size() - 2], true}}) == cadgeom::Status::ok);
+  const FaceBoundary fb = em.face(f);
+  // (makeCut's own cause, its cut made again and failing, first.)
+  CHECK(fb.status != cadgeom::Status::ok);
+  CHECK(fb.cause.find("a winding loop's crossing of the cut") == std::string::npos);
+}
+
+TEST_CASE("a cut through a span from one edge's last sample into the next edge, the first edge ringed whole "
+  "(EdgeMesh::cutRings, ringCut's cylinder #695): the span isn't the ringed edge's, so the cut may cross there") {
+  cadgeom::Model m = load("ringCut");
+  REQUIRE(m.ok());
+  EdgeOptions o;
+  o.deflection = 0.1;
+  int f = -1;
+  for (int k = 0; k < m.faces(); k++)
+    if (m.u32(CBR_FACE_ID)[k] == 695) f = k;
+  REQUIRE(f >= 0);
+  EdgeMesh em(m, o);
+  REQUIRE(em.face(f).status == cadgeom::Status::ok);
+  // Line 1 ringed whole; arc 2, which line 1 runs into, ringed from its second sample on (in two rings, each span
+  // under half a period, so the loop still winds once): arc 2's only span outside a ring is its first, from the
+  // junction line 1 carries.
+  const EdgeSamples& line = em.edge(1);
+  const EdgeSamples& arc = em.edge(2);
+  REQUIRE(arc.t.size() > 3);
+  const size_t mid = arc.t.size() / 2;
+  const double l0 = line.t.front(), l1 = line.t.back(), a0 = arc.t.front(), a1 = arc.t[1], aMid = arc.t[mid];
+  const double aEnd = arc.t.back();
+  REQUIRE(em.cutRings({{1, l0, l1, true}, {2, aMid, a1, true}, {2, aEnd, aMid, true}}) == cadgeom::Status::ok);
+  REQUIRE(em.edge(2).t.size() <= 5);  // (its first two, the rings' ends, and the cut's crossing made again)
+  const FaceBoundary fb = em.face(f);
+  CHECK(fb.status == cadgeom::Status::ok);
+  bool onArc = false;
+  for (const auto& [e, t] : cutCrossings(em, f))
+    onArc = onArc || (e == 2 && t > std::min(a0, a1) && t < std::max(a0, a1));
+  CHECK(onArc);
+}
+
+TEST_CASE("a cut leaning with a thread's flanks (threadSteep's cylinder #3172): found, its crossing of the line edge "
+  "solved where the cut's line meets it, the face's loop in (u, v) crossing itself nowhere") {
+  cadgeom::Model m = load("threadSteep");
+  REQUIRE(m.ok());
+  EdgeOptions o;
+  o.deflection = 0.1;
+  EdgeMesh em(m, o);
+  const FaceBoundary fb = em.face(0);
+  REQUIRE(fb.status == cadgeom::Status::ok);
+  REQUIRE(fb.loops.size() == 1);
+  const std::vector<BoundaryPoint>& L = fb.loops[0];
+  const size_t n = L.size();
+  REQUIRE(n > 3);
+  auto side = [](Vec2 a, Vec2 b, Vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
+  int crossings = 0;
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = i + 2; j < n; j++) {
+      if (i == 0 && j == n - 1) continue;
+      const Vec2 a = L[i].uv, b = L[(i + 1) % n].uv, c = L[j].uv, d = L[(j + 1) % n].uv;
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) crossings++;
+    }
+  CHECK(crossings == 0);
 }
 
 TEST_CASE("a cut's line in (u, v), iso or leaning (detail::IsoGeom): its derivative as the surface's by finite "

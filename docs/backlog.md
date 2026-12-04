@@ -1,6 +1,6 @@
 # Backlog
 
-Known work not yet scheduled. What is planned, in order, is the README's Roadmap. Work that belongs to one package is in that package's `docs/dev-notes.md`, under "Backlog"; this list holds the rest: new formats, work across packages, the viewer's, the tests', and open questions.
+Known work not yet scheduled. What is planned, in order, is the README's Roadmap. Work that belongs to one package is in that package's `docs/dev-notes.md`, under "Backlog"; this list holds the rest: new formats, work across packages, the tests', and open questions.
 
 ## Each package's
 
@@ -9,6 +9,7 @@ Known work not yet scheduled. What is planned, in order, is the README's Roadmap
 - Our kernel: [tess-kerne](../packages/tess-kerne/docs/dev-notes.md), [cad-heal](../packages/cad-heal/docs/dev-notes.md), [cad-geom](../packages/cad-geom/docs/dev-notes.md), [cad-oracle](../packages/cad-oracle/docs/dev-notes.md).
 - The other backends: [kerne-occt](../packages/kerne-occt/docs/dev-notes.md), [kerne-smlib](../packages/kerne-smlib/docs/dev-notes.md).
 - Exporters: [gltf-export](../packages/gltf-export/docs/dev-notes.md), [3mf-export](../packages/3mf-export/docs/dev-notes.md).
+- The viewer: [kerne-gui](../packages/kerne-gui/docs/dev-notes.md).
 
 ## Formats
 
@@ -23,19 +24,14 @@ The research behind these is in [`file_format_research.md`](file_format_research
 - A strict mode for bit-identical results across platforms, at a cost in speed and complexity ([tess-kerne's dev notes](../packages/tess-kerne/docs/dev-notes.md): what differs and the fixes measured; [cad-geom's](../packages/cad-geom/docs/dev-notes.md)).
 - The TypeScript interrogation still sampled, moved onto cad-geom or kept with its limits stated: cad-brep's `nearestParam` (at runtime through `edgeParams` and trims, so `faceOutlines`), `nearestParams`, step-import's seam and coinciding p-curve judgements, cad-scene's area oracle and the corpus checks' `area_oracle.ts` (where each is used and how it fails: cad-brep's dev notes). cad-geom is the rigorous core these would call (inversion and projection with stated certainty, the face API, point classification through cad-oracle; what it still lacks for full rigour: its dev notes).
 
-## Viewer
-
-- An option to switch ambient occlusion from N8AO to three.js's `GTAOPass` (no dependency), to compare.
-- Optional `three-mesh-bvh` for faster raycasting on large meshes, now only where a zoom gesture turns about (picking is by ids drawn off screen) (more complexity; less reliable on some mobile GPUs).
-- Several files open at once, each a top node of the tree named after its file (the viewer opens one model at a time).
-- Layers in use: `Scene.layers` is read from STEP (names, visibility, member parts and faces) but nothing uses it yet. The viewer showing layers, hiding the members of invisible layers (as OCCT and CAD viewers do), and the exporters carrying layers in our own extras, so they survive round trips (the importers of glTF, three.js JSON and 3MF give none today).
-- The viewer's healing limited to the parts it meshes: Heal B-reps heals every part with a B-rep (cad-heal's `healScene`), while the model worker meshes only the parts placed in the tree (`model-load.ts`'s `meshable`), so a part no product places would be healed and never drawn (its B-rep model also stays in the worker, never handed to the page). The STEP importer makes a part of every shape representation with geometry, placed or not; none of the corpus's STEP files under 30 MB has one.
-
 ## Tests and checks
 
-- Checks that pass or fail with the machine's load, to be made deterministic (a condition waited for, not a time; or timings measured relative to a calibration): the viewer's browser check "zoom while loading" ("zoomed more than once a second") and "step ids" ("select by id") have failed in full runs under load and passed alone; "replay in real time" ("the pause cut", its steps late against the recording's times) has failed alone under load, not yet run on an idle machine. Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export").
-- The viewer on iOS itself: Mobile Safari in the iOS Simulator (Xcode and its iOS runtimes, macOS only), driven by safaridriver or Appium, running `safari-check.ts`'s checks and phone-specific ones (touch, the phone's viewport, a phone's memory and worker limits); today's Safari check runs desktop Safari, the same WebKit engine.
+- Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export"): to be made deterministic. (The viewer's load-sensitive checks: kerne-gui's dev notes.)
 - `backend_speed.ts` and `cache_check.ts` run again and their logs committed, with low power mode off and the CPU idle.
+
+## Documentation
+
+- A live documentation site: a subset of the Markdown documents published, with PDFs of them made by `scripts/md2pdf.sh` (Typst, pinned) as the viewer's builds once made the README's and the STEP tutorial's.
 
 ## Open questions
 

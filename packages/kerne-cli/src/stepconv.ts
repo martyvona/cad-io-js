@@ -1,5 +1,5 @@
-// stepconv: STEP (Part 21, or gzipped .stpZ) to a tessellated format, or to STEP again. See the kerne README
-// (Command-Line Tools) and each output format's package README.
+// stepconv: STEP (Part 21, or gzipped .stpZ) to a tessellated format, or to STEP again. See the package's README.md
+// and each output format's package README.
 //
 //   import (step-import) -> heal the parts' models (cad-heal, --heal: in the pool's workers, or one without a backend
 //   when nothing is meshed) -> tessellate each part (a backend, in a tess-workers pool unless --workers 0, cached with
