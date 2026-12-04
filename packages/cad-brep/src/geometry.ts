@@ -1,11 +1,11 @@
-// Evaluation of a B-rep's curves and surfaces by Part 42's parameterizations (docs/brep-model.md, rule 1): points and
-// first derivatives, natural parameter ranges and periods, and closed-form inverses (a point's parameters) for the
-// kinds that have them, nearest-point search for the rest. Built once per row (an evaluator decodes its row) and
-// called many times. B-splines by Piegl and Tiller (The NURBS Book, A2.1 and A2.3), rational ones through homogeneous
-// coordinates. Where Part 42's parameterization isn't known to us or unused by OCCT, the choice is said: a polyline's
-// segment k runs over [k, k + 1] (as OCCT reads it), a composite curve's segment k over [k, k + 1] mapped linearly onto
-// the segment's own range, an offset curve is OCCT's (the basis plus d times the unit of tangent x reference direction;
-// in 2D of the tangent turned -90 degrees). Swept surfaces with a directrix aren't evaluated.
+// Evaluation of a B-rep's curves and surfaces by Part 42's parameterizations (README.md, "Rules every model keeps"):
+// points and first derivatives, natural parameter ranges and periods, and closed-form inverses (a point's parameters)
+// for the kinds that have them, nearest-point search for the rest. Built once per row (an evaluator decodes its row)
+// and called many times. B-splines by Piegl and Tiller (The NURBS Book, A2.1 and A2.3), rational ones through
+// homogeneous coordinates. Where Part 42's parameterization isn't known to us or unused by OCCT, the choice is said: a
+// polyline's segment k runs over [k, k + 1] (as OCCT reads it), a composite curve's segment k over [k, k + 1] mapped
+// linearly onto the segment's own range, an offset curve is OCCT's (the basis plus d times the unit of tangent x
+// reference direction; in 2D of the tangent turned -90 degrees). Swept surfaces with a directrix aren't evaluated.
 
 import type { BrepData } from './data.ts';
 import { curve as decodeCurve, surface as decodeSurface } from './decode.ts';
@@ -35,7 +35,7 @@ export interface SurfaceEvaluator {
   point(u: number, v: number): Vec;
   /** The partial derivatives. */
   d1(u: number, v: number): [Vec, Vec];
-  /** A point's parameters, in closed form, for planes, cylinders, cones, spheres and tori (and trims and offsets of
+  /** A point's parameters, in closed form, for planes, cylinders, cones, spheres and tori (and rectangular trims of
    * them); undefined where there's no closed form or the point is on an axis. */
   params?(p: Vec): [number, number] | undefined;
   /** Knot spans in u and v (B-spline surfaces), for nearest-point search's grid. */

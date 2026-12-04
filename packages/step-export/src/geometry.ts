@@ -1,6 +1,6 @@
 // A part's B-rep model (cad-brep) as STEP geometry and topology (Part 42, as AP242 has it): one shape representation of
 // the model's items, with its context (length unit, radians, uncertainty), as step-parser's instances. Lengths are
-// written in the unit asked for (the model's millimetres divided by it; docs/brep-reference.md lists them), p-curves
+// written in the unit asked for (the model's millimetres divided by it; cad-brep's README.md lists them), p-curves
 // scaled as their surfaces' parameters are: a 2D curve is written once per scale its uses need, a conic or offset
 // p-curve whose surface's parameters scale unequally (a cylinder's or cone's, in a unit not millimetres) left out. The
 // model's rows keep their source ids (`#` ids), new entities (points, directions, placements, surface curves, loops,

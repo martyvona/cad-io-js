@@ -212,7 +212,7 @@ export interface FaceMeasures {
 export type BrepFormat = 'step' | 'iges' | 'brep';
 
 /**
- * A part's exact geometry: its B-rep model, parsed at import into one buffer (cad-brep; docs/brep-model.md), what
+ * A part's exact geometry: its B-rep model, parsed at import into one buffer (cad-brep, its README.md), what
  * backends mesh and exporters write. Nothing in it refers to the source file, which its importer's caller can drop.
  */
 export interface Brep {
@@ -269,7 +269,8 @@ export interface Lod {
   records?: FaceRecords;
   /**
    * The target it was made for (tessellateScene's `target`: its name), where one was given: its meshing limits asked
-   * and its faces in error withheld. A target's level answers only that target (chooseLod).
+   * and its faces in error withheld. chooseLod takes it as an exact match only for that target; by deflection alone it
+   * may take any level.
    */
   target?: string;
   /** The faces withheld from `mesh`, in error under `target` (their records still in `records`), by id. */

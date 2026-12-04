@@ -1,5 +1,5 @@
 // Lines and conics (circles, ellipses, hyperbolas, parabolas), 2D and 3D, by ISO 10303-42's parameterizations as
-// docs/brep-reference.md gives them. Each is the placement's origin plus a combination of its x and y with
+// cad-brep's README.md gives them. Each is the placement's origin plus a combination of its x and y with
 // coefficients in t (a cos t, b sin t; a cosh t, b sinh t; f t^2, 2 f t), so every derivative is the same combination
 // of the coefficients' derivatives, exact to any order, and the origin enters the point alone. Bounds in closed form:
 // a coordinate of a conic is A cos t + B sin t (extremes where t = atan2(B, A) + j pi), A cosh t + B sinh t (one

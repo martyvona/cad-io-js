@@ -42,5 +42,10 @@ Conclusions as of 2026-11-14 (`corpus_checks/smlib_occt.log`, medium, against OC
 ## Backlog
 
 - **P-curve-only edges** (one part in the corpus, `bug22871_null-swept-curve.stp` #10): a 3D curve from one of its p-curves. Sampled to the deflection it reads as off both faces at SMLib's zone tolerance (about 10,000 times finer), for the healer to widen tolerances or refuse the face; so either sampled to the zone tolerance (or a B-spline fitted), or the p-curve itself as an exact curve on the surface (`SmCrvOnSurf`, in SMLib's parameterization: the same for B-spline surfaces, not linear in general for elementary ones).
-- SMLib's exact-area errors over 5 %: not yet classified.
+- SMLib's exact-area errors over 5 %: not yet classified; once trusted, its exact areas as a second area oracle for B-spline and swept faces.
+- **Kinds not built:** Part 42's swept surfaces (surface-curve and fixed-reference), composite and offset edge curves.
+- **Memory:** about 6 kB a triangle; parts past 2 GB fail.
+- **Open edges left** (an error per part): the known causes under "The retry and the stitch"; edges a closed shell shares with another shell are left unjoined, for the importer to normalize such shells.
+- **The scale option and the larger retries** to measure again now that lengths are millimetres at load.
+- **`as1_motor.step` #7316** crashes SMLib ("memory access out of bounds"), as imported and healed alike when run alone, yet has meshed as imported in a pool worker that ran other parts first: an outcome that depends on the worker's history, which matters for the default fallback (a part's result shouldn't depend on what its worker did before; `corpus_checks/README.md`'s `heal_effect` row counts its 20 faces as noise). Not looked into.
 - **Maintenance:** usd-brep 1.0.1 (2026-10-21) had nothing since when last checked (2026-11-11); no contributions accepted.

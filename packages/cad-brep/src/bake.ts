@@ -1,5 +1,5 @@
 // A whole model at a transform: its rows given to a builder again, every item at the transform, so the builder bakes
-// it (docs/brep-reference.md, "Transforms"): what the scene's stretched copies of a part are made with.
+// it (README.md, "Transforms"): what the scene's stretched copies of a part are made with.
 
 import { BrepBuilder } from './builder.ts';
 import { type BrepData, rowCount } from './data.ts';

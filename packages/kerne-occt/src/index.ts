@@ -133,7 +133,7 @@ async function wasmId(bytes: BufferSource): Promise<string> {
 }
 
 /**
- * How OCCT gets a part (docs/brep-model.md, phase 7): 'native', the model's buffer built into OCCT's shapes by our
+ * How OCCT gets a part (docs/dev-notes.md): 'native', the model's buffer built into OCCT's shapes by our
  * builder (native/occt_build.cpp), healed as the STEP reader heals; 'step', the model written as STEP (by step-export's
  * StepTessellator, before this) and read by OCCT's STEP reader, kept as the native route's oracle. A part using a kind
  * the builder doesn't build fails with an error naming it.

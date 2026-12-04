@@ -39,7 +39,7 @@ In a browser, the backend's module is fetched by each worker, and the pool's res
 
 ## Limits
 
-- **Timeouts:** 120 s by default (cad-scene's `DEFAULT_TIMEOUT_MS`, which `stepconv` and the viewer use too). The slowest parts in kerne's test corpus take about a minute with OCCT at the medium profile, so slower machines or finer settings may time them out; `cpuTimeoutMs` makes the limit independent of the host's load where there's thread CPU time (Node).
+- **Timeouts:** 120 s by default (`DEFAULT_TIMEOUT_MS`, exported here, which `stepconv` and the viewer use too). The slowest parts in kerne's test corpus take about a minute with OCCT at the medium profile, so slower machines or finer settings may time them out; `cpuTimeoutMs` makes the limit independent of the host's load where there's thread CPU time (Node).
 - **Workers:** cores - 1 by default; each backend's module single-threaded, one per worker, the pool giving the parallelism.
 - **Memory:** a worker is replaced when its backend's memory passes `maxMemoryBytes` (default 256 MiB; a restart costs about 250 ms), as WebAssembly memory never shrinks.
 

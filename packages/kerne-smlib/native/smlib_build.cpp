@@ -1,7 +1,7 @@
 // The builder: a part's cad-brep buffer (cad_brep.h) as SMLib B-reps, through SMLib's flattened B-rep tables
 // (SmBrepData) and SmBrep::MakeTopologyFromData, which links the topology and heals, the healer's last steps making
 // each coedge's (u, v) trim from its 3D edge and the face's surface (unhealed, the tessellator makes them as it needs
-// them; packages/cad-heal/docs/reference-healers.md). Written from docs/brep-reference.md (the model) and SMLib's
+// them; packages/cad-heal/docs/reference-healers.md). Written from cad-brep's README.md (the model) and SMLib's
 // headers and documentation (third_party/usd-brep: source/SMLib/inc, .agents/skills/smlib-brep-model).
 //
 // What SMLib needs that the model doesn't say, and how it's made here:
@@ -121,7 +121,7 @@ struct Model
   int edgeEnd(int e) const { return CBR_I32(v[CBR_EDGE_END])[e]; }
   bool edgeSameSense(int e) const { return CBR_U8(v[CBR_EDGE_SAME_SENSE])[e] != 0; }
   // An edge of no length the model keeps in a loop: without a 3D curve, from a vertex to itself (the model drops
-  // the degenerate edges its sources flag: docs/brep-reference.md, "The canonical model"; a file's curveless edge at
+  // the degenerate edges its sources flag: cad-brep's README.md, "The canonical model"; a file's curveless edge at
   // a pole or an apex isn't flagged).
   bool edgeDegenerate(int e) const { return edgeCurve(e) < 0 && edgeStart(e) >= 0 && edgeStart(e) == edgeEnd(e); }
   int coedgeEdge(int c) const { return CBR_I32(v[CBR_COEDGE_EDGE])[c]; }
@@ -473,7 +473,7 @@ private:
   }
 
   // A closed B-spline row's period: in periodic form (unclamped, its last `degree` poles its first), or clamped (as
-  // the model has every B-spline: docs/brep-reference.md, "The canonical model") with its last pole its first, its
+  // the model has every B-spline: cad-brep's README.md, "The canonical model") with its last pole its first, its
   // range's length (an edge's range past the range's end runs on past its seam); else 0.
   // clamped: set to which form.
   double periodOf(int c, bool* clamped = nullptr) const
@@ -1685,7 +1685,7 @@ void Builder::buildSheet(const std::vector<int>& faceRows, const std::vector<dou
       if (m.loopKind(l) == CBR_LOOP_VERTEX) { fo.vertexLoops.push_back(m.loopFirst(l)); continue; }
       std::vector<Use> uses;
       // A loop of segments: consecutive ones joined at a vertex made midway between their ends (the consumer's to
-      // join: docs/brep-reference.md), one alone closed on itself.
+      // join: cad-brep's README.md), one alone closed on itself.
       if (m.loopKind(l) == CBR_LOOP_EDGE) {
         int n = m.loopCount(l), without = 0;
         for (int k = 0; k < n; k++) if (m.edgeStart(m.coedgeEdge(m.loopFirst(l) + k)) < 0) without++;

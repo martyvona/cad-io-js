@@ -14,12 +14,12 @@ ES modules only; Node 24.6 or later, or a browser through a bundler (Vite with [
 
 ## Usage
 
-A part's B-rep model (`cad-brep`) as STEP: `stepPart(model)` writes it as a Part 21 file holding one shape representation of its items, with its context (millimetres, or `{ unit }`'s, radians, the uncertainty), in chunks as they are pulled; `stepPartBytes` as one array; `stepGeometry` gives the instances themselves. It is what a backend that reads STEP (OCCT) meshes in place of the source file's subset, and the geometry the STEP exporter writes ([`docs/brep-model.md`](https://github.com/ncotb/kerne/blob/main/docs/brep-model.md), phases 4 and 6). The model's rows keep their source `#` ids; new entities (points, placements, surface curves, loops, units) are numbered after the largest; Part 42's general forms are written (explicit knots, `SURFACE_CURVE` and `SEAM_CURVE` where edges' uses have p-curves, `ADVANCED_FACE` where its rules hold, else `FACE_SURFACE`, `CURVE_BOUNDED_SURFACE` for faces whose edges have no vertices). What the source lacked (an edge's vertex or curve) is written unset, as it had it; what STEP can't hold (tolerances per entity, parameter ranges) is a diagnostic; a baked copy is written as entities of its own. The same model gives the same bytes.
+A part's B-rep model (`cad-brep`) as STEP: `stepPart(model)` writes it as a Part 21 file holding one shape representation of its items, with its context (millimetres, or `{ unit }`'s, radians, the uncertainty), in chunks as they are pulled; `stepPartBytes` as one array; `stepGeometry` gives the instances themselves. It is what a backend that reads STEP (OCCT's STEP route) meshes, and the geometry the STEP exporter writes ([the dev notes](https://github.com/ncotb/kerne/blob/main/packages/step-export/docs/dev-notes.md)). The model's rows keep their source `#` ids; new entities (points, placements, surface curves, loops, units) are numbered after the largest; Part 42's general forms are written (explicit knots, `SURFACE_CURVE` and `SEAM_CURVE` where edges' uses have p-curves, `ADVANCED_FACE` where its rules hold, else `FACE_SURFACE`, `CURVE_BOUNDED_SURFACE` for faces whose edges have no vertices). What the source lacked (an edge's vertex or curve) is written unset, as it had it; what STEP can't hold (tolerances per entity, parameter ranges) is a diagnostic; a baked copy is written as entities of its own. The same model gives the same bytes.
 
 ```ts
 import { stepPartBytes } from '@ncotb/step-export';
 
-// `d`: a part's model (cad-brep), such as the disc of cad-brep's example in the kerne README.
+// `d`: a part's model (cad-brep), such as the disc of [cad-brep's README](https://github.com/ncotb/kerne/blob/main/packages/cad-brep/README.md)'s example.
 const { data, rootId, diagnostics } = stepPartBytes(d);
 console.log(rootId, data.length, diagnostics);  // 31 1187 []
 // #12=CIRCLE('',#33,5.);
@@ -27,7 +27,7 @@ console.log(rootId, data.length, diagnostics);  // 31 1187 []
 // #31=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#48),#32);
 ```
 
-`exportStep(scene, opts)` writes a whole scene as a STEP file, what `step-import` reads written back, so a file read, written and read again keeps its tree, names, placements, colours and hidden placements: AP242 (`schema: 'ap214'` for older readers), a product per component and per leaf product, placements as assembly occurrences (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`, its `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and an `ITEM_DEFINED_TRANSFORMATION`), each part's B-rep model with its source ids, everything in one length unit (`unit`, millimetres per unit: by default the scene's `sourceUnit`, else millimetres), colours as the CAx-IF practices have them (parts', faces', transparency, per-placement colours and visibility as context-dependent styles, layers, `INVISIBILITY`), external references, the header from the scene's file metadata; parts without a B-rep (from a mesh format, or a STEP file's tessellated geometry) as AP242 tessellated geometry, and with `meshes: true` each B-rep part's mesh beside it. Placements are rigid in STEP: a mirror or a scale is written as its rotation, with a warning. In chunks, deterministic (no time stamp unless given); its diagnostics complete once the chunks are read. Its rules and checks: [`docs/brep-model.md`](https://github.com/ncotb/kerne/blob/main/docs/brep-model.md), phase 6.
+`exportStep(scene, opts)` writes a whole scene as a STEP file, what `step-import` reads written back, so a file read, written and read again keeps its tree, names, placements, colours and hidden placements: AP242 (`schema: 'ap214'` for older readers), a product per component and per leaf product, placements as assembly occurrences (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`, its `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and an `ITEM_DEFINED_TRANSFORMATION`), each part's B-rep model with its source ids, everything in one length unit (`unit`, millimetres per unit: by default the scene's `sourceUnit`, else millimetres), colours as the CAx-IF practices have them (parts', faces', transparency, per-placement colours and visibility as context-dependent styles, layers, `INVISIBILITY`), external references, the header from the scene's file metadata; parts without a B-rep (from a mesh format, or a STEP file's tessellated geometry) as AP242 tessellated geometry, and with `meshes: true` each B-rep part's mesh beside it. Placements are rigid in STEP: a mirror or a scale is written as its rotation, with a warning. In chunks, deterministic (no time stamp unless given); its diagnostics complete once the chunks are read. Its rules and checks: [the dev notes](https://github.com/ncotb/kerne/blob/main/packages/step-export/docs/dev-notes.md).
 
 ```ts
 import fs from 'node:fs';
@@ -42,7 +42,7 @@ console.log(diagnostics);  // []
 
 ## More
 
-The [kerne README](https://github.com/ncotb/kerne#readme) has the architecture, the tools and the other packages.
+The [kerne README](https://github.com/ncotb/kerne#readme) has the architecture, the tools and the other packages. Notes for working on this package (why it writes as it does, its checks): [`docs/dev-notes.md`](https://github.com/ncotb/kerne/blob/main/packages/step-export/docs/dev-notes.md), in the repository.
 
 ## License
 

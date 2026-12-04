@@ -1,4 +1,4 @@
-// The builder's baking of transforms and instances (docs/brep-reference.md), checked through the evaluators, not
+// The builder's baking of transforms and instances (README.md, "Transforms"), checked through the evaluators, not
 // transform.ts's per-kind rules: every baked curve at t is T of the original at t, every surface point T of one on the
 // original, every p-curve through its surface T of the original's, every face's normal Q times the original's, every
 // coedge's side of its face the same; ids kept where a row is drawn once, fresh with a table of copies where several

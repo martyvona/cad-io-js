@@ -1,5 +1,5 @@
 // Closed forms of each curve and surface kind to second derivatives, in Part 42's parameterizations as
-// docs/brep-reference.md gives them, written from those definitions (not from geometry.ts): the facts' source.
+// the package's README.md gives them, written from those definitions (not from geometry.ts): the facts' source.
 
 import { type CurveEval, type SurfaceEval } from './maker.ts';
 import { add, cross, dot, lin, mul, type V } from './vec.ts';

@@ -1,7 +1,7 @@
-// What curves, surfaces and representations the corpus's STEP files use (docs/future.md): the surface of every face
-// (advanced or plain `face_surface`) and the curve of every edge the faces reach, then the geometry no face reaches
-// and the representations that hold it, then which representations hold solids, surface models and sets. Shows how
-// much of Part 42 real B-rep uses beyond AP242's advanced face. Each row has its count, the files it occurs in and
+// What curves, surfaces and representations the corpus's STEP files use (docs/file_format_research.md): the surface of
+// every face (advanced or plain `face_surface`) and the curve of every edge the faces reach, then the geometry no face
+// reaches and the representations that hold it, then which representations hold solids, surface models and sets. Shows
+// how much of Part 42 real B-rep uses beyond AP242's advanced face. Each row has its count, the files it occurs in and
 // one example (file and instance id). A survey: it asserts nothing.
 // Usage: node corpus_checks/step_geometry.ts [file-list.txt] [max MB, default 1000]  (progress on standard error;
 // the log used --max-old-space-size=12000)

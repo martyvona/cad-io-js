@@ -408,7 +408,7 @@ int32_t cg_surface_invert(int32_t h, int32_t row, const double* points, int32_t 
 // A coedge's p-curve range is the model's, in its edge's start-to-end order (so decreasing where the edge runs
 // against its curve), the use running it forward or back by its orientation. Where the model gives none (STEP
 // never does), it's derived as the p-curve's parameter is defined, the edge's 3D curve's (Part 42's SURFACE_CURVE;
-// brep-reference.md): the edge's range, or its vertices inverted onto its curve (a closed or periodic curve's range
+// cad-brep's README.md): the edge's range, or its vertices inverted onto its curve (a closed or periodic curve's range
 // a whole period apart where its vertices meet, else the way its sense runs, a vertex at a closed non-periodic
 // curve's junction taking the end its sense needs), then checked: the surface at the
 // p-curve's ends must reach the vertices. Past the 3D tolerance (a p-curve parameterized otherwise than its curve,

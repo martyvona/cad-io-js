@@ -1,4 +1,4 @@
-// B-spline surfaces, rational or not (clamped, as the canonical model has them: docs/brep-reference.md, rule 6).
+// B-spline surfaces, rational or not (clamped, as the canonical model has them: cad-brep's README.md, rule 6).
 // Evaluation by Piegl and Tiller ("The NURBS Book", 2nd ed., A3.6 and eq. 4.20 extended to any order): the span's
 // basis functions and their derivatives in u and v, homogeneous partials A^(k,l) and w^(k,l) of the active poles
 // taken relative to their own centroid (the centroid added to the point alone: surface.h's precision rule, so a far

@@ -1,7 +1,7 @@
 // How a coedge's p-curve given by the source stands against its edge's curve, measured on cad-geom's queries
 // (sampled, not bounded: SAMPLES parameters across the edge's range). In the order the pass needs them, each step only
 // where the one before fails: the same parameter (the p-curve at t through the surface against the curve at t, the
-// model's rule: brep-reference.md, "coedge"); an affine map of the edge's range onto the p-curve's own; the image
+// model's rule: cad-brep's README.md); an affine map of the edge's range onto the p-curve's own; the image
 // (each way: the p-curve's points from the curve, the curve's from the p-curve's points). The tolerance the edge is
 // judged by is tolerance.h's rule, as the face API's.
 

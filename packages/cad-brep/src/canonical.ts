@@ -1,4 +1,4 @@
-// The canonical model's topology (docs/brep-reference.md, "The canonical model", rules 1-5 and 7-11): what
+// The canonical model's topology (README.md, "The canonical model", rules 1-5 and 7-11): what
 // BrepBuilder.finish writes in place of the forms a source may use. Loops run as listed (a loop's sense and a face's
 // reversed uses baked in, a face used both ways copied), poly loops as edge loops of shared line edges, degenerate
 // edges out of loops, the outer loop first, shells by topology, a sheet of one closed shell a solid. Exact: no
