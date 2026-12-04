@@ -240,8 +240,7 @@ ${PROFILE_LINES}
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
                            pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
                            trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse,
-                           sliverCollapse, segmentJoin (all on by default but shortEdgeCollapse, sliverCollapse
-                           and the
+                           sliverCollapse, segmentJoin (all on by default but shortEdgeCollapse and the
                            pcurveMissing ones, which make a p-curve for
                            every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
                            pcurveMissing: the last two;

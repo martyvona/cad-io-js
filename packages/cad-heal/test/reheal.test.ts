@@ -104,7 +104,7 @@ test('the source\'s p-curve a fix replaced stays in the healed model, the analys
   assert.deepEqual([...a.edge.givenRange], [...m.edge.range]);
   assert.equal(rowCount(r.model, 'curve'), rowCount(m, 'curve') + 1, 'the source\'s rows and the replacement');
   assert.deepEqual([a.healing.fixes[0], a.healing.version[0], a.healing.sourceCurves[0]],
-    [fixesMask(HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing') && !f.endsWith('Collapse'))), HEAL_VERSION,
+    [fixesMask(HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing') && f !== 'shortEdgeCollapse')), HEAL_VERSION,
       rowCount(m, 'curve')]);
 });
 

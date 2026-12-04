@@ -167,10 +167,10 @@ test('sliverCollapse: refused where a remaining edge at a merged vertex is short
   assert.deepEqual(taken(strip({ item: true })), []);
 });
 
-test('sliverCollapse in healPart: off by default; on, said per face, the model valid; healed again with its '
+test('sliverCollapse in healPart: on by default, said per face, the model valid; healed again with its '
   + 'analysis or as a fresh source, nothing more', async () => {
-  const d = strip(), on = { fixes: { sliverCollapse: true } };
-  const off = await healPart(d, {}, module);
+  const d = strip(), on = {};
+  const off = await healPart(d, { fixes: { sliverCollapse: false } }, module);
   assert.equal(off.model.face.id.length, 3);
   assert.ok(!off.diagnostics.some((x) => x.message.startsWith('sliverCollapse')));
   const r = await healPart(d, on, module);
@@ -184,8 +184,8 @@ test('sliverCollapse in healPart: off by default; on, said per face, the model v
   assert.deepEqual(again.diagnostics, []);
   const fresh = await healPart(r.model, on, module);
   assert.deepEqual(new Uint8Array(fresh.model.buffer), new Uint8Array(r.model.buffer));
-  // Off again on the healed model with its analysis: the source as it was.
-  const back = await healPart(r.model, {}, module, undefined, r.analysis);
+  // Off on the healed model with its analysis: the source as it was.
+  const back = await healPart(r.model, { fixes: { sliverCollapse: false } }, module, undefined, r.analysis);
   assert.deepEqual(new Uint8Array(back.model.buffer), new Uint8Array(off.model.buffer));
 });
 
@@ -208,7 +208,7 @@ test('sliverCollapse: the kept side the one on the dropped side\'s other faces\'
 });
 
 test('sliverCollapse: refused where a face around it would cross itself in (u, v), said in healPart', async () => {
-  const on = { fixes: { sliverCollapse: true } }, r = await healPart(strip({ cross: true }), on, module);
+  const r = await healPart(strip({ cross: true }), {}, module);
   assert.equal(r.model.face.id.length, 3);
   assert.ok(r.diagnostics.some((x) => x.severity === 'info'
     && x.message === 'sliverCollapse: face #2 left (face #3 would cross itself in (u, v))'),

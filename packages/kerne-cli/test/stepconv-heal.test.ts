@@ -121,6 +121,6 @@ test('stepconv --help names every fix, and the default as HEAL_BY_DEFAULT has it
   const help = (await run(['-h'])).stdout.replace(/\s+/g, ' ');
   for (const f of HEAL_FIXES) assert.ok(help.includes(f), f);
   assert.deepEqual(FIXES_OFF_BY_DEFAULT, ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-    'pcurveMissingOnFreeForm', 'shortEdgeCollapse', 'sliverCollapse']);
+    'pcurveMissingOnFreeForm', 'shortEdgeCollapse']);
   assert.ok(help.includes(`(default: ${HEAL_BY_DEFAULT ? 'healed' : 'as imported'})`));
 });

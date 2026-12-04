@@ -34,7 +34,7 @@
  * runs after vertexSplit, before the curves' fixes: a face whose one loop is one use of an edge between two vertices
  * within their tolerance of a pole closed through the pole by two lines (fix/close.ts). `shortEdgeCollapse` (off by
  * default) runs after poleClose: an edge shorter than its tolerance collapsed, its vertices merged, a face left with no
- * loop removed (fix/collapse.ts). `sliverCollapse` (off by default) runs after shortEdgeCollapse: a face narrower than
+ * loop removed (fix/collapse.ts). `sliverCollapse` runs after shortEdgeCollapse: a face narrower than
  * its tolerance along its whole length removed, its long sides made one edge, its short ends collapsed to vertices
  * (fix/sliver.ts). `segmentJoin` runs after strayPole, before vertexSplit: a curve-bounded face whose
  * boundary's segments (edges without vertices) don't join as the source orders and turns them, but do in another
@@ -49,11 +49,10 @@ export type HealFix = (typeof HEAL_FIXES)[number];
 /**
  * The fixes off unless asked for: the pcurveMissing fixes, since the face API and the tessellator project a missing
  * p-curve on demand, and the healed model stores one only where healing changes its edge; and shortEdgeCollapse, since
- * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance; and sliverCollapse,
- * which moves topology by up to the tolerance too, until the user chooses its default.
+ * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance.
  */
 export const FIXES_OFF_BY_DEFAULT: readonly HealFix[] = ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-  'pcurveMissingOnFreeForm', 'shortEdgeCollapse', 'sliverCollapse'];
+  'pcurveMissingOnFreeForm', 'shortEdgeCollapse'];
 
 /**
  * Names a host's settings take for several fixes at once (a viewer's healOn=, stepconv's --heal-on): `pcurveMissing`,
@@ -104,7 +103,7 @@ export const PCURVE_FIT_TOLERANCE = 0.0025;
  * The version of what healing makes: bumped when the same model and options heal to other bytes, so a model healed by
  * another version is healed again from its source's values rather than taken as healed (the analysis's healing row).
  */
-export const HEAL_VERSION = 16;
+export const HEAL_VERSION = 17;
 
 /** The fixes as the analysis's healing row holds them: a bit per fix, in HEAL_FIXES order. */
 export function fixesMask(fixes: Iterable<HealFix>): number {

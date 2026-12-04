@@ -71,7 +71,7 @@ Steps whose fix is off are skipped; the analysis and the judging measures are wr
 
 ## The fixes
 
-Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveMissing fixes, `shortEdgeCollapse` and `sliverCollapse`). `fixes: { name: false }` turns one off, `{ name: true }` one on; `heal: false` turns all off. Source files are under `src/`.
+Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveMissing fixes and `shortEdgeCollapse`). `fixes: { name: false }` turns one off, `{ name: true }` one on; `heal: false` turns all off. Source files are under `src/`.
 
 | Fix | Default | Source | What it changes in the model |
 |---|---|---|---|
@@ -80,7 +80,7 @@ Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveM
 | `vertexSplit` | on | `fix/split.ts` | a vertex whose uses' joints each agree but fall in groups more than 0.1 x the tolerance apart: a vertex of its own for each group but the one nearest the vertex's point, at the group's curves' ends' mean, the group's edge ends moved to it (vertex rows added) |
 | `poleClose` | on | `fix/close.ts` | a face whose one loop is one use of an edge between two vertices within their tolerance of a pole of its surface: closed through the pole by two lines (to a vertex at the pole and back), where both lie within the tolerance of the surface; the pole's vertex shared by every face closed through it, the lines by faces of one shell (vertex, edge and coedge rows added) |
 | `shortEdgeCollapse` | off | `fix/collapse.ts` | an edge shorter than its tolerance: its uses dropped, its vertices merged (shortest first, only while a merged cluster stays within the tolerance), a loop left with no uses removed and a face left with no loop (rows removed) |
-| `sliverCollapse` | off | `fix/sliver.ts` | a face narrower than its tolerance along its whole length and at least 10 x as long as wide: its long sides made one edge, its short ends collapsed to vertices, the face removed; refused where a neighbour's edge end would move past a quarter of its length or a neighbour would cross itself in (u, v) (rows removed) |
+| `sliverCollapse` | on | `fix/sliver.ts` | a face narrower than its tolerance along its whole length and at least 10 x as long as wide: its long sides made one edge, its short ends collapsed to vertices, the face removed; refused where a neighbour's edge end would move past a quarter of its length or a neighbour would cross itself in (u, v) (rows removed) |
 | `pcurveTight` | on | `fix/tight.ts` | a face whose bare uses' projections at the face API's tolerance collapse its loop in (u, v) while their exact feet bound a region: those uses given p-curves fitted within `pcurveFitTolerance`, tighter by tens down to 1e-7 mm where that still collapses it |
 | `pcurveMissingOnPlane` | off | `fix/plane.ts` | a p-curve for every bare use on a plane: the exact image of its edge's curve by the plane's (u, v) map (lines, B-splines, polylines, conics turning the plane's way; other kinds left bare) |
 | `pcurveMissingOnElementary` | off | `curves.ts` | a p-curve for every bare use on a cylinder, cone, sphere or torus: the face API's projection, fitted within `pcurveFitTolerance` where tighter than the edge's tolerance |
@@ -140,7 +140,7 @@ Heals every part with a B-rep model in place: `part.brep.model` replaced where i
 ### Constants and helpers (`@ncotb/cad-heal/options`, re-exported by `@ncotb/cad-heal`)
 
 - `HEAL_FIXES`: the 18 fix names, in the analysis's bit order (a new fix goes last); `HealFix` their type.
-- `FIXES_OFF_BY_DEFAULT`: `pcurveMissingOnPlane`, `pcurveMissingOnElementary`, `pcurveMissingOnFreeForm`, `shortEdgeCollapse`, `sliverCollapse`.
+- `FIXES_OFF_BY_DEFAULT`: `pcurveMissingOnPlane`, `pcurveMissingOnElementary`, `pcurveMissingOnFreeForm`, `shortEdgeCollapse`.
 - `FIX_ALIASES`: names a host's settings take for several fixes (`pcurveMissing`: the elementary and free-form ones); `fixesNamed(name)` the fixes a typed name means (itself, an alias's, or none for an unknown name).
 - `fixesOn(opts)`: the fixes the options turn on, in `HEAL_FIXES` order (none where `heal` is false); throws on an unknown name. `fixesMask(fixes)`: the healing row's bitmask.
 - `HEAL_BY_DEFAULT` (true): whether importers heal unless told (step-import, `stepconv`, kerne-gui).
@@ -202,7 +202,7 @@ Both backends heal on their own before meshing (OCCT on every STEP read and on k
 - **Where it acts.** Theirs act on each backend's own copy, so their repairs show only in their meshes and measures; ours acts on the scene's model, so every consumer, the exporters included, sees the same repairs, each said, with the source's values kept beside them.
 - **Orientation.** Both decide a shell's side by one ray, OCCT per shell from inside a face (voids nested by classifying vertices), SMLib from outside the box; neither uses a volume. Ours takes the exact signed volume and point classification (with a second ray) and acts only where they agree or one is unsure, and nests shells to tell outer shells from voids.
 - **Tolerances.** OCCT grows tolerances, uncapped in places; SMLib replaces them from measured gaps and a band set by the longest edge. Neither keeps the source's. Ours grows them without a cap too, but says each growth by how far it went and keeps the source's tolerance in the analysis.
-- **Topology.** Neither sews (OCCT doesn't on STEP import, SMLib merges only vertices); both drop or squeeze small things (OCCT small wires on loose faces, SMLib degenerate faces and edges), which is how faces go missing from their meshes. Ours changes topology only by the named fixes above (segmentJoin, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, poleClose, shortEdgeCollapse, sliverCollapse, the last two off by default), each narrow and said.
+- **Topology.** Neither sews (OCCT doesn't on STEP import, SMLib merges only vertices); both drop or squeeze small things (OCCT small wires on loose faces, SMLib degenerate faces and edges), which is how faces go missing from their meshes. Ours changes topology only by the named fixes above (segmentJoin, coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, poleClose, sliverCollapse, shortEdgeCollapse, the last off by default), each narrow and said.
 - **Missing p-curves.** OCCT recomputes a plane's exactly and projects the rest by interpolating 23 samples, unchecked between them; SMLib recomputes every one, exactly only on planes and iso-lines. Ours leaves a correct bare use bare (the meshers project it themselves) and stores a p-curve only where healing changes the edge or a pcurveMissing fix asks, fitted with its error bounded over the whole range.
 
 ## License
