@@ -3720,6 +3720,11 @@ export const pinchCut = (): BrepBuilder => cut('lmp1-pinch.cbr');
  */
 export const looseEdgesCut = (): BrepBuilder => cut('bug32596-loose-edges.cbr');
 /**
+ * bug32596 #113's face #281 (healed) alone: no tolerance of its own (the floor, 7e-9), one edge's 0.0018 and the
+ * others' 2.9e-4 to 7.2e-4; touches in later rounds' boundaries that only the loose edge's tolerance covers.
+ */
+export const oneLooseEdgeCut = (): BrepBuilder => cut('bug32596-one-loose-edge.cbr');
+/**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
  * two circles (tolerance 0.02): its circles small, at the coarse profile (0.2 mm) a sample beside a circle's vertex
  * lies within a tenth of the deflection of it, and the cut crosses the circle there.
@@ -3816,7 +3821,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, pinchCut, looseEdgesCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

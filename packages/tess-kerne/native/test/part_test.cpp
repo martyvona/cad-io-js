@@ -563,6 +563,48 @@ TEST_CASE("a touch within its edges' tolerance, past its face's far tighter one 
   CHECK(sharedEdges(m, pm, "looseEdgesCut") == 0);
 }
 
+TEST_CASE("touches only one edge's tolerance covers (oneLooseEdgeCut): uncrossed within it whichever of the two "
+  "uses it is, the face meshed with few triangles turned") {
+  // (Its curves meet in 3D: some triangles turn whatever the repair, 27; within B's edge's tolerance alone, 42.)
+  cadgeom::Model m = load("oneLooseEdgeCut");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+  const FaceMesh& fm = pm.face(0);
+  if (fm.status != cadgeom::Status::ok || fm.defectTurned > 30)
+    std::printf("  oneLooseEdgeCut: status %d (%s), turned %d\n", static_cast<int>(fm.status), fm.cause.c_str(),
+      fm.defectTurned);
+  CHECK(fm.status == cadgeom::Status::ok);
+  CHECK(fm.defectTurned <= 30);
+}
+
+TEST_CASE("pinchCut's #1039840 at a deflection of 0.0025: its first boundary's touches uncrossed within either "
+  "edge's tolerance, one crossing left") {
+  // (One long edge's tolerance 0.291 against the face's and the other edges' 0.2: with only the first use's edge
+  // counted, a touch where that edge is the second use stays, two crossings left.)
+  cadgeom::Model m = load("pinchCut");
+  REQUIRE(m.ok());
+  EdgeOptions eo;
+  eo.deflection = 0.0025;
+  EdgeMesh em(m, eo);
+  int f = 0;
+  while (f < m.faces() && m.u32(CBR_FACE_ID)[f] != 1039840) f++;
+  REQUIRE(f < m.faces());
+  const FaceBoundary fb = em.face(f);
+  int crossings = 0;
+  for (const auto& L : fb.loops)
+    for (size_t i = 0; i < L.size(); i++)
+      for (size_t j = i + 2; j < L.size(); j++) {
+        if (i == 0 && j + 1 == L.size()) continue;
+        const Vec2 a = L[i].uv, b = L[(i + 1) % L.size()].uv, c = L[j].uv, d = L[(j + 1) % L.size()].uv;
+        const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+        const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+        crossings += ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+      }
+  if (crossings > 1) std::printf("  pinchCut at 0.0025: #1039840 crossings %d, repaired %d\n", crossings,
+    fb.foldsRepaired);
+  CHECK(crossings <= 1);
+}
+
 TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
   "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
   "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "
