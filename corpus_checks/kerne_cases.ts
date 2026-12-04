@@ -21,7 +21,9 @@ interface Case { file: string; part: number; faces: number[]; why: string; needl
   kept?: { turned: number; area: [number, number]; pastLimits?: boolean }; develop?: boolean;
   area?: [number, number];
   /** Healing's fixes turned off for the case's part (a mesher case on a face a fix would remove). */
-  off?: string[] }
+  off?: string[];
+  /** The faces are healing's to remove (none of them in the healed model), not the mesher's to mesh. */
+  removed?: boolean }
 const root = path.join(import.meta.dirname, '..', 'test_corpus');
 const CASES: Case[] = [
   // A pole's ring inside an arc that, one span at the start (its two ends labelled with the edges before them), the
@@ -116,6 +118,7 @@ const CASES: Case[] = [
   // (#28140 is a sliver under Kuka's tolerance, which sliverCollapse removes: off, for the mesher's case.)
   { file: 'models/onshape/Kuka.step', part: 4099, faces: [28140], why: 'a narrow face\'s slivers balanced',
     area: [0.22289, 0.23199], off: ['sliverCollapse'] },
+  { file: 'models/onshape/Kuka.step', part: 4099, faces: [28140], why: 'a sliver removed by default', removed: true },
   { file: 'models/onshape/Kuka.step', part: 4099, faces: [28709], why: 'a narrow face\'s slivers balanced',
     area: [2.3768, 2.4738] },
   { file: 'models/onshape/VW.step', part: 2396, faces: [291264], why: 'a narrow face\'s slivers balanced',
@@ -196,6 +199,13 @@ for (const [key, cases] of byFile) {
     if (!part) {
       console.log(`FAIL ${file} #${c.part}: no such part`);
       bad++;
+      continue;
+    }
+    if (c.removed) {
+      const left = c.faces.filter((f) => part.brep!.model.face.id.includes(f));
+      console.log(`${left.length ? 'FAIL' : 'ok  '} ${file} #${c.part} (${c.why}): ${left.length
+        ? `${left.map((f) => `#${f}`).join(', ')} still in the healed model` : `${c.faces.length} faces removed`}`);
+      if (left.length) bad++;
       continue;
     }
     const t = await tessellator(c.develop ?? true);
