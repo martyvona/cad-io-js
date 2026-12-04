@@ -2185,6 +2185,34 @@ struct EdgeMesh::Impl {
       (d == 0 ? shift[k].x : shift[k].y) = nearest(seamAt, want, P) - seamAt;
       placed[k] = 1;
     }
+    // A loop that meets a pole doesn't wind around the period along it (as the face API closes it: geom2d's addLoop).
+    // Where its regular junctions sum to whole periods along a pole's direction (two edges up to a pole and back down
+    // one meridian, the second placed by the first one's neighbour: trj4_k1_geo #542's #1868), the coedges after its
+    // first pole junction from `start` are moved back by them, the jump at that pole taking them up.
+    bool allPlaced = true;
+    for (int k = 0; k < K; k++) allPlaced = allPlaced && placed[k];
+    int firstPole = -1;
+    bool along[2] = {false, false};
+    for (int step = 0; step < K; step++)
+      if (int q = junctionPole(f, cs[(start + step) % K]); q >= 0) {
+        if (firstPole < 0) firstPole = step;
+        along[F.sing[q].isoU ? 1 : 0] = true;
+      }
+    if (allPlaced && firstPole >= 0) {
+      Vec2 gaps{0, 0};
+      for (int j = 0; j < K; j++)
+        if (junctionPole(f, cs[j]) < 0) gaps = gaps + (first((j + 1) % K) - last(j));
+      for (int d = 0; d < 2; d++) {
+        const double P = F.period[d];
+        if (!along[d] || !(P > 0)) continue;
+        const double back = P * std::round((d ? gaps.y : gaps.x) / P);
+        if (back == 0) continue;
+        for (int step = firstPole + 1; step < K; step++) {
+          Vec2& sh = shift[(start + step) % K];
+          (d ? sh.y : sh.x) += back;
+        }
+      }
+    }
     for (int k = 0; k < K; k++)
       if (!placed[k]) ch.status = Status::singular;
     // Each seam use's side against its direction and the face's sense: the face's other points on its left.

@@ -415,6 +415,44 @@ TEST_CASE("the angle is the tangent's turn across a span: a 0.5 mm hole at mediu
   CHECK(spans >= need && spans <= 3 * need);
 }
 
+TEST_CASE("a loop meeting a pole doesn't wind around the period (seamEdgePairCut, seamEdgePair, seamEdgePairPole: a "
+  "seam of two edges, a whole period apart); where its regular junctions already close, unchanged (the seam used "
+  "both ways, a cone's, two edges and a pole edge, a lune): each loop continuous in (u, v), its extent and area the "
+  "face's") {
+  struct Case {
+    const char* name;
+    double width, area;  // the loop's extent along u; the face's area
+  };
+  const double r = 3.81;
+  for (const Case& c : {Case{"seamEdgePairCut", 2 * M_PI, 2 * M_PI * r * r},
+         Case{"seamEdgePair", 2 * M_PI, 2 * M_PI}, Case{"seamEdgePairPole", 2 * M_PI, 2 * M_PI},
+         Case{"seamHemisphere", 2 * M_PI, 2 * M_PI}, Case{"seamHemisphereBare", 2 * M_PI, 2 * M_PI},
+         Case{"seamCone", 2 * M_PI, M_PI * M_SQRT2},
+         Case{"seamPairPoleEdge", 2 * M_PI, 50 * M_PI}, Case{"luneQuarter", M_PI / 2, 2 * M_PI / 2}}) {
+    cadgeom::Model m = load(c.name);
+    REQUIRE(m.ok());
+    EdgeOptions o;
+    o.deflection = 0.01;
+    EdgeMesh em(m, o);
+    const FaceBoundary& fb = em.face(0);
+    double lo = INFINITY, hi = -INFINITY, jump = 0;
+    for (const auto& L : fb.loops)
+      for (size_t i = 0; i < L.size(); i++) {
+        lo = std::min(lo, L[i].uv.x), hi = std::max(hi, L[i].uv.x);
+        jump = std::max(jump, std::fabs(L[(i + 1) % L.size()].uv.x - L[i].uv.x));
+      }
+    const double area = meshArea(m, 0, fb, 0.25, 1e-3);
+    if (fb.status != cadgeom::Status::ok || jump > 1 || std::fabs(hi - lo - c.width) > 1e-6 ||
+      std::fabs(area - c.area) > 0.01 * c.area)
+      std::printf("  %s: status %d, u %.9g to %.9g, largest step in u %.3g, area %.6g of %.6g\n", c.name,
+        static_cast<int>(fb.status), lo, hi, jump, area, c.area);
+    CHECK(fb.status == cadgeom::Status::ok);
+    CHECK(jump <= 1);
+    CHECK(std::fabs(hi - lo - c.width) <= 1e-6);
+    CHECK(std::fabs(area - c.area) <= 0.01 * c.area);
+  }
+}
+
 TEST_CASE("a span over a pole: a sample where its foot is the pole, the loop across the pole line the face's way") {
   // offPoleArc's arc lies 7e-4 inside its sphere, under the north pole at its middle: whatever the sampling, a
   // sample on the axis (its foot the pole), so the loop crosses the pole line; offPoleRest, the rest of the sphere,
