@@ -30,7 +30,7 @@ export const JUDGE_PROJECT = false;
  * cache keyed on the version misses when they change: bumped (the number) whenever the module's areas or which faces
  * it trusts change for some model.
  */
-export const AREA_ORACLE_ID = `cad-oracle 8 (${JUDGE_RELATIVE}, relTol ${JUDGE_REL_TOL}${JUDGE_PROJECT ? ''
+export const AREA_ORACLE_ID = `cad-oracle 9 (${JUDGE_RELATIVE}, relTol ${JUDGE_REL_TOL}${JUDGE_PROJECT ? ''
   : ', no projections'})`;
 
 /** A face's area and perimeter (the model's units) and the area's error estimate, as cad-scene's FaceArea. */

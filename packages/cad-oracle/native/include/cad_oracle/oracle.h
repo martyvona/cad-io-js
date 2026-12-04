@@ -41,7 +41,11 @@ enum Flag : uint32_t {
    * gives the complement; the smaller side is the likelier face.
    */
   flagSphereSide = 1u << 1,
-  /** A face in no shell (a face item): nothing fixes which side of the surface its loops bound. */
+  /**
+   * A face in no shell (a face item) on a surface closed both ways (a sphere, a torus, a revolution closed by two
+   * poles), where its loops bound two regions and nothing fixes which is the face, unless healing's looseSide settled
+   * it (the analysis). A loose face on an open surface, or closed only one way, is measured as a shelled one.
+   */
   flagLoose = 1u << 2,
   /**
    * A loop winds a period: a torus loop round its minor circle, a loop round a revolution's closed profile (a band

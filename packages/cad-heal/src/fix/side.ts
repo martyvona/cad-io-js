@@ -48,6 +48,8 @@ export interface SideResult {
   reversed: number[];
   /** The faces the rule applies to whose neighbours didn't decide (left as their loops have them). */
   undecided: number[];
+  /** The faces whose neighbours decided the side their loops already bound (left, settled). */
+  kept: number[];
   /** How many faces the rule applies to. */
   considered: number;
 }
@@ -244,7 +246,7 @@ export function looseSides(module: GeomModule, d: BrepData): SideResult | undefi
   const faces = looseSingleLoops(d);
   if (!faces.length) return;
   const g = new Geometry(module, new Uint8Array(d.buffer));
-  const reversed: number[] = [], undecided: number[] = [];
+  const reversed: number[] = [], undecided: number[] = [], kept: number[] = [];
   try {
     const bound: { x: number; f: number; c: number; p: V }[] = [];
     for (let h = 0; h < rowCount(d, 'face'); h++) {
@@ -263,11 +265,12 @@ export function looseSides(module: GeomModule, d: BrepData): SideResult | undefi
       const v = vote(g, d, f, bound, region);
       if (v >= TIE) reversed.push(f);
       else if (!(v <= -TIE)) undecided.push(f);
+      else kept.push(f);
     }
   } finally {
     g.dispose();
   }
   const out = reversed.length ? turnFaces(d, new Set(reversed), false)
     : { model: d, perm: Int32Array.from({ length: rowCount(d, 'coedge') }, (_, i) => i) };
-  return { model: out.model, perm: out.perm, reversed, undecided, considered: faces.length };
+  return { model: out.model, perm: out.perm, reversed, undecided, kept, considered: faces.length };
 }

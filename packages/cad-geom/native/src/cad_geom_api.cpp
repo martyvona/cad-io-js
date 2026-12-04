@@ -1117,6 +1117,28 @@ int32_t cg_face_info(int32_t h, int32_t face, double tol3d, double* out) {
 }
 
 /**
+ * The face's surface as it closes in fact (faceSurface), without its loops: its periods (u, v) into out[0..1], its
+ * pole lines and apexes as (isoU, at) pairs into the scratch (u lines, then v lines, as cg_face_info's); their count,
+ * or minus the status where the surface can't be made.
+ */
+int32_t cg_face_closure(int32_t h, int32_t face, double* out) {
+  Entry* e = entry(h);
+  if (!e || face < 0 || face >= e->model.faces()) return -static_cast<int32_t>(Status::invalidModel);
+  Status s;
+  const Surface* f = faceSurface(h, face, s);
+  if (!f) return -static_cast<int32_t>(s);
+  const SurfaceDomain d = f->domain();
+  out[0] = d.uPeriod, out[1] = d.vPeriod;
+  std::vector<Singularity> sing;
+  f->singularities(sing);
+  scratch.clear();
+  for (bool u : {true, false})
+    for (const Singularity& g : sing)
+      if (g.kind != Singularity::normalVanishes && g.isoU == u) scratch.insert(scratch.end(), {u ? 1.0 : 0.0, g.at});
+  return static_cast<int32_t>(scratch.size() / 2);
+}
+
+/**
  * The edge's curve parameters at its start and end as the face API takes them (edgeParams: its range where the
  * model gives one, else its vertices inverted onto its curve, by its sense, a vertex at a closed non-periodic curve's
  * junction taking the end its sense needs) into out[0..1], NaN both for an edge without a 3D curve (its uses'
