@@ -3731,6 +3731,12 @@ export const looseEdgesCut = (): BrepBuilder => cut('bug32596-loose-edges.cbr');
 export const junctionCuspCut = (): BrepBuilder => cut('bicycle-junction-cusp.cbr');
 /** junctionCuspCut with its loop the other way round and its sense flipped: the same face, #152974 first at V. */
 export const junctionCuspReversed = (): BrepBuilder => cut('bicycle-junction-cusp-reversed.cbr');
+/**
+ * junctionCuspCut and looseEdgesCut with their edges' own tolerances removed and the face given one just above what
+ * they found the cusp or the touch within (0.0018, 6.2e-4): found now only within the face's.
+ */
+export const junctionCuspFaceTolerance = (): BrepBuilder => cut('bicycle-junction-cusp-face-tolerance.cbr');
+export const looseFaceCut = (): BrepBuilder => cut('bug32596-loose-face.cbr');
 export const oneLooseEdgeCut = (): BrepBuilder => cut('bug32596-one-loose-edge.cbr');
 /**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
@@ -3829,7 +3835,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, junctionCuspCut, junctionCuspReversed, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, junctionCuspCut, junctionCuspReversed, junctionCuspFaceTolerance, looseFaceCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

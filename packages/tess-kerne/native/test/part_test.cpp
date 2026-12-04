@@ -633,6 +633,21 @@ TEST_CASE("a curve coming into its vertex past its neighbour by more than the pa
   }
 }
 
+TEST_CASE("a cusp and a touch only the face's own tolerance covers, its edges' and the part's tighter "
+  "(junctionCuspFaceTolerance, looseFaceCut): found within the face's, the face meshed with no triangle turned") {
+  for (const char* name : {"junctionCuspFaceTolerance", "looseFaceCut"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok || fm.defectTurned)
+      std::printf("  %s: status %d (%s), turned %d\n", name, static_cast<int>(fm.status), fm.cause.c_str(),
+        fm.defectTurned);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(fm.defectTurned, 0);
+  }
+}
+
 TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
   "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
   "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "
