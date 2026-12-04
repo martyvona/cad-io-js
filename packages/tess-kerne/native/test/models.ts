@@ -3707,6 +3707,13 @@ export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
  */
 export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
 /**
+ * LMP1 #172433's B-spline slivers #1039840 and #1039871 (healed), each 34.5 mm long, 0.005 to 0.04 mm wide under a
+ * tolerance of 0.29 and 0.245, pinched toward the surface's pole lines u = 0 and 1, where one unit of u spans the
+ * length and one of v the width. Their long sides cross in (u, v) near the pinches within the tolerance in 3D; on
+ * #1039871 they cross mid-length too, twisted in 3D (0.0008 mm apart at their nearest).
+ */
+export const pinchCut = (): BrepBuilder => cut('lmp1-pinch.cbr');
+/**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
  * two circles (tolerance 0.02): its circles small, at the coarse profile (0.2 mm) a sample beside a circle's vertex
  * lies within a tenth of the deflection of it, and the cut crosses the circle there.
@@ -3803,7 +3810,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, pinchCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

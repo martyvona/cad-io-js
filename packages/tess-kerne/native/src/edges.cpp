@@ -704,10 +704,10 @@ struct EdgeMesh::Impl {
    * ways along B: up to a point at one of A's in 3D (their vertex: an anchor, kept, offset 0 there), or to the first
    * point of B left of A's polyline (the face's side, the loops counterclockwise) whose segment outwards meets none of
    * A's (a clean end, kept, offset there the less of half its distance from A's polyline and the run's widest). B's
-   * points between are laid on A's polyline in (u, v) at their own feet, made monotone from one end's foot to the
-   * other's, and stepped left of it by the offset varying linearly between the ends', their 3D points kept. All or
-   * nothing: every moved point of B within the tolerance of A in 3D, the surface at each new (u, v) within it of its
-   * point, and B's new segments meeting none of the loops'.
+   * points between are laid on A's polyline in (u, v) at their own feet by 3D distance, made monotone from one end's
+   * foot to the other's, and stepped left of it by the offset varying linearly between the ends', their 3D points
+   * kept. All or nothing: every moved point of B within the tolerance of A in 3D, the surface at each new (u, v)
+   * within it of its point, and B's new segments meeting none of the loops'.
    */
   bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib) const {
     const Face& F = faces[f];
@@ -737,21 +737,36 @@ struct EdgeMesh::Impl {
     if (chain.size() < 2) return false;
     std::vector<double> at(chain.size(), 0);
     for (size_t c = 1; c < chain.size(); c++) at[c] = at[c - 1] + norm(LA[chain[c]].uv - LA[chain[c - 1]].uv);
-    // (The nearest point of A's polyline to q in (u, v): its arc length, distance, which side (orient2d's sign).)
+    // (A point of A's polyline: its arc length in (u, v), q's distance from it in (u, v), which side of A q lies
+    // (orient2d's sign).)
     struct Foot {
       double s = 0, d = kInf;
       int side = 0;
     };
-    auto foot = [&](Vec2 q) {
+    // (q's foot: the nearest in (u, v); with p3, q's 3D point, the nearest by 3D distance, at that segment's fraction
+    // in (u, v), as a run's points and its ends are placed. The (u, v) metric can be far from the surface's: on a
+    // sliver a unit of u spans the face's length and one of v its width, so the nearest in (u, v) can lie along the
+    // length, its surface point past the tolerance from q's (LMP1 #1039840).)
+    auto foot = [&](Vec2 q, const Vec3* p3 = nullptr) {
       Foot best;
+      double best3 = kInf;
       for (size_t c = 0; c + 1 < chain.size(); c++) {
         const Vec2 a = LA[chain[c]].uv, b = LA[chain[c + 1]].uv, ab = b - a;
-        const double l2 = dot(ab, ab), t = l2 > 0 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0;
-        const double d = norm(q - (a + t * ab));
-        if (d < best.d) {
-          const double o = cadgeom::orient2d(a, b, q);
-          best = {at[c] + t * (at[c + 1] - at[c]), d, o > 0 ? 1 : o < 0 ? -1 : 0};
+        double t;
+        if (p3) {
+          const Vec3 a3 = LA[chain[c]].point, ab3 = LA[chain[c + 1]].point - a3;
+          const double m2 = dot(ab3, ab3);
+          t = m2 > 0 ? std::clamp(dot(*p3 - a3, ab3) / m2, 0.0, 1.0) : 0;
+          const double d3 = norm(*p3 - (a3 + t * ab3));
+          if (!(d3 < best3)) continue;
+          best3 = d3;
+        } else {
+          const double l2 = dot(ab, ab);
+          t = l2 > 0 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0;
+          if (!(norm(q - (a + t * ab)) < best.d)) continue;
         }
+        const double d = norm(q - (a + t * ab)), o = cadgeom::orient2d(a, b, q);
+        best = {at[c] + t * (at[c + 1] - at[c]), d, o > 0 ? 1 : o < 0 ? -1 : 0};
       }
       return best;
     };
@@ -808,12 +823,13 @@ struct EdgeMesh::Impl {
     if (run.empty()) return false;
     // (Each moved point at its own foot on A's polyline, made monotone from e0's to e1's; the offset at an anchor 0,
     // at a clean end the least of its own distance's half and the run's widest distance from A.)
-    const double s0 = foot(LB[e0.at].uv).s, s1 = foot(LB[e1.at].uv).s, dir = s1 > s0 ? 1 : -1;
+    const double s0 = foot(LB[e0.at].uv, &LB[e0.at].point).s, s1 = foot(LB[e1.at].uv, &LB[e1.at].point).s;
+    const double dir = s1 > s0 ? 1 : -1;
     if (!(s1 != s0)) return false;
     double wide = 0;
     std::vector<double> place(run.size());
     for (size_t r = 0; r < run.size(); r++) {
-      const Foot fr = foot(LB[run[r]].uv);
+      const Foot fr = foot(LB[run[r]].uv, &LB[run[r]].point);
       wide = std::max(wide, fr.d), place[r] = fr.s;
     }
     const double step = 1e-9 * std::fabs(s1 - s0);

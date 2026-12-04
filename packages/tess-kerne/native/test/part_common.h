@@ -68,8 +68,9 @@ inline std::map<int, std::vector<int>> edgeFaces(const cadgeom::Model& m) {
   return out;
 }
 
-/** Each model edge's samples in each of its faces: every point there, every span a triangle's side. */
-inline int sharedEdges(const cadgeom::Model& m, const PartMesher& pm, const char* what) {
+/** Each model edge's samples in each of its faces: every point there, every span a triangle's side (but `skip`'s). */
+inline int sharedEdges(const cadgeom::Model& m, const PartMesher& pm, const char* what,
+  const std::set<int>& skip = {}) {
   int bad = 0;
   // Per face, once: its vertices by point (a seam's points and a closed edge's vertex are at several: any of them),
   // its triangles' sides.
@@ -85,6 +86,7 @@ inline int sharedEdges(const cadgeom::Model& m, const PartMesher& pm, const char
       }
   }
   for (auto& [e, fs] : edgeFaces(m)) {
+    if (skip.count(e)) continue;
     const EdgeSamples& s = pm.edges().edge(e);
     for (int f : fs) {
       const FaceMesh& fm = pm.face(f);

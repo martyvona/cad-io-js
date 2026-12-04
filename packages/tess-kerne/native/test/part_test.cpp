@@ -478,6 +478,71 @@ TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its
   CHECK_EQ(overUsedSides(pm, m.faces()), 3);
 }
 
+TEST_CASE("slivers whose sides cross in (u, v) within the tolerance in 3D (pinchCut): a run moved beside the other "
+  "side by its 3D feet on it, each point's surface within the tolerance of its point, the faces meshed") {
+  // (The feet in (u, v) put a run's points along the length, a unit of u spanning it: their surface past the
+  // tolerance, no run moved, the faces failed.)
+  cadgeom::Model m = load("pinchCut");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  const cadgeom::Tolerances tols(m);
+  REQUIRE(m.faces() == 2);
+  std::set<int> leftOut;
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    cadgeom::Status st;
+    auto s = cadgeom::makeSurface(m, m.faceSurface(f), st);
+    REQUIRE(s);
+    // (Independently: no two of a loop's segments crossing in (u, v), and every point's surface within its tolerance
+    // of its 3D point, the larger of the face's and its edge's: a vertex's foot is its own, #1039840's start of
+    // #509668 0.243 off under that edge's 0.291.)
+    int crossings = 0, off = 0;
+    for (const auto& L : pm.edges().face(f).loops) {
+      const size_t n = L.size();
+      for (size_t i = 0; i < n; i++) {
+        cadgeom::SurfacePoint q;
+        const double within = std::max(tols.face(f), L[i].edgeIndex >= 0 && L[i].edgeIndex < m.edges() ?
+          tols.edge(L[i].edgeIndex) : 0.0);
+        off += s->eval(L[i].uv.x, L[i].uv.y, 0, q) != cadgeom::Status::ok ||
+          !(cadgeom::norm(q.p - L[i].point) <= within);
+        for (size_t j = i + 2; j < n; j++) {
+          if (i == 0 && j == n - 1) continue;
+          const Vec2 a = L[i].uv, b = L[(i + 1) % n].uv, c = L[j].uv, d = L[(j + 1) % n].uv;
+          const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+          const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+          crossings += ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+        }
+      }
+    }
+    if (fm.status != cadgeom::Status::ok || crossings || off)
+      std::printf("  pinchCut: #%u status %d (%s), crossings %d, off %d\n", id[f], static_cast<int>(fm.status),
+        fm.cause.c_str(), crossings, off);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(crossings, 0);
+    CHECK_EQ(off, 0);
+    // (#1039871 twisted mid-length: its triangles there turned, as the model has it, past the limits; #1039840's
+    // pinch alone, a few.)
+    CHECK(fm.defectPastLimits == (id[f] == 1039871));
+    CHECK(fm.defectTurned > 0);
+    // (Each face's short end edge lies wholly at the pole, its use left out, the jump filled along the pole line:
+    // found as the face's one edge with no sample in its boundary.)
+    CHECK(pm.edges().face(f).droppedPoleUses);
+    std::set<int> in;
+    for (const auto& L : pm.edges().face(f).loops)
+      for (const BoundaryPoint& P : L)
+        if (P.kind == BoundaryPoint::edgeSample) in.insert(P.edgeIndex);
+    int out = 0;
+    for (int i = 0; i < m.loopCount(m.faceFirstLoop(f)); i++) {
+      const int e = m.coedgeEdge(m.loopFirst(m.faceFirstLoop(f)) + i);
+      if (!in.count(e)) out++, leftOut.insert(e);
+    }
+    CHECK_EQ(out, 1);
+  }
+  // (Watertight but for those.)
+  CHECK(sharedEdges(m, pm, "pinchCut", leftOut) == 0);
+}
+
 TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
   "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
   "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "
@@ -783,8 +848,9 @@ TEST_CASE("a cut whose crossing is a sample beside its circle's vertex, within a
 
 TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lmp1Slivers): every face and edge as "
   "without meshCurls, none curled") {
-  // (The rounds' splits mend the first two; LMP1's slivers #1039657 and #1039658 stay refused, their sides crossing
-  // within the tolerance. #1039664, the larger, meshes: its uses fitted near their feet within the edges' tolerance,
+  // (The rounds' splits mend the first two; LMP1's sliver #1039657 stays refused, its sides crossing within the
+  // tolerance; #1039658's crossing run moved beside the other side (pinchCut's case), meshed. #1039664, the larger,
+  // meshes: its uses fitted near their feet within the edges' tolerance,
   // its area SMLib's 91.92 mm^2 within 2%.)
   for (const char* name : {"crossingMendedLmp1", "crossingMendedVw", "lmp1Slivers"}) {
     cadgeom::Model m = load(name);
@@ -803,8 +869,9 @@ TEST_CASE("crossings that aren't curls (crossingMendedLmp1, crossingMendedVw, lm
           static_cast<int>(a.status), static_cast<int>(b.status), a.triangles.size() / 3, b.triangles.size() / 3,
           a.curled ? 1 : 0);
       CHECK(!a.curled);
-      const bool larger = slivers && m.u32(CBR_FACE_ID)[f] == 1039664;
-      CHECK((a.status == cadgeom::Status::ok) == (!slivers || larger));
+      const uint32_t fid = m.u32(CBR_FACE_ID)[f];
+      const bool larger = slivers && fid == 1039664, moved = slivers && fid == 1039658;
+      CHECK((a.status == cadgeom::Status::ok) == (!slivers || larger || moved));
       if (larger && a.status == cadgeom::Status::ok) {
         double area = 0;
         for (size_t t = 0; t + 2 < a.triangles.size(); t += 3)
