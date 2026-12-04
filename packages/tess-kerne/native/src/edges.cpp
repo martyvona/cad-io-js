@@ -706,12 +706,12 @@ struct EdgeMesh::Impl {
    * A's (a clean end, kept, offset there the less of half its distance from A's polyline and the run's widest). B's
    * points between are laid on A's polyline in (u, v) at their own feet by 3D distance, made monotone from one end's
    * foot to the other's, and stepped left of it by the offset varying linearly between the ends', their 3D points
-   * kept. All or nothing: every moved point of B within the tolerance of A in 3D, the surface at each new (u, v)
-   * within it of its point, and B's new segments meeting none of the loops'.
+   * kept. All or nothing: every moved point of B within `within` of A in 3D, the surface at each new (u, v) within
+   * it of its point, and B's new segments meeting none of the loops'.
    */
-  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib) const {
+  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib,
+    double within) const {
     const Face& F = faces[f];
-    const double within = tols.face(f);
     std::vector<BoundaryPoint>&LA = loops[la], &LB = loops[lb];
     const size_t ka = LA.size(), kb = LB.size();
     const int ea = LA[(ia + 1) % ka].edgeIndex, eb = LB[(ib + 1) % kb].edgeIndex;
@@ -874,13 +874,13 @@ struct EdgeMesh::Impl {
 
   /**
    * Face f's loops' touches uncrossed, counted: where two segments of two model edges' uses cross in (u, v) while
-   * the curves there stay within the face's tolerance of each other in 3D (their chords' points at the crossing X
-   * within it, apart, and each on the face's side of the other: not crossing in 3D), a chord's crossing where the
-   * curves only touch (LMP1 #172719's #1057813: two edges leaving a vertex
-   * tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no split mends a crossing
-   * closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
+   * the curves there stay within the tolerance of each other in 3D (the larger of the face's and the two edges': a
+   * moved point is its edge's; their chords' points at the crossing X within it, apart, and each on the face's side
+   * of the other: not crossing in 3D), a chord's crossing where the curves only touch (LMP1 #172719's #1057813: two
+   * edges leaving a vertex tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no
+   * split mends a crossing closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
    * that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one nearest X of those
-   * where the surface at the new (u, v) is within the tolerance of p's point (as repairFolds) and neither of p's new
+   * where the surface at the new (u, v) is within that tolerance of p's point (as repairFolds) and neither of p's new
    * segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves to p's other
    * segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to four passes,
    * until none is left.
@@ -927,7 +927,9 @@ struct EdgeMesh::Impl {
           const Vec2 X = A0 + sa * (A1 - A0);
           const Vec3 pa = LA[S->i].point + sa * (LA[a1].point - LA[S->i].point);
           const Vec3 pb = LB[T->i].point + sb * (LB[b1].point - LB[T->i].point);
-          if (!(norm(pa - pb) <= within)) continue;
+          // (Within the larger of the face's tolerance and its two edges': each moved point is its edge's.)
+          const double near = std::max({within, edgeTolerance(LA[a1].edgeIndex), edgeTolerance(LB[b1].edgeIndex)});
+          if (!(norm(pa - pb) <= near)) continue;
           // (A touch, not a crossing: in 3D the chords at X apart past rounding (kTouchApart), each on the other's
           // side of the face (n x t, n the surface's S_u x S_v, t the chord's direction in its loop's order), as in
           // (u, v) the loops have it; where the curves cross in 3D, or meet at X, it's a crossing, the splits' or a
@@ -959,7 +961,7 @@ struct EdgeMesh::Impl {
             if (!(dp > 0 && dq > 0) || !(dp < bestD)) continue;
             const Vec2 to = X + (1e-3 * dp / dq) * (q.uv - X);
             SurfacePoint sp;
-            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= within)) continue;
+            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= near)) continue;
             const size_t k = L.size(), ip = ends[e].at;
             const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
             bool clear = true;
@@ -973,7 +975,8 @@ struct EdgeMesh::Impl {
           }
           if (best < 0) {
             // (No one end: B's run, else A's, moved.)
-            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i) || moveRun(f, loops, T->loop, T->i, S->loop, S->i))
+            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i, near) ||
+              moveRun(f, loops, T->loop, T->i, S->loop, S->i, near))
               n++, moved++;
             continue;
           }
@@ -1002,6 +1005,9 @@ struct EdgeMesh::Impl {
     }
     return C.pcurve->eval(t, 0, q);
   }
+
+  /** A model edge's tolerance (Tolerances::edge), 0 for a pseudo-edge or none. */
+  double edgeTolerance(int e) const { return e >= 0 && e < nModel ? tols.edge(e) : 0; }
 
   /** The singularity (pole or apex) at 3D point p, or -1. */
   int poleAt(int f, Vec3 p) const {

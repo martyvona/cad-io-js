@@ -543,6 +543,26 @@ TEST_CASE("slivers whose sides cross in (u, v) within the tolerance in 3D (pinch
   CHECK(sharedEdges(m, pm, "pinchCut", leftOut) == 0);
 }
 
+TEST_CASE("a touch within its edges' tolerance, past its face's far tighter one (looseEdgesCut): uncrossed within "
+  "the larger, the face meshed with no triangle turned") {
+  // (Within the face's tolerance alone the touch stays, and its triangles there turn.)
+  cadgeom::Model m = load("looseEdgesCut");
+  REQUIRE(m.ok());
+  REQUIRE(m.faces() == 1);
+  const cadgeom::Tolerances tols(m);
+  double loosest = 0;
+  for (int e = 0; e < m.edges(); e++) loosest = std::max(loosest, tols.edge(e));
+  CHECK(tols.face(0) * 1e3 < loosest);
+  PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+  const FaceMesh& fm = pm.face(0);
+  if (fm.status != cadgeom::Status::ok || fm.defectTurned)
+    std::printf("  looseEdgesCut: status %d (%s), turned %d\n", static_cast<int>(fm.status), fm.cause.c_str(),
+      fm.defectTurned);
+  CHECK(fm.status == cadgeom::Status::ok);
+  CHECK_EQ(fm.defectTurned, 0);
+  CHECK(sharedEdges(m, pm, "looseEdgesCut") == 0);
+}
+
 TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
   "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
   "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "
