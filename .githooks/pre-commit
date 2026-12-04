@@ -1,0 +1,10 @@
+#!/bin/sh
+# kerne's pre-commit hook; env.sh turns these hooks on (git config core.hooksPath .githooks).
+#
+# The geometry icons in packages/cad-brep/icons/ are made from the viewer's (scripts/doc-icons.ts): when their source
+# is staged, regenerate them and stage the result. They're made from the working tree's tree-panel.ts, so a commit
+# of part of its changes gets the icons of all of them.
+if git diff --cached --name-only | grep -qx -e packages/kerne-gui/src/tree-panel.ts -e scripts/doc-icons.ts; then
+  node scripts/doc-icons.ts || { echo 'pre-commit: scripts/doc-icons.ts failed' >&2; exit 1; }
+  git add -A packages/cad-brep/icons
+fi
