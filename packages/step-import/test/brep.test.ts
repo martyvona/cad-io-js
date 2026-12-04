@@ -12,11 +12,11 @@ const file = (data: string) => enc.encode(`ISO-10303-21;HEADER;FILE_NAME('t.stp'
 const DEG = Math.PI / 180;
 
 /** stepBrep over the given item ids of a DATA section, with its diagnostics. */
-async function convert(data: string, ids: number[], angle = 1) {
+async function convert(data: string, ids: number[], angle = 1, opts: { repairNestedEdges?: boolean } = {}) {
   const model = await openModel(parseStep(file(data)));
   const r = new Reader(model);
   const warnings: string[] = [];
-  const out = stepBrep(r, ids.map((id) => model.resolve(id)), { length: 1, angle }, (m) => warnings.push(m));
+  const out = stepBrep(r, ids.map((id) => model.resolve(id)), { length: 1, angle, ...opts }, (m) => warnings.push(m));
   return { ...out, warnings };
 }
 const close = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) < 1e-12);
@@ -872,4 +872,135 @@ test('in a file of another unit, every length is millimetres and nothing else ch
     scene.parts[0]!.origin.forEach((x, j) => assert.ok(Math.abs(x - mm.parts[0]!.origin[j]! * k) < 1e-12 * 100 * k));
     assert.equal(scene.sourceUnit, k);
   }
+});
+
+// Two unit squares on z = 0 sharing the edge #43 (#2 to #3), whose loops each take, in #43's place, an oriented edge
+// of an oriented edge borrowed from the other loop (#61 of #73, #74 of #64), as bug29979_firetherm_12.step does; #43
+// is used by no oriented edge. NESTED_EXTRA appends to it.
+const NESTED = `
+#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=CARTESIAN_POINT('',(1.,0.,0.));
+#3=CARTESIAN_POINT('',(1.,1.,0.));
+#4=CARTESIAN_POINT('',(0.,1.,0.));
+#5=CARTESIAN_POINT('',(2.,0.,0.));
+#6=CARTESIAN_POINT('',(2.,1.,0.));
+#11=VERTEX_POINT('',#1);
+#12=VERTEX_POINT('',#2);
+#13=VERTEX_POINT('',#3);
+#14=VERTEX_POINT('',#4);
+#15=VERTEX_POINT('',#5);
+#16=VERTEX_POINT('',#6);
+#20=DIRECTION('',(1.,0.,0.));
+#21=DIRECTION('',(0.,1.,0.));
+#22=DIRECTION('',(-1.,0.,0.));
+#23=DIRECTION('',(0.,-1.,0.));
+#24=DIRECTION('',(0.,0.,1.));
+#25=VECTOR('',#20,1.);
+#26=VECTOR('',#21,1.);
+#27=VECTOR('',#22,1.);
+#28=VECTOR('',#23,1.);
+#31=LINE('',#1,#25);
+#32=LINE('',#2,#26);
+#33=LINE('',#3,#27);
+#34=LINE('',#4,#28);
+#35=LINE('',#2,#25);
+#36=LINE('',#5,#26);
+#37=LINE('',#6,#27);
+#42=EDGE_CURVE('',#11,#12,#31,.T.);
+#43=EDGE_CURVE('',#12,#13,#32,.T.);
+#44=EDGE_CURVE('',#13,#14,#33,.T.);
+#45=EDGE_CURVE('',#14,#11,#34,.T.);
+#46=EDGE_CURVE('',#12,#15,#35,.T.);
+#47=EDGE_CURVE('',#15,#16,#36,.T.);
+#48=EDGE_CURVE('',#16,#13,#37,.T.);
+#50=AXIS2_PLACEMENT_3D('',#1,#24,#20);
+#51=PLANE('',#50);
+#60=ORIENTED_EDGE('',*,*,#42,.T.);
+#61=ORIENTED_EDGE('',*,*,#73,.T.);
+#62=ORIENTED_EDGE('',*,*,#44,.T.);
+#63=ORIENTED_EDGE('',*,*,#45,.T.);
+#64=EDGE_LOOP('',(#60,#61,#62,#63));
+#65=FACE_OUTER_BOUND('',#64,.T.);
+#66=ADVANCED_FACE('',(#65),#51,.T.);
+#72=ORIENTED_EDGE('',*,*,#46,.T.);
+#73=ORIENTED_EDGE('',*,*,#47,.T.);
+#74=ORIENTED_EDGE('',*,*,#48,.T.);
+#75=ORIENTED_EDGE('',*,*,#63,.F.);
+#76=EDGE_LOOP('',(#72,#73,#74,#75));
+#77=FACE_OUTER_BOUND('',#76,.T.);
+#78=ADVANCED_FACE('',(#77),#51,.T.);
+`;
+/** Each face's loop as [edge id, orientation] per coedge, by face id. */
+function loopsOf(d: BrepData) {
+  const out = new Map<number, [number | undefined, string][]>();
+  for (let k = 0; k < rowCount(d, 'face'); k++) {
+    const f = decode.face(d, k), l = f.loops[0]!;
+    assert.ok(l.kind === 'edge');
+    out.set(f.id!, l.coedges.map((c) => [decode.edge(d, c.edge).id, c.orientation]));
+  }
+  return out;
+}
+
+test('an oriented edge of an oriented edge where its loop doesn\'t chain: the one unused edge curve across the gap',
+  async () => {
+    const { brep: d, warnings } = await convert(NESTED, [66, 78]);
+    const loops = loopsOf(d);
+    assert.deepEqual(loops.get(66), [[42, 'forward'], [43, 'forward'], [44, 'forward'], [45, 'forward']]);
+    assert.deepEqual(loops.get(78), [[46, 'forward'], [47, 'forward'], [48, 'forward'], [43, 'reversed']]);
+    assert.equal(warnings.length, 2, warnings.join('\n'));
+    assert.match(warnings[0]!, /oriented edge #61's edge_element is an oriented edge \(#73; .*edge curve #43, /);
+    assert.match(warnings[0]!, /vertices #12 and #13, used in its place \(repairNestedEdges\)$/);
+    assert.match(warnings[1]!, /oriented edge #75's .*\(#63; .*edge curve #43, .*vertices #13 and #12/);
+    assert.deepEqual(validateBrep(d).filter((x) => x.severity === 'error'), []);
+  });
+
+test('nested oriented edges read as the file gives them: opted out, no single unused candidate, or chaining',
+  async () => {
+    const asRead = [[42, 'forward'], [47, 'forward'], [44, 'forward'], [45, 'forward']];
+    // Opted out.
+    let r = await convert(NESTED, [66, 78], 1, { repairNestedEdges: false });
+    assert.deepEqual(loopsOf(r.brep).get(66), asRead);
+    assert.deepEqual(r.warnings, []);
+    // Two unused edge curves across the gap, or the only one used by an oriented edge elsewhere: kept, said once.
+    for (const extra of ['#49=EDGE_CURVE(\'\',#13,#12,#32,.F.);', '#79=ORIENTED_EDGE(\'\',*,*,#43,.T.);']) {
+      r = await convert(NESTED + extra, [66, 78]);
+      assert.deepEqual(loopsOf(r.brep).get(66), asRead, extra);
+      assert.equal(r.warnings.length, 1, r.warnings.join('\n'));
+      assert.match(r.warnings[0]!, /^B-rep model: 2 x an oriented edge whose edge_element is an oriented edge /);
+      assert.match(r.warnings[0]!, /no single unused edge curve joining the gap \(read as the file gives it\) /);
+      assert.match(r.warnings[0]!, /\(#61, #75\)$/);
+    }
+    // A gap from a vertex to itself (#84 between #60, ending at #12, and #85, starting there): an unused closed edge
+    // curve there (#83) isn't taken, its direction unknown.
+    r = await convert(NESTED + '#82=EDGE_CURVE(\'\',#12,#11,#31,.F.);\n#83=EDGE_CURVE(\'\',#12,#12,#32,.T.);\n'
+      + '#84=ORIENTED_EDGE(\'\',*,*,#73,.T.);\n#85=ORIENTED_EDGE(\'\',*,*,#82,.T.);\n'
+      + '#86=EDGE_LOOP(\'\',(#60,#84,#85));\n'
+      + '#87=FACE_OUTER_BOUND(\'\',#86,.T.);\n#88=ADVANCED_FACE(\'\',(#87),#51,.T.);', [88]);
+    assert.deepEqual(loopsOf(r.brep).get(88), [[42, 'forward'], [47, 'forward'], [82, 'forward']]);
+    assert.deepEqual(r.warnings.filter((w) => /oriented edge/.test(w)), []);
+    // A nested oriented edge whose loop chains there: read as it is, nothing said.
+    r = await convert(NESTED.replace('#61=ORIENTED_EDGE(\'\',*,*,#73,.T.);', '#61=ORIENTED_EDGE(\'\',*,*,#79,.T.);\n'
+      + '#79=ORIENTED_EDGE(\'\',*,*,#43,.T.);').replace('#75=ORIENTED_EDGE(\'\',*,*,#63,.F.);',
+      '#75=ORIENTED_EDGE(\'\',*,*,#79,.F.);'), [66, 78]);
+    assert.deepEqual(loopsOf(r.brep).get(66), [[42, 'forward'], [43, 'forward'], [44, 'forward'], [45, 'forward']]);
+    assert.deepEqual(loopsOf(r.brep).get(78), [[46, 'forward'], [47, 'forward'], [48, 'forward'], [43, 'reversed']]);
+    assert.deepEqual(r.warnings, []);
+  });
+
+test('importStep passes repairNestedEdges on', async () => {
+  const shell = '#90=OPEN_SHELL(\'\',(#66,#78));\n#91=SHELL_BASED_SURFACE_MODEL(\'\',(#90));\n'
+    + '#92=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT((#93))REPRESENTATION_CONTEXT(\'\',\'\'));\n'
+    + '#93=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n'
+    + '#94=MANIFOLD_SURFACE_SHAPE_REPRESENTATION(\'\',(#91),#92);\n#100=APPLICATION_CONTEXT(\'\');\n'
+    + '#101=PRODUCT_CONTEXT(\'\',#100,\'mechanical\');\n#102=PRODUCT_DEFINITION_CONTEXT(\'\',#100,\'design\');\n'
+    + '#103=PRODUCT(\'P\',\'P\',\'\',(#101));\n#104=PRODUCT_DEFINITION_FORMATION(\'\',\'\',#103);\n'
+    + '#105=PRODUCT_DEFINITION(\'\',\'\',#104,#102);\n#106=PRODUCT_DEFINITION_SHAPE(\'\',\'\',#105);\n'
+    + '#107=SHAPE_DEFINITION_REPRESENTATION(#106,#94);\n';
+  const edgesOf = async (opts: { repairNestedEdges?: boolean }) => {
+    const { scene } = await importStep(file(NESTED + shell), { heal: { heal: false }, ...opts });
+    const d = scene.parts[0]!.brep!.model;
+    return [loopsOf(d).get(66)!.map((c) => c[0]), scene.diagnostics.filter((x) => /wr1/.test(x.message)).length];
+  };
+  assert.deepEqual(await edgesOf({}), [[42, 43, 44, 45], 2]);
+  assert.deepEqual(await edgesOf({ repairNestedEdges: false }), [[42, 47, 44, 45], 0]);
 });
