@@ -19,7 +19,11 @@ import { failedCauses, keptDefects } from './kerne_causes.ts';
 // may be missing altogether (a surface item's).
 interface Case { file: string; part: number; faces: number[]; why: string; needles?: boolean;
   kept?: { turned: number; area: [number, number]; pastLimits?: boolean }; develop?: boolean;
-  area?: [number, number] }
+  area?: [number, number];
+  /** Healing's fixes turned off for the case's part (a mesher case on a face a fix would remove). */
+  off?: string[];
+  /** The faces are healing's to remove (none of them in the healed model), not the mesher's to mesh. */
+  removed?: boolean }
 const root = path.join(import.meta.dirname, '..', 'test_corpus');
 const CASES: Case[] = [
   // A pole's ring inside an arc that, one span at the start (its two ends labelled with the edges before them), the
@@ -111,8 +115,10 @@ const CASES: Case[] = [
   // apart (Kuka #28709, LMP1 #1063045's cone, bug24383 #10019), an arc against a B-spline (Kuka #28140), a line
   // against an arc (VW #291264 a single triangle, LMP1 #1095800), an arc against near-straight B-splines (LMP1
   // #1058835's cylinder).
+  // (#28140 is a sliver under Kuka's tolerance, which sliverCollapse removes: off, for the mesher's case.)
   { file: 'models/onshape/Kuka.step', part: 4099, faces: [28140], why: 'a narrow face\'s slivers balanced',
-    area: [0.22289, 0.23199] },
+    area: [0.22289, 0.23199], off: ['sliverCollapse'] },
+  { file: 'models/onshape/Kuka.step', part: 4099, faces: [28140], why: 'a sliver removed by default', removed: true },
   { file: 'models/onshape/Kuka.step', part: 4099, faces: [28709], why: 'a narrow face\'s slivers balanced',
     area: [2.3768, 2.4738] },
   { file: 'models/onshape/VW.step', part: 2396, faces: [291264], why: 'a narrow face\'s slivers balanced',
@@ -172,8 +178,13 @@ async function tessellator(develop: boolean): Promise<KerneTessellator> {
 }
 let bad = 0;
 const byFile = new Map<string, Case[]>();
-for (const c of CASES) byFile.set(c.file, [...(byFile.get(c.file) ?? []), c]);
-for (const [file, cases] of byFile) {
+// (By file and the fixes a case turns off: one import each.)
+for (const c of CASES) {
+  const key = `${c.file}\0${(c.off ?? []).join(',')}`;
+  byFile.set(key, [...(byFile.get(key) ?? []), c]);
+}
+for (const [key, cases] of byFile) {
+  const file = key.split('\0')[0]!, off = cases[0]!.off ?? [];
   const p = path.join(root, file);
   if (!fs.existsSync(p)) {
     console.log(`skipped ${file}: not in the corpus`);
@@ -181,12 +192,20 @@ for (const [file, cases] of byFile) {
   }
   let bytes = new Uint8Array(fs.readFileSync(p));
   if (/\.stpZ$/i.test(p)) bytes = new Uint8Array(zlib.gunzipSync(bytes));
-  const { scene } = await importStep(bytes);
+  const { scene } = await importStep(bytes, off.length
+    ? { heal: { fixes: Object.fromEntries(off.map((f) => [f, false])) } } : {});
   for (const c of cases) {
     const part = scene.parts.find((q) => q.sources[0]?.id === c.part && q.brep);
     if (!part) {
       console.log(`FAIL ${file} #${c.part}: no such part`);
       bad++;
+      continue;
+    }
+    if (c.removed) {
+      const left = c.faces.filter((f) => part.brep!.model.face.id.includes(f));
+      console.log(`${left.length ? 'FAIL' : 'ok  '} ${file} #${c.part} (${c.why}): ${left.length
+        ? `${left.map((f) => `#${f}`).join(', ')} still in the healed model` : `${c.faces.length} faces removed`}`);
+      if (left.length) bad++;
       continue;
     }
     const t = await tessellator(c.develop ?? true);

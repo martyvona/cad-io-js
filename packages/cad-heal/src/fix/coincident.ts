@@ -9,12 +9,12 @@
 // tolerance moves its sides by up to the tolerance over its length, which broke faces that meshed). Both edges split
 // there at one new vertex (midway between the two split points; the far vertex itself where one edge lies within the
 // tolerance whole), the two stretches made one edge on the first one's curve, used by the faces that used either, its
-// tolerance grown to its measured distance from their surfaces, and the loop's spike removed (a loop running there and
-// back along the merged edge loses both uses, its vertex with them where nothing else uses it). A loop left with no
-// coedges is removed, and its face where that was the face's only loop (a sliver within PART x the tolerance end to
-// end), and so is a face the merge leaves a lens of two edges within PART x the tolerance of each other. Only in a loop
-// whose boundary is in trouble (the face API sees it cross or overlap itself, or one of its pairs crosses in the face's
-// (u, v) away from its vertex: a crossing within AT_VERTEX x the tolerance of it is the two meeting there, to
+// tolerance grown to 1.1 x its measured distance from their surfaces, and the loop's spike removed (a loop running
+// there and back along the merged edge loses both uses, its vertex with them where nothing else uses it). A loop left
+// with no coedges is removed, and its face where that was the face's only loop (a sliver within PART x the tolerance
+// end to end), and so is a face the merge leaves a lens of two edges within PART x the tolerance of each other. Only in
+// a loop whose boundary is in trouble (the face API sees it cross or overlap itself, or one of its pairs crosses in the
+// face's (u, v) away from its vertex: a crossing within AT_VERTEX x the tolerance of it is the two meeting there, to
 // rounding): elsewhere a merge gains nothing and can break the face or a neighbour. A merge that makes another face
 // using either edge cross itself in (u, v) more than before is left (crossesMore). Only pairs that leave their vertex
 // at under MAX_ANGLE and stay within the tolerance for over LENGTH times it (at any corner two edges are within the
@@ -23,8 +23,8 @@
 // vertex (within RETRACE x the tolerance, rounding, for over MIN_LENGTH: Albatros #832's #799, 0.25 mm off its face,
 // and #1006 leave their vertex at 5.9 degrees in space, while on the face both run along the domain's side u = 1 for
 // 0.017 mm) is merged the same way, up to where the images are PART x the tolerance apart, and that overlap puts its
-// loop in trouble. Not within the part's uncertainty: images leaving a corner at an angle stay within any distance
-// for about it over the angle, so at a part's 0.008 mm every corner under about 90 degrees would pass MIN_LENGTH.
+// loop in trouble. Not within the part's uncertainty: images leaving a corner at an angle stay within any distance for
+// about it over the angle, so at a part's 0.008 mm every corner under about 90 degrees would pass MIN_LENGTH.
 //
 // A fix that changes topology (as vertexSplit, vertexOnEdge and poleClose do): rows are added, removed and
 // renumbered, so the analysis keeps the source model's buffer whole where this fix changed the model (its `source`
@@ -36,6 +36,7 @@ import { BODY_KIND, BOUND, type BrepData, ITEM_KIND, LOOP_KIND, ORIENTATION, row
   } from '@ncotb/cad-brep';
 import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { tolerances } from '../measure.ts';
+import { GROWTH } from './tolerance.ts';
 
 /** The largest angle (radians) between two edges leaving their vertex that this fix considers. */
 export const MAX_ANGLE = 0.1;
@@ -821,7 +822,9 @@ function apply(g: Geometry, params: Params, d: BrepData, p: Pair, s: Stretch, pa
   // The merged edge on whichever stretch's curve lies nearer the surfaces of the other's faces (an edge can lie off its
   // own face by up to the tolerance, and the other's curve then lies that far off it: LMP1 #172522's #531308, 0.13
   // off #1049747, which OCCT failed on #530798's curve, 0.145 off it); its tolerance grown to that distance where
-  // that's past its own (the other's tolerance plus the stretches' distance where it can't be measured).
+  // that's past its own (the other's tolerance plus the stretches' distance where it can't be measured), to GROWTH
+  // times it as the curves' fixes grow theirs: the face API's projection measures the distance by other samples, and
+  // past the tolerance by its rounding it's a coedge the next heal traces and grows.
   const needA = offFaces(g, d, d.edge.curve[ea]!, [A[0], s.tA], eb, B, p.b, s);
   const needB = offFaces(g, d, d.edge.curve[eb]!, [B[0], s.tB], ea, A, p.a, s);
   // (The first's, unless it would need its tolerance grown and the other's lies nearer.)
@@ -829,7 +832,7 @@ function apply(g: Geometry, params: Params, d: BrepData, p: Pair, s: Stretch, pa
   const [sa, sb, need] = needA > ownOf(pa) && needB < needA ? [pb, pa, needB] : [pa, pb, needA];
   const SA = t.e[sa]!, own = ownOf(sa);
   let grown = NaN;
-  if (need > own) SA.tol = grown = need;
+  if (need > own) SA.tol = grown = GROWTH * need;
   // Both stretches must join the same two vertices.
   const vsA = [SA.start, SA.end].sort(), vsB = [t.e[sb]!.start, t.e[sb]!.end].sort();
   if (vsA[0] !== vsB[0] || vsA[1] !== vsB[1]) return undefined;

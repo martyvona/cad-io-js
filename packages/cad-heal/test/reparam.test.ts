@@ -121,11 +121,18 @@ test('pcurveReparam: B-splines with uneven knots, forwards and backwards, two in
   assert.match(r.diagnostics[0]!.message, /^pcurveReparam: 2 p-curves/);
 });
 
-test('pcurveReparam: a p-curve whose image is off isn\'t reparameterized', async () => {
+test('pcurveReparam: a p-curve whose image is off isn\'t reparameterized at the tolerance it\'s off by; kept, at the '
+  + 'tolerance its edge grows to, it is', async () => {
   const d = cylinderSide({ bottom: { pcurve: line2([0, 0.5], [1, 0], TWO_PI), range: [0, 1] } }).finish();
-  const r = await healPart(d, { fixes: { pcurveReplace: false } }, module);
-  assert.equal(r.model.coedge.pcurve[0], d.coedge.pcurve[0]);
-  assert.ok(!r.diagnostics.some((x) => x.message.startsWith('pcurveReparam:')));
+  const kept = await healPart(d, { fixes: { pcurveReplace: false, edgeTolerance: false } }, module);
+  assert.equal(kept.model.coedge.pcurve[0], d.coedge.pcurve[0]);
+  assert.ok(!kept.diagnostics.some((x) => x.message.startsWith('pcurveReparam:')));
+  // Its edge grown to 1.1 x 0.5: within that, its parameter is the curve's by a map, as healing the result again
+  // would find.
+  const o = { fixes: { pcurveReplace: false } }, r = await healPart(d, o, module);
+  assert.ok(r.diagnostics.some((x) => x.message.startsWith('pcurveReparam: 1 p-curves given')));
+  assert.ok(sameParameterGap(r.model, 0, [0, TWO_PI]) < 0.5 + 1e-9);
+  assert.deepEqual(new Uint8Array((await healPart(r.model, o, module)).model.buffer), new Uint8Array(r.model.buffer));
 });
 
 test('pcurveReparam: on a plane, a rational p-curve run backwards (its weights reversed with its poles)', async () => {

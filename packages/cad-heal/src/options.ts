@@ -34,12 +34,16 @@
  * runs after vertexSplit, before the curves' fixes: a face whose one loop is one use of an edge between two vertices
  * within their tolerance of a pole closed through the pole by two lines (fix/close.ts). `shortEdgeCollapse` (off by
  * default) runs after poleClose: an edge shorter than its tolerance collapsed, its vertices merged, a face left with no
- * loop removed (fix/collapse.ts). (The order is also the healing row's bit order: a fix added goes last.)
+ * loop removed (fix/collapse.ts). `sliverCollapse` runs after shortEdgeCollapse: a face narrower than
+ * its tolerance along its whole length removed, its long sides made one edge, its short ends collapsed to vertices
+ * (fix/sliver.ts). `segmentJoin` runs after strayPole, before vertexSplit: a curve-bounded face whose
+ * boundary's segments (edges without vertices) don't join as the source orders and turns them, but do in another
+ * order and sense within the part's uncertainty, joined so (fix/join.ts). (The order is also the healing row's bit order: a fix added goes last.)
  */
 export const HEAL_FIXES = ['strayPole', 'pcurveMissingOnPlane', 'pcurveMissingOnElementary', 'pcurveMissingOnFreeForm',
   'pcurveReparam', 'pcurveReplace', 'pcurveEnds', 'edgeTolerance', 'vertexTolerance', 'orientShells', 'pcurveTight',
   'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide', 'poleClose',
-  'shortEdgeCollapse'] as const;
+  'shortEdgeCollapse', 'sliverCollapse', 'segmentJoin'] as const;
 export type HealFix = (typeof HEAL_FIXES)[number];
 
 /**
@@ -99,7 +103,7 @@ export const PCURVE_FIT_TOLERANCE = 0.0025;
  * The version of what healing makes: bumped when the same model and options heal to other bytes, so a model healed by
  * another version is healed again from its source's values rather than taken as healed (the analysis's healing row).
  */
-export const HEAL_VERSION = 14;
+export const HEAL_VERSION = 17;
 
 /** The fixes as the analysis's healing row holds them: a bit per fix, in HEAL_FIXES order. */
 export function fixesMask(fixes: Iterable<HealFix>): number {

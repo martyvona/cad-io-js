@@ -4805,7 +4805,7 @@ await check('heal B-reps', async () => {
   expect(a.closed && a.fixes.join() === 'strayPole,pcurveMissingOnPlane,pcurveMissingOnElementary,'
     + 'pcurveMissingOnFreeForm,pcurveReparam,pcurveReplace,pcurveEnds,edgeTolerance,vertexTolerance,orientShells,'
     + 'pcurveTight,coincidentEdges,trimOvershoot,vertexOnEdge,vertexSplit,looseSide,poleClose,shortEdgeCollapse,'
-    + 'Fit (mm)',
+    + 'sliverCollapse,segmentJoin,Fit (mm)',
     `the fixes and the fit, closed: ${j}`);
   expect(a.off.said.join() === 'strayPole' && !a.off.heal && a.off.triangles > 0,
     `unticked, meshed again as imported in place (the moved pole said kept): ${j}`);

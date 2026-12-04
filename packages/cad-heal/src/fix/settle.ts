@@ -8,7 +8,7 @@ import { type BrepData, LOOP_KIND, rowCount } from '@ncotb/cad-brep';
 import { Geometry, type GeomModule } from '@ncotb/cad-geom';
 import { ModelEdit } from '../edit.ts';
 import type { HealFix } from '../options.ts';
-import { edgeRange, pcurveImage, tolerances } from '../measure.ts';
+import { edgeRange, givenEndGaps, measureGiven, pcurveImage, tolerances } from '../measure.ts';
 import { curveEndGaps, gapTo } from './ends.ts';
 import { Growth } from './growth.ts';
 import { GROWTH } from './tolerance.ts';
@@ -54,8 +54,35 @@ export function settleEnds(geom: GeomModule, d: BrepData, fixes: ReadonlySet<Hea
           if (!r) continue;
           const P = pcurveImage(g, d, c, d.face.surface[f]!, r);
           if (!P) continue;
-          need(e, d.edge.start[e]!, gapTo(d, d.edge.start[e]!, P, 0), 2);
-          need(e, d.edge.end[e]!, gapTo(d, d.edge.end[e]!, P, 1), 2);
+          const [vs, ve] = [d.edge.start[e]!, d.edge.end[e]!];
+          let gaps = [vs >= 0 ? gapTo(d, vs, P, 0) : NaN, ve >= 0 ? gapTo(d, ve, P, 1) : NaN];
+          // Past a tolerance: measured as the curves' fixes measure a kept p-curve (measure.ts), since one not in
+          // its curve's parameter is read at its own ends (the face API's too, while its edge's range is off it by
+          // more than the tolerance): growing the tolerance to cover the range's gap would change how it's read.
+          if (gaps.some((x, i) => x > Math.min(tol.edge(e), tol.vertex(i ? ve : vs)))) {
+            // (The p-curve's parameters at the use's ends as the curves' fixes take them: the use's range, else its
+            // finite domain, then the face API's travel; its ends the last of them.)
+            const candidates = function* (): Generator<[number, number]> {
+              if (Number.isFinite(r0) && Number.isFinite(r1)) return yield [r0, r1];
+              const i = g.curveInfo(d.coedge.pcurve[c]!);
+              if (Number.isFinite(i.lo) && Number.isFinite(i.hi)) yield [i.lo, i.hi];
+              const p = g.facePieces(f), k = p.status === 'ok' ? p.coedge.indexOf(c) : -1;
+              if (k >= 0 && p.coedge.lastIndexOf(c) === k) yield [p.travel[2 * k]!, p.travel[2 * k + 1]!];
+            };
+            const ends = () => {
+              let last: [number, number] | undefined;
+              for (const x of candidates()) last = x;
+              return last;
+            };
+            const periodsOf = (): [number, number] => {
+              const info = g.faceInfo(f);
+              return info.status === 'ok' ? [info.uPeriod, info.vPeriod] : [0, 0];
+            };
+            const range = at(e), surface = d.face.surface[f]!;
+            const m = range && measureGiven(g, d, c, surface, range, candidates, tol.edge(e), periodsOf);
+            if (range && m && m.kind !== 'unmeasured') gaps = givenEndGaps(g, d, c, surface, range, m, ends, periodsOf);
+          }
+          need(e, vs, gaps[0]!, 2), need(e, ve, gaps[1]!, 2);
         }
       }
     }
