@@ -3,7 +3,7 @@
 // (src/index.ts) copies the results out of the heap.
 //
 // Coordinates are in millimetres (the model's), minus the request's origin, subtracted in double precision before the
-// conversion to float (docs/backends.md).
+// conversion to float.
 #include "smlib_build.h"
 
 #include "SmApiBrep.h"

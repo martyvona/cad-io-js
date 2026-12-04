@@ -1,7 +1,7 @@
-// The area oracle: a face's exact area from the B-rep model's own geometry, independent of every mesher and kernel,
-// for faces on planes, cylinders, cones, spheres and tori (any edge curve the model's evaluators give: lines, conics,
-// B-splines). What it covers, how it works and where it can be wrong: docs/backends.md. Backends' adapters add its
-// areas to results with measures (oracleMeasures), which the judge of their meshes uses where it trusts them
+// The area oracle: a face's exact area from the B-rep model's own geometry, independent of every mesher and kernel, for
+// faces on planes, cylinders, cones, spheres and tori (any edge curve the model's evaluators give: lines, conics,
+// B-splines). What it covers, how it works and where it can be wrong: the package's README.md. Backends' adapters add
+// its areas to results with measures (oracleMeasures), which the judge of their meshes uses where it trusts them
 // (fallback.ts); corpus_checks/area_oracle.ts runs the same integral on a STEP file's own faces, so the two checked
 // against each other check the model's conversion.
 //
@@ -359,9 +359,9 @@ function modelFace(d: BrepData, f: number, cache: Map<number, CurveEvaluator | u
 export const ORACLE_DENSITY = 1 / 8;
 export const ORACLE_RELATIVE = 1e-4;
 /**
- * A backend's measure further than this from the oracle's area (relative to it) is replaced by the oracle's in a
- * part's measures (tessellateScene): the oracle is the more reliable (docs/backends.md), and OCCT's measures agree
- * with it within 1e-4 on 97 % of faces.
+ * A backend's measure further than this from the oracle's area (relative to it) is replaced by the oracle's in a part's
+ * measures (tessellateScene): the oracle is the more reliable (the package's README.md), and OCCT's measures agree with
+ * it within 1e-4 on 97 % of faces.
  */
 export const ORACLE_DISAGREE = 0.01;
 /**

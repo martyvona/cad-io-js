@@ -1,8 +1,9 @@
-// A part's size, the length the longest edge's limit is a fraction of (Deflections::maxEdge; docs/triage.md's
-// criterion g): what a target judging another backend's mesh by that limit must take as the part's size too (the
-// module's tc_part_size), so meshing and judging agree. An estimate, within about 10 % of the box of a mesh of the
-// part either way on the corpus: a face's interior is sampled coarsely, from (u, v) ranges found without the mesher's
-// placement of its boundary; for a limit that is itself a fraction picked by rule, agreeing matters, not exactness.
+// A part's size, the length the longest edge's limit is a fraction of (Deflections::maxEdge; criterion g in
+// packages/cad-scene/README.md): what a target judging another backend's mesh by that limit must take as the part's
+// size too (the module's tc_part_size), so meshing and judging agree. An estimate, within about 10 % of the box of a
+// mesh of the part either way on the corpus: a face's interior is sampled coarsely, from (u, v) ranges found without
+// the mesher's placement of its boundary; for a limit that is itself a fraction picked by rule, agreeing matters, not
+// exactness.
 #pragma once
 
 #include "cad_geom/model.h"

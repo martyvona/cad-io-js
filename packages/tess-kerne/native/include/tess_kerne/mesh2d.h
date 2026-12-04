@@ -3,7 +3,7 @@
 // unwrapped (seams cut, periods resolved) with its boundary points already placed by the edges (each model edge
 // meshed once, so neighbouring faces meet exactly), and the caller's SizeField says how long edges should be and
 // whether a triangle is good enough in 3D. Signs come from cad-geom's predicates.h, exact ties are broken
-// consistently (docs/own-tessellator.md, "Simulation of simplicity").
+// consistently (simulation of simplicity: packages/tess-kerne/docs/dev-notes.md).
 #pragma once
 
 #include <array>

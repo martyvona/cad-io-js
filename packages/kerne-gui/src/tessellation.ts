@@ -24,8 +24,8 @@ export type Backend = 'occt' | 'smlib' | 'kerne';
 export const BACKEND_NAMES: readonly Backend[] = ['occt', 'smlib', 'kerne'];
 
 /**
- * Settings with a backend or fallback the viewer no longer has (an older recording's truck) given the default's
- * instead, quietly; the rest as they are.
+ * Settings with a backend or fallback the viewer no longer has (in an older recording) given the default's instead,
+ * quietly; the rest as they are.
  */
 export function knownBackends<T extends Partial<Pick<TessellationSettings, 'backend' | 'fallback'>>>(m: T): T {
   const known = (b: unknown) => (BACKEND_NAMES as readonly unknown[]).includes(b);
@@ -47,9 +47,9 @@ export interface TessellationSettings {
   /** Degrees an edge's tangent may turn across a chord: the profile's, or custom (independent of the faces' angle). */
   edgeAngularDeflection: number;
   /**
-   * What the meshes are for (cad-scene's targets.ts, docs/triage.md): its meshing limits asked of the backends, the
-   * fallback asked where it says (a face in error; under analysis, any face missing a true limit), and a face in error
-   * under it withheld (no triangles: drawn as failed) with an error naming it.
+   * What the meshes are for (cad-scene's targets.ts and README.md): its meshing limits asked of the
+   * backends, the fallback asked where it says (a face in error; under analysis, any face missing a true limit), and a
+   * face in error under it withheld (no triangles: drawn as failed) with an error naming it.
    */
   target: TargetName;
   /** The IndexedDB cache. */

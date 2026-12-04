@@ -1,9 +1,9 @@
-// The tolerances a part's healing grew, reported per part (docs/own-tessellator.md, how far healing grows a
-// tolerance): a growth to at most SMALL_FLOOR or the part's tolerance (measure.ts's tolerances' `part`), whichever is
-// larger, in an info of its own; the rest in one warning or error, each judged by its ratio to the tolerance it
-// started from (measure.ts's tolerances, so 1e-5 mm or 1e-9 x the part's size where the part states none) and by the
-// grown tolerance against the part's size. An error forces a modal in the viewer and stops other consumers, so the
-// rule is in one place, here.
+// The tolerances a part's healing grew, reported per part (packages/cad-heal/docs/dev-notes.md, how growth is said): a
+// growth to at most SMALL_FLOOR or the part's tolerance (measure.ts's tolerances' `part`), whichever is larger, in an
+// info of its own; the rest in one warning or error, each judged by its ratio to the tolerance it started from
+// (measure.ts's tolerances, so 1e-5 mm or 1e-9 x the part's size where the part states none) and by the grown tolerance
+// against the part's size. An error forces a modal in the viewer and stops other consumers, so the rule is in one
+// place, here.
 
 import type { Diagnostic } from '@ncotb/cad-scene';
 import type { HealFix } from '../index.ts';

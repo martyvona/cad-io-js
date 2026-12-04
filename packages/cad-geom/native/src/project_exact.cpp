@@ -4,7 +4,7 @@
 // parameter, a conic only where it runs counterclockwise in (u, v) (a 2D placement's y is its x turned +90 degrees)
 // and verifies within the tolerance (a conic whose plane is tilted from the face's projects to another); other kinds,
 // and such conics, are their 3D curve mapped (kind 0). On a cylinder, cone, sphere or torus (their Part 42
-// parameterizations, docs/brep-reference.md): a circle coaxial with the surface is u = phase +/- t at fixed v, a line
+// parameterizations, cad-brep's README.md): a circle coaxial with the surface is u = phase +/- t at fixed v, a line
 // along a cylinder's or cone's generatrix and a meridian circle of a sphere or torus fixed u, linear v; each detected
 // within the tolerance, then verified against the curve (project.cpp's measure), and left to tracing where that fails.
 // A cone's generatrix through its apex and a sphere's meridian over a pole change u there, and are left to tracing,

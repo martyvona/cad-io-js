@@ -1,5 +1,5 @@
 // The scene model: what every importer produces and every exporter (and later the viewer) consumes, independent of
-// the source format. See README.md and docs/scene-formats.md.
+// the source format. See the package's README.md.
 //
 // Structure: components (one per product or assembly definition) are defined once and placed by occurrences, so a
 // subassembly used many times is stored once; `instances` expands the tree on demand. Parts (one per tessellation
@@ -141,7 +141,7 @@ export interface ExternalReference {
 
 /**
  * A leaf of the scene: geometry with an origin, as exact geometry a backend can tessellate (`brep`), as
- * meshes (`lods`), or both (docs/scene-formats.md): meshes from the source file (glTF, three.js JSON, JT's
+ * meshes (`lods`), or both (the package's README.md): meshes from the source file (glTF, three.js JSON, JT's
  * levels of detail) or made from the B-rep by a tessellator (tessellateScene adds them). Curves and points alone are a
  * level whose mesh has no triangles. A part with neither is empty.
  */
@@ -180,7 +180,7 @@ export interface Part {
   stretched?: { stretch: Mat4; of?: number };
 }
 
-/** A part's measures on its exact geometry (docs/scene-formats.md). */
+/** A part's measures on its exact geometry (the package's README.md). */
 export interface Measures {
   /** Who measured: a backend's name and version, or `source` for a file that stated them. */
   by: string;
@@ -212,7 +212,7 @@ export interface FaceMeasures {
 export type BrepFormat = 'step' | 'iges' | 'brep';
 
 /**
- * A part's exact geometry: its B-rep model, parsed at import into one buffer (cad-brep; docs/brep-model.md), what
+ * A part's exact geometry: its B-rep model, parsed at import into one buffer (cad-brep, its README.md), what
  * backends mesh and exporters write. Nothing in it refers to the source file, which its importer's caller can drop.
  */
 export interface Brep {
@@ -262,13 +262,15 @@ export interface Lod {
   /** The tessellator that made it: its name and version. */
   backend?: string;
   /**
-   * Its faces' triage records (docs/triage.md), where tessellateScene was asked for them (`records`): as the
-   * backend's result had them, else measured on this thread (then without the part's size or expected counts).
+   * Its faces' triage records (packages/tess-kerne/docs/dev-notes.md), where tessellateScene was asked for them
+   * (`records`): as the backend's result had them, else measured on this thread (then without the part's size or
+   * expected counts).
    */
   records?: FaceRecords;
   /**
    * The target it was made for (tessellateScene's `target`: its name), where one was given: its meshing limits asked
-   * and its faces in error withheld. A target's level answers only that target (chooseLod).
+   * and its faces in error withheld. chooseLod takes it as an exact match only for that target; by deflection alone it
+   * may take any level.
    */
   target?: string;
   /** The faces withheld from `mesh`, in error under `target` (their records still in `records`), by id. */

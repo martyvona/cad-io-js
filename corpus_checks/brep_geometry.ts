@@ -15,7 +15,7 @@ import { curveEvaluator, type CurveEvaluator, edgeParams, nearestParam, nearestP
   type SurfaceEvaluator, type Vec } from '../packages/cad-brep/src/geometry.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { corpusFiles, plantedPart, shortName } from './corpus.ts';
-import { addInto, runFiles, type FileCheck } from './runner.ts';
+import { addInto, type FileCheck, importProgress, runFiles } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
 // The process's own size limit (from its command line).
@@ -67,17 +67,20 @@ function plantIn(d: BrepData, pick: boolean): BrepData {
   return d;
 }
 
+// (Meshes nothing: a child per thread but one; its children peak at about 1.5 GiB.)
 export const check: FileCheck<undefined, Result> = {
+  inProcess: true,
+  childMemory: 2 * 2 ** 30,
   async setup({ args }) {
     maxMB = Number(args[1] ?? 1000);
   },
-  async file(path) {
+  async file(path, _job, ctx) {
     const R = fresh(), { H } = R;
     const caught = new Set<string>();
     if (fs.statSync(path).size > maxMB * 1e6) return R;
     R.files++;
     const name = shortName(path);
-    const { scene } = await importStep(new Uint8Array(fs.readFileSync(path)));
+    const { scene } = await importStep(new Uint8Array(fs.readFileSync(path)), importProgress(ctx));
     for (const part of scene.parts) {
       const m0 = part.brep?.model;
       if (!m0) continue;

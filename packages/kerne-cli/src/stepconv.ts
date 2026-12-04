@@ -1,5 +1,5 @@
-// stepconv: STEP (Part 21, or gzipped .stpZ) to a tessellated format, or to STEP again. See README.md and
-// docs/scene-formats.md.
+// stepconv: STEP (Part 21, or gzipped .stpZ) to a tessellated format, or to STEP again. See the package's README.md
+// and each output format's package README.
 //
 //   import (step-import) -> heal the parts' models (cad-heal, --heal: in the pool's workers, or one without a backend
 //   when nothing is meshed) -> tessellate each part (a backend, in a tess-workers pool unless --workers 0, cached with
@@ -43,7 +43,7 @@ interface Format {
   threemf?: boolean;
   /** STEP: the exact geometry, so meshed only with --step-meshes; takes the --step-* options, not the mesh ones. */
   step?: boolean;
-  /** The target its meshes are judged by unless --target says otherwise (docs/triage.md); absent: none. */
+  /** The target its meshes are judged by unless --target says otherwise (cad-scene's README); absent: none. */
   target?: TargetName;
   write(scene: Scene, view: ExportView, opts: FormatOptions): Promise<Written> | Written;
 }
@@ -261,7 +261,7 @@ ${PROFILE_LINES}
       --cache-size <MB>    the cache's maximum size (default ${DEFAULT_FILE_BYTES / 2 ** 20})
       --strict             exit 3 if a part fails to tessellate or is excluded (the output is written all the
                            same)
-      --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (docs/triage.md):
+      --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (cad-scene's README):
                            the target's meshing limits asked of the backends, each face's mesh chosen between the
                            backend's and the fallback's by its levels, a face in error withheld and its part
                            failing the run, as does a mesh not a closed manifold under manufacturing and analysis:

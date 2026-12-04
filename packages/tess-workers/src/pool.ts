@@ -30,7 +30,7 @@ export interface PoolOptions {
   maxPartsPerWorker?: number;
   /**
    * Recycle a worker once its backend reports more memory than this after a part (`Tessellator.memoryBytes`). 0:
-   * never. Default 256 MiB, above what all but the heaviest parts need (docs/backends.md).
+   * never. Default 256 MiB, above what all but the heaviest parts need (the package's README.md).
    */
   maxMemoryBytes?: number;
 }
@@ -91,8 +91,7 @@ interface Slot {
 export const DEFAULT_CPU_POLL_MS = 1000;
 
 /**
- * 120 s: the corpus's slowest part takes about 61 s with OCCT on an Apple M4 at 0.1 mm with measures
- * (docs/backends.md).
+ * 120 s: the corpus's slowest part takes about 61 s with OCCT on an Apple M4 at 0.1 mm with measures.
  */
 export const DEFAULT_TIMEOUT_MS = 120_000;
 

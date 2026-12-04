@@ -1,7 +1,7 @@
 // Curves made of others: trimmed curves (ISO 10303-42's TRIMMED_CURVE: the basis's parameter, the range from the
 // trims, sorted), composites (segment k over [k, k + 1] mapped linearly onto the segment's own range, reversed where it
 // runs against itself: the library's parameterization) and offsets (OFFSET_CURVE_3D, OFFSET_CURVE_2D: the basis plus
-// d times the unit of B' x V, in 2D of B' turned -90 degrees), as docs/brep-reference.md defines them.
+// d times the unit of B' x V, in 2D of B' turned -90 degrees), as cad-brep's README.md defines them.
 // An offset's derivatives are exact: with n the unnormalized direction (B' x V, so n^(j) = B^(j+1) x V), s = |n| and
 // u = n / s, differentiating s^2 = n . n and n = s u gives s^(k) = sum_{j<k} (k-1 j) u^(j) . n^(k-j) and u^(k) = (n^(k)
 // - sum_{j=1..k} (k j) s^(j) u^(k-j)) / s, so C^(k) = B^(k) + d u^(k) needs the basis's derivatives to order k + 1. The

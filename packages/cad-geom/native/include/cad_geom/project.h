@@ -2,7 +2,7 @@
 // curve's own parameter (Part 42's SURFACE_CURVE: same-parameter by construction), and how sure that is. Exact where
 // a table allows (any curve on a plane; the iso-lines of elementary surfaces; any curve whose feet are affine in its
 // parameter), otherwise traced by continuation and fitted with a 2D B-spline whose error is measured in 3D between
-// its samples, not only at them (docs/own-tessellator.md: "The interrogation core", "Tracing by continuation").
+// its samples, not only at them (packages/cad-geom/docs/dev-notes.md: tracing by continuation).
 #pragma once
 
 #include <cmath>

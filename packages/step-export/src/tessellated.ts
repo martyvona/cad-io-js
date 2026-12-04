@@ -1,4 +1,4 @@
-// A part's mesh as AP242 tessellated geometry (docs/brep-model.md, decision 12), as step-import's tessellated.ts reads
+// A part's mesh as AP242 tessellated geometry (docs/dev-notes.md), as step-import's tessellated.ts reads
 // it: each source face a TRIANGULATED_FACE (its source id kept where free, ranges of one face together), in a
 // TESSELLATED_SOLID where the part is closed, else a TESSELLATED_SHELL; curves a TESSELLATED_CURVE_SET each, points
 // one TESSELLATED_POINT_SET each; a TESSELLATED_SHAPE_REPRESENTATION (with accuracy parameters where the level has its

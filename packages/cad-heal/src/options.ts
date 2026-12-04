@@ -20,7 +20,7 @@
  * projection where the projection is nearer, measured both ways; `pcurveEnds` bridges p-curve ends to their
  * vertices; `edgeTolerance` and `vertexTolerance` grow tolerances to cover what's measured. `orientShells` turns a
  * solid's closed shell that faces into its material (fix/shells.ts: by its exact signed volume, cad-oracle's, and
- * point classification once built), last, on the healed model. `coincidentEdges` runs after the curves' fixes and
+ * point classification), last, on the healed model. `coincidentEdges` runs after the curves' fixes and
  * before orientShells: two consecutive edges of a loop leaving their vertex together and within their tolerance of each
  * other (or whose images on the face retrace each other) merged up to where they truly part, a face left with no area
  * removed (fix/coincident.ts). `trimOvershoot` runs after coincidentEdges: two

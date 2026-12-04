@@ -1,5 +1,5 @@
 // The dev server's content root: every file below one directory (default test_corpus/) served at /content/, for
-// `kerne-gui open` and for loading models by URL in development (docs/viewer.md). Nothing outside the root is
+// `kerne-gui open` and for loading models by URL in development (docs/dev-notes.md). Nothing outside the root is
 // served, symbolic links included.
 
 import fs from 'node:fs';

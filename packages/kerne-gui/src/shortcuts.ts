@@ -1,7 +1,7 @@
-// The keyboard shortcuts (docs/viewer.md): single keys, no modifiers, each pressing the control it stands for (ui.ts),
-// so it does what a click does and is recorded as that control. Not while typing (a text field, a dialog) or with a
-// modifier held (the browser's and the tree's own keys: headless-tree-view.ts uses the arrows, Enter and modified
-// keys), but shift with a view's digit: a shift-click on its button (the other way round from Fit).
+// The keyboard shortcuts (docs/dev-notes.md): single keys, no modifiers, each pressing the control it stands for
+// (ui.ts), so it does what a click does and is recorded as that control. Not while typing (a text field, a dialog) or
+// with a modifier held (the browser's and the tree's own keys: headless-tree-view.ts uses the arrows, Enter and
+// modified keys), but shift with a view's digit: a shift-click on its button (the other way round from Fit).
 
 import { AXIS_VIEWS, type ViewName } from './camera.ts';
 import type { TriangleEdgesMode } from './triangle-edges.ts';

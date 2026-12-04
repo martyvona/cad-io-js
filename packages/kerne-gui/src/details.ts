@@ -1,4 +1,4 @@
-// The details of a selection, as lines of text (docs/viewer.md): how many of each kind; for one node its name,
+// The details of a selection, as lines of text (docs/dev-notes.md): how many of each kind; for one node its name,
 // kind, place in the tree and, for a part, which placement of its part it is, for a failed face why where its backend
 // said (`causes`: problems.ts's faceCausesOf), for a face, edge or curve its surface or curve with its parameters and
 // for a vertex or point where it is (geometry-info.ts); then the totals over what the selection covers: the faces'

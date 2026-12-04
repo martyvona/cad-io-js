@@ -82,8 +82,7 @@ test('backendsFromQuery: backend= and fallback= by name, minAngle= and keepFaili
   assert.deepEqual(q(''), { problems: [] });
   assert.deepEqual(q('backend=kerne'), { meshing: { backend: 'kerne' }, problems: [] });
   assert.deepEqual(q('backend=occt&fallback=none'), { meshing: { backend: 'occt', fallback: 'none' }, problems: [] });
-  // (truck no longer one.)
-  assert.deepEqual(q('backend=truck'), { problems: ['backend: not one of occt, smlib, kerne: truck'] });
+  assert.deepEqual(q('backend=gone'), { problems: ['backend: not one of occt, smlib, kerne: gone'] });
   assert.deepEqual(q('backend=kerne&minAngle=0&keepFailing=1'), { meshing: { backend: 'kerne', minAngle: 0,
     keepFailing: true }, problems: [] });
   // The fallback's tess-kerne counts; so do the settings' backends where the address names none.
@@ -223,9 +222,9 @@ async () => {
   assert.deepEqual(wantedOf(s({ keepFailing: true, minAngle: 0 })), { linearDeflection: 0.1, ...angles,
     minAngle: 0 });
   assert.equal(wantedOf(s({ backend: 'occt', keepFailing: true })).target, 'rendering');
-  // A backend the viewer no longer has (an older recording's truck): the default's, quietly; the rest kept.
+  // A backend the viewer no longer has (in an older recording): the default's, quietly; the rest kept.
   const { knownBackends } = await import('../src/tessellation.ts');
-  assert.deepEqual(knownBackends({ backend: 'truck', fallback: 'truck', profile: 'fine' } as unknown as Partial<typeof d>),
+  assert.deepEqual(knownBackends({ backend: 'gone', fallback: 'gone', profile: 'fine' } as unknown as Partial<typeof d>),
     { backend: 'kerne', fallback: 'smlib', profile: 'fine' });
   assert.deepEqual(knownBackends({ backend: 'occt', fallback: 'none' }), { backend: 'occt', fallback: 'none' });
   assert.deepEqual(knownBackends({ profile: 'coarse' } as Partial<typeof d>), { profile: 'coarse' });

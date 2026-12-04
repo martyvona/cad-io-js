@@ -1,4 +1,4 @@
-// Planes, cylinders, cones, spheres and tori by ISO 10303-42's parameterizations as docs/brep-reference.md gives
+// Planes, cylinders, cones, spheres and tori by ISO 10303-42's parameterizations as cad-brep's README.md gives
 // them. Each is the placement's origin plus f(v) E(u) + g(v) z with E(u) = cos u x + sin u y (a plane: u x + v y), so
 // every partial S^(k,l) is f^(l)(v) E^(k)(u) + [k = 0] g^(l)(v) z, exact to any order, and the origin enters the
 // point alone (surface.h's precision rule). Boxes in closed form: each coordinate of E^(k) is a sinusoid in u (its

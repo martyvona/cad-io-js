@@ -1,5 +1,5 @@
 // The reference shapes' builder: a shape is written once in its own frame, and the Maker writes its rows at a
-// similarity T (docs/brep-reference.md, "Transforms": each curve keeps its parameter, each surface its (u, v) up to a
+// similarity T (README.md, "Transforms": each curve keeps its parameter, each surface its (u, v) up to a
 // factor per coordinate, a mirror turning loops and some faces' senses), together with the facts the shape states in
 // its own frame, mapped by T and the parameter maps. The facts come from the shapes' closed forms, never from
 // evaluating the rows; the rows are written by this file, not by the builder's baking (bake.ts), so a check of the
@@ -134,7 +134,7 @@ export class Maker {
         break;
       }
       case 'circle': {
-        // Exact only where the map is uniform and keeps orientation (docs/brep-reference.md, "Transforms").
+        // Exact only where the map is uniform and keeps orientation (README.md, "Transforms").
         if (Math.abs(fu) !== Math.abs(fv) || fu * fv < 0) throw new Error('a 2D circle under a non-conformal map');
         m = { ...c, position: { origin: f(c.position.origin), xDir: clean(mul(c.position.xDir, Math.sign(fu))) },
           radius: c.radius * Math.abs(fu) };

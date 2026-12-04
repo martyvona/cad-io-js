@@ -1,5 +1,5 @@
 // The STEP importer: a parsed file, through Layer 2 and Layer 3 (step-parser), to the scene model (cad-scene). See
-// README.md and docs/step.md, for the conventions files follow.
+// the package's README.md and docs/dev-notes.md, for the conventions files follow.
 //
 //   products        -> components (index for index); their documents -> external references
 //   occurrences     -> each component's children, with transforms converted to millimetres
@@ -102,7 +102,7 @@ const MAX_DANGLING = 10;
 const PLACEMENT_ONLY = ['AXIS2_PLACEMENT_3D', 'AXIS2_PLACEMENT_2D', 'MAPPED_ITEM', 'CARTESIAN_TRANSFORMATION_OPERATOR'];
 /** Presentation (text, callouts, annotation occurrences): not shape, so a representation of only these isn't a part. */
 const ANNOTATION = ['TEXT_LITERAL', 'COMPOSITE_TEXT', 'DRAUGHTING_CALLOUT', 'ANNOTATION_OCCURRENCE'];
-/** Two-dimensional drawings: not parts until drawings are supported (docs/step.md). */
+/** Two-dimensional drawings: not parts until drawings are supported (docs/dev-notes.md). */
 const DRAWING = 'GEOMETRICALLY_BOUNDED_2D_WIREFRAME_REPRESENTATION';
 
 /** Build the scene from a bound model and its Layer 3 semantics. */
@@ -214,13 +214,15 @@ export function sceneFromStep(model: StepModel, sem: Semantics, opts: ImportOpti
       continue;
     }
     const root = model.resolve(rep.id);
-    // Only tessellated geometry: read here (unless asked for the backend), or, with items this reader doesn't take,
-    // left to the backend as before.
+    // Only tessellated geometry: read here; with curved triangles, which this reader doesn't take, left out (the
+    // warning names the item's type, for a malformed file's too).
     const geometry = items.filter((q) => q >= 0 && ![...PLACEMENT_ONLY, ...ANNOTATION].some((e) =>
       model.isInstanceOf(q, e)));
     const tessellated = tessellatedItems(r, geometry);
-    if (tessellated && !tessellated.readable) warn(`tessellated geometry with ${tessellated.type}, which isn't read; `
-      + 'meshed by the backend', rep.id, 'info');
+    if (tessellated && !tessellated.readable) {
+      const curved = tessellated.type.includes('CUBIC_BEZIER_TRIANGULATED_FACE') ? ' (curved triangles)' : '';
+      warn(`tessellated geometry with ${tessellated.type}${curved}, which isn't read; left out`, rep.id);
+    }
     const mm = mmOf(rep.id);
     const read = tessellated?.readable ? readTessellated(r, geometry, (m, p) => warn(m, r.id(p)), undefined, mm)
       : undefined;

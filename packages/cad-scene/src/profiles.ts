@@ -1,11 +1,11 @@
-// Meshing profiles: named sets of deflections, the one place their values and the default are defined
-// (docs/backends.md, "The profiles' angles"). Every consumer (tessellateScene, stepconv, the viewer) takes them from
-// here. Each has a distance, an angle between faces' normals (angularDeflection) and an angle along edges
-// (edgeAngularDeflection), the edges' half the faces': tess-kerne takes both, OCCT the faces' angle and SMLib the
-// edges' (each backend's one angle means a different turn per chord; those choices match OCCT's density along edges
-// at about its triangle count). The two are independent: overriding one keeps the profile's other. Only deflections
-// with no edge angle at all (a backend's request made without a profile, an older recording) get edges at the
-// profiles' ratio of the faces' angle (EDGE_ANGLE_RATIO, edgeAngle).
+// Meshing profiles: named sets of deflections, the one place their values and the default are defined (the package's
+// README.md; why: docs/dev-notes.md). Every consumer (tessellateScene, stepconv, the viewer) takes them from here. Each
+// has a distance, an angle between faces' normals (angularDeflection) and an angle along edges (edgeAngularDeflection),
+// the edges' half the faces': tess-kerne takes both, OCCT the faces' angle and SMLib the edges' (each backend's one
+// angle means a different turn per chord; those choices match OCCT's density along edges at about its triangle count).
+// The two are independent: overriding one keeps the profile's other. Only deflections with no edge angle at all (a
+// backend's request made without a profile, an older recording) get edges at the profiles' ratio of the faces' angle
+// (EDGE_ANGLE_RATIO, edgeAngle).
 
 export type MeshProfile = 'coarse' | 'medium' | 'fine';
 

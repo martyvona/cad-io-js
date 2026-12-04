@@ -4,7 +4,7 @@
 //     the shared edges; a shell where none exists, or whose faces to turn another shell uses, left as built), the
 //     shell's kind then by its topology (closed);
 //   - faces: a face whose loops run against its sense (cad-oracle's `orientation` flag: the loops' signed sum
-//     negative, where that's its only flag and the face's area is more than its error and its perimeter times the
+//     negative, where that's its only flag and the face's area is more than 4 x its error and its perimeter times the
 //     part's tolerance) where its neighbours agree with its loops (every edge it shares with another face used once
 //     each way) gets its sense flipped to its loops', in closed shells and sheets alike, but only where its loops'
 //     winding in 3D about its normal (loopWinding) confirms they run against it: the flag alone can be false; a face
@@ -12,7 +12,7 @@
 //   - shells: a solid's closed shell facing into its material turned. Which way it faces is decided from its exact
 //     geometry: the signed volume (cad-oracle's shellVolumes) and point classification (cad-oracle's RayShellSide,
 //     with its second ray), reconciled (both agree: by it; one unsure: the other, with a warning; they disagree: left
-//     as built, an error). Which way it must face is by nesting (cad-oracle's nesting: the shells of the body holding
+//     as built, a warning). Which way it must face is by nesting (cad-oracle's nesting: the shells of the body holding
 //     it): out where an even number do (an outer shell, a lump inside a void), in where an odd number do (a void); a
 //     shell whose nesting can't be told is left as built.
 // Turning a shell turns each of its faces: its sense flipped and its loops run the other way (each edge loop's coedge

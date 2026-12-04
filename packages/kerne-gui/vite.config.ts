@@ -1,7 +1,7 @@
 // The viewer's Vite config: the content root at /content/ (dev and preview servers), LAN and https by option, and in
 // builds a progressive web app: a service worker that precaches everything the app needs, the OCCT, SMLib and
-// tess-kerne modules included, so a device that loaded it once can use it offline (docs/viewer.md). Options come from
-// the environment (server/options.ts). Draco's decoder (for glTF, in the model worker) is found by its bundled URL
+// tess-kerne modules included, so a device that loaded it once can use it offline (docs/dev-notes.md). Options come
+// from the environment (server/options.ts). Draco's decoder (for glTF, in the model worker) is found by its bundled URL
 // (model-worker.ts).
 
 import { execFileSync } from 'node:child_process';
@@ -38,25 +38,6 @@ const GUI_EXTRA = [
     'https://github.com/zeux/meshoptimizer) and fflate (3MF\'s zip and its reading; MIT; ' +
     'https://github.com/101arrowz/fflate), with kerne\'s exporters (Export...)',
 ];
-
-/** The repository's documents published as PDFs with a build (About links them), as Markdown and PDF names. */
-export const DOCUMENT_PDFS = [['README.md', 'README.pdf'], ['docs/step_tutorial.md', 'step_tutorial.pdf']] as const;
-
-/**
- * The documents' PDFs beside index.html (scripts/md2pdf.sh, with Typst, which it fetches the first time). Left out of
- * the service worker's precache (its patterns), as they're only read online.
- */
-const documentPdfs = (): Plugin => ({
-  name: 'kerne-gui-document-pdfs',
-  apply: 'build',
-  writeBundle(out) {
-    const repo = path.resolve(import.meta.dirname, '../..');
-    for (const [md, pdf] of DOCUMENT_PDFS) {
-      execFileSync(path.join(repo, 'scripts/md2pdf.sh'), [path.join(repo, md), path.join(out.dir!, pdf)],
-        { stdio: ['ignore', 'ignore', 'inherit'] });
-    }
-  },
-});
 
 /** The files the service worker precaches, with their sizes, as its manifest lists them (manifestTransforms). */
 let precached: { url: string; size: number }[] | undefined;
@@ -124,9 +105,8 @@ const pwa = VitePWA({
       return { manifest: entries, warnings: [] };
     }],
     // Navigations the app shell mustn't answer: models from the dev or preview server's content root (fetched, not
-    // cached), and the documents' PDFs (About's links open them in a tab; not precached).
-    navigateFallbackDenylist: [/\/content\//,
-      ...DOCUMENT_PDFS.map(([, pdf]) => new RegExp(`/${pdf.replace('.', '\\.')}$`))],
+    // cached).
+    navigateFallbackDenylist: [/\/content\//],
     clientsClaim: true,
     skipWaiting: true,
   },
@@ -159,7 +139,7 @@ export default defineConfig(({ command }) => {
     root: import.meta.dirname,
     define: { __KERNE_VERSION__: JSON.stringify(v) },
     base: './',
-    plugins: [...kerne(), content(), licenses({ app: 'kerne-gui', extra: GUI_EXTRA }), documentPdfs(), versionFile(v),
+    plugins: [...kerne(), content(), licenses({ app: 'kerne-gui', extra: GUI_EXTRA }), versionFile(v),
       ...(opts.https === 'self' ? [basicSsl()] : []),
       pwa],
     server: {

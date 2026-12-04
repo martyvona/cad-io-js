@@ -59,7 +59,7 @@ const KINDS: EdgeKind[] = ['shared', 'seam', 'free', 'degenerate'];
 /**
  * OCCT's printed messages are kept per part as warnings, at most this many and this many characters in all; the rest
  * are counted. In the corpus a part prints at most 2 (`*** ERR StepReaderData : Unresolved Reference : Fails Count :
- * 13 ***`, `**** ERR StepFile : Incorrect Syntax : ...`); see docs/backends.md.
+ * 13 ***`, `**** ERR StepFile : Incorrect Syntax : ...`); see the package's docs/dev-notes.md.
  */
 export const MAX_MESSAGES = 10;
 export const MAX_MESSAGE_CHARS = 1000;
@@ -133,7 +133,7 @@ async function wasmId(bytes: BufferSource): Promise<string> {
 }
 
 /**
- * How OCCT gets a part (docs/brep-model.md, phase 7): 'native', the model's buffer built into OCCT's shapes by our
+ * How OCCT gets a part (docs/dev-notes.md): 'native', the model's buffer built into OCCT's shapes by our
  * builder (native/occt_build.cpp), healed as the STEP reader heals; 'step', the model written as STEP (by step-export's
  * StepTessellator, before this) and read by OCCT's STEP reader, kept as the native route's oracle. A part using a kind
  * the builder doesn't build fails with an error naming it.
@@ -231,7 +231,7 @@ export class OcctTessellator implements Tessellator {
     m._occt_set_measures?.(req.measures ? 1 : 0);
     try {
       // (OCCT's one angle is the faces' angle, angularDeflection: it turns half of it per chord along edges, as the
-      // profiles' edge angle asks: docs/backends.md, "The profiles' angles".)
+      // profiles' edge angle asks: cad-scene's docs/dev-notes.md.)
       rc = native ? m._occt_tessellate_model!(ptr, req.data.length, req.linearDeflection, req.angularDeflection,
         origin[0], origin[1], origin[2])
         : m._occt_tessellate(ptr, req.data.length, req.rootId ?? 0, req.linearDeflection, req.angularDeflection, 0,

@@ -1,4 +1,4 @@
-// Empty assemblies dropped (docs/brep-model.md, decision 44): a component with nothing drawn beneath it (no parts,
+// Empty assemblies dropped (docs/dev-notes.md): a component with nothing drawn beneath it (no parts,
 // no external reference, every child such a component) removed with its occurrences; what refers to occurrences by
 // their places (overrides' paths) renumbered, an override inside a removed one dropped. Every importer runs it.
 

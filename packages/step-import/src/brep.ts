@@ -1,7 +1,7 @@
 // A STEP shape representation's geometry and topology to a B-rep buffer (cad-brep), by the model's rules
-// (docs/brep-model.md): Part 42's parameterizations with angles in radians (trim parameters on circles and ellipses,
+// (cad-brep's README.md): Part 42's parameterizations with angles in radians (trim parameters on circles and ellipses,
 // cone semi-angles, p-curves' angular coordinates and rectangular trims on angular surfaces, converted from the file's
-// plane angle unit), lengths in millimetres (docs/brep-reference.md lists them: among them p-curves' coordinates and
+// plane angle unit), lengths in millimetres (cad-brep's README.md lists them: among them p-curves' coordinates and
 // rectangular trims on a surface's length parameters, a plane's u and v, a cylinder's and cone's v), placements
 // complete (Part 42's build_axes, step-parser's `placement`), directions unit with magnitudes kept, uniform,
 // quasi-uniform and Bezier B-splines with their knots made explicit (as OCCT reads them), p-curves on the coedges of
@@ -43,7 +43,7 @@ const MAX_IDS = 5;
 
 type Scale = [number, number];
 const ONE: Scale = [1, 1];
-/** What can't be read exactly where a surface's parameters scale unequally (docs/brep-model.md). */
+/** What can't be read exactly where a surface's parameters scale unequally (cad-brep's README.md, "Lengths"). */
 const UNEQUAL = (what: string) => `${what} on a surface whose parameters scale unequally to radians and millimetres `
   + '(no exact form; left out)';
 
@@ -365,7 +365,7 @@ export function stepBrep(r: Reader, items: number[], o: StepBrepOptions, warn: W
     surfaces.set(p, row ?? null);
     return row;
   }
-  // What each of a surface's parameters is: 'a' an angle, 'l' a length, '' neither (docs/brep-reference.md).
+  // What each of a surface's parameters is: 'a' an angle, 'l' a length, '' neither (cad-brep's README.md).
   type Param = 'a' | 'l' | '';
   const paramsOf = new Map<number, [Param, Param]>();
   function params(p: number): [Param, Param] {

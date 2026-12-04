@@ -1,6 +1,6 @@
-// The STEP exporter's round trip over the corpus (docs/brep-model.md, phase 6): every file imported (A), written by
-// step-export (AP242, or SCHEMA=ap214; in the scene's source unit, or UNIT=mm, cm, m, in or ft), the file bound
-// against its schema with every value checked, and read back (B);
+// The STEP exporter's round trip over the corpus (packages/step-export/docs/dev-notes.md): every file imported (A),
+// written by step-export (AP242, or SCHEMA=ap214; in the scene's source unit, or UNIT=mm, cm, m, in or ft), the file
+// bound against its schema with every value checked, and read back (B);
 // then checked in three layers, since a check of the model against itself is blind to what the importer and the
 // writer get wrong alike:
 //   (1) the scenes: every placed part at the same path with the same names and world transform (within 1e-12 of its
@@ -10,16 +10,17 @@
 //       vertex of every placed part, moved to world millimetres by the scene's transforms, among OCCT's mesh vertices
 //       (to 1e-5 of the model's size), as products_occt.ts checks the importer; (b) each mesh's faces' colours (their
 //       own, else the mesh's; linear, as OCCT gives them) one instance's of the part of that name (for a mesh OCCT
-//       names otherwise, colours the scene has); (c) OCCT's readings of the two files compared, told apart rather
-//       than failed (OCCT reads some files' placements and colours otherwise than step-import: docs/step.md); files
-//       up to OCCT_MB (default 30); (d) OCCT's points on every face's surface and every edge's curve at the same
-//       parameters from each B-rep part's representation in both files (kerne-occt's probe, build-probe.sh: read
-//       without shape processing, OCCT's parameterizations applying to both alike), the parameters a grid in each
-//       face's box (its vertices projected) and along each edge's range on the original; their distances by bucket,
-//       relative to the part's size, those over 1e-9 listed: this is what sees a geometry the importer and the
-//       writer get wrong alike on surfaces the area oracle doesn't take (B-splines, sweeps). A face or edge whose
-//       geometry's placement has no ref_direction in the original is told apart: OCCT takes its own x axis there,
-//       the writer Part 42's (docs/backends.md), so the same geometry starts its parameters elsewhere;
+//       names otherwise, colours the scene has); (c) OCCT's readings of the two files compared, told apart rather than
+//       failed (OCCT reads some files' placements and colours otherwise than step-import:
+//       packages/step-import/docs/dev-notes.md); files up to OCCT_MB (default 30); (d) OCCT's points on every face's
+//       surface and every edge's curve at the same parameters from each B-rep part's representation in both files
+//       (kerne-occt's probe, build-probe.sh: read without shape processing, OCCT's parameterizations applying to both
+//       alike), the parameters a grid in each face's box (its vertices projected) and along each edge's range on the
+//       original; their distances by bucket, relative to the part's size, those over 1e-9 listed: this is what sees a
+//       geometry the importer and the writer get wrong alike on surfaces the area oracle doesn't take (B-splines,
+//       sweeps). A face or edge whose geometry's placement has no ref_direction in the original is told apart: OCCT
+//       takes its own x axis there, the writer Part 42's (packages/kerne-occt/docs/dev-notes.md), so the same geometry
+//       starts its parameters elsewhere;
 //   (3) the area oracle (area_oracle.ts, step-parser alone) on both files, face by face where both trust it, each
 //       file's areas in millimetres by its representation's unit.
 // Expected differences are counted apart, not failed: parts without a B-rep in AP214 (no tessellated geometry), what
@@ -39,7 +40,7 @@ import { listItems, openModel, parseStep, Reader, type StepModel } from '../pack
 import { differences, modelSize, walk } from '../packages/step-export/test/compare.ts';
 import { AreaOracle, trusted } from './area_oracle.ts';
 import { corpusDir, corpusFiles, partSubset, plantedPart, shortName } from './corpus.ts';
-import { addInto, runFiles, type FileCheck } from './runner.ts';
+import { addInto, type FileCheck, importProgress, runFiles } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
 const EXAMPLES = 3;
@@ -278,13 +279,15 @@ const readOcct = async (bytes: Uint8Array): Promise<OcctResult> => {
   }
 };
 
+// (OCCT's import and probe in each child, no pool: a child per thread but one, at about 3 GiB each.)
 export const check: FileCheck<undefined, Result> = {
+  inProcess: true,
   async setup({ args }) {
     maxMB = Number(args[1] ?? 1000);
     await loadOcct();
     await loadProbe();
   },
-  async file(file) {
+  async file(file, _job, ctx) {
     const R = fresh();
     const note = (k: string, ex: string) => {
       const t = R.tally.get(k) ?? { n: 0, ex: [] };
@@ -296,7 +299,7 @@ export const check: FileCheck<undefined, Result> = {
     if (bytes.length > maxMB * 1e6) { R.skipped++; return R; }
     R.files++;
     const name = shortName(file);
-    const { scene: a, model: modelA, semantics: semA } = await importStep(bytes);
+    const { scene: a, model: modelA, semantics: semA } = await importStep(bytes, importProgress(ctx));
     const before = placements(a), ours = colours(a);
     // Parts whose model has a body beside loose curves or points, and parts a face of which an instance colours.
     const solidBeside = a.parts.some((p) => {
@@ -322,7 +325,7 @@ export const check: FileCheck<undefined, Result> = {
     for (let p = 0; p < bound.file.count; p++) for (const d of bound.bind(p, { check: true }).diagnostics) {
       note(`bind ${d.severity}: ${norm(d.message)}`, `${name} #${bound.file.index.ids[p]}`);
     }
-    const { scene: b, model: modelB } = await importStep(written);
+    const { scene: b, model: modelB } = await importStep(written, importProgress(ctx));
     for (const d of b.diagnostics) if (d.severity !== 'info') note(`read back ${d.severity}: ${norm(d.message)}`, name);
 
     // (1) The scenes.
@@ -483,7 +486,8 @@ export const check: FileCheck<undefined, Result> = {
             else seen[1] = true;
           } else if (o && faceless(o) && distinct(m) === '-' && distinct(o) !== '-' && solidBeside) {
             // (OCCT colours a solid styled in a representation holding more than it only when the solid has a label of
-            // its own, which the original may give it by another representation of it alone: docs/step.md.)
+            // its own, which the original may give it by another representation of it alone:
+            // packages/step-import/docs/dev-notes.md.)
             if (!planted) note('(2c) a solid beside loose curves or points in its representation, which OCCT leaves '
               + 'uncoloured', `${name} ${m.name}`);
             else seen[1] = true;
@@ -498,7 +502,7 @@ export const check: FileCheck<undefined, Result> = {
             + `${ours.byName.has(m.name) ? [...ours.byName.get(m.name)!].join(' or ') : 'the scene'}`);
         });
         // (2c) OCCT's readings of the two files: told apart rather than failed (OCCT reads some files' placements and
-        // colours otherwise than step-import: docs/step.md), but for a planted bug.
+        // colours otherwise than step-import: packages/step-import/docs/dev-notes.md), but for a planted bug.
         if (oa.success && moved) {
           if (planted) seen[1] = true;
           else note('(2c) OCCT\'s two readings place meshes otherwise (it reads the original otherwise than '

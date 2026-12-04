@@ -135,7 +135,7 @@ if (PLANT === 'insertions' && !INSERTIONS) throw new Error('PLANT=insertions nee
 if (PLANT === 'alone' && !ALONE) throw new Error('PLANT=alone needs ALONE (not 0)');
 const DEFAULT_LISTS = ['test_corpus/files.txt', 'test_corpus/models.txt'];
 /**
- * Our causes for faces whose input is beyond repair (own-tessellator.md, the coverage goal): counted apart from our
+ * Our causes for faces whose input is beyond repair (packages/tess-kerne/docs/dev-notes.md): counted apart from our
  * failures. As failedCauses gives them, "status: cause".
  */
 const BEYOND = 'beyond repair', FAILURE = 'failure';

@@ -1,4 +1,4 @@
-// File's Link to this view... (docs/viewer.md): a modal with Include device defaults, the link in a box that can be
+// File's Link to this view... (docs/dev-notes.md): a modal with Include device defaults, the link in a box that can be
 // selected and scrolls sideways (links run long: one line, not wrapped), and Copy (to the clipboard where the page may
 // write it, else shown in a prompt to copy: problems.ts's copyText), which leaves the dialog open.
 

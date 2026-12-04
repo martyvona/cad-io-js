@@ -1,4 +1,4 @@
-// The oracle of lengths in millimetres (docs/brep-reference.md's list of what's a length, written here from it, not
+// The oracle of lengths in millimetres (cad-brep's README.md's list of what's a length, written here from it, not
 // from step-import): a B-rep model read from a file, against the same model read from the file with its length unit
 // changed (every length k times as long): each real times k where it's a length, the same where it isn't, a p-curve's
 // coordinates times its surface's factors on (u, v) (k on a length parameter: a plane's u and v, a cylinder's and

@@ -1,8 +1,9 @@
 // project.h's entry point and what its stages share: pieces built from their model form, the 3D error measured
 // between samples, the unwrapping onto known ends, seams and the seam rule. Written from Part 42's definitions
-// (SURFACE_CURVE, PCURVE: the p-curve's parameter is its 3D curve's) and docs/own-tessellator.md's plan; the
-// behavioural summary docs/healing.md ("Missing p-curves") says what the backends do, and the error measure here is
-// the difference it names (between samples, not only at them).
+// (SURFACE_CURVE, PCURVE: the p-curve's parameter is its 3D curve's) and the rules in
+// packages/cad-geom/docs/dev-notes.md; the behavioural summary packages/cad-heal/docs/reference-healers.md says how
+// the backends make missing p-curves, and the error measure here is the difference it names (between samples, not
+// only at them).
 #include <algorithm>
 #include <cmath>
 

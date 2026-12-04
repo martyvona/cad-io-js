@@ -13,7 +13,7 @@ import { parseStep } from '../packages/step-parser/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
 import { AreaOracle, modelFaceArea, trusted } from './area_oracle.ts';
 import { corpusFiles, plantedPart, shortName } from './corpus.ts';
-import { runFiles, type FileCheck } from './runner.ts';
+import { type FileCheck, importProgress, runFiles } from './runner.ts';
 import { hostLine } from '../scripts/host.ts';
 
 // The process's own size limit (from its command line).
@@ -56,11 +56,14 @@ function planted(d: BrepData, pick: boolean): { d: BrepData; rows: Set<number> }
   return { d: rows.size ? c : d, rows };
 }
 
+// (Meshes nothing: a child per thread but one; its children peak at about 2.5 GiB.)
 export const check: FileCheck<undefined, Result> = {
+  inProcess: true,
+  childMemory: 3 * 2 ** 30,
   async setup({ args }) {
     maxMB = Number(args[1] ?? 1000);
   },
-  async file(path) {
+  async file(path, _job, ctx) {
     const R = fresh();
     const note = (k: string, ex: string) => {
       const t = R.tally.get(k) ?? { n: 0, ex: [] };
@@ -73,7 +76,7 @@ export const check: FileCheck<undefined, Result> = {
     const name = shortName(path);
     const bytes = new Uint8Array(fs.readFileSync(path));
     const oracle = new AreaOracle(parseStep(bytes));
-    const { scene, semantics } = await importStep(bytes);
+    const { scene, semantics } = await importStep(bytes, importProgress(ctx));
     for (const part of scene.parts) {
       const m0 = part.brep?.model;
       if (!m0) continue;

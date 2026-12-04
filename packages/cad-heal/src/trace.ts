@@ -1,4 +1,5 @@
-// Tracing a coedge's edge curve onto its face's surface (docs/own-tessellator.md, edges measured by tracing, once):
+// Tracing a coedge's edge curve onto its face's surface (packages/cad-heal/docs/dev-notes.md, edges measured by
+// tracing, once):
 // what healing calls, as an interface, so the projection lane's API (cad-geom's projectCoedge with its stop, where
 // and why) can replace the stub here without healing changing. The global search at the curve's ends is the
 // projection's, once per vertex and face, cached in the Geometry handle (the pass's), each coedge picking its own foot

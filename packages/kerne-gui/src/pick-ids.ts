@@ -1,4 +1,4 @@
-// Picking by ids (docs/viewer.md): everything pickable drawn into an off-screen buffer as its id, a 32-bit number in
+// Picking by ids (docs/dev-notes.md): everything pickable drawn into an off-screen buffer as its id, a 32-bit number in
 // an RGBA8 pixel, read under the pointer. The ids are the viewer's own, made again before each such drawing
 // (PickIds.assign): numbered depth-first through the model, so each placement's ids, and an assembly's, are one run,
 // a placement's its cap (on a section's cap: the part cut) and its faces (by their place in the mesh's `faceRanges`),

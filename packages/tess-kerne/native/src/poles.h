@@ -1,4 +1,4 @@
-// A face's poles and the ring each gets (docs/own-tessellator.md, "A pole's ring"): by case, the ring's radius as
+// A face's poles and the ring each gets (packages/tess-kerne/docs/dev-notes.md): by case, the ring's radius as
 // the largest at which, together, the clearance to the boundary away from the pole is halved, the curves through the
 // pole are straight within the deflection out to it, and the fans inside it pass the criteria, never under its floor
 // (the deflection, or half the clearance where that's less); one radius per pole across the part's faces

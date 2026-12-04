@@ -1,4 +1,4 @@
-// cad-brep: a part's B-rep as one buffer (docs/brep-model.md). The layout is layout.ts (and include/cad_brep.h); an
+// cad-brep: a part's B-rep as one buffer (README.md). The layout is layout.ts (and include/cad_brep.h); an
 // analysis of it, a second buffer, analysis-layout.ts (and include/cad_analysis.h).
 export * from './layout.ts';
 export * from './analysis-layout.ts';

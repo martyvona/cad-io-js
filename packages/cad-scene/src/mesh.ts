@@ -110,7 +110,7 @@ export const degenerateMessage = (n: number) =>
   `${n} degenerate ${n === 1 ? 'triangle' : 'triangles'} dropped (two corners at one position)`;
 
 /**
- * How a face failed to mesh (docs/backends.md): `failed`, no triangles for a face with something to mesh;
+ * How a face failed to mesh (the package's README.md): `failed`, no triangles for a face with something to mesh;
  * `partly`, its triangles short of its area; `excess`, its triangles well over its area (the mesh, or the backend's
  * view of the face, is wrong); `unverified`, triangles but no area to judge them by (the measuring backend found the
  * face's geometry unsound, or gave an impossible area). A viewer shows all but `partly` as failed.
@@ -131,11 +131,11 @@ export type FaceFailure = 'failed' | 'partly' | 'excess' | 'unverified';
  * boundary and so lose up to a strip d wide all round it; it decides for small or long, thin faces (a 0.05 mm^2 face
  * meshed as one triangle), the fraction for large ones. Healthy faces sit far inside either: over the corpus the median
  * M / A is 0.9994 (p1 0.987, p99 1.021). A face under d x d has nothing to mesh at that deflection. The values were
- * chosen from a survey of the corpus checked against the meshes of truck, a backend since removed: 3 %, 10 % and 1
- * kept every flag truck confirmed real, with 9 it showed false. Over its area a mesh can't lose that strip, only gain
- * where its boundary's chords cut past the boundary curve within the surface (each by the segment between chord and
- * curve, bulge.ts): on a narrow face d x P exceeds its whole area (a fillet's band 0.16 mm wide, P 364 mm:
- * 36 mm^2 against 28.6) and would hide any mesh, so where the bulge is measured it replaces d x P for excess.
+ * chosen from a survey of the corpus checked against a second backend's meshes: 3 %, 10 % and 1 kept every flag it
+ * confirmed real, with 9 it showed false. Over its area a mesh can't lose that strip, only gain where its boundary's
+ * chords cut past the boundary curve within the surface (each by the segment between chord and curve, bulge.ts): on a
+ * narrow face d x P exceeds its whole area (a fillet's band 0.16 mm wide, P 364 mm: 36 mm^2 against 28.6) and would
+ * hide any mesh, so where the bulge is measured it replaces d x P for excess.
  */
 export const MISSING_FRACTION = 0.03;
 export const EXCESS_FRACTION = 0.1;

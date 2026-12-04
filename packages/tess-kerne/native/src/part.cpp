@@ -1822,11 +1822,11 @@ struct PartMesher::Impl {
         const Vec3 pa = fm.points[A], pb = fm.points[B], pc = fm.points[C];
         const double sAB = dot(pc - pa, pb - pa) / dot(pb - pa, pb - pa);
         if (!(sAB > 0 && sAB < 1)) continue;
-        // (An interior long edge: snapping C onto it is in the README's backlog, never needed on the corpus.)
+        // (An interior long edge: snapping C onto it is in docs/dev-notes.md's backlog, never needed on the corpus.)
         if (!si.fixed.count(key(A, B))) continue;
         // A boundary span of a model edge: its curve's point nearest C's projection. A split there would fall under
         // the floor: C, interior, collapsed onto the nearer end of AB. (Splitting a longer span there, every face's
-        // triangle on it split too, is in the README's backlog.)
+        // triangle on it split too, is in docs/dev-notes.md's backlog.)
         const auto sa = si.sample[A], sb = si.sample[B];
         if (sa.first < 0 || sa.first != sb.first || std::abs(sa.second - sb.second) != 1 || em->isPseudo(sa.first))
           continue;
