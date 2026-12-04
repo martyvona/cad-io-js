@@ -1,4 +1,4 @@
-// The scene as a STEP file (docs/brep-model.md, phase 6): what step-import reads, written back, so a file read, written
+// The scene as a STEP file (docs/dev-notes.md): what step-import reads, written back, so a file read, written
 // and read again keeps it. AP242 by default, AP214 (AUTOMOTIVE_DESIGN) by option.
 //   - A product (PRODUCT, its formation, definition and shape) per component placed, and per leaf product (a part
 //     reference's `product`, else one made for a part placed at the top or styled per placement); a placement as a

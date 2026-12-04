@@ -16,4 +16,5 @@ lib3mf 2.5.0 (a dev dependency; `test/read3mf.ts`): refuses numeric character re
 
 ## Backlog
 
-- Whether to use the Production extension's UUIDs.
+- The Production extension, and whether to use its UUIDs.
+- `roundtrip_corpus`'s 3MF forms of `bug25381_test_assembly_invisible.step`: placement 4 (`/ASSEMBLY/=>[0:1:1:5]`, a box in a subassembly) read back with its 2 triangles unmatched (the exporter's or the importer's: the cause not found).

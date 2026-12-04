@@ -1,7 +1,7 @@
 // The orthographic camera's geometry: the six views along the world's axes (Z up, millimetres) and the iso views in
 // the file's axes, fitting a box in the viewport with a margin ("zoom all", "zoom selected"), the moves to a view
 // (with a fit: lookLegs), and near and far planes that follow the model so it's never clipped by them however the
-// camera turns (docs/viewer.md).
+// camera turns (docs/dev-notes.md).
 //
 // The frustum is kept in world units: `top` is half the viewport's height in millimetres at zoom 1, and `left`
 // and `right` follow the aspect ratio. TrackballControls zooms an orthographic camera through `zoom`.

@@ -4,7 +4,7 @@ import { analysisFor, PROVENANCE } from '@ncotb/cad-brep';
 import { init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { GROWTH } from '../src/fix/tolerance.ts';
-import { cylinderSide } from './models.ts';
+import { cylinderSide, planeArc, rationalArc } from './models.ts';
 
 const module = await init();
 // The bottom circle of radius 2.05 and its vertex on it at (2.05, 0, 0); the seam's line and its p-curves at x = 2,
@@ -58,4 +58,16 @@ test('vertexTolerance: an edge\'s end vertex off its curve\'s end (a wire\'s, in
   const r = await healPart((await import('./models.ts')).wireLine(0.05).finish(), {}, module);
   assert.ok(Number.isNaN(r.model.vertex.tolerance[0]!), 'the start on the line');
   assert.ok(Math.abs(r.model.vertex.tolerance[1]! - GROWTH * 0.05) < 1e-9, `${r.model.vertex.tolerance[1]}`);
+});
+
+test('pcurveEnds: a p-curve a fix writes on an open edge has each end measured against its own vertex', async () => {
+  // The arc's p-curve run backwards (pcurveReparam rewrites it), its end vertex 0.01 above the plane, its start on it:
+  // the end vertex grown to cover 0.01, the start left (measured against the far end, it would be grown by 2).
+  const d = planeArc(rationalArc([[2, 0], [1, 1], [0, 0]], [2, 0.5, 1]), [1, 0], 0, 0.01).finish();
+  const only = { pcurveReparam: true, pcurveEnds: true, pcurveReplace: false, vertexTolerance: false,
+    edgeTolerance: false };
+  const r = await healPart(d, { fixes: only }, module);
+  assert.ok(r.diagnostics.some((x) => x.message.startsWith('pcurveReparam: 1 p-curves given')), 'rewritten');
+  assert.ok(Number.isNaN(r.model.vertex.tolerance[0]!), `the start: ${r.model.vertex.tolerance[0]}`);
+  assert.ok(Math.abs(r.model.vertex.tolerance[1]! - GROWTH * 0.01) < 1e-9, `the end: ${r.model.vertex.tolerance[1]}`);
 });

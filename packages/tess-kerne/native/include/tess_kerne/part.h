@@ -286,8 +286,10 @@ struct PartOptions {
    * shipped and for its deviation (within max(d, the face's tolerance)), the collapse undone where any
    * fails. Then any triangle still turned: one of its corners that is the mesher's own point collapsed onto each of
    * that point's neighbours, nearest first, until one holds the same checks with the result manifold and no (u, v)
-   * area changing sign (a bounded number of tries a face). Only faces that would otherwise fail for a turned triangle
-   * change. Faces at their point cap that failCapped fails aren't tried.
+   * area changing sign (a bounded number of tries a face); then, on what that leaves, a few sweeps keeping a collapse
+   * where the triangles it touches are fewer turned than before (round a boundary point off its surface no single
+   * collapse leaves none). Only faces that would otherwise fail for a turned triangle change. Faces at their point cap
+   * that failCapped fails aren't tried.
    */
   bool collapseTurned = true;
   /**

@@ -1,4 +1,4 @@
-// Baking a similarity into rows (plain objects, types.ts), kind by kind as docs/brep-reference.md ("Transforms")
+// Baking a similarity into rows (plain objects, types.ts), kind by kind as README.md ("Transforms")
 // states: every curve keeps its parameter and every surface its (u, v) up to a signed factor per coordinate, so ranges
 // and trim parameters never change and p-curves take their surface's map. References between rows are left to the
 // caller (the copier, copy.ts): these functions map one row's own numbers.

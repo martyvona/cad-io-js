@@ -227,10 +227,11 @@ test('accuracy parameters as the level\'s deflections; bad indices warned of; it
     assert.equal(acc!.lods[0]!.mesh.indices.length, 3);
     assert.ok(scene.diagnostics.some((d) => d.source?.id === 101 && /index 9 outside its coordinates list/.test(
       d.message)));
-    // Curved triangles aren't read: the representation goes to the backend, as before.
+    // Curved triangles aren't read: left out, with a warning naming them.
     assert.equal(bezier!.brep?.format, 'step');
     assert.deepEqual(bezier!.lods, []);
-    assert.ok(scene.diagnostics.some((d) => d.source?.id === 112 && /CUBIC_BEZIER_TRIANGULATED_FACE/.test(d.message)));
+    assert.ok(scene.diagnostics.some((d) => d.source?.id === 112 && d.severity === 'warning'
+      && /CUBIC_BEZIER_TRIANGULATED_FACE \(curved triangles\), which isn't read; left out/.test(d.message)));
   });
 
 test('far from the origin, the mesh keeps its precision (positions less the centre of its box)', async () => {

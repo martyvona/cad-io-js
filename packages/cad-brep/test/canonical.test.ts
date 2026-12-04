@@ -1,4 +1,4 @@
-// The builder's canonical topology (docs/brep-reference.md, "The canonical model"): each rule on a model built in a
+// The builder's canonical topology (README.md, "The canonical model"): each rule on a model built in a
 // source's forms, against what the rule says the rows become; the result valid, and itself again when built anew.
 
 import assert from 'node:assert/strict';
@@ -677,4 +677,131 @@ test('rule 8: a shell of faces without edges open on a plane, cylinder, cone or 
   b.addItem({ kind: 'body', ref: b.addBody({ kind: 'solid', members: [{ ref: b.addShell({ kind: 'closed',
     faces: [{ face, sense: true }] }), sense: true }] }) });
   assert.equal(decode.shell(b.finish(), 0).kind, 'open');
+});
+
+/**
+ * A closed B-spline of degree 1 round the unit square from the origin (its junction), parameter k at corner k (0 to
+ * 4), its vertices A at (0, 0.5) (3.5) and B at (0.5, 0) (0.5), and a line from B to A (parameter 0 at B).
+ */
+function closedSquare(b: BrepBuilder) {
+  const curve = b.addCurve({ kind: 'bspline', degree: 1, knots: [0, 1, 2, 3, 4], multiplicities: [2, 1, 1, 1, 2],
+    poles: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]], closed: true, selfIntersect: false,
+    form: 'unspecified' });
+  const A = b.addVertex({ point: [0, 0.5, 0] }), B = b.addVertex({ point: [0.5, 0, 0] });
+  const line = b.addCurve({ kind: 'line', point: [0.5, 0, 0], direction: [-Math.SQRT1_2, Math.SQRT1_2, 0],
+    magnitude: Math.SQRT1_2 });
+  const back = b.addEdge({ curve: line, start: B, end: A, sameSense: true, range: [0, 1], id: 29 });
+  const plane = b.addSurface({ kind: 'plane', position: XY });
+  return { curve, A, B, back, plane };
+}
+
+test('rule 12: an edge running across a closed B-spline\'s junction split there, a vertex at the junction, the second '
+  + 'half under a fresh id; its uses each two, in order, forward and reversed, their p-curves dropped; said; given '
+  + 'without a range, the same', () => {
+  for (const ranged of [true, false]) {
+    const b = new BrepBuilder();
+    const { curve, A, B, back, plane } = closedSquare(b);
+    const e = b.addEdge({ curve, start: A, end: B, sameSense: true, id: 20, ...(ranged ? { range: [3.5, 0.5] } : {}) });
+    const pc = b.addCurve({ kind: 'line', point: [0, 0.5], direction: [0, -1], magnitude: 1 });
+    const f1 = b.addFace({ surface: plane, sameSense: true, id: 30, loops: [{ kind: 'edge', bound: 'outer',
+      sense: true, coedges: [{ edge: e, orientation: 'forward', id: 41, pcurve: pc, range: [0, 1] },
+        { edge: back, orientation: 'forward', id: 42 }] }] });
+    const f2 = b.addFace({ surface: plane, sameSense: false, id: 31, loops: [{ kind: 'edge', bound: 'outer',
+      sense: true, coedges: [{ edge: back, orientation: 'reversed', id: 43 },
+        { edge: e, orientation: 'reversed', id: 44 }] }] });
+    for (const f of [f1, f2]) b.addItem({ kind: 'face', ref: f });
+    const d = b.finish();
+    assert.deepEqual(errors(d), []);
+    assert.equal(rowCount(d, 'edge'), 3);
+    assert.equal(rowCount(d, 'vertex'), 3);
+    assert.deepEqual(decode.vertex(d, 2).point, [0, 0, 0]);
+    assert.deepEqual(decode.edge(d, e), { curve, start: A, end: 2, sameSense: true, range: [3.5, 4], id: 20 });
+    const second = decode.edge(d, 2);
+    assert.deepEqual({ ...second, id: undefined }, { curve, start: 2, end: B, sameSense: true, range: [0, 0.5],
+      id: undefined });
+    const copies = Array.from({ length: rowCount(d, 'copy') }, (_, k) => decode.copy(d, k));
+    const sourceOf = (id: number | undefined) => copies.find((c) => c.id === id)?.source;
+    assert.equal(sourceOf(second.id), 20);
+    // Face 1 uses it forward: the first half, then the second; face 2 reversed: the second half first.
+    const l1 = decode.face(d, 0).loops[0]!, l2 = decode.face(d, 1).loops[0]!;
+    assert.ok(l1.kind === 'edge' && l2.kind === 'edge');
+    assert.deepEqual(l1.coedges.map((c) => [c.edge, c.orientation]), [[e, 'forward'], [2, 'forward'],
+      [back, 'forward']]);
+    assert.deepEqual(l2.coedges.map((c) => [c.edge, c.orientation]), [[back, 'reversed'], [2, 'reversed'],
+      [e, 'reversed']]);
+    assert.deepEqual([l1.coedges[0]!.id, sourceOf(l1.coedges[1]!.id)], [41, 41]);
+    assert.deepEqual([l2.coedges[2]!.id, sourceOf(l2.coedges[1]!.id)], [44, 44]);
+    for (const c of [l1.coedges[0]!, l1.coedges[1]!]) assert.deepEqual([c.pcurve, c.range], [undefined, undefined]);
+    assert.deepEqual(b.diagnostics.map((x) => x.message),
+      ['an edge running across its closed curve\'s junction, split there into two edges (#20)']);
+    sameBytes(d, rebuilt(d));
+  }
+});
+
+test('rule 12: against the curve (sameSense false), the halves run down to its start and from its end', () => {
+  const b = new BrepBuilder();
+  const { curve, A, B, back, plane } = closedSquare(b);
+  const e = b.addEdge({ curve, start: B, end: A, sameSense: false, range: [0.5, 3.5] });
+  b.addItem({ kind: 'face', ref: b.addFace({ surface: plane, sameSense: true, loops: [{ kind: 'edge', bound: 'outer',
+    sense: true, coedges: [{ edge: e, orientation: 'forward' }, { edge: back, orientation: 'reversed' }] }] }) });
+  const d = b.finish();
+  assert.deepEqual(errors(d), []);
+  assert.deepEqual(decode.edge(d, e), { curve, start: B, end: 2, sameSense: false, range: [0.5, 0] });
+  assert.deepEqual(decode.edge(d, 2), { curve, start: 2, end: A, sameSense: false, range: [4, 3.5] });
+  const l = decode.face(d, 0).loops[0]!;
+  assert.ok(l.kind === 'edge');
+  assert.deepEqual(l.coedges.map((c) => [c.edge, c.orientation]), [[e, 'forward'], [2, 'forward'],
+    [back, 'reversed']]);
+  sameBytes(d, rebuilt(d));
+});
+
+test('rule 12: an edge ending at the junction is not split, its range written as the end it runs to; a periodic '
+  + 'curve\'s range across its period left as given; a wire\'s edge split, both halves its members', () => {
+  const b = new BrepBuilder();
+  const { curve, A, B } = closedSquare(b);
+  const J = b.addVertex({ point: [0, 0, 0] });
+  const into = b.addEdge({ curve, start: A, end: J, sameSense: true, range: [3.5, 0] });
+  const from = b.addEdge({ curve, start: J, end: B, sameSense: true, range: [4, 0.5] });
+  const bare = b.addEdge({ curve, start: A, end: J, sameSense: true });
+  const circle = b.addCurve({ kind: 'circle', position: XY, radius: 1 });
+  const P = b.addVertex({ point: [Math.cos(5), Math.sin(5), 0] }), Q = b.addVertex({ point: [Math.cos(1),
+    Math.sin(1), 0] });
+  const arc = b.addEdge({ curve: circle, start: P, end: Q, sameSense: true, range: [5, 1] });
+  const across = b.addEdge({ curve, start: A, end: B, sameSense: true, range: [3.5, 0.5] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'wire', members: [into, from, bare, arc, across].map((ref) =>
+    ({ ref, sense: true })) }) });
+  const d = b.finish();
+  assert.deepEqual(errors(d), []);
+  assert.equal(rowCount(d, 'edge'), 7);
+  assert.deepEqual(decode.edge(d, into).range, [3.5, 4]);
+  assert.deepEqual(decode.edge(d, from).range, [0, 0.5]);
+  assert.equal(decode.edge(d, bare).range, undefined);
+  assert.deepEqual(decode.edge(d, arc).range, [5, 1]);
+  assert.deepEqual(decode.body(d, 0).members.map((m) => m.ref), [into, from, bare, arc, across, 6]);
+  assert.equal(b.diagnostics.length, 1);
+  sameBytes(d, rebuilt(d));
+});
+
+test('rule 12: a curve closed within the uncertainty: the junction\'s vertex between its ends, its tolerance their gap',
+  () => {
+  const gap = 4e-4, b = new BrepBuilder({ uncertainty: 1e-3 });
+  const curve = b.addCurve({ kind: 'bspline', degree: 1, knots: [0, 1, 2, 3, 4], multiplicities: [2, 1, 1, 1, 2],
+    poles: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, gap, 0]], closed: false, selfIntersect: false,
+    form: 'unspecified' });
+  const A = b.addVertex({ point: [0, 0.5, 0] }), B = b.addVertex({ point: [0.5, 0, 0] });
+  const e = b.addEdge({ curve, start: A, end: B, sameSense: true, range: [3.5, 0.5] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'wire', members: [{ ref: e, sense: true }] }) });
+  const d = b.finish();
+  assert.equal(rowCount(d, 'edge'), 2);
+  assert.deepEqual(decode.vertex(d, 2), { point: [0, gap / 2, 0], tolerance: gap });
+  // Farther apart than the uncertainty: not closed, not split.
+  const b2 = new BrepBuilder({ uncertainty: 1e-4 });
+  const c2 = b2.addCurve({ kind: 'bspline', degree: 1, knots: [0, 1, 2, 3, 4], multiplicities: [2, 1, 1, 1, 2],
+    poles: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, gap, 0]], closed: false, selfIntersect: false,
+    form: 'unspecified' });
+  const A2 = b2.addVertex({ point: [0, 0.5, 0] }), B2 = b2.addVertex({ point: [0.5, 0, 0] });
+  const e2 = b2.addEdge({ curve: c2, start: A2, end: B2, sameSense: true, range: [3.5, 0.5] });
+  b2.addItem({ kind: 'body', ref: b2.addBody({ kind: 'wire', members: [{ ref: e2, sense: true }] }) });
+  assert.equal(rowCount(b2.finish(), 'edge'), 1);
+  assert.deepEqual(b2.diagnostics, []);
 });

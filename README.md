@@ -18,8 +18,7 @@ Contents:
 * [Viewer](#viewer)
 * [Architecture](#architecture)
 * [Package APIs](#package-apis)
-* [Test Corpus](#test-corpus)
-* [Tests](#tests)
+* [Testing](#testing)
 * [Roadmap](#roadmap)
 * [Backlog](#backlog)
 * [License](#license)
@@ -124,7 +123,7 @@ npm run typecheck
 
 Then the tools run as commands: `stepconv model.step -o model.glb`. `npm install` links them into `node_modules/.bin`, which `env.sh` puts on your `PATH` (at its end, so the dev dependencies' tools there, such as `tsc`, don't shadow ones you have installed). Without `env.sh`, run them as `npx stepconv ...` from inside the repository, or as `node packages/kerne-cli/bin/stepconv.ts ...`. The parser, importer, scene and exporters need none of the native builds; only tessellation does (one backend is enough: `stepconv -b occt --fallback none` with OCCT alone, without tess-kerne and SMLib, the defaults otherwise).
 
-To run the [corpus checks](#corpus-checks) (scripts that run the code over 517 real-world STEP files, against OCCT and the output formats' own validators), also fetch the [test corpus](#test-corpus) (about 1.5 GB):
+To run the [corpus checks](docs/testing.md#corpus-checks) (scripts that run the code over 517 real-world STEP files, against OCCT and the output formats' own validators), also fetch the [test corpus](#test-corpus) (about 1.5 GB):
 
 ```sh
 test_corpus/third_party/pull.sh
@@ -142,9 +141,9 @@ done
 node corpus_checks/make_subsets.ts $G/Median_cx-fs01_bicycle.stp test_corpus/subsets/out_bike
 ```
 
-Then run any check, for example `node corpus_checks/writer_corpus.ts`; [Corpus Checks](#corpus-checks) below describes each one with its command line.
+Then run any check, for example `node corpus_checks/writer_corpus.ts`; [`corpus_checks/README.md`](corpus_checks/README.md) describes each one.
 
-**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its Mermaid and MathJax options on). `scripts/md2pdf.sh README.md` (or `docs/step_tutorial.md`) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser. The PDFs aren't committed: each viewer build makes both, and the deployment publishes them beside the viewer. Diagrams are Mermaid (` ```mermaid ` blocks), math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
+**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its Mermaid and MathJax options on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are Mermaid (` ```mermaid ` blocks), math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
 
 Details: [`third_party/README.md`](third_party/README.md) (the pinned dependencies), [`test_corpus/README.md`](test_corpus/README.md), [`corpus_checks/README.md`](corpus_checks/README.md).
 
@@ -165,356 +164,23 @@ Each package holds its TypeScript sources (`src/`), the JavaScript and declarati
 
 ## Command-Line Tools
 
-Both are in `packages/kerne-cli` (npm name `kerne-cli`), as `bin/step2json.ts` and `bin/stepconv.ts`. Both read a file or standard input (`-`), plain or gzipped (`.stpZ`, detected by content), write a summary and the diagnostics to standard error (`stepconv` the counts, then the first 20 errors and warnings, errors first, or with `-v` every one and the notes; `-q` silences it), and exit with 0 on success, 1 for a usage error, 2 when the input can't be read or the output can't be written. Problems in the file are diagnostics, not failures.
-
-### `step2json`: STEP to JSON
-
-```
-Usage: step2json [options] <file.stp | file.stpZ | ->
-
-  -o, --output <file>    write here instead of standard output
-  -m, --mode <mode>      raw (default): every instance, losslessly
-                         semantic: product structure, units, styles, validation properties
-      --ndjson           raw mode: one JSON value per line
-      --names            raw mode: annotate each record with its attribute names
-      --instances        semantic mode: list every product instance with its transform
-      --check            semantic mode: check every instance against the schema; adds diagnostics
-      --pretty           semantic mode: indent the output
-  -q, --quiet            no summary on standard error
-  -h, --help             show this help
-```
+`stepconv` converts STEP to three.js JSON, glTF/GLB, 3MF or STEP, meshing B-reps with a backend in a pool of workers through a mesh cache; `step2json` writes a STEP file as JSON, lossless (raw) or semantic (products, placements, units, styles). Both are in [`packages/kerne-cli`](packages/kerne-cli/README.md), which documents every option, what each format holds, and the tools as functions.
 
 ```sh
-step2json part.stp -o part.json                       # raw: every instance, losslessly, streamed
-step2json --ndjson --names part.stp > part.ndjson      # one instance per line, attribute names added
-gunzip -c part.stpZ | step2json - -o part.json         # standard input (gzipped input is also read directly)
-step2json -m semantic --instances --check --pretty assembly.stp -o assembly.json
+npx stepconv model.step -o model.glb       # in a checkout, or with @ncotb/kerne-cli installed
+npx step2json -m semantic model.step -o model.sem.json
 ```
-
-**Raw mode** is the lossless form: the header and every instance, attributes in file order, numbers keeping their integer or real form (`5` against `5.0`), references, enumerations, `$` and `*` explicit. It loads back into exactly the parsed model and writes back to equivalent Part 21; the whole corpus round-trips with no differences. Format:
-
-```
-{"format":"kerne raw","version":1,"source":"step",
-"header":[{"type":"FILE_DESCRIPTION","attrs":[["a test"],"2;1"]}, ...],
-"data":[{"instances":[
-{"id":1,"type":"CARTESIAN_POINT","attrs":["origin",[0.0,-1.5,1e-7]]},
-{"id":3,"type":"AXIS2_PLACEMENT_3D","attrs":["",{"ref":1},{"ref":2},null]},
-{"id":10,"parts":[{"type":"LENGTH_UNIT","attrs":[]},{"type":"NAMED_UNIT","attrs":[{"derived":true}]},{"type":"SI_UNIT","attrs":[{"enum":"MILLI"},{"enum":"METRE"}]}]},
-...]}]}
-```
-
-| Part 21 | JSON |
-|---|---|
-| real `5.` | `5.0` |
-| integer `5` | `5` |
-| string | `"x"` (decoded Unicode) |
-| `$` | `null` |
-| list | `[...]` |
-| typed `LENGTH_MEASURE(5.)` | `{"type":"LENGTH_MEASURE","value":5.0}` |
-| reference `#12` | `{"ref":12}` |
-| list of references | `{"refs":[1,2]}` |
-| enumeration `.T.` | `{"enum":"T"}` |
-| `*` | `{"derived":true}` |
-| binary | `{"bin":"0FF"}` |
-
-It is standard JSON (any parser reads it, though `JSON.parse` merges ints and reals); `lexical-json` reads it keeping the distinction. NDJSON: an envelope line with the header, a `{"data":{...}}` line opening each DATA section, then one instance per line. `--names` adds `"names":[...]` before each record's `"attrs"`; loading ignores it.
-
-**Semantic mode** is what the file means, as standard JSON: `{"format":"kerne semantic","version":1, file, roots, products, occurrences, representations, instances?, styles, validation, diagnostics}`. Products carry part number, name, description, version, life-cycle stage, shape representations and documents; occurrences their placement matrices (16 numbers, column-major, units converted); representations their contexts and units; styles the styled items with colours, transparency, overrides and layers; validation the CAx-IF validation properties in SI units. `--check` binds every instance with value checks and adds what it finds to the diagnostics.
-
-On the largest corpus file (59 MB, 537k instances), raw output takes 1.2 s and semantic 0.4 s.
-
-### `stepconv`: STEP to three.js, glTF, 3MF or STEP
-
-```
-Usage: stepconv [options] <file.stp | file.stpZ | -> -o <output>
-
-Formats:
-  threejs    .json        three.js JSON Object Scene format 4 (THREE.ObjectLoader)
-  glb        .glb         glTF 2.0, binary
-  gltf       .gltf        glTF 2.0, JSON with its buffer in a .bin beside it (or embedded: --gltf-embed)
-  step       .stp, .step  STEP AP242 (AP214: --step-schema), exact geometry; parts without it tessellated
-  3mf        .3mf         3MF core, closed meshes (an item per placed part; colours as basematerials)
-
-Options:
-  -o, --output <file>      the output file
-  -f, --format <format>    the output format, whatever the extension
-  -b, --backend <name>     kerne (our own tessellator, tess-kerne; the default), occt or smlib
-      --fallback <name>    the backend for parts the first fails (faces without triangles or wrong by their
-                           measures, open edges, errors): occt, smlib, kerne or none (default smlib, kerne for
-                           smlib); the part keeps the better mesh (a face missing worst)
-      --min-angle <deg>    kerne: the smallest angle its refinement aims for in the triangles, in degrees, 0 to
-                           30 (default its own, 10; 0 none)
-      --keep-failing       kerne, for debugging: keep the faces it would fail for their mesh (past the deflection,
-                           at the point cap, triangles turned against the surface) as meshed, so they're seen and no
-                           fallback meshes them; not with --cache
-      --coarse, --medium, --fine
-                           the meshing profile (default medium), with its deflections:
-                             coarse  0.2 mm, 30 deg, edges 15 deg
-                             medium  0.1 mm, 15 deg, edges 7.5 deg
-                             fine    0.05 mm, 7.5 deg, edges 3.75 deg
-  -d, --deflection <mm>    maximum distance between mesh and surface, in millimetres (default the profile's)
-      --angular-deflection <deg>
-                           maximum angle between adjacent mesh normals, in degrees (default the profile's);
-                           OCCT's one angle
-      --edge-angular-deflection <deg>
-                           maximum turn of an edge's tangent across a chord, in degrees (default the profile's, or
-                           half --angular-deflection where that's given); SMLib's one angle
-      --unit <mm|cm|m|in|ft>
-                           the length unit written (default: STEP and 3MF the source's, else mm; glTF and three.js
-                           m, their convention, which other readers assume whatever is written)
-      --with-edges         write B-rep edges (not 3MF, which has no lines)
-      --with-curves        write wireframe curves and points (not 3MF)
-      --unlit-lines        edges, curves and points in a flat colour: glTF with KHR_materials_unlit (three.js
-                           lines are always unlit; not 3MF)
-      --double-sided       render faces from both sides (not 3MF)
-      --keep-hidden        glTF: write hidden instances with KHR_node_visibility; 3MF: as ordinary parts
-                           (default: left out); three.js always writes them hidden
-      --keep-empty         keep assembly nodes with nothing to draw beneath them (default: left out; not 3MF,
-                           which never writes them)
-      --extras             our ids for picking and lookup: source ids, properties and face ranges (glTF extras,
-                           three.js userData, 3MF metadata); default: left out, as other systems don't read them
-      --gltf-compression <draco|meshopt|none>
-                           glTF geometry compression (default draco: KHR_draco_mesh_compression, triangles only,
-                           lossy; meshopt: EXT_meshopt_compression, every buffer, 16-bit positions)
-      --gltf-draco-bits <n>
-                           Draco's position quantization, bits over each part mesh's extent (default 14)
-      --gltf-instancing    each part placed more than once as one node with EXT_mesh_gpu_instancing (required),
-                           out of the assembly tree, losing its occurrence names (edges, curves and points stay
-                           a node per placement)
-      --gltf-embed         .gltf: the buffer embedded as base64 instead of a .bin beside it (a third bigger)
-      --3mf-colorgroup     3MF: colours as the Materials extension's colorgroup (print colours, opaque) instead
-                           of basematerials (display colours)
-      --3mf-assembly       3MF: one build item, the assembly as components, instead of an item per placed part
-      --3mf-surfaces       3MF: meshes that aren't closed manifolds, and parts the source says are open, as
-                           surface objects instead of left out
-      --step-schema <ap242|ap214>
-                           STEP: the schema (default ap242; ap214 for older readers, without tessellated geometry)
-      --step-meshes        STEP: B-rep parts meshed, and their meshes written as tessellated geometry beside their
-                           exact geometry, for readers that can't mesh it (AP242)
-      --heal, --no-heal    heal the parts' B-rep models before anything else reads them (cad-heal), or leave them
-                           exactly as imported (default: as imported); what healing changed is
-                           in the warnings, a tolerance grown past its limit an error
-      --heal-on <fixes>, --heal-off <fixes>
-                           these fixes on or off (comma-separated), healing on: strayPole, pcurveMissingOnPlane,
-                           pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
-                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
-                           trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse (all on
-                           by default but shortEdgeCollapse and the pcurveMissing ones, which make a p-curve for
-                           every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
-                           pcurveMissing: the last two;
-                           orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
-                           tightly where the loose projections collapse a face; coincidentEdges merges consecutive
-                           edges within their tolerance of each other, removing a face left with no area;
-                           trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
-                           gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
-                           vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
-                           with one loop on a sphere or torus the side away from its neighbours; poleClose closes a
-                           face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
-                           shorter than their tolerance, merging their vertices, removing a face left with none)
-      --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
-                           than its edge's (default 0.0025: as fine as the fine profile meshes)
-  -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default: cores - 1); 0: one at a time
-                           on the main thread, without a timeout
-      --timeout <s>        per part, in a worker (default 120); 0: none
-      --cache <dir>        cache tessellations in this directory
-      --cache-size <MB>    the cache's maximum size (default 1024)
-      --strict             exit 3 if a part fails to tessellate or is excluded (the output is written all the
-                           same)
-      --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (cad-scene's README):
-                           the target's meshing limits asked of the backends, each face's mesh chosen between the
-                           backend's and the fallback's by its levels, a face in error withheld and its part
-                           failing the run: exit 4, nothing written (default: 3MF manufacturing, glTF and three.js
-                           rendering, STEP none)
-      --exclude-failing    with a target, the parts with a face in error (or that failed to tessellate) left out
-                           and the rest written, their errors still said
-      --describe-target <name>
-                           print the target's levels, each criterion's true limit, its meshing limits and when
-                           the fallback is asked; exit
-  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings
-  -q, --quiet              no summary on standard error
-  -h, --help               show this help
-```
-
-```sh
-stepconv motor.step -o motor.glb                                        # OCCT, medium, faces only, Draco
-stepconv --coarse motor.step -o motor.glb                               # fewer triangles (0.2 mm, 30 degrees)
-stepconv --fine -d 0.02 part.stp -o part.glb                            # fine's angle, a 0.02 mm distance
-stepconv motor.step -o motor.glb --gltf-compression meshopt --extras    # meshopt, with ids for picking
-stepconv motor.step -o motor.glb --gltf-instancing                      # repeated parts as GPU instances
-stepconv motor.step -o motor.json --with-edges --with-curves            # three.js with B-rep edges and wireframes
-stepconv motor.step -o motor.gltf --with-edges --unlit-lines            # motor.gltf + motor.bin
-stepconv motor.step -o motor.3mf --3mf-assembly --3mf-colorgroup        # one item, components following the tree
-stepconv -b occt -d 0.05 --angular-deflection 15 part.stp -o part.glb   # OCCT, finer
-stepconv --cache ~/.cache/kerne big.stp -o big.glb                  # a second run reads the meshes from the cache
-cat part.stp | stepconv - -f glb -o - > part.glb                        # standard input to standard output
-stepconv --strict part.stp -o part.glb || echo "some part failed"       # exit 3 if a part has no mesh
-stepconv part.stp -o part.3mf --exclude-failing                         # parts failing manufacturing left out
-stepconv part.stp -o part.glb --target none                             # no target: meshes as the backends give
-```
-
-The summary, for example:
-
-```
-1 parts (1 of 1 brep parts tessellated), 1 placed; 5628 triangles; 0.1 MB written
-import 0.0 s, tessellation 0.5 s (medium: 0.1 mm, 15 deg), export 0.0 s
-0 errors, 0 warnings, 1 notes
-```
-
-What each format holds:
-
-| | three.js JSON | glTF / GLB | 3MF |
-|---|---|---|---|
-| Tree | an `Object3D` tree following the assembly; a `Mesh` per placed part | a node tree following the assembly; a node per placed part (with `--gltf-instancing`, a node per repeated part, under the root) | by default a build item per placed part at its world transform (slicers may rearrange them), the instance path as its part number; `--3mf-assembly`: one item, nested component objects |
-| Sharing | geometries shared by the instances of a part (and look) | a mesh per look, shared across nodes | a mesh object per look |
-| Units, axes | metres (or `--unit`'s, which readers take for metres) and Y up, in each top object's matrix (a `Scene` holds them; no root group of ours) | metres (or `--unit`'s, likewise) and Y up, in each top node's matrix (no root node of ours) | the source's unit where 3MF has a name for it (`unit="inch"`), else millimetres, or `--unit`'s |
-| Colours | `MeshStandardMaterial`, sRGB | `pbrMetallicRoughness`, linear base colour, alpha blending | `basematerials` with alpha; `--3mf-colorgroup` the Materials extension (opaque) |
-| Metadata | names; with `--extras`, STEP ids, properties (the file's too), per-face ranges in `userData` | names; the source's copyright in `asset.copyright`; with `--extras`, the same as three.js in `extras` (with Draco, faces as a `_FACE` vertex attribute) | names, part numbers, the instance path as the item's part number; the core spec's metadata from the source (`Designer`, `CreationDate`, and a 3MF source's `Title`, `Description`, `Copyright`, `LicenseTerms`, `Rating`); with `--extras`, its names in `kerne:path` and the file's properties |
-| Compression | none | Draco (`KHR_draco_mesh_compression`, the triangles), or meshopt (`EXT_meshopt_compression` with `KHR_mesh_quantization`, every buffer), or none | deflate (zip) |
-| Hidden instances | `visible: false` | left out (or `KHR_node_visibility` with `--keep-hidden`) | left out (or kept) |
-| Edges, curves, points | `LineSegments`, `Points` children, on request (always unlit) | `LINES`, `POINTS` child nodes, on request (lit, or unlit with `--unlit-lines`) | none (3MF has no lines) |
-| Open shells (meshes that aren't closed manifolds, and parts the STEP file says are open shells) | written | written | left out with a warning (or `surface` objects with `--3mf-surfaces`) |
-
-**Empty assembly nodes**, those with nothing to draw beneath them (only parts that failed to tessellate, external references, hidden parts left out), are left out of three.js and glTF output unless `--keep-empty`; 3MF never writes them.
-
-**glTF instancing** (`--gltf-instancing`) and **glTF compression** (`--gltf-compression`, `--gltf-draco-bits`): what each does, and what it costs, is in [`gltf-export`'s README](packages/gltf-export/README.md#what-it-writes).
-
-Every mesh output has a target (`packages/cad-scene/README.md`, "Targets"): rendering for glTF and three.js, manufacturing for 3MF, none for STEP unless `--target` gives one. A face in error under it is withheld, and its part fails the run: exit 4, nothing written, the failing parts and faces in the summary; `--exclude-failing` writes the rest (with `--strict`, exit 3), `--target none` meshes as the backends give, as without a target. Faces warned of are counted in the summary per part. Without a target, parts that fail to tessellate don't fail the run; they are in the summary (with `--strict`, exit 3). OCCT's own messages are kept as warnings on their parts, not printed. Over the 517 corpus files, a run with the defaults takes about 200 s in all with 9 workers, nearly all of it tessellation; exporting is 6 s for glTF (with Draco), 15 s for three.js and 33 s for 3MF. The corpus's GLBs come to 34.5 MB with Draco, against 411 MB uncompressed; with edges and curves (which Draco leaves as they are), 90 MB with Draco and 109 MB with meshopt, against 461 MB.
 
 ## Viewer
 
-`kerne-gui` (`packages/kerne-gui`, private) is an interactive three.js viewer for debugging, prototyping and inspecting models, not for end users: a single-page web app built with Vite, served by any static server, and usable offline once loaded (a progressive web app); a build is live at <https://ncotb.github.io/kerne/>. It opens every format through our own packages, off the page's thread: STEP files parsed and meshed (by tess-kerne, OCCT or SMLib in Web Workers, cached in IndexedDB, appearing part by part), and glTF, GLB, three.js JSON and 3MF read by `gltf-import`, `threejs-import` and `3mf-import` into the same scene model, so our own exports' extras (names, STEP ids, faces, hidden and instanced placements, closed parts) come back as they were written. It has an orthographic camera with trackball controls (mouse and touch: the left button turns about the orbit centre, the right pans with the pointer one to one, leaving the orbit centre where it is on the model, the wheel, touchpad, pinch or middle button zooms at the cursor: the point under it stays put, and the orbit centre moves to the nearest thing under the cursor, and stays where it is when there's nothing there (a Mac touchpad's pinch in Chrome comes as wheel events, in Safari as its own gesture events, zoomed one to one with the fingers); a click or tap that picks something makes the point picked the orbit centre, one that misses leaves it), an assembly tree with hiding, picking and selection with details, a CAD rendering style, section planes, and works on phones and tablets. The plan it was built to, in nine phases, and the decisions behind it are in `CLAUDE.md` ("The viewer").
-
-### Running It
+`kerne-gui` (`packages/kerne-gui`) is kerne's interactive three.js viewer for debugging, prototyping and inspecting models: a single-page web app, usable offline once loaded, live at <https://ncotb.github.io/kerne/>. It opens STEP, glTF, GLB, three.js JSON and 3MF through kerne's own packages, meshing STEP in Web Workers part by part, with an assembly tree, picking and details, section planes, export to every format kerne writes, and an automation interface for scripts.
 
 ```sh
 npm run viewer -- start              # a dev server in the background (http://localhost:5180/); or npx kerne-gui start
 npm run viewer -- open part.glb      # starts it if needed, then opens the file in the default browser
-npm run viewer -- shot part.stp -o part.png --view iso   # starts it if needed; renders headlessly to a PNG
-npm run viewer -- status
-npm run viewer -- stop
 ```
 
-The dev server serves a **content root**, by default the repository's `test_corpus/`, at `/content/`: `open` takes a file below it (`--content-root <dir>` to serve another directory; stop the server first if it is running with another). `start` and `open` also take `--port <n>`, `--lan` and `--https self|mkcert` (see [Phones, Tablets and https](#phones-tablets-and-https)). The server's process and URL are in `packages/kerne-gui/.run/server.json`, its output in `.run/server.log`.
-
-### Using It
-
-The controls (lil-gui, top right) are in folders, all closed at first:
-
-- **File** opens local files (STEP as `.stp`, `.step` or `.stpZ`, glTF, GLB, three.js JSON, 3MF) with the browser's file picker (pick a `.gltf` together with its `.bin`), or **Load URL...** asks for a URL (the same server, or another that allows cross-origin requests), a path on the page's server (`/content/as1.stp`) or a relative path, which is a path within the content root (`demo/rpbp-ap242.step`; `..` and `.` refused). When a file or URL can't be opened (not found, a server that can't be reached or won't let the page read it, a file that isn't a model, a typed address that's neither a URL nor a content path), an error dialog says why, as does the status line. **Save original...** saves the open model's file (not an export) wherever you choose, read again from disk or from its URL (the viewer keeps no copy of it; if it has changed since it was opened you're asked whether to save it anyway, and if it can't be read any more you're told), its name suggested (the file's, or the URL's last segment), through the browser's save dialog where it has one (desktop Chrome, over https or localhost), else as a download by that name; a `.gltf` is saved without its `.bin` and images. **Export...** writes the model as it was imported and meshed in another format: a dialog asks for the format (GLB, `.gltf`, three.js JSON, 3MF, STEP) and its options, `stepconv`'s with the same defaults (B-rep edges, curves and points, double-sided faces, unlit lines, GPU instancing, glTF's compression and Draco's position bits, the buffer embedded in a `.gltf` or saved as a `.bin` beside it, 3MF's colours, build and open meshes, STEP's schema and the meshes beside its exact geometry, hidden instances kept, empty nodes kept, our extras), and whether to apply the viewer's hiding and opacity (each placement shown or hidden as the viewer draws it, its opacity and its faces' as materials, what isn't revealed while something is at Reveal alpha; a face hidden in a placement still shown, and triangle edges, can't be written: the status line says so, and once it's saved a dialog lists the export's warnings); then the save dialog (or a download), its name the model's with the format's extension; a `.gltf` with its buffer beside it asks for the `.bin` in a second step. The file is made in the model worker; the view is paused meanwhile (its meshes are lent to the worker). Every format holds the model's placements (they're rigid: a mirror, scale or shear is baked into its parts on reading). If the worker stops answering (it sends a heartbeat each second while it exports; a minute without one), the export fails, said in a dialog, and the model is loaded and meshed again as it was, the view kept. The choices are remembered in the browser. **Screenshot...** saves an image (PNG or JPEG) of the model alone, or of the whole window with the tree and the controls. The model alone is the view cropped to the on-screen box of the model's bounding sphere, cut to what's visible between the tree panel and the controls, with a transparent background as an option for PNG. The whole window is redrawn from the page (any browser), or taken by the browser's own tab capture where it has one (desktop browsers; the browser asks first). The dialog's width starts at the size on screen in CSS pixels, and the height follows in proportion; the format and what's shown are remembered. **Link to this view...** opens a dialog with the link to what you see (see [Driving It](#driving-it)): **Include device defaults**, the link in a box you can select (one line, scrolling sideways), and **Copy**, which copies it to the clipboard and leaves the dialog open. **Enter fullscreen** puts the page full screen (then reading **Exit fullscreen**, which leaves it; disabled where the browser can't, as on iPhone). **About...** says the version (also in the controls' title: the root `package.json`'s, and in a build such as the deployment the commit's first 7 hex digits, `0.2.0-fd8a1c1`), who made the viewer (Marsette Vona, then Claude), its license and where its source is, a **Client details** link (this browser, device and GPU as text to copy, as a recording carries them) (and in a build, **PDF documentation and STEP tutorial**: this README and `docs/step_tutorial.md` as PDFs beside the page, made by each build), and the current model: its file's name with its author where the file names one (`engine.step (A. Designer)`; not a placeholder such as `Author`), its objects and its triangles. Its **details** link opens **Model Details** over About: its parts a placement's mirror, scale or shear was baked into (`Stretched parts: 1 mirrored, 1 sheared`: placements are rigid, cad-scene's `rigidPlacements`), everything the file says of itself (see [cad-scene's model](packages/cad-scene/README.md#the-model), file metadata; for our files with extras, the source's), read-only, its text selectable for copying, closed by its x or Escape. Its **errors/warnings** link opens the model's errors and warnings dialog over About (below), at any time, while it loads too. **Load demo model...** closes About and lists the demo models (each with its size: `8.2k`, `23.4M`), fetching their catalog (`content/demo/catalog.json`) from the server each time it opens; **Load** loads the one chosen, as `demo/<path>` in Load URL... would, and it's chosen again next time. When the server has another version than the one running (a new deployment), a badge (circling arrows) appears after the version in the controls' title, its tooltip saying which version and to reload to update; clicking it opens About, which says the same with a **Reload** button. The address follows the model open (a URL's as `?model=`, a local file's none), so a reload never brings back a model that was replaced; About's **Reload** keeps a URL's model and its view, and after a local file (or any reload of the page with one open) asks in a dialog to open it again, with an **Open file...** button of its own (no copy of a local file is kept). Nothing is polled: the page fetches the server's `version.json` (beside the page in every build) only when its tab becomes active again (after another tab, another window or the browser minimized), never at load, and About's **Check for updates** fetches it when pressed. Seeing a new version, it has the service worker fetch the new build at once (the badge dim meanwhile, About and the badge's tooltip saying how much of it has come, `downloading it: 42%`: of the new build's files by size, the share of those it didn't already have), so that one reload shows it. Offline, or with no answer within 10 s, a check from the badge does nothing and About says why. A download that fails (the network lost midway, a file missing) changes nothing, since the browser discards a service worker whose files couldn't all be fetched: the badge goes (a later check tries again), and if About started or joined it, About says so. Last, **Theme**: **Auto** (the default: the system's light or dark setting, followed as it changes), **Light** or **Dark** (remembered in the browser). Files can also be dropped on the page, and `?model=` in the address loads one at startup, read as Load URL... reads what's typed (`?model=demo/rpbp-ap242.step`, `?model=/content/as1.stp`, `?model=https://...`; `?url=` is the same, for older links, and `model` wins if both are given). The content root is `content/` beside the page: the dev server's `/content/`, and in the GitHub Pages deployment the demo models (`content/demo/`).
-- **View** (each new model starts looking along the iso direction, fitted, however the last was turned; **Mesh again** keeps the view) has zoom all (fits the model's bounding sphere, so the framing is the same from any direction; while a model loads, the view zooms to it as soon as the model is read, before any mesh, and then out as meshes arrive, at most once a second, until you move the view), **Zoom selected** (fits the selection's bounding sphere; disabled with nothing selected), **Axes** (a gnomon in the 3D view's lower left, just above the status line (on phones, beside the tree while it's open over the view), turning with the model: the file's own axes, X red, Y green, Z blue, each labelled with its letter beyond its tip on a translucent, round-cornered backing (labels that would overlap each other or the point where the axes meet are nudged sideways, gliding there rather than jumping, and when the view flies to another the labels move smoothly to where they'll end up; the label of an axis along the line of sight goes beside its symbol on the side away from the other two labels), an axis along the line of sight shows where the axes meet as a ringed dot when it points at you (an arrow's head) or a ringed cross when it points away (its tail), the ring filled with the view's background so nothing behind shows through, fading in as the view comes within 10 degrees of it; so a glTF or three.js file shows its Y up where the viewer's Z is; it turns about the centre of the smallest sphere holding its origin and three tips; clicking a letter looks along that axis with it pointing at you (Right, Back or Top for STEP's x, y and z), or away from you if it already does, and clicking where the axes meet looks along Iso (top, front, right), unless the view is that already (a finger's tap reaches further than the drawn boxes: anywhere within 20 pixels of a target's centre, the nearest one); antialiased as the view is (with Rendering's SMAA, so on standard screens too); shown by default, remembered in the browser, left out of pictures of the model alone, and off in `kerne-gui shot` and browser-check pages unless `?gnomon=1`), **Cube** (under Axes, on by default, shown with or without the axes, remembered in the browser; off in shots and browser-check pages unless `?cube=1`): a view cube nestled in the gnomon's axes with a small gap from them, turning with them (the axes' labels move aside so they don't cover it, or, where they'd have to move far from their axis's tip, hide until they fit again), its faces lettered **F**, **K** (back), **L**, **R**, **T** and **M** (bottom) for the views that face them; clicking a face does what that view's button in Look Along an Axis does (the mouse over a face names its view and key, `Front 1`, and over a top corner its iso view's, `Iso (top, front, right) 7`), clicking a corner looks from that corner so its three faces show alike, and clicking an edge looks from that edge with its two faces above and below it or either side (in both, the file's up axis points up the screen; the corner from which Iso (top, front, right) looks gives that view), each fitting as the view buttons do (shift-click the other way); the mouse highlights the face, edge or corner a click would take, and a finger's tap takes only faces (the face it lands on, even by an edge or a corner, which are too small to aim at with a finger), and while the cube is shown a finger's tap takes nothing of the axes (their labels' wide reach would cover the cube); right-clicking or long-pressing the cube or an axis's label opens a menu of View's Zoom all and Zoom selected and the Look Along an Axis views; **Look and fit** (how a view that fits moves: **Sequential**, the default, zooming out, turning, then zooming in, or **Simultaneous**, all at once), and **Look Along an Axis**: **Fit** (on by default), then the views along the world's axes (front looks along +Y with Z up; top has +Y up, bottom -Y) and four isos, each looking down on the top from above one of its corners with Z up and named for the faces it shows: **Iso (top, front, right)** (the view every new model starts from), **Iso (top, right, back)**, **Iso (top, back, left)** and **Iso (top, left, front)**. With Fit off, a view turns the camera about the point it orbits, keeping the zoom and pan. With Fit on, it also fits the selection (or, with nothing selected, the whole model) as zoom selected would from the new direction: in three steps, zooming out until the whole model shows (without moving or turning), then turning and moving along a screw (the one rotation about an axis, with a slide along it, that takes the view where it's going: Chasles' theorem, as `cad-kinematics` computes it), then zooming in to the fit, each step left out where it has nothing to do (the zoom out too when there's nothing to turn); or, with Simultaneous, turning, moving and zooming together. Shift-clicking a view's button (or shift with its key) does it as if Fit were the other way. Zoom all, zoom selected and the views move the camera there over a second, easing in and out (a fit's three steps about two seconds; dragging or zooming stops it where it is); zoom all and zoom selected fit what they show in the width between the tree and the controls, centred there, however folded the controls are (the point the camera turns and zooms about is there too), except where the controls would leave less than half the view (phones), when they use the whole view.
-- **Tree** (**Show the tree**, **Faces, edges, curves, vertices**, **Expand all**, **Collapse all**; hiding and transparency are at the end of **Selection**): the tree (on the left, from when a model loads, unless you've closed it; over the view on phones, closed at first) shows the assembly from the file's own roots (no node for the file itself; a file with several roots shows them all at the top), each placement of a part separately, as placed, down to parts by default. "Faces, edges, curves, vertices" shows below each part up to three groups (the parts left folded, as is everything in them each time it's turned on or off), each only where the part has any: **faces**, a node for each face (for glTF and three.js files without our extras, its faces are the mesh's primitives or groups, numbered from 0); **edges**, a node for each B-rep edge and then each free curve; right after it, beside the groups, **detected mesh edges**, one node for the edges detected from the part's triangles (a mesh file's, or any part's after **Mesh edge detection...**), shown and hidden apart from the B-rep edges; and **vertices**, a node for each B-rep vertex (once its B-rep model has reached the page) and then each isolated point. Each can be selected, hidden and shown on its own; a selected edge or curve is drawn in the selection's tint over its line, and a selected vertex as a dot in the tint, even while Rendering's **Vertices** is off. A face's or edge's icon shows its surface or curve as the part's B-rep has it (plane, cylinder, cone, sphere, torus, B-spline, extrusion, revolution; line, circle, ellipse, hyperbola, parabola, B-spline, polyline, composite; a trimmed or offset one as its basis), and the node is named for it with its id (the icon's tooltip gives the name alone; `cylinder #12`, `circle #40`; a trimmed or offset one with those words before its basis's name, outermost first, a word repeated in a row once: `trimmed cylinder #12`, `offset trimmed plane #7`; `face #12` or `edge #40` where the B-rep doesn't say, as in mesh files); the view's context menu heads with the same icon. With **Multi-select** on (the default) a click on a row adds it to the selection and a shift-click adds the range from the row last clicked; with it off a click selects the row alone and a shift-click the range alone, ctrl/cmd-click adding or removing the row; either way, with nothing selected a shift-click selects the row alone, a click on a selected row takes it out of the selection, and a shift-click on one the rows from it to the row last clicked. The arrow keys move the focus (the outlined row) through the tree without selecting: up and down to the previous and next row at the same level, up from the first to its parent, down from the last to its parent's next (or the next of the nearest ancestor that has one); right to the first child, unfolding the row; left to the parent. Shift-up and shift-down select as they move, row by row. Enter and shift-enter do what a click and a shift-click on the outlined row would. The outlined row is the tree's cursor: there's always one, on the first top node when a model opens, where it was when a click or tap in the 3D view lands on nothing (only its highlight goes), and on the nearest row shown when its node's branch is folded away; dragging the cursor's row (with a finger or the mouse) takes it up and down the rows, which scroll while you drag past the tree's top or bottom (a press elsewhere scrolls and clicks as before, and a drag selects nothing). Every move of the cursor to another node (a drag, the arrows, a click, a pick) highlights that node in the 3D view as the mouse would, until the mouse highlights something else: on a touch screen, where there's no hover, dragging the cursor shows which geometry each row is. With a mouse, the row under it is drawn in Rendering's **Highlight colour** and what it stands for is highlighted in the 3D view as hovering there would (a part, assembly or face outlined, an edge, curve, vertex or point, or a part's edges or vertices, marked), until the mouse leaves the tree; the other way round, what the mouse highlights in the 3D view has its row drawn so too, or, where that row is folded away, its nearest ancestor's row that's shown (the tree isn't unfolded or scrolled for it; a face picked while the tree shows no faces marks its part). Hiding and transparency are overrides on the tree's nodes, each holding for everything below the node that doesn't override it in turn: **Hide selected** and **Show selected** set it on the selection (on its assembly instead where all of an assembly's children are selected; **Reveal selected**, after them, reveals the selection likewise: see Tree's Reveal; while anything is revealed it's **Exit reveal**, which takes every reveal away), leaving what was set below as it is, so a part can be shown inside a hidden assembly and stays shown when the assembly is hidden again; **Show all** clears every hiding (also what the file hid); **Hide others** hides everything but the selection and what holds it, and **Show others** shows those again (the selection keeps its own hiding). **Make transparent** (in Selection's **Transparency**, folded at first, with **Opacity** and **Restore opacity**) gives the selection the **Opacity** set beside it (the slider only sets what the next press writes), and **Restore opacity** puts back the file's, also inside an assembly made transparent; edges, curves, vertices and points keep theirs. A node with an override of its own has an eye after its name in the tree (crossed out when it hides the node; its tooltip says what's overridden). Right-click a row (a long press on a touch screen) for **Hide** and **Show**, which set that node's own visibility at once (as Override Appearance... would, the rest of its override kept; Hide takes away a reveal of its own first), **Reveal**, which reveals it (see below), Hide and Show greyed where they would change nothing (Hide on what's hidden already, by itself or something above it; Show on what's shown), and Reveal, on what's revealed already, **Exit reveal** in its place, which clears every reveal, **Remove Appearance Override** (for a node with one), which clears it at once, **Hide others**, **Show others** and **Show all** (as in Selection: Hide others and Show others on the node right-clicked, or the selection it's in; these three, and Selection's, also take away every reveal), and **Override Appearance...**; when the row right-clicked is selected along with others, Hide, Show and Remove act on the whole selection and say how many (`Hide 5`, `Hide 8.5k` past 999; Remove counting those with an override, and offered if any has one), and Override Appearance... still on the row right-clicked alone. Below them are Selection's actions: **Select parent** and **Select children** on the same nodes as Hide, **Select none**, **Select all**, **Invert selection** and **Select by ID...**, **Hide selected**, **Show selected** and **Reveal selected** (on the selection, whatever was right-clicked; **Exit reveal** while anything is revealed) as in Selection; then, where it has any, the node's errors and warnings, **2 Errors, 1 Warning...** (for the node right-clicked, not the selection), which opens the errors and warnings dialog with those alone: an assembly's own and everything's below it, a part's own and those of everything in its B-rep model (its faces, edges, curves, ...), a face's, edge's, curve's, vertex's or point's own and its part's that name it (a face that failed to mesh); a top node's include the file's own, which no node holds. Right-clicking a row moves the tree's focus (the outlined row the arrow keys move from) to it, leaving the selection as it is. a panel that floats over the page without blocking it (the view and the tree keep working; drag it by its title, close it with its x or Escape; right-clicking another row, or selecting one node alone, shows that node in the same panel: it shows whichever came last, and selecting several nodes or none leaves it as it is): **Visibility** (Inherit, Hide, Show), **Opacity** (Inherit, Transparent, Default: the file's own) and **Triangle edges** (Inherit, On, Off: where nothing sets them, Rendering's Triangle edges decides) and **Reveal** (Inherit, Reveal, None). While anything is revealed, what's revealed (itself or through something above it) draws as it would, and everything else is a ghost: its faces at Rendering's **Reveal alpha** (0.25 by default, whatever their own opacity or override), only the nearest ghost layer at each pixel blended over what's behind (so ghosts don't pile up into a fog over what's revealed), their edges, curves and points not drawn, no section caps, and not picked (clicks reach what's revealed behind them), each Inherit when the node has no override of its own, with a slider and a box for the alpha, which take input only while Opacity is Transparent and otherwise show the opacity the node draws with (inherited, or the file's); every change takes effect at once, on exactly that node's override (there's no OK or Cancel). Dialogs can be dragged by their title. Hidden rows stay in the tree, greyed, as does everything below them. Hiding a face, or making it transparent, does so in that placement of its part only. A tab at the middle of the tree's right edge, always on screen (at the window's left edge while the tree is closed), opens and closes the tree with a click or tap, eased (its chevron points the way it will move; **Show the tree** and t do the same), and drags its width, down to nothing: let go narrower than 24 pixels and the tree closes, opening again at the width it had. With a mouse the whole right edge drags it too, and a double click there goes back to the default width. The width is remembered in the browser. Names are never cut short: when they don't fit, the tree scrolls sideways. While a model loads or is meshed again, a spinner after a row's name marks a part still to be healed or meshed and every assembly holding one but the top one (its tooltip says still healing or still meshing), so the last stragglers are easy to find: a green cross in a ring while the part is still to be healed (an assembly's while any part in it is), then a blue triangle until it's meshed (every part is healed before any is meshed); a part's faces, edges and vertices have none of their own, as a backend meshes the part whole. The status line's spinner is a plain ring while the file is read, the healing one while healing (the status saying how many parts are healed), then the meshing one. Faces that failed to mesh, and parts that did (an error or a timeout), are shown in red with a broken icon, as is each assembly holding such a part (in red with its own icon, the top node excepted), and in the 3D view their faces' outlines, taken from the STEP file, are drawn where the faces should be in Rendering's **Alert colour** (red by default), over everything, even what's in front of them; clicking an outline picks its face. Each face's mesh is judged for its use (B-Rep Meshing's **Target**, rendering by default, `packages/cad-scene/README.md`, "Targets": complete, sewn, its area against the area on the exact geometry, folds, and the rest); a face whose mesh is in error is withheld, left without triangles, with an error naming it, and a face with no triangles is red (Details gives the error's reason as its cause); a face only warned of keeps its mesh and isn't red; the tree marks failed, without outlining in red, a face at a defect of its part's mesh (where the mesh isn't a closed, oriented manifold: an edge used once, twice the same way or more than twice, or a vertex whose triangles aren't one fan; Details says so), and for a part only some of whose faces failed or are at such a defect, and the 3D view draws the mesh edges at the defect in red over everything, both only where the defect is an error (under Manufacturing or Analysis; the Rendering target only warns of it, and nothing is marked or drawn); the red outlines are drawn in front of the black edges along them. Details says which, with the face's area and its mesh's.
-- **Selection**: a click or tap on the model (one that doesn't move the view) picks what's under it at the **Pick** level: an assembly, a part (the default), or (**Face, edge, curve, vertex**, which shows them in the tree) a face, edge, curve, vertex or point. With **Multi-select** on (the default) a click or tap adds what's under it to the selection; with it off it selects that alone, and ctrl/cmd/shift-click adds; either way a click or tap on something selected takes it out of the selection, and a click on nothing clears the selection only with Multi-select off (**Space** or **Select none** clears it). A right-click on the model (one that doesn't move the view: a right-drag pans) or a long press with a finger picks the same way but leaves the selection as it is, and opens the tree's context menu for what it picked (see **Tree**), headed by what was clicked as its tree row shows it (its icon and name), with **Pick...** above Select parent: a panel that floats over the page without blocking it (the view can be turned and clicked while it's open; drag it by its title; asked for again, it shows the new list in place, one at a time) listing everything drawn along the line of sight through the point right-clicked, at the Pick level, nearest first, each once (what's hidden, cut away, or a vertex while Vertices is off isn't listed; edges and vertices within 4 pixels of the line are), as the tree's rows (icon and name), scrolling through any number of them (only the rows in view are drawn). The mouse over a row highlights it and its node as in the tree; clicks, shift-clicks, ctrl/cmd-clicks and multi-select select as on the tree's rows, the rows drawn selected and the tree following. A cursor (outlined) starts on the first row and stays on one until the dialog closes, its row and its node in the view drawn in the highlight colour (the node's lines over everything, as alerts are, so it shows behind what's in front of it); the up and down arrows move it, a click moves it to the row clicked, dragging its row takes it along the rows (as the tree's cursor), Enter and Shift+Enter click and shift-click its row; Escape or its x closes it, as does opening another model; and its selections are recorded as the selections they made; every click, left or right, moves the tree's focus (the outlined row) to what it picked, its branches unfolded, or back to the first top node on nothing. What's hidden, or cut away, isn't picked, nor are vertices while **Vertices** is off. The face under the pointer decides, except that its own part's edges, curves, vertices and points within 4 pixels win over it (so they can be picked; a vertex or point before a line), as do wireframes in front of it; off the model, a vertex, point or edge within 4 pixels is picked. With a mouse, what the pointer is over is highlighted at the **Pick** level in Rendering's **Highlight colour** (yellow by default), apart from the selection: an assembly, a part or a face by a silhouette around it (**Highlight width**, 2.5 pixels by default) (its faces, edges and vertices), dimmed where something else is in front of it; an edge or curve drawn fatter, a vertex or point larger; nothing while a button is down, or on a touch screen. The selection is the tree's too, and is tinted in Rendering's **Selection colour** (orange by default; a selected face by an overlay); **All instances** also tints, in blue, every other placement of the selected parts. **Selected details** (in **Selection**, just after All instances; on by default) shows what's selected: for one node its name, its place in the tree and, for a part, which of its part's placements it is ("Placement 3 of 8") and what a placement's stretch baked into it made it ("Stretched: a mirrored copy of nut"); for a face or edge its surface or curve with its parameters (a cylinder's radius and axis, a cone's half-angle, a torus's radii, a circle's radius, centre and axis, ...; for a B-spline its degree, control points and knot spans), for a vertex or point where it is in its part's frame; for faces, parts and assemblies the area on the exact geometry (the oracle's, with its error estimate, where it measured the faces); for parts and assemblies the volume of their solids, outer shells less voids, on the exact geometry (the oracle's, measured by **Heal B-reps**, with its error) and of the mesh, each placement counted; then the triangles and their area, the line segments (edges, curves) and their length, and points, in millimetres (in the view's top left; with nothing selected, it describes what the mouse highlights, in the 3D view or the tree, headed "Highlighted" instead of "Selected", for as long as it's highlighted; it fades 5 s after it last changed while it says "Nothing selected."). **Select parent** selects the selection's parents, **Select children** their children as the tree shows them (an assembly's placements; a part's groups, and a group's faces, edges or vertices, only while **Faces, edges, curves, vertices** is on; where there are none, the selection stays as it is), **Select none** nothing, and **Select all** everything a click could select at the **Pick** level and isn't hidden: every part, every part's assembly, or every face and every part's edges and vertices groups; **Invert selection** selects what Select all would, less what's selected now. Every selection made outside the tree (picks, these buttons, Select by ID) shows in the tree, its branches unfolded. **Select by ID...** asks for STEP instance ids, typed or pasted (separated by spaces, commas or lines, each `#123` or `123`), and selects what has them: an assembly by its occurrence or product, a placed part by its occurrence (NAUO), every placement of a part by its product or its shape representation, a face, edge, curve, vertex or point by its own (turning on the tree's detail), each shown selected in the tree, its branches unfolded; the status line says which weren't found. Details lists the selection's STEP ids too (cut short past about 50 characters), and for a face that failed to mesh, why, where its backend said (our own tessellator, kerne, does: "Cause: noConvergence: meshed past its deflection ..."). The status line (bottom left) says what a load is doing (importing, with a STEP file's phases: reading, reading its structure, making parts with a percentage, assembling; then the parts shown, edges found and parts meshed, counted) and fades 5 s after it last changed.
-- **Section**: up to three planes, one across each world axis, each at a position along it (the sliders span the model) with the side above it cut away (**Flip** for the side below). Where they cut a closed part, a cap shows the cut, hatched with lines at an angle and spacing of the part's own (one of 6 angles and 3 spacings, the widest 1/60 of the model's size), fixed on the model as if painted on it, in a **Cap style**: **Part colours** (each part's colour, lines a darker shade of it, as Onshape draws them; the default) or **Drawing** (beige, two beiges alternating between part colours, black lines, as in a drawing). **Hatch width** sets the lines' width in pixels, the same at any zoom (1.33 by default, as the cadrender prototype draws them). A part is closed as the file says (STEP: every face of the part in a closed shell, a solid's; not if one is in an open shell), or where it doesn't say (glTF and three.js files, a STEP geometric set's surfaces), as its triangles close up (a glTF mesh's primitives are one part, as Onshape writes a primitive per face), up to gaps narrower than 0.1 % of the part's size. Picks skip what's cut away, and a pick on a cap picks the part it cuts (at the point on the plane; `cadViewer.pickAt` says `cap`), as does the zoom at the cursor. Each model loaded starts with every plane off.
-- **Rendering** (in order: **Antialiasing (SMAA)**, **Edges**, **Vertices**, **Triangle edges**, **Mesh edge detection...**, then three folders, folded at first: **Appearances**, with Highlight colour, Highlight width, Reveal alpha, Selection colour, Alert colour, Custom background and Background, Edge lines and Edge width; **Lighting**, with Shininess, Specular, Ambient light, Headlight and Reset lighting to defaults; **Ambient Occlusion**, with Ambient occlusion and its intensity, radius and quality): Phong faces with their edges, the edges as **Edge lines** **Fat** (three.js's fat lines, **Edge width** CSS pixels wide, 1.5 by default) or **Thin** (WebGL's own, one device pixel; the default on phones and tablets, whose GPUs fat ones would cost more), **Vertices** (off by default; `&vertices=1` in the address: each B-rep vertex as a round, antialiased dot in its edges' colour, a selection's tint too, 1.5 times the edge width across with fat edges but at least 3 pixels more than the line, and 2 pixels more than the line with thin ones; hidden parts and section cuts apply; none for mesh files, which have no B-rep), **Shininess** and **Specular** (the faces' highlights), the **Ambient light** and the **Headlight** (a light from over the viewer's shoulder, turning with the view), **Reset lighting to defaults** (those four only), **Highlight colour**, **Highlight width** and **Selection colour** (see **Selection**), **Alert colour** (what's drawn over everything to stand out, red by default: the outlines of faces that failed to mesh), **Triangle edges** for inspecting the tessellation (every triangle's edges over the faces: off, the selection's only, following it, or all; hidden parts and faces and section cuts apply to them too; `&triangleEdges=selected` or `all` in the address), **Reveal alpha** (the opacity of what isn't revealed while something is: see Tree's Reveal; `&revealAlpha=` in the address), **Mesh edge detection...** (a panel that floats over the page without blocking it, dragged by its title: detects edges again from the meshes' triangles, every part's or with **Selection only** the selected parts', where the triangles on either side meet at more than the **Angle threshold** (10 degrees by default) or the edge has one triangle, positions within the **Weld tolerance** (1 um by default) being one vertex; each part's go to its **detected mesh edges** in the tree, beside any B-rep edges, so they can be compared; the values are remembered in the browser and used by every later load's own detection too, **Defaults** restoring them), ambient occlusion (N8AO, its radius in screen pixels as models are viewed at every scale; intensity, radius and quality adjustable) and SMAA antialiasing, each of which can be turned off. Every format gets the same Phong materials (glTF's and three.js's own materials give only their colour and opacity; textures aren't read, and a warning says so). Colours: STEP's are sRGB (the convention every writer follows), glTF's linear as its specification says, except Onshape's glTF files (their `asset.generator`), whose colours are the same sRGB numbers as its STEP files' and are read so, so a model looks the same either way, and as in Onshape. Transparent materials are drawn as three.js does, sorted whole objects at a time. **Custom background** with **Background**, a colour picker, for a 3D view background of your own instead of the theme's (the picker is enabled only while it's on; both remembered in the browser).
-- **B-Rep Meshing** starts with **Device**: the kind of device the viewer thinks it's on, **Auto (phone)**, **Auto (tablet)** or **Auto (desktop)**, from the screen's size (not the window's), the primary pointer and the touch points, which you can override (remembered in this browser) with **Phone**, **Tablet** or **Desktop**. Phones and tablets mesh **coarse** by default, with at most 3 workers; desktops **medium**, the library's default. Then the backend (kerne, our own tessellator, the default, OCCT or SMLib; the deployed viewer keeps every backend's module for offline use, so each is there when chosen), the **Fallback** (the backend that meshes again the faces the first meshes in error under the rendering target, and the parts it fails, each face's better mesh kept: SMLib by default, any other backend, or none; the backend itself means none; a part meshed by it has a warning saying why), the **Target** (what the meshes are for, `packages/cad-scene/README.md`, "Targets": **Rendering**, the default, **Manufacturing** or **Analysis**, each with its own limits for a face's mesh: a face past its error levels is withheld, red, with an error saying why, and is meshed again by the fallback, which analysis also asks for a face that only misses a limit; `target=` in the address), the **Profile** (coarse, medium, fine, as `stepconv`'s, or custom: moving the deflection or either angle makes it custom; **Defaults** goes back to the device's profile), the deflections (**Deflection (mm)**; **Angle (degrees)** between faces' normals and **Edge angle (degrees)** along edges, independent, the edges' half the faces' in every profile), **Timeout** (the seconds a part may take before its worker is stopped and the part counted failed, 60 by default, 0 for no limit; a part that timed out is tried again with a longer limit, even from the cache), the IndexedDB cache (on by default; its limit 5% of the browser's storage quota, from 256 MiB to 1 GiB, 256 MiB on phones and tablets; it can be cleared, and each new build of the viewer empties it the first time it runs, before meshing anything; the parts it holds are meshed first, so they show at once, then the rest largest first, healing too going largest first), and **Heal B-reps** (cad-heal's healing of each part's model, in the meshing workers before it's meshed, so what's meshed and exported is the healed model; off by default while healing costs far more than the import it follows, cad-heal's `HEAL_BY_DEFAULT`), with **Healing fixes** (each fix on or off, and **Fit (mm)**, the tolerance p-curves healing makes for bare uses are fitted within; closed at first), and **tess-kerne** (closed at first; read only where kerne is the backend or the fallback): **Min angle (degrees)**, the smallest angle its refinement aims for in the triangles (10 by default, its own; 0 none; at most 30), and under **Debugging**, **Keep faces that would fail**: faces it would fail for their mesh (past the deflection, at its point cap, triangles turned against the surface) kept as meshed, so their triangles can be seen and no fallback meshes them, not judged by the Target, never cached, the model's backend then saying so (`(debugging: tess-kerne keeps the faces it would fail)`); **Mesh again** meshes the model again with them from its B-rep models (no reading of the file again; where the healing settings changed, the models are healed again in place from the source's values healing kept, as healing the file afresh would, but a stray pole moved before stays moved, said; each part keeps its mesh until its new one arrives, and a part that fails this time is shown as a fresh load would show it), keeping the view: the camera, section planes, what's hidden and selected, and the tree's expanded rows and scroll position (the status line says how many hidden or selected nodes weren't found again, such as the faces of a part that failed this time; once it's done, a dialog lists their paths; where the models already read can't be meshed again, the file is read and meshed again, and a dialog says why). Files are always read (and STEP files healed, meshed and exported) in a worker, the model worker, off the page's thread; each part's exact geometry (its B-rep model, with healing's analysis of it) is handed to the page once that part is meshed, and lent back to the worker to mesh again or export, never copied. Once a file is meshed (or meshed again), its errors (from reading it, from healing it (tolerances grown past their limit) and from meshing: parts that failed to build or mesh, or ran out of time, faces that failed to mesh or whose meshes were in error under the target and withheld, which are outlined in red, and edges along which the mesh is open), if any, are listed in a dialog with its warnings (OCCT's messages, shells turned over, ...) and, apart, the target's warnings (faces whose meshes are kept but miss one of its limits, such as triangles' smallest angle, and how many per part; not counted in the dialog's title or the status line, as nearly every mesh has some), after a line saying how many parts were meshed by the primary backend, by the fallback (the whole part) and by the primary with some faces by the fallback, naming each backend, and how many of the last load's or Mesh again's mesh requests (a part's, or the fallback's for a part or some of its faces) the mesh cache answered and how many were meshed anew, by each backend (with the cache on): a list of each kind, scrolling on its own, or "None.", each row with the STEP instance it came from and, for faces that failed to mesh with kerne, their causes on a line after the message, each with its faces; **Copy error IDs** and **Copy warning IDs** (both lists of warnings) copy each kind's instances' ids (`#12 #345`), for Select by ID, each disabled when that kind has none. The dialog opens by itself only when there are errors; warnings alone are only counted, and the status line ends with the counts (`2 errors, 1 warning (details from the About box)`; nothing for none). None of this goes to the browser's console: what an operation has to say beyond the status line (an export's warnings, what Mesh again didn't find again, a replay's divergences, a file that can't be opened) is in a dialog once it's done.
-
-#### Keyboard Shortcuts
-
-| Key | Where | Does |
-|---|---|---|
-| **f** | the page | zoom selected (zoom all with nothing selected) |
-| **1** to **6** | the page | look along an axis: front, back, left, right, top, bottom |
-| **7**, **8**, **9**, **0** | the page | the isos: top, front, right; top, right, back; top, back, left; top, left, front |
-| **shift** + **1** to **0** | the page | the same view, as if Fit were the other way |
-| **h** | the page | hide selected |
-| **s** | the page | show selected |
-| **t** | the page | show or hide the tree |
-| **g** | the page | cycle triangle edges (selected or all to off; off to selected where something is selected, else all) |
-| **e** | the page | pick faces, edges, curves and vertices (with the tree's detail and Vertices), or back to parts |
-| **r** | the page | reveal selected, or exit reveal while anything is revealed |
-| **Space** | the page | select none |
-| **up**, **down** | the tree | the focus (outlined row) to the previous or next row at the same level, or to the parent's |
-| **right**, **left** | the tree | the focus to the first child (unfolding the row), or to the parent |
-| **shift** + **up**, **down** | the tree | move the focus, selecting row by row |
-| **Home**, **End** | the tree | the focus to the first or last row |
-| **ctrl** + **Space** | the tree | toggle the focused row's selection |
-| **Enter**, **shift** + **Enter** | the tree | click, shift-click the focused row |
-| **up**, **down** | Pick... | move the cursor |
-| **Enter**, **shift** + **Enter** | Pick... | click, shift-click the cursor's row |
-| **Enter** | a dialog's one-line field (Load URL...) | its main button |
-| **ctrl**/**cmd** + **Enter** | Select by ID...'s box | Select |
-| **Escape** | a dialog, panel or menu | close it |
-
-The page's keys act anywhere but in a form field (text, checkbox, pulldown), a dialog or a panel, and not with a modifier held (but shift with a digit); each does what its control does and is recorded as it. Each control shows its key, greyed, after its name: where there's a mouse or trackpad, and on a touch screen once a key has been pressed outside a text field (a keyboard attached; remembered in the browser).
-
-### Driving It
-
-**Links**: a page's address carries the view, so **Link to this view...** (File) shows a link that shows someone else exactly what you see, and a link can be written by hand; the model is linked as `model=`, by its path within the content root where it's below it, so the link works wherever the viewer is served with that content (the dev server, the deployment's demo models), else by its path on the server or its URL. The view follows after `#`, which browsers never send to the server, so a link can be as long as a view needs (servers refuse long queries: GitHub Pages one over about 8 KB, the dev server about 16 KB); the same parameters in the query, as older links have them, are read too (the fragment's first where both give one); `deterministic` and `controls=0` are the page's own options and go in the query. A link leaves out what is the device's own default (the meshing profile, medium on desktops and coarse on phones and tablets; the edge style, fat on desktops and thin on phones and tablets), so the same link meshes and draws as each device would; **Include device defaults** (in the same dialog, off by default, remembered in this browser) puts them in anyway (`profile=`, or the deflections where custom, and `edgeStyle=`), so it shows the same on any device. All optional, applied once the model has loaded:
-
-| Parameter | Meaning |
-|---|---|
-| `view=iso` | an axis view, turned about the target (at once): front, back, left, right, top, bottom, iso (the world's: +X -Y +Z, Z up), isoX, isoY, isoZ (the file's axes) |
-| `camera=px,py,pz,tx,ty,tz,ux,uy,uz,h[,x,y]` | the camera exactly: position, target, up, the view's height in world millimetres, and the pan (millimetres along the view's right and up) |
-| `cut=x:12.5`, `cut=y:-3:flip`, `cut=none`; `caps=0` | section planes (repeated; `flip` cuts away the side below); caps off |
-| `ao=0`, `smaa=0`, `edges=0`, `shininess=50`, `aoIntensity=3`, `aoRadius=16`, `aoQuality=Low` | rendering |
-| `tree=0`, `detail=1`, `pick=assembly\|part\|detail`, `instances=1` | the tree panel, its faces/edges/curves, the pick level, all instances |
-| `hide=<path>`, `show=<path>`, `alpha=0.3:<path>`, `alpha=default:<path>`, `tri=on:<path>`, `tri=off:<path>`, `reveal=<path>`, `unreveal=<path>` | (repeated) the appearance overrides, exactly these: nodes hidden, nodes shown inside something hidden, opacities (`default` the file's own), triangle edges, and nodes revealed or not revealed inside something revealed, each holding for what's below the node unless overridden there |
-| `select=<path>` | (repeated) these selected |
-| `face=445`, `part=453` (`#445`, several by spaces or commas, or repeated) | once the model has meshed (with the address's `backend=`, `keepFailing=`, `heal=`, `linearDeflection=`), the faces and parts with these STEP ids selected as Select by ID selects them (faces through the tree's detail, turned on), revealed in the tree and zoomed to; an id that matches nothing said with the address's problems in the status line |
-| `deterministic` | one pixel per CSS pixel whatever the screen, so screenshots compare across machines |
-| `heal=1`, `heal=0`; `healOff=strayPole,pcurveEnds`, `healOn=pcurveMissingOnFreeForm`; `healFit=0.001` | **Heal B-reps** for the model the address opens (address only, not in links made); fixes off or on from cad-heal's defaults (`pcurveMissing`: the elementary and free-form ones), and the fit tolerance in mm (**Fit (mm)** under **Healing fixes**), which turn healing on |
-| `backend=kerne`, `fallback=none`; `minAngle=0`, `keepFailing=1` | the backend and fallback (`occt`, `smlib`, `kerne`; the fallback also `none`) for the model the address opens, and tess-kerne's **Min angle (degrees)** and **Keep faces that would fail**, those two only where kerne is the backend or the fallback (address only, as healing) |
-| `profile=fine`; `linearDeflection=0.01`, `angularDeflection=10`, `edgeAngularDeflection=5` | the meshing's **Profile** (`coarse`, `medium`, `fine`, `custom`) for the model the address opens, or its **Deflection (mm)**, **Angle (degrees)** (between faces' normals) and **Edge angle (degrees)** (along edges), any of them making it custom (the others as the controls have them: the two angles are independent); any positive deflection, below the control's least too (address only, as healing; links made carry the open model's where it isn't the device's profile) |
-| `controls=0` | the controls hidden (`kerne-gui shot` asks for it: its picture is of the view alone, so fits centre in the whole view) |
-
-What can't be applied (an unknown path, a malformed value) is said in the status line. Nodes are named by **paths** that stay the same from one load to the next: occurrence names from one of the file's roots down (a placed part's its placement's, else its product's, else its part's: one node, so `as1/l-bracket-assembly:2/nut_3`, not `.../nut_3/nut` as before 2026-11-01), joined by `/`, each followed by `:k` for the k-th sibling of that name (k > 1), with `%`, `/` and `:` in names escaped as in URLs; below a part, its groups `faces`, `edges` and `vertices`, and below those `face#<STEP id>` (in glTF and three.js files without our extras, `face#<k>`, the primitive's or group's number), `edge#<id>`, `curve#<id>`, `vertex#<id>` and `point#<id>` (the kind alone where there's no id; `found` for a mesh file's found edges), as in `as1/plate_1/faces/face#123`. Older paths are still read: a face's straight below its part (`as1/plate_1/face#123`), and `curves` and `points`, read as the edges and vertices groups.
-
-**`window.cadViewer`**, for scripts and the browser's console (`src/automation.ts`; version 5, which changes only by additions: version 1 had centring, removed 2026-10-30; in version 2 a state's `hidden` was every hidden node, and a face's hiding its part's in every placement, until hiding became the overrides below, 2026-10-31; in version 3 a leaf product's placement was two nodes, its occurrence and its part, until 2026-11-01; in version 4 the tree's top node was the file, so every path began with its name, until 2026-11-06): `ready` (a promise: the start, `model=` and the view in the address, done), `load(url)` (resolves with the load's report once every part is meshed), `idle()` (nothing loading and the last frame drawn), `state()` (the view as the link has it, plus the model's name, URL, counts, bounding sphere and parts), `apply(state)` (returns what couldn't be applied), `link()`, `nodes()` (paths, kinds, names, hidden), `select(paths, {add})`, `hide(paths)`, `show(paths)` (each returns the paths that name nothing), `showAll()`, `view(name)`, `zoomAll()`, `zoomSelected()`, `pickAt(x, y)` (fractions of the view from its top left: the path and the point), `screenshot()` (a PNG data URL, drawn then). The controls follow whatever it does.
-
-**`kerne-gui shot <file>`** renders a file below the content root headlessly (Chrome, `$CHROME` or `--chrome`; through the page's `cadViewer`) to a PNG of the view only (the tree closed, unless `--state` opens it; `?deterministic`): `-o <png>`, `--size <w>x<h>` (default 1200x800), `--view <name>`, `--state "<query>"` (more of the view, as in a link: `"cut=x:10&hide=as1/plate_1&ao=0"`), `--json <file|->` (the page's state, the view's link and its status line), `--theme dark|light|auto` (dark by default; auto is headless Chrome's own preference, light), `--background <#rrggbb>` (the view's background instead of the theme's: the pictures above are on `#ffffff`, trimmed), `--heal` or `--no-heal` (Heal B-reps, as `heal=1` or `heal=0`; the fixes by `--state "healOff=..."`). It starts the dev server if needed and leaves it running; it prints the PNG's path, size, the model and its triangles, and the link.
-
-### Recording and Replaying
-
-To reproduce a bug, record what you do: **Recording**, **Record** (or `?record` in the address, from the page's start), then **Download recording**: a JSON file of timed events (`t`, milliseconds from the start): pointer presses, drags and releases on the view and wheel turns, with their positions in CSS pixels from the view's top left; each pick (its pixel, the node picked and the point); selections (from the tree, a pick or the API); controls changed and buttons pressed; Mesh edge detection's values set and each Detect (its values, Selection only, and what it said); the camera after each drag or zoom; files opened (a URL with the size and SHA-256 of what it gave, or a local file's name, size and SHA-256: never its contents); calls to `cadViewer`; the status line, errors, the view's size; and the whole view at the start and at the end (camera, the planes cutting, caps, every rendering setting, the tree, the pick level, the appearance overrides (hidden, shown, opacities) and the selected nodes, faces' included whether or not the tree shows them, the meshing settings, Mesh edge detection's values, and the model with the settings it was meshed with; the address's view too, for a recording begun with the page), with the browser, the window and its pixel ratio, the tree panel's width (replay sets it, so the view is as wide as it was), and what it was recorded on (`client`, as About's **Client details** shows it: the device class detected and in use, the browser, its engine and the OS, the screen, the input, display preferences, CPU threads and memory, WebGL's version, the GPU, its limits and extensions, and the web features the viewer uses; nothing that identifies you, such as your language, time zone or the page's address). Replay meshes the model as it was meshed then (its settings set before it loads, whatever this browser's device would choose; the device remembered here is left alone; Mesh edge detection's values too, remembered in this browser as the panel remembers them), then sets the view as it was; not recorded: planes that are off, the theme, the Details and Multi-select switches, which folders are open, and the tree's expansion and scroll.
-
-**Replay recording...** asks for the recording alone. If the model open is the one the recording was made with (the same SHA-256), the replay starts; else a dialog names the recorded model (name, size, SHA-256, and its URL if it came from one) and offers **Open file...** and **Open URL...** (the recorded URL filled in). A file whose hash differs isn't loaded: an error dialog shows both files' names, sizes and hashes, and the replay stops. Then it replays in the page at the recording's pace, so you can watch it: each step waits for its recorded gap after the last (pauses longer than 3 seconds are cut to 3), drags turn the camera over the drag's time with a marker where the pointer was pressed, each control is shown as it changes (its folder opened, the control flashed; the folders close again at the end), and **Stop replay** ends it. Order comes first: a step starts only once the last is done (a load meshed, Mesh again finished), so a step slower than it was makes the replay slower, never out of order. Replayed are controls, selections, loads, Mesh edge detection's values and runs (each run compared with what it said then), the camera after each drag or zoom (pointer moves themselves aren't replayed: the controls capture the pointer), and each pick at its recorded pixel through the view's own picking, compared with what was picked then. It reports divergences: a pick landing elsewhere, a file not given, a control gone, a view of another size at a pick, an end state that differs (the page's **Replay recording...** counts them in the status line and lists them in a dialog once it's done). `cadViewer.record(on)`, `recording()` and `replay(recording, { files, urls, openModel, realtime, maxPause, signal })` do the same from scripts (`openModel(model)` opening each recorded model, as the dialogs do; as fast as the viewer allows unless `realtime`, as are `kerne-gui replay`'s).
-
-**`kerne-gui replay <recording.json>`** replays headlessly at the recorded window's size and pixel ratio, finds local files below the content root by name and size, writes the view at the end (`-o`, `--json` for the report and state, `--theme` as for `shot`), prints the divergences, and exits 3 if there were any. Timing-dependent behaviour (a click while a model is still meshing) replays only approximately, as each step waits for the viewer; the timestamps say when things happened.
-
-### What the Viewer Does with Files
-
-**STEP files**: a STEP file is parsed in a worker, so the page stays responsive (the bicycle's longest task on the page: 64-116 ms, against 410 ms parsing on the page). Its assembly appears at once and its parts as they are meshed, by a pool of workers (one less than the cores, at most 8; at most 3 on phones and tablets, as **Device** says); the view zooms to the first part, and to the whole when the last is done, unless it has been moved meanwhile. Opening another file while one is meshing stops the meshing. Parts are drawn with their B-rep edges (in glTF and three.js files, ours written with or without extras, their `edges`); parts without any get edges detected from their triangles, where faces meet at more than 10 degrees (or the angle **Mesh edge detection...** last set).
-
-**Units and axes**: the world is millimetres with Z up. STEP files load as they are (most CAD systems model with Z up, some with Y); glTF and three.js JSON files (metres and Y up at their root, ours included) are turned and scaled to it by their importers; 3MF files are Z up already (the build platform's) and scaled from their unit. The page draws only when something changes, at most 30 frames a second.
-
-**Phones and tablets**: on a narrow screen the tree and the controls start closed (each opens over the view; the tree 140 pixels wide by default, dragged by its tab to as little as 40 pixels from the screen's edge); one finger rotates, two zoom and pan, a tap picks; the page doesn't scroll, bounce or offer its long-press menu over the model; meshing uses at most three workers. iOS (Safari's engine, whichever browser) is supported as far as it goes, and has no full screen on iPhone.
-
-### Building and Deploying
-
-```sh
-npm run build -w kerne-gui          # writes packages/kerne-gui/dist/ (about 12 MB, most of it OCCT's module)
-```
-
-`packages/kerne-gui/dist/` is the whole app, to copy to any web server, at any path (its URLs are relative: the browser check serves it from `/kerne/` by a plain static server). The server needs nothing special beyond content types: JavaScript for `.js` and `.mjs` (module scripts refuse anything else) and `application/wasm` for `.wasm`. A build has no `/content/`: it loads files by URL (its own server's, or another's that allows cross-origin requests) or from the device.
-
-**GitHub Pages**: `npm run deploy-viewer` (`scripts/deploy-viewer.sh`) builds the viewer and force-pushes the build as the only commit of the `gh-pages` branch, so it is served at `https://<owner>.github.io/<repository>/`. The first deploy creates the branch; then, once, in the repository's Settings, Pages, choose to deploy from the `gh-pages` branch, its root (it can't be chosen before the branch exists). It deploys only a clean commit that is already on the remote (so the source `licenses.md` points to is public), with the backends' modules as built on this machine (git doesn't hold them); `--dry-run` builds and commits in a temporary directory without pushing. Each build also holds this README and the STEP tutorial as PDFs (`README.pdf`, `step_tutorial.pdf`, made with `scripts/md2pdf.sh`, which fetches Typst the first time; linked from About, not precached), so they're published on the `gh-pages` branch, its one commit, rather than committed to `main`. The demo models in `test_corpus/demo/` are copied into the build's `content/demo/` (not precached by the service worker), so `https://ncotb.github.io/kerne/?model=demo/rpbp-ap242.step` loads one, as does `demo/ohmm-ap242.step` in **Load URL...**, or About's **Load demo model...**. That lists the models in `content/demo/catalog.json`: `node scripts/demo-catalog.ts` writes it (every file below `test_corpus/demo/` the viewer reads, by its extension, with its path and size in bytes; not dot files), and the deploy commits it when it changes (and pushes it). The deploy takes the demo models as committed, and refuses to run while any are added, changed or removed but not committed. **Demo models alone**: `npm run deploy-demo` (`scripts/deploy-demo.sh`) updates the catalog, commits `test_corpus/demo/` (only it) when anything there changed and pushes it, then force-pushes `gh-pages` with its `content/demo/` replaced, the app as deployed (its version unchanged, so viewers see no update badge); it refuses while the branch has other unpushed commits, and `--dry-run` builds the site in a temporary directory from the demo directory as it is, committing and pushing nothing.
-
-**Offline**: a build is a progressive web app. Its service worker (in builds only, and only over https or on localhost) caches everything the app needs on the first visit, every backend's module included (about 17 MB in all, OCCT's 7), so the device can use it with no network afterwards, opening local files and meshing STEP. A new build is picked up at the next load when online, or, once the update badge has appeared and turned bright, at the first reload. Browsers can also install it as an app.
-
-**Licenses**: a build bundles OCCT (LGPL-2.1 with the Open CASCADE exception, in `kerne-occt`'s module), SMLib (Apache-2.0), our own tessellator (`tess-kerne`, with Eigen's headers, MPL-2.0), three.js, Draco's and meshoptimizer's decoders, Headless Tree and N8AO; `dist/licenses.md` says what's under which license, with the license texts (the npm packages' as Vite collects them, then ours, OCCT's and SMLib's in full). Serve it with the app.
-
-### Phones, Tablets and https
-
-`--lan` makes the server listen on every interface, and `start` prints its LAN addresses: open one on the phone or tablet (same network). On the LAN it always serves https, since over plain http a LAN address isn't a *secure context* and the browser would withhold what needs one (the service worker, so offline use; the File System Access picker; Web Crypto; cross-origin isolation). On localhost it serves plain http unless `--https` asks otherwise (localhost is a secure context anyway). A deployment to GitHub Pages (`npm run deploy-viewer`, above) is often the easier way to try a change on a phone. The certificates:
-
-- **`--https self`** (what `--lan` takes alone): a self-signed certificate made on first use (`@vitejs/plugin-basic-ssl`). Each browser warns once and must be told to proceed (Chrome: "Advanced", then "Proceed"); Chrome still refuses to register a service worker under a certificate error.
-- **`--https mkcert`**: a certificate from a local certificate authority that each device trusts; everything works, at the cost of installing the authority on each device. Once, on the computer running the server:
-
-  ```sh
-  brew install mkcert                  # or see https://github.com/FiloSottile/mkcert
-  mkcert -install                      # trusts the local authority on this computer
-  mkdir -p packages/kerne-gui/.cert
-  mkcert -cert-file packages/kerne-gui/.cert/cert.pem -key-file packages/kerne-gui/.cert/key.pem \
-    localhost 127.0.0.1 "$(hostname)" "$(ipconfig getifaddr en0)"   # the LAN address (macOS); add any others
-  ```
-
-  Then on each phone or tablet, install the authority's certificate, `rootCA.pem` in the directory `mkcert -CAROOT` prints (send it by mail, AirDrop or a USB cable). **Android**: Settings, Security, Encryption and credentials, Install a certificate, CA certificate (the menu names vary by maker). **iOS and iPadOS**: open the file to download the profile, install it in Settings, General, VPN and Device Management, then turn on full trust for it in Settings, General, About, Certificate Trust Settings. If the computer's LAN address changes, make the certificate again with the new one. The `.cert` directory is ignored by git.
-
-### Checks
-
-Its unit tests run with `npm test`. `node packages/kerne-gui/test/browser-check.ts` (by hand; needs `kerne-occt` built and the corpus) loads a corpus assembly in headless Chrome as STEP (meshed in the page's workers) and converted to GLB with Draco, glTF with meshopt, three.js JSON and 3MF (each with and without extras), served by the dev server, comparing the triangles, the B-rep edges' segments, and the world box in millimetres with what the scene says; it also checks edges found for a GLB without them, a phone (emulated: closed panels, a tap with touch events), and camera flights (zoom all, zoom selected and the views eased over a second, a view turning about the target, input stopping a flight), fitting beside the controls (open and folded, in a wide window and the whole view in a narrow one; picks checked against what's drawn there too), zooming while the bicycle (`Median_cx-fs01_bicycle.stp`) loads (fitted to its estimated sphere before any mesh, then only out, at most once a second, everything inside the sphere at the end; not after the view is moved), replacing the bicycle while it meshes (the meshing stops, the cache answers the next load, OCCT and SMLib mesh when chosen); `SHOTS=<dir>` saves a screenshot of each page, `ONLY=<check>,...` runs only the checks named (each check's name and time go to standard error as it runs), `EXTRA=<file>,...` also loads those files and prints what the page reports (the bicycle: 3.8 s from opening to the last part, 875,317 triangles, in headless Chrome on an Apple M4, cache empty), hover highlights (a part's silhouette in sight and dimmed behind another part, by pixels; a part hidden whole outlined dim only; a face's; an edge's and a vertex's marks wider than they are; nothing while dragging or once the mouse is gone; hidden edges not drawn as ids; a part hidden and picked at once not picked; a part cut, alone, outlined in sight along its cap), hovering in the tree (the row in the highlight's colour, its node highlighted in the 3D view; rows scrolled under the mouse; none once it leaves, nor for touch), dragging the tree's cursor (real mouse and touch input: the node reached highlighted, nothing selected, the rows scrolling past an edge; Pick...'s list's alert following), the automation interface (nodes by path, select, hide, a pick, a screenshot; a view taken as a link and opened in another page gives the same state, and the controls follow), `?deterministic` (one pixel per CSS pixel at a screen scale of 2, screenshots that repeat) and `kerne-gui shot` (a PNG of the size asked for, the scene's triangles in its JSON; dev server only), recording (a session driven by real input and controls, recorded with timed, pixel-placed events, replayed in a fresh page with nothing diverging; a tampered pick, a wrong file said; `kerne-gui replay`), and `BUILD=1` checks a build (`vite build`) instead of the dev server, served at `/kerne/` by a plain static server (the models at `/content/`), what the build holds (one Draco decoder, `licenses.md`, `version.json` and its absence from the precache), a new deployment (the build on the server changed under a controlled page: the update seen, ready once the new service worker has taken over, and shown after one reload), and then offline use: the server stopped, the page reloaded from its service worker's cache and the assembly meshed.
-
-The browser check's Chrome isn't the engine of iOS's browsers, WebKit (where every part once failed while Chrome passed: WebKit had no `Symbol.dispose`). `node packages/kerne-gui/test/safari-check.ts` (by hand, on macOS; needs the backends built and the corpus) builds the viewer, serves it as deployed, and drives Safari through `safaridriver` (WebDriver; Safari opens a window while it runs): the assembly healed and meshed by tess-kerne with SMLib its fallback, and by each backend unhealed, every part meshed with no error; the mesh cache (IndexedDB) answering a reload; a GLB; a pick, a non-blank screenshot and a GLB exported through the model worker. `ONLY=<check>,...` runs only those. On any other host it says it's skipped and exits 0, and so it does, with a warning that Safari wasn't checked, while the screen is locked (Safari stops drawing its page then; unlock it and run it again). Once per Mac, Safari must allow it: Settings, Advanced, Show features for web developers, then Developer, Allow remote automation (the check says so when it isn't). Run it with the full browser checks before a deployment.
+Running, the keyboard shortcuts, driving it from links and scripts, recording and replaying, building and deploying, phones and https: [`packages/kerne-gui/README.md`](packages/kerne-gui/README.md).
 
 ## Architecture
 
@@ -544,7 +210,7 @@ flowchart TD
 ```
 
 - **`step-parser`:** Layers 1 to 3 of STEP reading, the Part 21 writer and raw JSON. **`step-schemas`:** the EXPRESS dictionaries, generated from stepcode's EXPRESS schemas. **`lexical-json`:** JSON that keeps integers and reals apart.
-- **`cad-brep`:** a part's B-rep (curves, surfaces, topology) as one typed buffer, with its builder, views, validation, geometry and JSON, and a C header for backends and kernels (`docs/brep-model.md`); `step-import` builds it. **`step-export`:** a part's B-rep model written as STEP, what OCCT is to mesh from the model.
+- **`cad-brep`:** a part's B-rep (curves, surfaces, topology) as one typed buffer, with its builder, views, validation, geometry and JSON, and a C header for backends and kernels ([its README](packages/cad-brep/README.md)); `step-import` builds it. **`step-export`:** a part's B-rep model written as STEP, what OCCT is to mesh from the model.
 - **`cad-scene`:** the scene model, the tessellator interface, `tessellateScene`, `exportView`, the mesh helpers, and `sceneFromTree`, the core of the importers of glTF and three.js JSON (and of 3MF files with our extras). **`threejs-import`:** three.js JSON to a scene. **`gltf-import`:** glTF and GLB to a scene. **`3mf-import`:** 3MF to a scene.
 - **`viewer`:** the interactive viewer (see [Viewer](#viewer)), on the importer, the tessellation packages and three.js. **`cad-kinematics`:** rigid motions (the exponential and logarithm maps of SO(3) and SE(3), screw interpolation), which the viewer's camera moves along.
 - **The backends:** `kerne-occt` is our build of OCCT 8.1 (`third_party/OCCT`) as WebAssembly; `kerne-smlib` is our C++ wrapper over SMLib (NVIDIA's usd-brep, `third_party/usd-brep`), likewise, building each part's model into SMLib's B-rep.
@@ -597,9 +263,14 @@ The mesh repairs fix what imperfect files give the backends (shells written insi
 
 The parser's layers and files, and what it does with real files: [`packages/step-parser/README.md`](packages/step-parser/README.md#how-it-works).
 
-### Scene Model (cad-scene)
+### The Data Model: Scenes and B-rep Models
 
-The scene model (components, occurrences, part references, parts with their B-rep models and levels of detail, materials, layers, overrides, bounds, file metadata): [`packages/cad-scene/README.md`](packages/cad-scene/README.md#the-model).
+What kerne loads a file into, and what everything else works on, is two data structures in memory, independent of any file format and any kernel:
+
+- **The scene** (`cad-scene`): the assembly tree (components defined once and placed by occurrences with rigid transforms), its parts (each one shape: exact geometry, meshes as levels of detail, or both), materials, layers, per-instance overrides, bounds and file metadata, all in millimetres. Importers produce it, exporters consume it, and `tessellateScene` drives a kernel backend over its parts. [`packages/cad-scene/README.md`](packages/cad-scene/README.md#the-scene-model).
+- **The B-rep model** (`cad-brep`): each part's exact geometry, its curves, surfaces and topology parsed at import into one typed buffer, by ISO 10303-42's parameterizations in a canonical form, with each entity's source id; what every kernel backend (tess-kerne, OCCT, SMLib), healing, the exact measures and the STEP writer read, through TypeScript views or a C header. [`packages/cad-brep/README.md`](packages/cad-brep/README.md).
+
+The two meet in a part's `brep`, and in the ids: faces' and edges' ids in the B-rep model are what meshes, colours, measures, picking and diagnostics name them by. Kernels connect through cad-scene's `Tessellator` interface, one request per part carrying its model's bytes; tessellation is the one kernel operation today.
 
 ### Tessellation
 
@@ -645,22 +316,7 @@ The EXPRESS dictionaries for AP203, AP214 and AP242, generated from stepcode's s
 
 ### `lexical-json`
 
-JSON that keeps integers and reals apart by how they are written, as Part 21 does (`5` and `5.0` differ there, and a schema doesn't always say which a value is). Format-agnostic, for raw JSON of other CAD formats later.
-
-```ts
-import { parseJson, stringify, formatReal } from '@ncotb/lexical-json';
-
-// Integers come back as bigint, reals as number, as they were written: 5 and 5.0 stay different.
-const v = parseJson('{"count":5,"length":5.0,"big":12345678901234567890,"tiny":1e-7}') as Record<string, unknown>;
-console.log(typeof v.count, typeof v.length, v.big);         // bigint number 12345678901234567890n
-// And back: bigints as integers, numbers always as reals (shortest round-trip text, with '.0' or an exponent),
-// typed arrays as lists.
-console.log(stringify({ count: 5n, length: 5, list: new Float64Array([0.1, 2]) }));
-// {"count":5,"length":5.0,"list":[0.1,2.0]}
-console.log(formatReal(1e21), formatReal(-0));               // 1e+21 -0.0
-```
-
-`parseJson` takes bytes or a string; `formatInt` and `formatString` write single values.
+JSON that keeps integers and reals apart by how they are written, as Part 21 does (`5` and `5.0` differ): step-parser's raw JSON, and format-agnostic. [Its README](packages/lexical-json/README.md).
 
 ### `cad-brep`
 
@@ -668,20 +324,7 @@ One part's B-rep as one `ArrayBuffer` (curves, surfaces and topology as typed-ar
 
 ### `cad-geom`
 
-Shape interrogation on B-rep models, C++ compiled to WebAssembly (`packages/cad-geom/build.sh module` builds `dist/cad_geom.{mjs,wasm}`; its design rules are in `packages/cad-geom/docs/dev-notes.md`): every curve kind evaluated to second derivatives, bounded, inverted globally and measured, surfaces at the level their lane has reached. `init()` loads the module (or a host's: `init({glue, wasm})`, as the backends take theirs); a `Geometry` holds one model's buffer, copied in once, and answers each query for a curve or surface row over a batch of parameters or points, results in typed arrays. Statuses and certainties are the contract's names (`STATUS`, `CERTAINTY`, per item as their codes); a row that can't be made says why in `status` rather than throwing. `dispose()` (or `using`) frees the model. `project(curve, surface, lo, hi, tol)` makes a 3D curve's p-curve on a surface, parameterized by the curve's own parameter: in closed form where a table allows (curves on planes, elementary surfaces' iso-lines), else traced and fitted with a 2D B-spline, its `error` measured in 3D between samples (status `ok` promises `error <= tol`), cut at poles, with the other copy where it lies on a seam (`seamTwin`). The face queries (`faceInfo`, `classifyOnFace`, `nestFace`, `selfIntersectFace`, `facePieces`) project the p-curves a model lacks (STEP files without them): each coedge's edge curve over its edge's range, the seam copy its use takes; `projectCoedge` and `evalCoedge` give a coedge's projection (at a tolerance given, `within` a looser one for how far the curve may lie off the surface, as tess-kerne projects) and the p-curve the face queries use, `setProjectMissingPcurves(false)` turns it off (those faces then `noPcurve`). `faceCreases(face, minAngle)` gives a face's C0 creases, for a mesher to meet as constraints: the iso-lines where its surface is only C0 by its form (a B-spline's knots of multiplicity at least its degree, an extrusion's or revolution's profile breaks, a closed surface's seam) and its normals jump by more than `minAngle`, clipped to the face, each piece `{isoU, at, lo, hi, jump}` with whether each end is on the face's boundary (past its loop by one to two (u, v) tolerances) or inside it, where the jump fades (C++: `creases.h`'s `findCreases` over a caller's own classification). C++ only so far: `intersectLine` (`surface.h`), a line against a surface within a tolerance, its crossings proven unique, tangencies and overlaps (a line lying in the surface) reported rather than resolved, for point classification.
-
-```ts
-import fs from 'node:fs';
-import { Geometry, STATUS } from '@ncotb/cad-geom';
-
-using g = await Geometry.open(fs.readFileSync('packages/cad-brep/test/reference/fixtures/curves-s1.cbr'));
-const circle = 5;                                       // a circle of radius 2 in a tilted frame
-const { lo, hi } = g.curveInfo(circle);                 // 0, 2 pi (period 2 pi)
-const e = g.evalCurve(circle, [0, Math.PI / 2], 1);     // per parameter: the point, then C'
-const inv = g.invertCurve(circle, e.values.subarray(0, 3), lo, hi, 1e-9);
-inv.params[0], STATUS[inv.statuses[0]!], inv.flags[0];  // 0, 'ok', 1 (on the seam)
-g.arcLength(circle, [0, Math.PI], 1e-12).value[0];      // 6.283185307179586
-```
+Shape interrogation on B-rep models in C++ compiled to WebAssembly: curves and surfaces evaluated, bounded, inverted and measured, p-curves projected, and the face queries (classification, nesting, creases) the mesher and the oracle share. [Its README](packages/cad-geom/README.md).
 
 ### `cad-oracle`
 
@@ -689,129 +332,7 @@ Exact measures of B-rep models (edge lengths, areas, moments, fluxes, point clas
 
 ### `cad-kinematics`
 
-Rigid motions in 3D, with no dependencies (`src/index.ts`): the exponential and logarithm maps of SO(3) (rotations) and SE(3) (rotations with translations), and the screw motion between two poses. By Chasles' theorem, any rigid displacement is a rotation about some axis combined with a translation along that same axis; moving along that screw at an even pace interpolates between two poses, each point of a body travelling on a helix. The viewer's camera moves this way (`camera.ts`'s `screwCamera`: the turn of Look and fit's three steps).
-
-| Function | What |
-|---|---|
-| `so3Exp(w)`, `so3Log(R)` | a rotation vector to a 3x3 rotation matrix and back (the angle in $[0, \pi]$) |
-| `se3Exp({w, v})`, `se3Log(T)` | a twist to a 4x4 pose and back (the angle in $[0, \pi]$) |
-| `multiply(a, b)`, `invertPose(T)`, `scaleTwist(t, s)` | 4x4 products, a rigid pose's inverse, a twist scaled |
-| `screwMotion(from, to)` | the twist taking pose `from` to pose `to` in `from`'s own frame, and `at(s)`, the pose a fraction `s` of the way |
-| `screwInterpolate(from, to, s)` | one such pose |
-| `screwOf(twist)` | the screw's geometry: its angle, axis direction, the axis's point nearest the origin, its pitch and slide |
-
-#### Conventions
-
-Matrices are column-major `Float64Array`s, as cad-scene's: a rotation is 3x3 (`R[c * 3 + r]`), a pose 4x4 (`T[c * 4 + r]`), a rotation $R$ and a translation $p$ with the last row $0\ 0\ 0\ 1$:
-
-$$
-T = \begin{bmatrix} R & p \\ 0 & 1 \end{bmatrix}
-$$
-
-A rotation vector $\omega$ is the rotation's unit axis $\hat\omega$ scaled by its angle $\theta$ in radians, so $\theta = \lVert\omega\rVert$. A twist $\xi = (\omega, v)$ (`{w, v}`) has an angular part $\omega$ and a linear part $v$, both already scaled by the angle: it is the matrix
-
-$$
-[\xi] = \begin{bmatrix} [\omega]_\times & v \\ 0 & 0 \end{bmatrix}, \qquad [\omega]_\times = \begin{bmatrix} 0 & -\omega_z & \omega_y \\ \omega_z & 0 & -\omega_x \\ -\omega_y & \omega_x & 0 \end{bmatrix}
-$$
-
-and $\exp([\xi])$ is the pose it moves to. Scaling a twist by $s$ moves a fraction $s$ of the way, so the usual separate unit screw $\mathcal{S}$ and angle $\theta$ (exp of $[\mathcal{S}]\theta$) are one vector here. A pure translation has $\omega = 0$ and $v$ the whole translation.
-
-#### The exponential map
-
-With $\theta = \lVert\omega\rVert$ and three coefficients
-
-$$
-a = \frac{\sin\theta}{\theta}, \qquad b = \frac{1 - \cos\theta}{\theta^2} = \frac{2\sin^2(\theta/2)}{\theta^2}, \qquad c = \frac{\theta - \sin\theta}{\theta^3},
-$$
-
-Rodrigues' formula gives the rotation and the left Jacobian of SO(3), $V$, the translation:
-
-$$
-R = I + a[\omega]_\times + b[\omega]_\times^2, \qquad p = V v, \qquad V = I + b[\omega]_\times + c[\omega]_\times^2 .
-$$
-
-`so3Exp` writes $R$ directly, using $[\omega]_\times^2 = \omega\omega^T - \theta^2 I$. `se3Exp` computes $p$ from cross products, $p = v + b\,(\omega \times v) + c\,\omega \times (\omega \times v)$, with no matrix built. These are the textbook formulas for a unit axis, rewritten for one scaled by $\theta$: the extra $\theta$ factors go into $a$, $b$ and $c$. For $\omega = 0$ they give $R = I$ and $p = v$ (the coefficients' limits are $1$, $1/2$, $1/6$), so a pure translation needs no special case.
-
-#### The logarithm
-
-`so3Log(R)` finds $\omega$ with $\theta \in [0, \pi]$, the shortest turn. With
-
-$$
-\cos\theta = \frac{\operatorname{tr}R - 1}{2}, \qquad s = \tfrac12 \operatorname{vee}(R - R^T) = \tfrac12 \begin{bmatrix} R_{32} - R_{23} \\ R_{13} - R_{31} \\ R_{21} - R_{12} \end{bmatrix} = \sin\theta\,\hat\omega,
-$$
-
-the angle is $\theta = \operatorname{atan2}(\lVert s\rVert, \cos\theta)$, which is well conditioned everywhere. The usual $\arccos$ loses about half the digits near $0$ and near $\pi$, where its slope is infinite.
-
-- **Up to a right angle** ($\cos\theta > 0$): $\omega = (\theta / \sin\theta)\, s$.
-- **Past a right angle**, $s$ shrinks to nothing as $\theta \to \pi$ and stops saying the axis, so the axis comes from the symmetric part. Since $\tfrac12(R + R^T) = I + b[\omega]_\times^2 = I + (1 - \cos\theta)(\hat\omega\hat\omega^T - I)$,
-
-  $$
-  M = \hat\omega\hat\omega^T = \frac{\tfrac12(R + R^T) - I}{1 - \cos\theta} + I .
-  $$
-
-  Take the largest diagonal entry $M_{ii}$: $\hat\omega_i = \sqrt{M_{ii}}$, and $\hat\omega_j = M_{ij} / \hat\omega_i$ for the others. The axis's sign comes from $s$, which still says it short of $\pi$: negate if $\hat\omega \cdot s < 0$. Normalize, and $\omega = \theta\hat\omega$. The common shortcut $\sqrt{(R_{ii}+1)/2}$ is the same at exactly $\pi$; this form holds over the whole branch.
-
-At exactly $\pi$, $s = 0$: $\omega$ and $-\omega$ are equally short, and which one comes back is unspecified. A rotation past $\pi$ comes back as the shorter turn the other way.
-
-`se3Log(T)` takes $\omega$ from `so3Log`, then inverts $V$ to find $v = V^{-1}p$:
-
-$$
-V^{-1} = I - \tfrac12[\omega]_\times + d\,[\omega]_\times^2, \qquad d = \frac{1}{\theta^2}\left(1 - \frac{\theta}{2}\cot\frac{\theta}{2}\right),
-$$
-
-again from cross products: $v = p - \tfrac12(\omega \times p) + d\,\omega \times (\omega \times p)$. For $\omega = 0$ it gives $v = p$ ($d \to 1/12$).
-
-#### Screw motion between two poses
-
-`screwMotion(from, to)` computes the relative pose in `from`'s own (body) frame and its twist,
-
-$$
-\xi = \log\left(T_{\mathrm{from}}^{-1} T_{\mathrm{to}}\right),
-$$
-
-once. Its `at(s)` gives
-
-$$
-T(s) = T_{\mathrm{from}} \exp(s\,\xi),
-$$
-
-which is `from` at 0 and `to` at 1. Each step of the same size is the same motion in the moving frame, $T(s)^{-1}T(s + h) = \exp(h\xi)$, so the pace is even. Taking the twist in the world (spatial) frame instead, $\xi_s = \log(T_{\mathrm{to}}T_{\mathrm{from}}^{-1})$ with $T(s) = \exp(s\,\xi_s)\,T_{\mathrm{from}}$, traces the same path, since $\xi_s$ is $\xi$ carried over by $T_{\mathrm{from}}$. `invertPose` inverts a rigid pose by transposing its rotation ($R^T$, $-R^Tp$), so its rotation must be orthonormal.
-
-The decoupled alternative turns by SLERP while the translation goes straight. That is the viewer's Look and fit, Simultaneous (`interpolateCamera`), not this package.
-
-#### The screw's geometry
-
-`screwOf(twist)` gives the angle $\theta = \lVert\omega\rVert$, the axis direction $\hat\omega$, the slide along the axis $\hat\omega \cdot v$, the pitch (slide per radian) $h = \hat\omega \cdot v / \theta$, and the axis's point nearest the origin, $q = \omega \times v / \theta^2$. This holds because the screw about the line through $q$ along $\hat\omega$ with pitch $h$ has $v = -\omega \times q + h\theta\hat\omega$, so $\omega \times v = \theta^2 q_\perp$, where $q_\perp$ is $q$'s part perpendicular to the axis. Below an angle of $10^{-12}$ the twist counts as a pure translation: angle 0, direction $v/\lVert v\rVert$, pitch infinite, no point. A zero twist has direction 0 and pitch NaN.
-
-#### Near zero: every denominator
-
-Each division in the exponential and logarithm either has a guard where its denominator can reach zero, or can't get small.
-
-| Where | Denominator | Near zero |
-|---|---|---|
-| $a = \sin\theta/\theta$ | $\theta$ | series $1 - \theta^2/6$ below $10^{-6}$ |
-| $b = (1-\cos\theta)/\theta^2$ | $\theta^2$ | series $\tfrac12 - \theta^2/24$ below $10^{-6}$; above, computed as $2\sin^2(\theta/2)/\theta^2$, which doesn't cancel |
-| $c = (\theta - \sin\theta)/\theta^3$ | $\theta^3$ | series to $\theta^8$ below $0.1$ |
-| `so3Log` up to a right angle, $\theta/\sin\theta$ | $\sin\theta$ | series $1 + \theta^2/6$ below $10^{-6}$ (in this branch $\sin\theta$ is small only near 0) |
-| `so3Log` past a right angle, $M$ | $1 - \cos\theta$ | at least 1 there: no guard needed |
-| `so3Log` past a right angle, $\hat\omega_j$ | $\hat\omega_i = \sqrt{M_{ii}}$ | the largest diagonal entry of $\hat\omega\hat\omega^T$ (they sum to 1) is at least $1/3$: no guard needed |
-| $d$ in $V^{-1}$ | $\theta^2$, $\tan(\theta/2)$ | series to $\theta^6$ below $0.05$; $\theta \le \pi$, so $\tan(\theta/2)$ grows rather than vanishes |
-| `screwOf`: $\hat\omega$, $h$, $q$ | $\theta$, $\theta^2$ | below $10^{-12}$ a pure translation; a zero twist direction 0, pitch NaN |
-
-In the logarithm, a square root's argument made slightly negative by rounding is clamped to 0, and $\hat\omega$ is normalized after it's built.
-
-For $a$, $b$, $c$, $d$ and $\theta/\sin\theta$, the series matter only at the very bottom of their ranges, where the closed forms would divide 0 by 0. Above that, the closed forms are as accurate as the series to within double precision, since each of these terms is multiplied by $\theta^2$ or $\theta^3$. Planted bugs that moved the thresholds changed nothing measurable. The guards are still needed: without them, $\theta = 0$ gives NaN. The thresholds for $c$ and $d$ are wider than accuracy needs, which costs nothing.
-
-**A soft spot:** in `screwOf`, for angles just above the $10^{-12}$ cutoff, the axis point $q$ is about the translation divided by the angle. That is right (the axis of a tiny turn with a slide really is that far away), but ill-conditioned: a small change in the pose moves it a long way. Interpolation never uses `screwOf`; only callers that need the axis itself should watch for it.
-
-#### Tests
-
-`test/kinematics.test.ts` checks exp against an independent matrix exponential: the Taylor series of the 4x4 twist matrix after scaling by $2^{-k}$, then squaring $k$ times, with no closed form and no special cases. It runs over angles from 0 to $\pi$, the series' switch points either side, and linear parts from $10^{-3}$ to $10^4$. It also checks:
-- log against exp both ways (exp of log always, log of exp short of $\pi$), and turns past $\pi$;
-- the axis past a right angle about each coordinate axis;
-- the interpolation's ends, its even pace and its halves;
-- a turn about a fixed point keeping it, and a translation going straight;
-- `screwOf` recovering the axis, point, pitch and slide of known screws.
+Rigid motions: the exponential and logarithm maps of SO(3) and SE(3), and screw interpolation between poses, which the viewer's camera moves along. [Its README](packages/cad-kinematics/README.md).
 
 ### `cad-heal`
 
@@ -859,176 +380,29 @@ Each takes the scene and its export view (`exportView`) and writes one format, i
 
 ### `cli` (`kerne-cli`)
 
-The two tools (see [Command-Line Tools](#command-line-tools)), also as functions (`step2json(argv, io)`, `stepconv(argv, io)`). [Its README](packages/kerne-cli/README.md).
+The two tools (see [Command-Line Tools](#command-line-tools) and its README), also as functions (`step2json(argv, io)`, `stepconv(argv, io)`). [Its README](packages/kerne-cli/README.md).
 
-## Test Corpus
+## Testing
 
-517 real-world Part 21 files, 421 MB, 4.9 M instances, listed in `test_corpus/files.txt` and fetched by `test_corpus/third_party/pull.sh` (not in the repository):
-
-| Files | Source |
-|---|---|
-| 438 | the gkv311 OCCT dataset (https://github.com/gkv311/opencascade-dataset): OCCT's test data plus files from public OCCT bug reports, including the CAx-IF and ProSTEP test rallies' models from many CAD systems (`trj*`, `tr8_*`, `tr9_*`) and the bicycle assembly (`Median_cx-fs01_bicycle.stp`, 25 MB, 802 occurrences) |
-| 60 | NIST's MBE PMI models (CTC, FTC, STC, D2MI; AP203 and AP242 editions 1-4) |
-| 19 | the test files of `occt-import-js` |
-
-By schema, as each file's `FILE_SCHEMA` names it:
-
-| Application protocol | Schema names in the files | Files | Bound with |
-|---|---|---|---|
-| AP203 edition 1: Configuration controlled 3D design of mechanical parts and assemblies | `CONFIG_CONTROL_DESIGN`, alone or with CAx-IF modules (`GEOMETRIC_VALIDATION_`<br>`PROPERTIES_MIM`, `SHAPE_APPEARANCE_LAYER_MIM`, `SHAPE_APPEARANCE_LAYERS_`<br>`GROUPS`, `COLORS_AND_LAYERS`) | 62 | `ap203` |
-| AP203 edition 1 as extended for the CAx-IF test rounds (by the names: colours and layers, validation properties, associative text) | `CCD_CLA_GVP_AST`, `CCD_CLA_GVP_AST_ASD`, `CCD_CLA_CVP_AST` | 13 | `ap242` (no dictionary) |
-| AP203 edition 2: Configuration controlled 3D design of mechanical parts and assemblies | `AP203_CONFIGURATION_`<br>`CONTROLLED_3D_DESIGN_OF_`<br>`MECHANICAL_PARTS_AND_`<br>`ASSEMBLIES_MIM_LF`, `CONFIGURATION_CONTROL_`<br>`3D_DESIGN_ED2_MIM_LF` | 45 | `ap203e2` |
-| AP214: Core data for automotive mechanical design processes | `AUTOMOTIVE_DESIGN`, and its conformance classes `AUTOMOTIVE_DESIGN_CC1`, `_CC2`, `_CC02`, `_CC04`, `_CC6` | 345 | `ap214e3` |
-| AP242: Managed model-based 3D engineering | `AP242_MANAGED_MODEL_`<br>`BASED_3D_ENGINEERING_`<br>`MIM_LF`: edition 1 (28 files), 2 (5), 3 (9) and 4 (4), by the object identifier | 46 | `ap242` |
-| AP209 edition 1: Composite and metallic structural analysis and related design | `STRUCTURAL_ANALYSIS_DESIGN` | 4 | `ap242` (no dictionary) |
-| AP227: Plant spatial configuration | `PLANT_SPATIAL_CONFIGURATION` | 1 | `ap242` (no dictionary) |
-| A construction history test of the CAx-IF (parametric and procedural models) | `CONSTRUCTION_HISTORY_SCHEMA` | 1 | `ap242` (no dictionary) |
-| | | 517 | |
-
-A file whose schema has no dictionary is bound with AP242's, with a diagnostic: geometry, topology, products and presentation are common to all of these, and entities AP242 doesn't know are bound by position. The files include deliberately broken ones (unbalanced quotes, dangling and out-of-range references), files from writers with known quirks, wireframes, surface models, tessellated geometry, voids, external references and files over 50 MB. `test_corpus/subsets/` holds per-part subsets of 30 of them (188 parts), made by `corpus_checks/make_subsets.ts` (see [Steps](#steps)). See [`test_corpus/README.md`](test_corpus/README.md) for versions.
-
-## Tests
-
-- **`npm test`**: the package tests, 719 of them (`node:test`, in each package's `test/`), on small inline fixtures and a few corpus files. Tests that need a built backend or the corpus skip when it's missing; with everything built, they take about 20 s on the M4 and 23 s on the i9-9940X. `node --test` runs the test files at once, one process each, as many as the machine has threads but one, and the tests within a file one after another: a long file holds up the run (as long as its tests take together), so slow work is split across files or put in a worker pool sized to the machine (`tess-workers`' default). Each test may take at most `TEST_TIMEOUT` seconds of wall time (600 by default, 0 for no limit): a test that hangs fails with its name and the run goes on, except one spinning inside a WebAssembly call, which no timer interrupts and which holds its file up until it's killed. Before any test, `scripts/check-dist.ts` checks each built module (the packages' `dist/`, not committed) against the sources it's built from: each build script records a hash of its module's inputs (the tracked files under the paths `check-dist.ts` lists, as they are in the working tree) beside it as `<module>.inputs`, and the run stops, naming the packages to rebuild, if a module has no record or its inputs have changed since (`SKIP_DIST_CHECK=1` runs it anyway). A checkout without a package's build tree (OCCT's or SMLib's) refreshes that module by copying the package's `dist/`, records included, from a checkout whose sources hash the same (`node scripts/check-dist.ts --hash <module>` in each): the modules are reproducible, so the same inputs give the same bytes. The slowest, the native `part_test` and `surface_test` binaries, take about 2 minutes on the M5 Max at a load of about 5.
-- **`npm run typecheck`**: `tsc` over the packages (no output; the sources run as they are).
-- **Browser checks**, run by hand: `node packages/tess-workers/test/browser-check.ts` and `node packages/tess-cache/test/browser-check.ts` serve the sources and run the pool's and IndexedDB's scenarios in headless Chrome; `node packages/kerne-gui/test/browser-check.ts` runs the viewer on models in each format (see [Viewer](#viewer)).
-- **Corpus checks** (`corpus_checks/`, 28 scripts, each with its last output committed as a `.log` beside it): every corpus file through each stage of the pipeline (parsing, writing, raw JSON, binding, semantic extraction, import, tessellation, export, and import back from each exported form), compared with OCCT (through `occt-import-js`) and with each output format's own reader or validator. Below.
-
-The code was also checked by deliberately breaking it (a few dozen planted bugs for each piece of work, one at a time) and confirming the tests fail; the gaps found that way became tests.
-
-### Corpus Checks
-
-They need the [test corpus](#test-corpus) (and some the backends built or the subsets made; see [Steps](#steps)), and run from any directory. Those that read the whole corpus take an optional list file first (default `test_corpus/files.txt`; paths relative to `test_corpus/third_party/`), and the tessellating ones a maximum file size in MB second, with a low default so a first run is quick; the committed logs used the values in the commands below. The longer ones print progress on standard error. Their timings vary widely with the machine and its power settings: the times quoted in this file and in `docs/` were measured on an Apple M4 Mac (10 cores: 4 performance, 6 efficiency) unless they name another host, and each log's first line is its host's (`host: ...`, from `scripts/host.ts`: CPU, cores and threads, memory, OS, Node, power state, load, and a fixed workload's speed on one thread and on all, which tells hosts, and one host's states, apart). `node scripts/host.ts` prints it for the machine at hand; record it with any timing. [`corpus_checks/README.md`](corpus_checks/README.md) has how to compare a run with its log.
-
-Several checks run together as a **round** share one mesh cache: `node corpus_checks/round.ts [--list <file>] [--max-mb <n>] [--out <dir>] <check> ...` empties `workdir/mesh-cache/`, then runs the checks in the order given, each with the list and size (default `test_corpus/files.txt`, 1000 MB) and `--max-old-space-size=12000`, its log in `workdir/round-<time>/<check>.log`. The checks that only consume meshes (`export_view`, `gltf_corpus`, `threejs_corpus`, `threemf_corpus`, `weld_survey`, `roundtrip_corpus`, `stepconv_corpus`, through `stepconv --cache`) mesh through it, so the round's first one meshes the corpus and the rest read its meshes, timeouts included, as a user's cache would; `stepconv_corpus`'s medium profile has entries of its own. The checks of meshing itself never use it, and a check run on its own meshes as before. The six consumers at the coarse profile take about 11 min as a round (2 of them the first, which meshes), and `stepconv_corpus` 9 more; with the cache, the seven took 30 min at the old settings where they took 52 one by one, their logs the same but for times.
-
-**Parsing and writing**
-
-- `parser_corpus.ts` parses every file and decodes every instance, tallies the diagnostics and decode errors, and checks each instance's attributes against the schema dictionaries (slot counts, derived slots, unknown entities). About 12 s: `node corpus_checks/parser_corpus.ts`
-- `parser_lenient_quotes.ts` lists the files and strings where the lenient end-of-string rule (a lone `'` ends a string only before `,` or `)`) reads differently from the strict one. About 4 s: `node corpus_checks/parser_lenient_quotes.ts`
-- `parser_bench.ts` measures scan and decode speed and the index's memory for the files it's given (paths relative to `test_corpus/third_party/`). Seconds: `node corpus_checks/parser_bench.ts gkv311-opencascade-dataset/step/Median_cx-fs01_bicycle.stp`
-- `writer_corpus.ts` parses every file, writes it, parses the output and compares every instance, the header and the DATA sections; then writes again (the bytes must be identical) and checks the fast path that copies instances' source bytes the same way. Expect 0 differences. About 1.5 min: `node corpus_checks/writer_corpus.ts`
-- `json_corpus.ts` takes every file through raw JSON and back (parse, JSON, load, Part 21, parse), comparing every instance at each step; it also checks that `JSON.parse` accepts the JSON, that writing it again gives the same bytes, and that NDJSON loads back the same. Expect 0 differences. About 1 min: `node corpus_checks/json_corpus.ts`
-- `number_kinds.ts` binds every integer and real to its schema slot and tallies what the schema says the slot holds (INTEGER, REAL, NUMBER, a SELECT, no context): context alone can't tell integers from reals, which is why raw JSON keeps the written form. About 1 min: `node corpus_checks/number_kinds.ts`
-
-**Schemas and binding**
-
-- `schema_corpus_check.ts`, the first dictionary check, with a crude tokenizer written before the parser existed; superseded by `parser_corpus.ts`, kept because `schema_xdict.ts` reads its log. About 7 s: `node corpus_checks/schema_corpus_check.ts > corpus_checks/schema_corpus_check.log`
-- `schema_xdict.ts` compares the four dictionaries' attribute layouts with AP242's, and looks up in AP242 the entities that log reports as unknown to a file's own schema. Under a second: `node corpus_checks/schema_xdict.ts corpus_checks/schema_corpus_check.log`
-- `bind_corpus.ts` binds every instance with value checks and tallies how instances bind and every diagnostic; it cross-checks each file's reverse references against its forward ones, and `instancesOf` against `isInstanceOf`. About 20 s: `node corpus_checks/bind_corpus.ts`
-
-**Semantics and import**
-
-- `semantic_corpus.ts` runs every semantic extractor on every file and tallies products, occurrences (and whether each got a placement), styles, layers, validation properties and diagnostics. About 5 s: `node corpus_checks/semantic_corpus.ts`
-- `products_occt.ts` checks product structure and placements against OCCT's assembly reader (`occt-import-js`): every B-rep vertex of every product instance, placed with our transforms, must be among OCCT's mesh vertices. Many minutes, since OCCT tessellates every file: `node corpus_checks/products_occt.ts test_corpus/files.txt 30`
-- `validation_occt.ts` compares the volume, area and centroid validation properties we extract with those computed from OCCT's meshes, for files with one root. Minutes: `node corpus_checks/validation_occt.ts test_corpus/files.txt 5`
-- `subset_corpus.ts` builds a subset for every shape representation the product structure reaches, as the importer does, and checks that it parses cleanly, matches its source instance for instance, and lacks only references dangling in the source. About 10 s: `node corpus_checks/subset_corpus.ts`
-- `import_corpus.ts` imports every file into a scene and checks it (`validate`, agreement with the semantic layer, every B-rep part's model holding items and without `validateBrep` errors), tallying parts, materials and layers; a second argument `none` skips the model checks. About 10 s: `node corpus_checks/import_corpus.ts`
-- `dangling_refs.ts` lists the importer's warnings of dangling references and the scan's references beyond the largest instance id, to compare with OCCT's "Unresolved Reference" messages. About 16 s: `node corpus_checks/dangling_refs.ts`
-
-**Tessellation**
-
-- `scene_occt.ts` checks the whole path (import, our OCCT backend, placement) against `occt-import-js`'s import of the same file: sampled vertices must lie on OCCT's surfaces, and sampled triangles must have OCCT's colours. About 4 min: `node corpus_checks/scene_occt.ts test_corpus/files.txt 5`
-- `backend_speed.ts` times tess-kerne and SMLib against OCCT as `stepconv` runs them: every file's brep parts through each backend's worker pool, back to back, with the defaults; it prints each backend's outcomes and run time, and, over the parts OCCT and another backend both mesh, the time and triangles of each by part size, then the slowest parts: `node --max-old-space-size=8192 corpus_checks/backend_speed.ts test_corpus/files.txt 1000`
-- `cache_check.ts` checks `tess-cache` with OCCT and SMLib over the subsets: every result read back from a new file store, and from a memory store, equals the backend's own; it times the backend alone and a first and second cached run. About 2 min: `node corpus_checks/cache_check.ts`
-- `native_route.ts` gives OCCT each B-rep part both ways the library can, the model built natively (`OcctTessellator({ route: 'native' })`) and written as STEP, and compares them face by face (ids, failures, triangles, OCCT's measures and validity, mesh area, orientation; curves and points by id; time), and, with the probe built (`build-probe.sh`), OCCT's points at the same parameters on every face and edge of the two routes' shapes before healing. `PLANT=angle`, `nudge` and `sense` plant bugs in the native route's model.
-- `smlib_occt.ts` runs every B-rep part's model through the SMLib backend and our OCCT backend (its native route), each in a worker pool, at the medium profile with measures, and compares them face by face: SMLib's status, faces missing or added, mesh and exact areas against OCCT's and both against the area oracle, faces facing opposite to OCCT's (told apart by which departs from the model face's normal), `faceFailures` on each side, the faces SMLib meshes again alone, each mesh's open model edges (edges of two or more meshed faces whose meshes don't meet along them, vertices matched exactly; against SMLib's own error for them), triangles and time (`SMLIB_TIMES=1`: SMLib's own build, tessellation and measure times), the builder's warnings. `FACES=<dir>` writes every problem face as a JSON line (where, its problems, its surface and edge-curve kinds, both backends' mesh and exact areas and the oracle's), for sorting failures into causes. About 12 min: `SMLIB_TIMES=1 node --max-old-space-size=8192 corpus_checks/smlib_occt.ts test_corpus/files.txt 1000`
-- `weld_survey.ts` welds every part's mesh by position (exactly, and within two tolerances), drops degenerate triangles, and classifies each mesh as closed, open, misoriented or non-manifold (3MF's rules for solids), split by whether the B-rep has free edges. About 4.5 min: `node --max-old-space-size=8192 corpus_checks/weld_survey.ts test_corpus/files.txt 1000`
-
-**Export**
-
-- `export_view.ts` checks the export view against `partInstances` for every file: each drawable part instance once at its path, world transforms with the mesh's origin, visibility, default materials, every triangle with the material the scene resolves for its face, equal instances sharing a look. About 3 min: `node corpus_checks/export_view.ts test_corpus/files.txt 1000`
-- `roundtrip_corpus.ts` exports every file with extras as three.js JSON, as GLB (uncompressed, Draco, meshopt, instanced) and as 3MF (an item per placed part, and components), reads each back with `threejs-import`, `gltf-import` and `3mf-import`, and compares it with what was written (`viewDifferences`: placements, names, visibility, every triangle's world corners, face id and colour, every edge, curve and point; lossless forms to 1e-4 mm, the codecs within their step, instancing within float32 rounding, 3MF without lines and within its float32 text); `PLANT=` perturbs the imported scenes to show it fails. About 31 min: `node --max-old-space-size=12000 corpus_checks/roundtrip_corpus.ts test_corpus/files.txt 1000`
-- `threejs_corpus.ts` exports every file to three.js JSON with edges, curves and extras, loads it with `THREE.ObjectLoader` and compares it with the export view: objects in tree order, world matrices, index counts, every triangle's colour and opacity. About 3.5 min: `node --max-old-space-size=8192 corpus_checks/threejs_corpus.ts test_corpus/files.txt 1000`
-- `gltf_corpus.ts` exports every file as GLB with edges, curves, hidden instances and extras, uncompressed, validates it with the Khronos glTF-Validator (errors are problems), reads it back with glTF-Transform and compares it with the export view: a node per placed part in tree order, visibility, world matrices, triangles and colours, one mesh per look. It also writes each file with Draco and with meshopt and compares the decoded triangles with the view, face by face (Draco's by `_FACE`, meshopt's by range) within what quantization allows, and every line and point vertex; and with instancing, every placement as a tree node or an instance at its world matrix, and no empty nodes. About 4 min: `node --max-old-space-size=8192 corpus_checks/gltf_corpus.ts test_corpus/files.txt 1000`
-- `threemf_corpus.ts` exports every file as 3MF (open meshes as surfaces, hidden instances kept), reads it back with lib3mf in strict mode and compares it with the export view: an item per placed part at its world transform, each object's type against lib3mf's manifold check and its volume's sign, every triangle's corners and colour; and the assembly form composed to the same objects and transforms. About 5.5 min: `node --max-old-space-size=8192 corpus_checks/threemf_corpus.ts test_corpus/files.txt 1000`
-- `stepconv_corpus.ts` runs `stepconv` with its defaults on every file in each format, in process, and spawns the command for a sample (third argument, default 20 files), reading each output back with its format's tools (glTF through the Draco decoder) and comparing it with the export view (part names and triangle counts in tree order, and no extras); the command's outputs must be byte-identical to the in-process ones. About 20 min: `node --max-old-space-size=8192 corpus_checks/stepconv_corpus.ts test_corpus/files.txt 1000`
-- `unit_scale.ts` reads every file twice, the second time with its length unit changed in its text, and holds every B-rep model, origin, mesh and placement to an oracle of what's a length (`docs/brep-reference.md`): the check that the scene is millimetres whatever the file's unit.
-- `step_roundtrip.ts` takes every file through `exportStep` (AP242, or `SCHEMA=ap214`; `UNIT=` another unit than the source's) and reads it back, binding the written file with every value checked, in three layers: (1) the scenes (every placed part's path, names, world transform, visibility and face colours; every model, table by table); (2) OCCT (`occt-import-js`) on the written file: every placed B-rep vertex where our transforms put it, every mesh's face colours ours, and its reading of the original compared, told apart where OCCT reads that otherwise than we do; and OCCT's points on every face's surface and every edge's curve at the same parameters from both files (`kerne-occt`'s probe, `build-probe.sh`); (3) the area oracle on both files, face by face. `PLANT=move|colour|angle` plants a bug in about one file in 10, which the layers must see. About 5 min: `node --max-old-space-size=12000 corpus_checks/step_roundtrip.ts test_corpus/files.txt 1000`
+The package tests (`npm test`, `npm run typecheck`), the browser checks, and the corpus checks that run the code over 517 real-world STEP files against OCCT and each output format's own reader or validator: [`docs/testing.md`](docs/testing.md), with the test corpus.
 
 ## Roadmap
 
-Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT backend with workers and caching; the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model (phases 1-14, `docs/brep-model.md`), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux.
+Done in 0.1.0: the STEP parser and writer, schema binding and semantic extraction, `step2json`; the scene model and STEP importer; the OCCT backend with workers and caching; the three.js, glTF and 3MF exporters and `stepconv`. Done in 0.2.0: the [viewer](#viewer); levels of detail in the scene model; importers of glTF/GLB, three.js JSON and 3MF, through which the viewer reads every format; AP242 tessellated geometry read as it is; B-rep face measures; leaf products as placed parts, so round trips keep the tree; exports in the input's frame. Done in 0.3.0: the B-rep model ([`packages/cad-brep`](packages/cad-brep/README.md)), each part's curves, surfaces and topology parsed into a format-neutral buffer at import, replacing STEP subsets, read natively by OCCT and SMLib and written back to STEP; millimetres throughout; rigid placements; the canonical model; the SMLib backend and the fallback backend, with the exact join, the per-face fallback and the sliver fill; the area oracle; reproducible WebAssembly modules from pinned toolchains, and Linux. Done in 0.4.0: the project renamed kerne, its packages under `@ncotb/` and published to npm (0.4.1); our own tessellator, tess-kerne, the default backend, with SMLib its fallback; the targets (rendering, manufacturing, analysis) by which meshes are judged.
 
 Next, roughly in order:
 
-1. **Publishing to npm:** emit JavaScript (`rewriteRelativeImportExtensions` is already on), package names and scope, per-package READMEs and licenses, the prebuilt WebAssembly modules in their packages.
-2. **Large files in the browser:** reading instance bytes on demand instead of holding the file, 64-bit offsets.
-3. **More of STEP:** PMI (semantic and graphical), user-defined attributes, materials, SHUOs, per-curve colours, named coordinate systems.
-4. **Our own tessellator and a full oracle** (`packages/tess-kerne`, `cad-geom`, `cad-heal` and `cad-oracle`, each with its `docs/dev-notes.md`): shape interrogation (inversion, projection to p-curves, fitting, intersection, bounds), analysis and healing, exact lengths, areas and volumes for every kind, then a mesher that meshes each edge once and every face against it.
-5. **More formats** (the scene and tessellator interface were designed for them), by value:
+1. **Large files in the browser:** reading instance bytes on demand instead of holding the file, 64-bit offsets.
+2. **More of STEP:** PMI (semantic and graphical), user-defined attributes, materials, SHUOs, per-curve colours, named coordinate systems.
+3. **Our own tessellator and a full oracle** (`packages/tess-kerne`, `cad-geom`, `cad-heal` and `cad-oracle`, each with its `docs/dev-notes.md`): shape interrogation (inversion, projection to p-curves, fitting, intersection, bounds), analysis and healing, exact lengths, areas and volumes for every kind, then a mesher that meshes each edge once and every face against it.
+4. **More formats** (the scene and tessellator interface were designed for them), by value:
    - **OCCT BREP** (`.brep`), OCCT documents (`.xbf`) and **FreeCAD** (`.FCStd`, whose `.brp` shapes OCCT reads).
 
-Not planned for now: AP242 XML (`.stpx`); JT (ISO 14306), whose precise geometry is mostly Parasolid's and whose meshes a file may leave out; IGES, used mostly for legacy data whose unconnected trimmed surfaces need high-quality sewing (both in `docs/future.md`, their specifications in `third_party/`).
+Not planned for now: AP242 XML (`.stpx`); JT (ISO 14306), whose precise geometry is mostly Parasolid's and whose meshes a file may leave out; IGES, used mostly for legacy data whose unconnected trimmed surfaces need high-quality sewing (both in [`docs/file_format_research.md`](docs/file_format_research.md), their specifications in `third_party/`).
 
 ## Backlog
 
-Known work not yet scheduled; the detail behind each is in the topic notes in `docs/`.
-
-**Parser and extraction**
-
-- PMI, semantic and graphical (`rec_pracs_pmi_v41.pdf` in `third_party/mbx-if-recpractices/`); 2D drawings (`GEOMETRICALLY_BOUNDED_2D_WIREFRAME`, skipped today) go with it.
-- User-defined attributes; materials and densities; kinematics; SHUOs (specified higher-usage occurrences: a style, visibility or replacement that applies to one instance deep in an assembly, named by its path of occurrences; the importer doesn't read them yet, though it does apply per-instance styles given in the context of a chain of occurrences).
-- AP242 tessellated geometry beyond the CAx-IF practice: curved triangles (`CUBIC_BEZIER_TRIANGULATED_FACE`), tessellated faces in B-rep shells (`TESSELLATED_FACE_SURFACE`), per-vertex and per-triangle colours (`STYLED_TESSELLATED_ITEM_WITH_COLOURS`): left to the backend, or ignored; tessellated validation properties not checked.
-- Per-instance style resolution beyond what the importer does; per-curve colours in mixed parts.
-- Named coordinate systems: placements among a representation's items that nothing uses (shown, not applied).
-- Part 21 edition 3 constant references and anchors (sections skipped with a warning today; no corpus file has any).
-- Files over 4 GiB (64-bit offsets); on-demand range reading; streaming raw conversion.
-- More dictionaries (AP209, AP214 ed1); WHERE rules and complex-instance validity not checked.
-
-**Tessellation**
-
-- An on-demand check for geometric self-intersection, of meshes and of B-reps (faces crossing each other or themselves), apart from meshing; meshing checks topology only (oriented manifold per closed shell).
-- A strict mode for bit-identical results across platforms, at a cost in speed and complexity (`packages/tess-kerne/docs/dev-notes.md`: what differs and the fixes measured; `packages/cad-geom/docs/dev-notes.md`).
-- An adaptive meshing mode: the deflections driven by each part's size (its bounding box's diagonal, say) rather than absolute (absolute 0.1 mm gives a 32 m torus 3.9 M triangles), perhaps as a fourth profile beside coarse, medium and fine.
-- A maximum chord (edge) length, as another CAD system's meshing profiles have (10 m in each); neither backend has one.
-- tess-kerne's backlog: see [packages/tess-kerne/docs/dev-notes.md](packages/tess-kerne/docs/dev-notes.md).
-- OCCT at tighter angles: `bug30790.step`'s parts #11-21 and #24 take 0.5 s each at 28.6 degrees, 24-44 s at 15 (medium) and time out at 12.5 and below, whatever the distance; find out why (the same file has the corpus's most unmeshed faces).
-- **The SMLib backend** (`kerne-smlib`, its dev notes): built for what it leaves out (edges with p-curves only, Part 42's swept surfaces, composite and offset edge curves); its memory (6 kB a triangle; parts past 2 GB fail); the faces its tessellator still fails or meshes off (`corpus_checks/smlib_occt.log`; its dev notes have the causes found, and a triangulator defect a patch didn't safely fix); the edges its meshes are still open along (an error per part: SMLib putting a corner off the model's vertex, chains of different shapes; edges a closed shell shares with another shell are left unjoined, for the importer to normalize such shells); the scale option and the larger retries to measure again once lengths are millimetres at load; its exact areas as a second area oracle for B-spline and swept faces, once those are trusted.
-- OCCT: ShapeFix's split of a face whose hole touches its seam (bicycle #23723, left as is); Delabella for faces with thousands of holes (6 times as fast on `bug24024_slow_import.stp`); size cuts (CJK code-page tables, writer code).
-- SMLib crashes on `as1_motor.step` #7316 ("memory access out of bounds"), as imported and healed alike when run alone, yet has meshed it as imported in a pool worker that ran other parts first: an outcome that depends on the worker's history, which matters for the default fallback (a part's result shouldn't depend on what its worker did before; `corpus_checks/README.md`'s `heal_effect` row counts its 20 faces as noise). Not looked into.
-- `backend_speed.ts` and `cache_check.ts` run again and their logs committed, with low power mode off and the CPU idle.
-
-**Geometry** (`packages/cad-brep/README.md`, its TypeScript layer; `packages/cad-geom/docs/dev-notes.md`, rigour)
-
-- Our own shape interrogation made rigorous and centralized: the audit list (cad-brep's dev notes: `nearestParam`, at runtime through `edgeParams` and outlines; `nearestParams`; `edgeParams`; `step-import`'s seam and coinciding p-curve judgements; the area oracle's own `nearestParam`; the evaluators' numerics) revisited, and curve and surface evaluation, manipulation and interrogation brought into one implementation (cad-geom's: branch and bound on conservative bounds with a tree, knot insertion, the objective in Bernstein form, interval or exact arithmetic where needed, guarded Newton, IPP), likely C++. First, SISL (`s1954`) prototyped as an independent oracle for the corpus checks, compared with `brep_geometry`'s results.
-- cad-geom's projection along a side of its surface's domain, where the curve is far past it: the trace's march stops partway along a long stretch whose feet are clamped to the side (on a unit square, a circle of radius 0.6 about its centre, 0.1 past a side at most, stops about 0.07 along the stretch on y = 1), since its predicted step is the unclamped foot's rate, which the clamped corrector then disagrees with by more than its tolerance. The rate along the side alone (its free parameter's) would follow it. The corpus's curves past a side are within about 1e-2 of it and trace whole; `project_test.cpp`'s cases keep to ranges that do.
-- cad-geom's trace drifting where the feet are barely determined (beside a nearly collapsed direction of the surface), by an end the trace's interior checks don't reach: `bug26451_Test_STEP.stp` #15955 face #20441. Edge #77404: its surface's v nearly collapsed near u = 1 (|S_v| about 0.08: v from 0 to 0.92 spans 0.07 mm), the march drifts to v = 0 by its end, 0.072 off where the curve is 0.0054 off (dense inversion), its end vertex's unique foot (0.994, 0.916) 4e-6 off. Edge #77406: seeded at its start vertex's foot (0.9869, 0, 8.4e-4 off) the trace took a spurious branch through the interior (9.88 off: fixed by the retrace from a global foot), but retraced from the interior it drifts near that start to (0.9789, 0), 0.0256 off against the curve's 0.0088. Both are invalidModel either way (tol 1e-6), but healing grows their tolerances by up to 14 x what their gaps need. Tried and dropped: the ends' vertex feet as retrace candidates (fixed #77404, but replaced the trough test's genuine second branch, whose end must stay different), and that gated on Newton from the traced end reaching the vertex's foot (kept the trough, lost #77404). What's needed is a test that tells a drift along a barely determined direction from a genuine second branch.
-
-**Import**
-
-- The canonical model's rules with no example yet (`brep-reference.md`, "The canonical model", rules 4 and 5; none in the corpus or in `test_corpus/models/`, 31 STEP files and 205,297 faces), each with the first importer that brings one (IGES's composite curves and offset surfaces, OCCT BREP's offset surfaces): a composite edge curve split into an edge per segment (a vertex at each join, the coedges a run in segment order, fresh ids for the pieces after the first; p-curves re-parameterized per segment where that's exact, lines and B-splines, else dropped, said), so no edge is on a composite curve and OCCT's builder (which fails the part on one) loses the case; an offset of a plane, cylinder, cone, sphere or torus as the analytic surface it is (a radius changed, a plane or apex moved; through the axis the face turned and its p-curves' u shifted by pi, transform.ts's per-coordinate maps), so offsets remain only over other surfaces; a rectangular trim reversing a direction unwrapped with its face's sense turned, once a file shows how other readers take one. No format change: each adds a check to `validateBrep` and removes a case from every backend.
-- Healing (cad-heal): its backlog is in [packages/cad-heal/docs/dev-notes.md](packages/cad-heal/docs/dev-notes.md).
-- Baked copies' consumers (`brep-model.md`, decision 29), with the first importer that instances within a part (OCCT BREP's located shapes) or the first file with a face used both ways (the builder copies it: none in the corpus): Details naming a copy's fresh id and its source's (`#91234: a copy of #123, through #456`), Select by ID with a source id selecting every copy, colours and diagnostics by source id through the `copy` table. The builder fills the table; nothing reads it yet.
-- OCCT BREP and FreeCAD import and export through the B-rep model: our BREP parser into the model, BREP written by our own writer or by OCCT after the native builder (`brep-model.md`, Exporters; `future.md`); then QIF; IGES MSBO when taken up.
-- Levels of detail in use: the scene holds several per part, but the viewer and the exporters use one at a time (`chooseLod`); no level is chosen by distance yet.
-- Conic p-curves on surfaces whose parameters scale unequally (a cylinder's or cone's in a file not in millimetres; an angular surface's in degrees) converted exactly, in place of dropped with a warning: a stretched conic is still a conic, an ellipse or hyperbola with its parameter shifted, a parabola's mapped affinely, the map carried into trim parameters on it (`brep-model.md`, decision 34; none in the corpus).
-
-**Export**
-
-- `roundtrip_corpus`'s 3MF forms of `bug25381_test_assembly_invisible.step`: placement 4 (`/ASSEMBLY/=>[0:1:1:5]`, a box in a subassembly) read back with its 2 triangles unmatched; the log of `acadb1b` had none, `6a0f062` has it; the cause not found.
-- The 3MF Production extension.
-- Exporting STL and OBJ (the mesh helpers are there).
-
-**Viewer**
-
-- An option to switch ambient occlusion from N8AO to three.js's `GTAOPass` (no dependency), to compare.
-- The browser check's "step ids" (select by id) failed once in a full run on a build (`BUILD=1`) under load from another checkout's work, and passed twice alone; found 2026-11-12, cause not looked into.
-- Optional `three-mesh-bvh` for faster raycasting on large meshes, now only where a zoom gesture turns about (picking is by ids drawn off screen) (more complexity; less reliable on some mobile GPUs).
-- Several files open at once, each a top node of the tree named after its file (the viewer opens one model at a time).
-- Layers in use: `Scene.layers` is read from STEP (names, visibility, member parts and faces) but nothing uses it yet. The viewer showing layers, hiding the members of invisible layers (as OCCT and CAD viewers do), and the exporters carrying layers in our own extras, so they survive round trips (the importers of glTF, three.js JSON and 3MF give none today).
-
-- The viewer's healing limited to the parts it meshes: Heal B-reps heals every part with a B-rep (cad-heal's `healScene`), while the model worker meshes only the parts placed in the tree (`model-load.ts`'s `meshable`), so a part no product places would be healed and never drawn (its B-rep model also stays in the worker, never handed to the page). The STEP importer makes a part of every shape representation with geometry, placed or not; none of the corpus's 486 STEP files under 30 MB has one (3,184 parts, all placed, 2026-11-23).
-**Tests**
-
-- Checks that pass or fail with the machine's load, to be made deterministic (a condition waited for, not a time; or timings measured relative to a calibration): the viewer's browser check "zoom while loading" ("zoomed more than once a second") and "step ids" ("select by id") failed in a full run under load and passed alone; "replay in real time" ("the pause cut", its steps late against the recording's times) failed alone under load, at `6a0f062` too, not yet run on an idle machine. Corpus checks whose meshing times out under load give other counts from run to run (`roundtrip_corpus`'s `bug24024_slow_import.stp` "nothing to export").
-- The viewer on iOS itself: Mobile Safari in the iOS Simulator (Xcode and its iOS runtimes, macOS only), driven by safaridriver or Appium, running `safari-check.ts`'s checks and phone-specific ones (touch, the phone's viewport, a phone's memory and worker limits); today's Safari check runs desktop Safari, the same WebKit engine.
-
-**Open questions**
-
-- Which AP242 edition stepcode's schema is (later than edition 1; it binds files of editions 1-4 alike).
-- The ISO EXPRESS schemas' redistribution terms, for the generated dictionaries (names and structure only).
-- JT's "combining formats" clause, as it applies to converting JT to glTF or 3MF.
+Known work not yet scheduled: each package's in its `docs/dev-notes.md` ("Backlog"), the rest (new formats, work across packages, the viewer, the tests, open questions) in [`docs/backlog.md`](docs/backlog.md).
 
 ## Contributing
 

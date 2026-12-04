@@ -35,9 +35,11 @@ import { type TrimResult, trimOvershoots } from './fix/overshoot.ts';
 import { settleEnds } from './fix/settle.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
 import { looseSides, type SideResult } from './fix/side.ts';
+import { type JoinResult, joinSegments } from './fix/join.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
 import { type CloseResult, closeAtPoles } from './fix/close.ts';
 import { collapseShortEdges, type CollapseResult } from './fix/collapse.ts';
+import { collapseSlivers, type SliverResult } from './fix/sliver.ts';
 import { faceSenses, flipSenses, loopTurns, loopWinding, type ShellVerdict, shellVerdicts, turnFaces, turnShells } from
   './fix/shells.ts';
 import { fixesMask, fixesOn, HEAL_VERSION, type HealOptions, PCURVE_FIT_TOLERANCE } from './options.ts';
@@ -114,6 +116,14 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
   const moved = fixes.has('strayPole') ? movePoles(given, pre, diagnostics) : 0;
   let fixed = pre.finish();
   const geom = module ?? await init();
+  // A curve-bounded face's segments joined in the order and senses they meet in, first: the face API derives no range
+  // for an edge with a curve and no vertices, so every later fix needs the joins (rows change).
+  let join: JoinResult | undefined;
+  if (fixes.has('segmentJoin')) {
+    progress('segmentJoin');
+    join = joinSegments(geom, fixed);
+    if (join) joinSaid(join, diagnostics), fixed = join.model;
+  }
   // Vertices whose uses meet at points apart split before the curves' fixes: on the source's tolerances, before
   // vertexTolerance grows them to cover the gap (rows change from here; the curves' fixes run on the split rows).
   let split: SplitResult | undefined;
@@ -137,6 +147,15 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
     progress('shortEdgeCollapse');
     collapse = collapseShortEdges(geom, fixed);
     if (collapse) collapseSaid(collapse, diagnostics), fixed = collapse.model;
+  }
+  // Faces narrower than their tolerance removed, their sides one edge, before the curves' fixes so they measure the
+  // merged edges and moved vertices (rows change).
+  let slivers: SliverResult | undefined;
+  if (fixes.has('sliverCollapse')) {
+    progress('sliverCollapse');
+    const r = collapseSlivers(geom, fixed);
+    if (r) sliversSaid(r, diagnostics);
+    if (r?.slivers.length) slivers = r, fixed = r.model;
   }
   const edit = new ModelEdit(fixed);
   // (Kept to the end: coincidentEdges and orientShells' face measures take its projections where the model's bytes
@@ -336,12 +355,12 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
   const judged = await judgingMeasures(healed, progress);
   progress('the healed model and its analysis');
   const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!collapse
-    || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length || !!shells?.turnedFaces.length
-    || !!loose;
-  const rows = rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(merge, touch))));
+    || !!join || !!slivers || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length
+    || !!shells?.turnedFaces.length || !!loose;
+  const rows = rowsFrom(join, rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(slivers, rowsFrom(merge, touch))))));
   const out = await analysisOf(healed, givenRows(given, rows), curves,
     { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells,
-    split || close || collapse || merge || trim || touch ? given : undefined, loose);
+    join || split || close || collapse || slivers || merge || trim || touch ? given : undefined, loose);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
 }
@@ -675,6 +694,31 @@ function collapseSaid(r: CollapseResult, diagnostics: Diagnostic[]): void {
   diagnostics.push({ severity: 'warning', message: `shortEdgeCollapse: ${n} ${n === 1 ? 'edge' : 'edges'} shorter `
     + `than the tolerance collapsed, ${r.vertices} ${r.vertices === 1 ? 'vertex' : 'vertices'} merged, the longest `
     + `${longest.toPrecision(2)} mm: ${list}${n > 10 ? `; ${n - 10} more` : ''}${faces}` });
+}
+
+/** sliverCollapse's diagnostics: a warning per face removed, and an info per sliver left, with why. */
+function joinSaid(r: JoinResult, diagnostics: Diagnostic[]): void {
+  for (const j of r.joined) {
+    diagnostics.push({ severity: 'warning', message: `segmentJoin: face ${j.face ? `#${j.face}` : 'one without an id'}'s `
+      + `boundary segments joined in the order and senses they meet in (${j.loops} ${j.loops === 1 ? 'loop' : 'loops'}`
+      + `, ${j.turned} ${j.turned === 1 ? 'use' : 'uses'} turned, ${j.moved} moved; the widest join `
+      + `${j.gap.toPrecision(2)} mm, within ${j.tolerance.toPrecision(2)})` });
+  }
+}
+
+function sliversSaid(r: SliverResult, diagnostics: Diagnostic[]): void {
+  const id = (x: number) => x ? `#${x}` : 'one without an id';
+  for (const s of r.slivers) {
+    diagnostics.push({ severity: 'warning', message: `sliverCollapse: face ${id(s.face)} removed `
+      + `(${s.length.toPrecision(3)} mm long, ${s.width.toPrecision(2)} mm wide at most, its tolerance `
+      + `${s.tolerance.toPrecision(2)} mm): edge ${id(s.sides[1])} made ${id(s.sides[0])}, `
+      + `${s.ends.length ? `${s.ends.map(id).join(', ')} collapsed` : 'no ends'}; edges' ends moved up to `
+      + `${s.moved.toPrecision(2)} mm${Number.isFinite(s.grown) ? `, ${id(s.sides[0])}'s tolerance grown to `
+        + `${s.grown.toPrecision(3)} mm` : ''}` });
+  }
+  for (const x of r.refused) {
+    diagnostics.push({ severity: 'info', message: `sliverCollapse: face ${id(x.face)} left (${x.why})` });
+  }
 }
 
 /** coincidentEdges' diagnostic: a warning with the merges' count, the longest stretch and largest growth, the faces

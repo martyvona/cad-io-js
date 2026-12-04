@@ -39,6 +39,8 @@ constexpr int kRetryRounds = 16;
 constexpr int kAreaBalancePasses = 6;
 /** collapseAround's tries (a collapse checked) at most, a face: a needle field's hundreds of turned triangles. */
 constexpr int kCollapseTries = 2048;
+// The sweeps after collapseAround's first that take a collapse lessening the turned triangles it touches.
+constexpr int kFewerSweeps = 4;
 /**
  * PartOptions::flipShape: the facet-to-surface normal angle (radians) within which a flip counts as neither better nor
  * worse by it, the metric's least angle then deciding.
@@ -1764,6 +1766,26 @@ struct PartMesher::Impl {
   }
 
   /**
+   * Whether face f's triangles listed are within the deviation (as collapseHolds) and fewer than `before` of them
+   * are turned as shipped.
+   */
+  bool fewerTurned(int f, const std::vector<size_t>& tris, int before, const std::vector<Singularity>& sing,
+    double near) const {
+    const FaceMesh& fm = faces[f];
+    int turned = 0;
+    for (size_t t : tris) {
+      const int32_t* v = &fm.triangles[3 * t];
+      turned += turnedAsShipped(f, v[0], v[1], v[2], sing, near);
+      Vec3 p[3];
+      Vec2 uv[3];
+      bool known = true;
+      for (int k = 0; k < 3; k++) p[k] = fm.points[v[k]], known = known && uvOfPoint(f, v[k], uv[k]);
+      if (known && !deviationWithin(f, p, uv)) return false;
+    }
+    return turned < before;
+  }
+
+  /**
    * Face f's interior point C collapsed onto its neighbour E (flip.h's collapseVertex), the two triangles it leaves
    * erased; kept only where collapseHolds holds of every triangle at E, and neither was a fan's. Else nothing changes.
    * Returns whether it collapsed.
@@ -1822,11 +1844,11 @@ struct PartMesher::Impl {
         const Vec3 pa = fm.points[A], pb = fm.points[B], pc = fm.points[C];
         const double sAB = dot(pc - pa, pb - pa) / dot(pb - pa, pb - pa);
         if (!(sAB > 0 && sAB < 1)) continue;
-        // (An interior long edge: snapping C onto it is in the README's backlog, never needed on the corpus.)
+        // (An interior long edge: snapping C onto it is in docs/dev-notes.md's backlog, never needed on the corpus.)
         if (!si.fixed.count(key(A, B))) continue;
         // A boundary span of a model edge: its curve's point nearest C's projection. A split there would fall under
         // the floor: C, interior, collapsed onto the nearer end of AB. (Splitting a longer span there, every face's
-        // triangle on it split too, is in the README's backlog.)
+        // triangle on it split too, is in docs/dev-notes.md's backlog.)
         const auto sa = si.sample[A], sb = si.sample[B];
         if (sa.first < 0 || sa.first != sb.first || std::abs(sa.second - sb.second) != 1 || em->isPseudo(sa.first))
           continue;
@@ -1860,13 +1882,19 @@ struct PartMesher::Impl {
    * interior corner (the mesher's own point, in no fixed segment, at no fan) collapsed onto each of that corner's
    * neighbours, nearest first in 3D, until one holds: the result manifold (the two points sharing exactly two
    * neighbours), no triangle's (u, v) area changing sign or vanishing, and collapseHolds of every triangle at the
-   * merged point. At most kCollapseTries tries a face. On points and triangles near the turned ones only, through a
-   * point-to-triangles index; the triangles a collapse leaves are dropped at the end.
+   * merged point. At most kCollapseTries tries a face. Then, on what that leaves turned, sweeps (to kFewerSweeps,
+   * while one collapses any; kCollapseTries tries more) that keep a collapse where the triangles it touches are fewer
+   * turned than before, the rest as above: round a boundary point off its surface, where refinement crowded its own
+   * points, every single collapse leaves some triangle there turned, and the strict test refuses them all. On points
+   * and triangles near the turned ones only, through a point-to-triangles index; the triangles a collapse leaves are
+   * dropped at the end.
    */
   void collapseAround(int f, const std::vector<Singularity>& sing, double near) {
     FaceMesh& fm = faces[f];
     const CollapseInfo& si = collapseInfo[f];
     const size_t nm = mesherTriangles[f], np = si.uv.size();
+    // (Whether a collapse need only lessen the turned triangles it touches, not leave none: the later sweeps.)
+    bool fewer = false;
     std::vector<std::vector<size_t>> at(np);
     std::vector<char> pinned(np, 0), dead(nm, 0);
     for (size_t t = 0; t < nm; t++)
@@ -1904,6 +1932,18 @@ struct PartMesher::Impl {
       int common = 0;
       for (int32_t x : nc) common += x != C && x != E && ne.count(x);
       if (common != 2) return false;
+      int turnedBefore = 0;
+      if (fewer) {
+        std::vector<size_t> touched = atE;
+        for (size_t t : keep) touched.push_back(t);
+        for (size_t t : both) touched.push_back(t);
+        std::sort(touched.begin(), touched.end());
+        touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+        for (size_t t : touched) {
+          const int32_t* w = &fm.triangles[3 * t];
+          turnedBefore += turnedAsShipped(f, w[0], w[1], w[2], sing, near);
+        }
+      }
       for (size_t t : keep) {
         int32_t v[3] = {fm.triangles[3 * t], fm.triangles[3 * t + 1], fm.triangles[3 * t + 2]};
         const double before = uvArea(v);
@@ -1915,7 +1955,7 @@ struct PartMesher::Impl {
       std::vector<size_t> now;
       for (size_t t : atE) if (!dead[t]) now.push_back(t);
       now.insert(now.end(), keep.begin(), keep.end());
-      if (!collapseHolds(f, now, sing, near)) {
+      if (fewer ? !fewerTurned(f, now, turnedBefore, sing, near) : !collapseHolds(f, now, sing, near)) {
         for (size_t t : keep) for (int k = 0; k < 3; k++) if (fm.triangles[3 * t + k] == E && !has(t, C)) {
           // (Back to C: the corner that was C is the one E took in this triangle, E not among its others.)
           fm.triangles[3 * t + k] = C;
@@ -1928,32 +1968,38 @@ struct PartMesher::Impl {
       return true;
     };
     int tries = 0, done = 0;
-    for (size_t t = 0; t < nm && tries < kCollapseTries; t++) {
-      if (dead[t]) continue;
-      const int32_t* v = &fm.triangles[3 * t];
-      if (!turnedAsShipped(f, v[0], v[1], v[2], sing, near)) continue;
-      bool fixedOne = false;
-      for (int k = 0; k < 3 && !fixedOne && tries < kCollapseTries; k++) {
-        const int32_t C = fm.triangles[3 * t + k];
-        if (static_cast<size_t>(C) >= np || si.sample[C].first != -1 || pinned[C]) continue;
-        std::vector<int32_t> nb;
-        for (size_t u : live(C))
-          for (int j = 0; j < 3; j++)
-            if (fm.triangles[3 * u + j] != C && std::find(nb.begin(), nb.end(), fm.triangles[3 * u + j]) == nb.end())
-              nb.push_back(fm.triangles[3 * u + j]);
-        std::sort(nb.begin(), nb.end(), [&](int32_t a, int32_t b) {
-          return norm(fm.points[a] - fm.points[C]) < norm(fm.points[b] - fm.points[C]);
-        });
-        for (int32_t E : nb) {
-          if (static_cast<size_t>(E) >= np || tries >= kCollapseTries) continue;
-          tries++;
-          if (collapse(C, E)) {
-            fixedOne = true;
-            break;
+    for (int sweep = 0, before = 0; sweep <= kFewerSweeps; sweep++) {
+      if (sweep > 1 && done == before) break;
+      if (sweep == 1) fewer = true, tries = 0;
+      before = done;
+      for (size_t t = 0; t < nm && tries < kCollapseTries; t++) {
+        if (dead[t]) continue;
+        const int32_t* v = &fm.triangles[3 * t];
+        if (!turnedAsShipped(f, v[0], v[1], v[2], sing, near)) continue;
+        bool fixedOne = false;
+        for (int k = 0; k < 3 && !fixedOne && tries < kCollapseTries; k++) {
+          const int32_t C = fm.triangles[3 * t + k];
+          if (static_cast<size_t>(C) >= np || si.sample[C].first != -1 || pinned[C]) continue;
+          std::vector<int32_t> nb;
+          for (size_t u : live(C))
+            for (int j = 0; j < 3; j++)
+              if (fm.triangles[3 * u + j] != C &&
+                std::find(nb.begin(), nb.end(), fm.triangles[3 * u + j]) == nb.end())
+                nb.push_back(fm.triangles[3 * u + j]);
+          std::sort(nb.begin(), nb.end(), [&](int32_t a, int32_t b) {
+            return norm(fm.points[a] - fm.points[C]) < norm(fm.points[b] - fm.points[C]);
+          });
+          for (int32_t E : nb) {
+            if (static_cast<size_t>(E) >= np || tries >= kCollapseTries) continue;
+            tries++;
+            if (collapse(C, E)) {
+              fixedOne = true;
+              break;
+            }
           }
         }
+        done += fixedOne;
       }
-      done += fixedOne;
     }
     if (!done) return;
     // The dropped triangles out, the rest in order; the refused list renumbered (a dropped one's refusal gone).

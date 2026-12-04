@@ -1,15 +1,15 @@
-// Evaluation of a B-rep's curves and surfaces by Part 42's parameterizations (docs/brep-model.md, rule 1): points and
-// first derivatives, natural parameter ranges and periods, and closed-form inverses (a point's parameters) for the
-// kinds that have them, nearest-point search for the rest. Built once per row (an evaluator decodes its row) and
-// called many times. B-splines by Piegl and Tiller (The NURBS Book, A2.1 and A2.3), rational ones through homogeneous
-// coordinates. Where Part 42's parameterization isn't known to us or unused by OCCT, the choice is said: a polyline's
-// segment k runs over [k, k + 1] (as OCCT reads it), a composite curve's segment k over [k, k + 1] mapped linearly onto
-// the segment's own range, an offset curve is OCCT's (the basis plus d times the unit of tangent x reference direction;
-// in 2D of the tangent turned -90 degrees). Swept surfaces with a directrix aren't evaluated.
+// Evaluation of a B-rep's curves and surfaces by Part 42's parameterizations (README.md, "Rules every model keeps"):
+// points and first derivatives, natural parameter ranges and periods, and closed-form inverses (a point's parameters)
+// for the kinds that have them, nearest-point search for the rest. Built once per row (an evaluator decodes its row)
+// and called many times. B-splines by Piegl and Tiller (The NURBS Book, A2.1 and A2.3), rational ones through
+// homogeneous coordinates. Where Part 42's parameterization isn't known to us or unused by OCCT, the choice is said: a
+// polyline's segment k runs over [k, k + 1] (as OCCT reads it), a composite curve's segment k over [k, k + 1] mapped
+// linearly onto the segment's own range, an offset curve is OCCT's (the basis plus d times the unit of tangent x
+// reference direction; in 2D of the tangent turned -90 degrees). Swept surfaces with a directrix aren't evaluated.
 
 import type { BrepData } from './data.ts';
 import { curve as decodeCurve, surface as decodeSurface } from './decode.ts';
-import type { Curve, Placement, Surface } from './types.ts';
+import type { Curve, Placement, Point, Surface } from './types.ts';
 
 export type Vec = number[];
 
@@ -35,7 +35,7 @@ export interface SurfaceEvaluator {
   point(u: number, v: number): Vec;
   /** The partial derivatives. */
   d1(u: number, v: number): [Vec, Vec];
-  /** A point's parameters, in closed form, for planes, cylinders, cones, spheres and tori (and trims and offsets of
+  /** A point's parameters, in closed form, for planes, cylinders, cones, spheres and tori (and rectangular trims of
    * them); undefined where there's no closed form or the point is on an axis. */
   params?(p: Vec): [number, number] | undefined;
   /** Knot spans in u and v (B-spline surfaces), for nearest-point search's grid. */
@@ -717,18 +717,12 @@ export function edgeParams(d: BrepData, e: number, c: CurveEvaluator): [number, 
     if (s === t) te = ts + (same ? P : -P);
     else if (same && te <= ts) te += P;
     else if (!same && te >= ts) te -= P;
-  } else if (Number.isFinite(c.range[0]) && Number.isFinite(c.range[1])) {
+  } else {
     // A curve that closes without a period (a closed B-spline): a vertex at its junction is either end, whichever
-    // runs the edge the way `sameSense` says; one vertex, the whole curve. Closed where its ends are within the
-    // largest of the part's uncertainty and the vertices' tolerances (the distance within which the source makes
-    // points one: bug25166_piston.stp's ends 6.6e-4 apart, uncertainty 1e-3), else CLOSED of its size.
-    const [lo, hi] = c.range, a = c.point(lo), b = c.point(hi);
-    const at = (f: number) => c.point(lo + f * (hi - lo));
-    const size = Math.max(...[0.25, 0.5, 0.75].map((f) => norm(sub(at(f), a))));
-    const given = [d.part.uncertainty[0], d.vertex.tolerance[s], d.vertex.tolerance[t]]
-      .filter((x): x is number => Number.isFinite(x));
-    const tol = Math.max(CLOSED * size, ...given);
-    if (norm(sub(a, b)) <= tol) {
+    // runs the edge the way `sameSense` says; one vertex, the whole curve.
+    const closed = closesAt(c, [d.part.uncertainty[0]!, d.vertex.tolerance[s]!, d.vertex.tolerance[t]!]);
+    if (closed) {
+      const [lo, hi] = c.range, { a, b, tol } = closed;
       if (s === t) return same ? [lo, hi] : [hi, lo];
       // At the junction: the vertex within tol of the curve's ends.
       const end = (v: number) => {
@@ -747,5 +741,48 @@ export function edgeParams(d: BrepData, e: number, c: CurveEvaluator): [number, 
   return [ts, te];
 }
 
+/**
+ * An edge between two vertices on a curve that closes without a period (closesAt): its parameters at start and end
+ * (its `range` where given, else its vertices'), an end at the junction (its parameter one of the curve's ends, or its
+ * vertex within the closing distance of them) taken as the end of the curve that runs the edge the way `sameSense`
+ * says; and where the edge still runs across the junction, `split`: the parameters it
+ * reaches the junction at and leaves it from (the curve's end and start, or start and end against the curve), and the
+ * point there, between the curve's two ends. Undefined where the curve doesn't close so, or a parameter is missing.
+ */
+export function acrossJunction(c: CurveEvaluator, range: readonly [number, number] | undefined, start: Point,
+  end: Point, sameSense: boolean, given: readonly number[]):
+  { range: [number, number]; split?: { at: [number, number]; point: Point; gap: number } } | undefined {
+  const closed = closesAt(c, given);
+  if (!closed) return undefined;
+  const [lo, hi] = c.range, { a, b, tol } = closed;
+  const near = (q: Point) => norm(sub(q, a)) <= tol || norm(sub(q, b)) <= tol;
+  const hasRange = range && Number.isFinite(range[0]) && Number.isFinite(range[1]);
+  let ts = hasRange ? range[0] : c.param(start), te = hasRange ? range[1] : c.param(end);
+  const startAt = ts === lo || ts === hi || near(start), endAt = te === lo || te === hi || near(end);
+  if (ts === undefined || te === undefined) return undefined;
+  if (sameSense ? te < ts : te > ts) {
+    if (endAt) te = sameSense ? hi : lo;
+    else if (startAt) ts = sameSense ? lo : hi;
+  }
+  if (!(sameSense ? te < ts : te > ts)) return { range: [ts, te] };
+  return { range: [ts, te], split: { at: sameSense ? [hi, lo] : [lo, hi], point: a.map((x, i) => (x + b[i]!) / 2),
+    gap: norm(sub(a, b)) } };
+}
+
 /** A curve's ends closer than this, relative to its size, close it where no tolerance is given (or this is larger). */
 const CLOSED = 1e-9;
+
+/**
+ * Where a curve with a finite range and no period closes (a closed B-spline): its ends' points and the distance
+ * within which they're one, the largest of `given` (the part's uncertainty, the vertices' tolerances: the distance
+ * within which the source makes points one, bug25166_piston.stp's ends 6.6e-4 apart, uncertainty 1e-3) and CLOSED
+ * of its size; undefined where it doesn't close so, or has a period.
+ */
+export function closesAt(c: CurveEvaluator, given: readonly number[]): { a: Point; b: Point; tol: number } | undefined {
+  if (c.period || !Number.isFinite(c.range[0]) || !Number.isFinite(c.range[1])) return undefined;
+  const [lo, hi] = c.range, a = c.point(lo), b = c.point(hi);
+  const at = (f: number) => c.point(lo + f * (hi - lo));
+  const size = Math.max(...[0.25, 0.5, 0.75].map((f) => norm(sub(at(f), a))));
+  const tol = Math.max(CLOSED * size, ...given.filter(Number.isFinite));
+  return norm(sub(a, b)) <= tol ? { a, b, tol } : undefined;
+}

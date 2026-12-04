@@ -144,7 +144,7 @@ Whenever a fix adds topology, the sequence runs again on the new objects up to t
 
 ## Missing p-curves: how each backend makes them
 
-When an edge's use by a face has no p-curve (the model's `coedge.pcurve` -1: usual on planes, common elsewhere; kerne's `docs/brep-reference.md`), the backend makes its boundary in the face's (u, v) from the edge's 3D curve. Analytic results are the exception: a plane's, and an iso-parameter line's; the rest is approximated from sampled points. (From reading the sources; not measured.)
+When an edge's use by a face has no p-curve (the model's `coedge.pcurve` -1: usual on planes, common elsewhere; cad-brep's `README.md`), the backend makes its boundary in the face's (u, v) from the edge's 3D curve. Analytic results are the exception: a plane's, and an iso-parameter line's; the rest is approximated from sampled points. (From reading the sources; not measured.)
 
 ### OCCT
 

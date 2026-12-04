@@ -297,7 +297,9 @@ function ownRangeDisk(o: DiskVariant): Uint8Array {
     position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] }, radius: r });
   const plane = b.addSurface({ kind: 'plane',
     position: { origin: [0, 0, 0], axis: [0, 0, o.periodic ? -1 : 1], xDir: [1, 0, 0] } });
-  const a0 = o.atClosure ? 0 : 0.5;
+  // (A closed B-spline's edge can't run across its junction, the builder splitting it there (cad-brep's README.md,
+  // canonical rule 12): the periodic variant's 3D B-spline has its vertex at the junction.)
+  const a0 = o.atClosure || o.periodic ? 0 : 0.5;
   const v0 = b.addVertex({ point: [r * Math.cos(a0), r * Math.sin(a0), 0] });
   const v1 = b.addVertex({ point: [r * Math.cos(3), r * Math.sin(3), 0] });
   const e0 = b.addEdge({ curve, start: v0, end: v1, sameSense: true });
@@ -346,7 +348,7 @@ test('faces: p-curves parameterized otherwise than their curves get their own ra
     };
     // Each piece's ends at the angles they should be at, the face's sense its surface's: 0.5 or 0, 3, 2 pi or 0.
     const ends = [...pieces.travel].map(angleAt);
-    const a0 = o.atClosure ? 0 : 0.5;
+    const a0 = o.atClosure || o.periodic ? 0 : 0.5;
     const near = (x: number, want: number[]) => want.some((y) => Math.abs(x - y) < 1e-9 || Math.abs(x - y - 2 * Math.PI)
       < 1e-9 || Math.abs(x - y + 2 * Math.PI) < 1e-9);
     for (const x of ends) assert.ok(near(x, [a0, 3, 0]), `${name}: ${ends}`);

@@ -1,4 +1,4 @@
-// Rays in the 3D view (docs/viewer.md). Picking itself is by ids drawn off screen (pick-ids.ts); here, what a pick
+// Rays in the 3D view (docs/dev-notes.md). Picking itself is by ids drawn off screen (pick-ids.ts); here, what a pick
 // of an id comes to (pickOfTarget: its point, where the pointer's ray meets it), and everything drawn along a ray,
 // brute force over every object (hitsAlong: where a zoom gesture turns about; three-mesh-bvh is a backlog item). What
 // isn't drawn isn't hit: hidden objects (or with a hidden ancestor), parts' own drawings hidden by their layer (the

@@ -32,8 +32,8 @@ export interface TessellateOptions {
   /** Maximum angle between adjacent mesh normals, in radians (default the profile's). */
   angularDeflection?: number;
   /**
-   * Maximum angle an edge's tangent may turn across a chord, in radians (default the profile's, or half
-   * angularDeflection where that's given: meshDeflections).
+   * Maximum angle an edge's tangent may turn across a chord, in radians (default the profile's, even where
+   * angularDeflection is given: meshDeflections).
    */
   edgeAngularDeflection?: number;
   /** The smallest angle asked of the triangles, radians (TessellationRequest's minAngle); default the backend's. */

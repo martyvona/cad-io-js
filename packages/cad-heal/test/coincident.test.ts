@@ -4,6 +4,7 @@ import { analysisFor, BrepBuilder, type BrepData, validateBrep, writeBrep } from
 import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { AT_VERTEX, LENGTH, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
+import { GROWTH } from '../src/fix/tolerance.ts';
 
 const module = await init();
 
@@ -68,8 +69,9 @@ function cusp(k: number, tol: number, L = 10, disk = false, pcurve: boolean | 'l
 }
 
 /** A sliver F (id 1) between A, the x axis from (0, 0) to (10, 0), and B back from (10, 0) to (0, 0) bulging `bulge`
- * in y; F_a (id 2) below A, F_b (id 3) above B. */
-function sliver(bulge: number, tol: number): BrepData {
+ * in y; F_a (id 2) below A, F_b (id 3) above B; `apart`: F_a's plane z = -apart, F_b's z = apart (their edges still on
+ * z = 0, each side's curve that far from the other side's face). */
+function sliver(bulge: number, tol: number, apart = 0): BrepData {
   const b = new BrepBuilder({ uncertainty: 1e-6 });
   const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
   const pts: number[][] = [];
@@ -84,11 +86,13 @@ function sliver(bulge: number, tol: number): BrepData {
   const eb = [E(line(pt(v0), pt(b2)), v0, b2), E(line(pt(b2), pt(b1)), b2, b1), E(line(pt(b1), pt(v1)), b1, v1)];
   const fwd = (edge: number) => ({ edge, orientation: 'forward' as const });
   const rev = (edge: number) => ({ edge, orientation: 'reversed' as const });
-  const face = (id: number, coedges: { edge: number; orientation: 'forward' | 'reversed' }[]) =>
-    ({ face: b.addFace({ surface: plane, sameSense: true, id, loops: [{ kind: 'edge', bound: 'outer', coedges }] }),
+  const at = (z: number) => apart ? b.addSurface({ kind: 'plane', position: { origin: [0, 0, z], axis: [0, 0, 1],
+    xDir: [1, 0, 0] } }) : plane;
+  const face = (id: number, coedges: { edge: number; orientation: 'forward' | 'reversed' }[], surface = plane) =>
+    ({ face: b.addFace({ surface, sameSense: true, id, loops: [{ kind: 'edge', bound: 'outer', coedges }] }),
       sense: true });
-  const faces = [face(1, [fwd(A), fwd(B)]), face(2, [rev(A), ...ea.slice().reverse().map(rev)]),
-    face(3, [rev(B), ...eb.slice().reverse().map(rev)])];
+  const faces = [face(1, [fwd(A), fwd(B)]), face(2, [rev(A), ...ea.slice().reverse().map(rev)], at(-apart)),
+    face(3, [rev(B), ...eb.slice().reverse().map(rev)], at(apart))];
   b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: b.addShell({ kind: 'open', faces }),
     sense: true }] }) });
   return b.finish();
@@ -251,6 +255,17 @@ test('coincidentEdges: a sliver within the tolerance end to end removed, its two
   assert.ok(![...x.edge.id].includes(12));
   // The faces' maps to the given rows.
   assert.deepEqual([...r.faceFrom], [1, 2]);
+});
+
+test('coincidentEdges: the merged edge\'s tolerance grown to GROWTH x its distance from the other side\'s face where '
+  + 'that\'s past its own', () => {
+  // F_a and F_b 0.02 off z = 0 either way: A's curve 0.02 from F_b's plane, past the edges' 0.01.
+  const r = mergeCoincident(module, sliver(0.0005, 0.01, 0.02))!;
+  assert.ok(r);
+  const m = r.merged[0]!;
+  assert.ok(Math.abs(m.grown - GROWTH * 0.02) < 1e-9, `grown ${m.grown}`);
+  const x = r.model, a = [...x.edge.id].indexOf(11);
+  assert.equal(x.edge.tolerance[a], m.grown);
 });
 
 test('coincidentEdges: what isn\'t merged: a corner, a stretch under LENGTH x the tolerance or MIN_LENGTH, the '

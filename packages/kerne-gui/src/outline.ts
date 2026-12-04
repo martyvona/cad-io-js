@@ -1,5 +1,5 @@
-// Highlights (docs/viewer.md), apart from the selection's tints (selection.ts): what the pointer is over, at the pick
-// level. A face, a part or an assembly gets a silhouette: a thin antialiased line just outside everything it draws
+// Highlights (docs/dev-notes.md), apart from the selection's tints (selection.ts): what the pointer is over, at the
+// pick level. A face, a part or an assembly gets a silhouette: a thin antialiased line just outside everything it draws
 // (faces, edges, vertices), dim where something else is in front of it (an x-ray). Edges, curves, vertices and points
 // get marks: their lines drawn fatter, their dots larger, in the highlight's colour.
 //

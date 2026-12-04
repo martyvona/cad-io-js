@@ -1,5 +1,5 @@
 // The B-rep's rows as plain objects: what BrepBuilder takes, in a source's forms, and the decoders (decode.ts) give
-// back in the canonical ones (docs/brep-reference.md, "The canonical model": no senses on loops and uses, no poly
+// back in the canonical ones (README.md, "The canonical model": no senses on loops and uses, no poly
 // loops or degenerate edges, shells' and bodies' kinds by topology beside what the source declared), and the JSON
 // form (json.ts). References are row indices into the part's own tables, each to a row added before.
 // Optional fields are absent where the buffer has -1, NaN or (an id) 0. Field names follow Part 42's attributes.

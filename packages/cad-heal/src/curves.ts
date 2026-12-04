@@ -14,7 +14,7 @@ import { evalCurve2, intoDomain, overshoot } from './fix/domain.ts';
 import { curveOffSurface, type Grids, GROWTH } from './fix/tolerance.ts';
 import { Growth, smallLimit } from './fix/growth.ts';
 import { type HealFix, PCURVE_FIT_TOLERANCE } from './options.ts';
-import { edgeRange, measureGiven, pcurveImage, tolerances } from './measure.ts';
+import { edgeRange, type GivenFit, givenEndGaps, measureGiven, tolerances } from './measure.ts';
 import { stubTracer, type Trace, type Tracer } from './trace.ts';
 
 /** What the pass did, for the analysis buffer: per coedge its p-curve's provenance and measured deviation. */
@@ -321,27 +321,21 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
           for (const x of candidates()) last = x;
           return last;
         };
-        const m = pc >= 0 ? measureGiven(g, d, c, surface, range, candidates, tol.edge(e), periodsOf)
+        let m: GivenFit = pc >= 0 ? measureGiven(g, d, c, surface, range, candidates, tol.edge(e), periodsOf)
           : { kind: 'unmeasured' as const, why: 'none' };
         if (m.kind !== 'unmeasured') record.deviation[c] = m.deviation;
         // What the coedge's p-curve needs if it's kept; a fix that changes it says what the new one needs.
-        const kept = m.kind === 'unmeasured' ? NaN : m.deviation;
+        let kept = m.kind === 'unmeasured' ? NaN : m.deviation;
         const keep = () => {
           needs(e, kept);
-          if (!fixes.has('pcurveEnds') || m.kind === 'unmeasured') return;
-          // Its ends through the surface against the edge's vertices: at the edge's range where it's the curve's
-          // parameter (or its affine map), else at its own ends along the use, each vertex taking the nearer.
-          const vs = [d.edge.start[e]!, d.edge.end[e]!];
-          const at = m.kind === 'same' ? range : m.kind === 'affine' ? range.map((t) => m.a * t + m.b) : ends();
-          const P = at && pcurveImage(g, d, c, surface, at, periodsOf);
-          if (!P) return;
-          for (const v of vs) {
-            if (v < 0) continue;
-            const gap = m.kind === 'off' ? Math.min(gapTo(d, v, P, 0), gapTo(d, v, P, 1))
-              : gapTo(d, v, P, vs.indexOf(v));
+          if (!fixes.has('pcurveEnds')) return;
+          const gaps = givenEndGaps(g, d, c, surface, range, m, ends, periodsOf);
+          [d.edge.start[e]!, d.edge.end[e]!].forEach((v, i) => {
+            const gap = gaps[i]!;
+            if (v < 0 || !(gap >= 0)) return;
             if (gap > endNeedV[v]!) endNeedV[v] = gap;
             if (gap > endNeedE[e]!) endNeedE[e] = gap;
-          }
+          });
         };
         // A p-curve the pass writes is in the parameter of `range`, so the edge gets that range where the source
         // gave none: consumers derive ranges by their own searches, which can differ by a period on a closed curve,
@@ -397,35 +391,37 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
           t.t.add(coedgeName(c));
           continue;
         }
-        // The same parameter, but its domain short of the edge's range by rounding (vertices a hair off the curve
-        // put the range's end past the p-curve's): evaluation at the range's end is refused as outside the domain,
-        // for the face API and every consumer. The edge's range is written onto its p-curves' domains after the loop
-        // (a change of at most 1e-9 of its span), any kind of p-curve (a trimmed curve can't take a knot snap).
-        if (m.kind === 'same' && fixes.has('pcurveReparam')) {
-          const own = g.curveInfo(pc), lo = Math.min(...range), hi = Math.max(...range), sl = 1e-9 * (hi - lo);
-          if ((lo < own.lo && lo >= own.lo - sl) || (hi > own.hi && hi <= own.hi + sl)) {
-            const [cl, ch] = clampTo.get(e) ?? [lo, hi];
-            clampTo.set(e, [Math.max(cl, own.lo), Math.min(ch, own.hi)]);
-            toRange.add(coedgeName(c));
+        // A given p-curve within its edge's tolerance at the curve's parameter or an affine map of it: kept, or
+        // rewritten in the curve's parameter (true); else, off, false (replacement's to try).
+        const asGiven = (): boolean => {
+          // The same parameter, but its domain short of the edge's range by rounding (vertices a hair off the curve
+          // put the range's end past the p-curve's): evaluation at the range's end is refused as outside the domain,
+          // for the face API and every consumer. The edge's range is written onto its p-curves' domains after the
+          // loop (a change of at most 1e-9 of its span), any kind of p-curve (a trimmed curve can't take a knot snap).
+          if (m.kind === 'same' && fixes.has('pcurveReparam')) {
+            const own = g.curveInfo(pc), lo = Math.min(...range), hi = Math.max(...range), sl = 1e-9 * (hi - lo);
+            if ((lo < own.lo && lo >= own.lo - sl) || (hi > own.hi && hi <= own.hi + sl)) {
+              const [cl, ch] = clampTo.get(e) ?? [lo, hi];
+              clampTo.set(e, [Math.max(cl, own.lo), Math.min(ch, own.hi)]);
+              toRange.add(coedgeName(c));
+            }
           }
-        }
-        let off = m.kind === 'off';
-        if (m.kind === 'affine' && fixes.has('pcurveReparam')) {
-          const curve = reparameterized(d, pc, m.a, m.b, range);
-          if (curve) {
-            const pl = placed(curve, c, 'pcurveReparam', range, m.deviation);
-            edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
-            newRange();
-            record.pcurveFrom[c] = PROVENANCE.healed;
-            reparam.add(coedgeName(c));
-            needs(e, m.deviation + pl.moved);
-            continue;
+          if (m.kind === 'affine' && fixes.has('pcurveReparam')) {
+            const curve = reparameterized(d, pc, m.a, m.b, range);
+            if (curve) {
+              const pl = placed(curve, c, 'pcurveReparam', range, m.deviation);
+              edit.set('coedge', 'pcurve', c, edit.addCurve2(pl.curve)), wrote(pl.curve, e, range);
+              newRange();
+              record.pcurveFrom[c] = PROVENANCE.healed;
+              reparam.add(coedgeName(c));
+              needs(e, m.deviation + pl.moved);
+              return true;
+            }
+            reparamKind.add(coedgeName(c));
+            // Not representable in the curve's parameter: off for consumers that take it as the curve's.
+            return false;
           }
-          reparamKind.add(coedgeName(c));
-          // Not representable in the curve's parameter: off for consumers that take it as the curve's.
-          off = true;
-        }
-        if (!off || !fixes.has('pcurveReplace')) {
+          if (m.kind === 'off') return false;
           // A source's p-curve in the curve's parameter whose ends (or poles) lie past a side of the domain, by its
           // rounding or more: placed on the domain (pcurveEnds'), so the face API and consumers can evaluate its ends.
           if (m.kind === 'same' && fixes.has('pcurveEnds')) {
@@ -440,6 +436,25 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
             }
           }
           keep();
+          return true;
+        };
+        if (asGiven()) continue;
+        // An off p-curve kept grows its edge's tolerance (edgeTolerance's) to GROWTH times its deviation at least,
+        // and healing the healed model judges it against that: measured again at that tolerance, it's the curve's
+        // parameter or an affine map of it there (rewritten in the curve's, as that heal would), or kept as off.
+        const keepOff = () => {
+          if (m.kind === 'off' && fixes.has('edgeTolerance') && m.deviation >= 0
+            && GROWTH * m.deviation > tol.edge(e)) {
+            const again = measureGiven(g, d, c, surface, range, candidates, GROWTH * m.deviation, periodsOf, true);
+            if (again.kind === 'same' || again.kind === 'affine') {
+              m = again, kept = again.deviation, record.deviation[c] = again.deviation;
+              if (asGiven()) return;
+            }
+          }
+          keep();
+        };
+        if (!fixes.has('pcurveReplace')) {
+          keepOff();
           continue;
         }
         const given = m.kind === 'off' ? Math.max(m.deviation, Number.isNaN(m.ends) ? 0 : m.ends) : Infinity;
@@ -448,7 +463,7 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
         const keptBy = given <= small ? notReplacedSmall : notReplaced;
         if (r.kind === 'none') {
           add(keptBy, r.why, c);
-          keep();
+          keepOff();
           continue;
         }
         if (Number.isFinite(given)) worstGiven = Math.max(worstGiven, given);
@@ -464,7 +479,7 @@ export function healCurves(g: Geometry, d: BrepData, fixes: ReadonlySet<HealFix>
           const curve = onRange(r.curve, r.range);
           if (!curve) {
             add(keptBy, 'on another range', c);
-            keep();
+            keepOff();
             continue;
           }
           const pl = placed(curve, c, 'pcurveReplace', range, r.error);

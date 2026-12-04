@@ -828,6 +828,68 @@ TEST_CASE("thinTiltLimit (0.02 by default): a face over its patch meshed again h
   }
 }
 
+TEST_CASE("collapseTurned's sweeps taking fewer turned: lmp1FewerTurned's #1082378, its turned triangles at the "
+  "boundary each collapse of which leaves one turned, mended; every face meshed") {
+  cadgeom::Model m = load("lmp1FewerTurned");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.1, 15 * M_PI / 180);
+  o.edgeAngle = 7.5 * M_PI / 180;
+  REQUIRE(o.collapseTurned);
+  // (The output's origin as the importer sets it, the centre of the vertices' box: they turn as shipped.)
+  Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+  for (int i = 0; i < m.vertices(); i++) {
+    const Vec3 p = m.vertexPoint(i);
+    lo = {std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z)};
+    hi = {std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z)};
+  }
+  o.outputOrigin[0] = 0.5 * (lo.x + hi.x), o.outputOrigin[1] = 0.5 * (lo.y + hi.y);
+  o.outputOrigin[2] = 0.5 * (lo.z + hi.z);
+  PartMesher on(m, o);
+  o.collapseTurned = false;
+  PartMesher off(m, o);
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  int seen = 0;
+  for (int f = 0; f < m.faces(); f++) {
+    REQUIRE(on.face(f).status == cadgeom::Status::ok);
+    CHECK_EQ(on.face(f).defectTurned, 0);
+    if (id[f] != 1082378) continue;
+    seen++;
+    // (Turned without the collapse, at the boundary: each corner the collapse may move in a fan round an edge's.)
+    CHECK(off.face(f).defectTurned >= 2);
+    CHECK(on.face(f).collapsed >= 2);
+  }
+  CHECK_EQ(seen, 1);
+}
+
+TEST_CASE("collapseTurned's sweeps taking fewer turned take only collapses that lessen them: lmp1FewerLeft's "
+  "#1039663, left with fewer than the first sweep leaves") {
+  cadgeom::Model m = load("lmp1FewerLeft");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.1, 15 * M_PI / 180);
+  o.edgeAngle = 7.5 * M_PI / 180;
+  Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+  for (int i = 0; i < m.vertices(); i++) {
+    const Vec3 p = m.vertexPoint(i);
+    lo = {std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z)};
+    hi = {std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z)};
+  }
+  o.outputOrigin[0] = 0.5 * (lo.x + hi.x), o.outputOrigin[1] = 0.5 * (lo.y + hi.y);
+  o.outputOrigin[2] = 0.5 * (lo.z + hi.z);
+  PartMesher pm(m, o);
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  int seen = 0;
+  for (int f = 0; f < m.faces(); f++) {
+    if (id[f] != 1039663) continue;
+    seen++;
+    REQUIRE(pm.face(f).status == cadgeom::Status::ok);
+    CHECK(pm.face(f).loosened);
+    // (5 after the first sweep; a collapse leaving as many turned taken too ends with 5 again, its points gone.)
+    CHECK(pm.face(f).defectTurned > 0);
+    CHECK(pm.face(f).defectTurned <= 3);
+  }
+  CHECK_EQ(seen, 1);
+}
+
 TEST_CASE("collapseNeedles (on by default): no face left more turned than off; run after collapseTurned, which it "
   "would take a mend from before it (lmp1NeedleOrder's #1040745)") {
   cadgeom::Model m = load("lmp1NeedleOrder");
