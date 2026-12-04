@@ -1,6 +1,6 @@
-// The STEP exporter's round trip over the corpus (docs/brep-model.md, phase 6): every file imported (A), written by
-// step-export (AP242, or SCHEMA=ap214; in the scene's source unit, or UNIT=mm, cm, m, in or ft), the file bound
-// against its schema with every value checked, and read back (B);
+// The STEP exporter's round trip over the corpus (packages/step-export/docs/dev-notes.md): every file imported (A),
+// written by step-export (AP242, or SCHEMA=ap214; in the scene's source unit, or UNIT=mm, cm, m, in or ft), the file
+// bound against its schema with every value checked, and read back (B);
 // then checked in three layers, since a check of the model against itself is blind to what the importer and the
 // writer get wrong alike:
 //   (1) the scenes: every placed part at the same path with the same names and world transform (within 1e-12 of its

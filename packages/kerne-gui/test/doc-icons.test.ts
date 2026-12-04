@@ -1,4 +1,4 @@
-// The tree's surface and curve icons as SVG files for docs/brep-reference.md (docs/icons/), made from
+// The tree's surface and curve icons as SVG files for packages/cad-brep/README.md (docs/icons/), made from
 // tree-panel.ts's: a file differing from the icon, missing, or not an icon's fails. `UPDATE_DOC_ICONS=1` writes
 // them. In a fixed colour, legible on light and dark pages (an image has no text colour to follow).
 import assert from 'node:assert/strict';

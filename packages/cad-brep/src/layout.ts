@@ -2,7 +2,7 @@
 // in the pools. This file is the format: the builder, the views, validation and the generated C header
 // (include/cad_brep.h, from gen/header.ts) all follow it, so a change here is a change of format (bump MAGIC).
 // The model's rules (Part 42's parameterizations, millimetres and radians, placements complete, what stays absent):
-// docs/brep-model.md; which reals are lengths: docs/brep-reference.md.
+// README.md ("Rules every model keeps"; which reals are lengths: "Lengths").
 
 /** The first four bytes of every buffer; the digit is the format's version. */
 export const MAGIC = 'CBR6';
@@ -60,7 +60,7 @@ export const TABLES = {
   member: [['ref', 'i32', 1]],
   /**
    * The part's roots, in the model's one coordinate system (no transforms: a source's are baked into copies of the
-   * rows, docs/brep-reference.md, "Transforms"). `kind` ITEM_KIND; `ref` the body, curve, surface or face, or a
+   * rows, README.md, "Transforms"). `kind` ITEM_KIND; `ref` the body, curve, surface or face, or a
    * point's offset of 3 reals in `pool.itemReal`.
    */
   item: [['kind', 'u8', 1], ['ref', 'i32', 1], ['id', 'u32', 1]],

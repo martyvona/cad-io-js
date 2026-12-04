@@ -1,4 +1,4 @@
-// Clamping B-splines (docs/brep-reference.md, "The canonical model", rule 6): a curve or surface whose end knots
+// Clamping B-splines (README.md, "The canonical model", rule 6): a curve or surface whose end knots
 // haven't full multiplicity (degree + 1) rewritten, by knot insertion, as the same curve over its valid range (from
 // the knot at index degree to the knot at index n of the flat knot vector) with end knots of full multiplicity. Its
 // parameterization doesn't change, so p-curves on a clamped surface and ranges on a clamped curve stay as they are.

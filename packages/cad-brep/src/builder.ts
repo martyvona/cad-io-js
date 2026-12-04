@@ -387,7 +387,7 @@ export class BrepBuilder {
 
   /**
    * An item; one with a transform, or an instance (another item, before it, drawn again at its transform), is baked
-   * by `finish` into copies of the rows it reaches (docs/brep-reference.md, "Transforms"), the model itself holding no
+   * by `finish` into copies of the rows it reaches (README.md, "Transforms"), the model itself holding no
    * transforms. The index is the item's among those added.
    */
   addItem(it: Item): number {

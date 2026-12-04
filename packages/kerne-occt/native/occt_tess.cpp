@@ -612,7 +612,7 @@ struct StepDefaults : STEPControl_Reader
   using STEPControl_Reader::GetDefaultShapeProcessFlags;
 };
 
-// The native route (docs/brep-model.md, phase 7): a part's cad-brep buffer built into OCCT shapes (occt_build.cpp),
+// The native route (docs/dev-notes.md): a part's cad-brep buffer built into OCCT shapes (occt_build.cpp),
 // healed by the STEP reader's default shape processing, its tolerance the part's uncertainty, then meshed as
 // occt_tessellate meshes. Returns 0 on success; -5 for a part the builder doesn't build yet (its reason in the diag).
 int occt_tessellate_model(const uint8_t* data, int len, double linDefl, double angDefl, double ox, double oy,

@@ -214,13 +214,13 @@ export function sceneFromStep(model: StepModel, sem: Semantics, opts: ImportOpti
       continue;
     }
     const root = model.resolve(rep.id);
-    // Only tessellated geometry: read here (unless asked for the backend), or, with items this reader doesn't take,
-    // left to the backend as before.
+    // Only tessellated geometry: read here; with items this reader doesn't take, left out (the B-rep model holds no
+    // tessellated geometry, so no backend sees it).
     const geometry = items.filter((q) => q >= 0 && ![...PLACEMENT_ONLY, ...ANNOTATION].some((e) =>
       model.isInstanceOf(q, e)));
     const tessellated = tessellatedItems(r, geometry);
     if (tessellated && !tessellated.readable) warn(`tessellated geometry with ${tessellated.type}, which isn't read; `
-      + 'meshed by the backend', rep.id, 'info');
+      + 'left out', rep.id);
     const mm = mmOf(rep.id);
     const read = tessellated?.readable ? readTessellated(r, geometry, (m, p) => warn(m, r.id(p)), undefined, mm)
       : undefined;
