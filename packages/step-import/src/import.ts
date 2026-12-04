@@ -214,13 +214,15 @@ export function sceneFromStep(model: StepModel, sem: Semantics, opts: ImportOpti
       continue;
     }
     const root = model.resolve(rep.id);
-    // Only tessellated geometry: read here; with items this reader doesn't take, left out (the B-rep model holds no
-    // tessellated geometry, so no backend sees it).
+    // Only tessellated geometry: read here; with curved triangles, which this reader doesn't take, left out (the
+    // warning names the item's type, for a malformed file's too).
     const geometry = items.filter((q) => q >= 0 && ![...PLACEMENT_ONLY, ...ANNOTATION].some((e) =>
       model.isInstanceOf(q, e)));
     const tessellated = tessellatedItems(r, geometry);
-    if (tessellated && !tessellated.readable) warn(`tessellated geometry with ${tessellated.type}, which isn't read; `
-      + 'left out', rep.id);
+    if (tessellated && !tessellated.readable) {
+      const curved = tessellated.type.includes('CUBIC_BEZIER_TRIANGULATED_FACE') ? ' (curved triangles)' : '';
+      warn(`tessellated geometry with ${tessellated.type}${curved}, which isn't read; left out`, rep.id);
+    }
     const mm = mmOf(rep.id);
     const read = tessellated?.readable ? readTessellated(r, geometry, (m, p) => warn(m, r.id(p)), undefined, mm)
       : undefined;

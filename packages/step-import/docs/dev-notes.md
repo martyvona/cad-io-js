@@ -5,7 +5,7 @@ For work on `step-import`. What it does with files is in its [`README.md`](../RE
 ## How it's built
 
 - Each B-rep part's model (`brep.ts`, `Part.brep.model`; [cad-brep's `README.md`](../../cad-brep/README.md) for its rules) is built through a `Reader` of its own per part: the shared one's cache of bound instances would keep every part's geometry alive. Nothing the scene keeps refers to the file.
-- AP242 tessellated geometry: `tessellated.ts` (`tessellatedItems`, `readTessellated`, `moveMesh`), always read (the model doesn't hold it and nothing keeps the file, so there is no option to leave it to a backend). A representation with an item the reader doesn't take is left out, with a warning naming the first such item (`CUBIC_BEZIER_TRIANGULATED_FACE`).
+- AP242 tessellated geometry: `tessellated.ts` (`tessellatedItems`, `readTessellated`, `moveMesh`), always read (the model doesn't hold it and nothing keeps the file, so there is no option to leave it to a backend). A representation with curved triangles (`CUBIC_BEZIER_TRIANGULATED_FACE`, the one tessellated item AP242 has that the reader doesn't take; the others it doesn't are abstract or carry no geometry alone) is left out, with a warning naming them.
 - Failed faces' outlines come from the model (`cad-brep`'s `faceOutlines`).
 - **Judgements from evaluations** (`brep.ts`, not guaranteed: sampled, cad-brep's evaluators): which of a seam's two p-curves each use takes (a side test at the p-curves' middle parameter), and whether two p-curves on one surface coincide (compared at 5 points of a bounded range, 3 of an unbounded one).
 
