@@ -3711,6 +3711,13 @@ export const ringCut = (): BrepBuilder => cut('trj5-ring-cut.cbr');
  */
 export const ringCutB = (): BrepBuilder => cut('trj5-ring-cut-b.cbr');
 /**
+ * trj6_k1-md-214 #10's cylinder #581 with every face sharing an edge with it, healed, as built before the builder split
+ * edges at closed curves' junctions: one of its loops runs along edge row 17, on a closed B-spline (closed in fact, its
+ * knots not in periodic form) whose given range [0.975, 0.105] runs against its sameSense, so across the curve's
+ * junction (10.6 mm; as an interval the other way, 70.6). Built again here, it's split there.
+ */
+export const junctionCut = (): BrepBuilder => cut('trj6-junction.cbr');
+/**
  * 2.stp #342's cylinder #3172, healed: the land of a thread some 70 turns long, between a whole circle and a loop down
  * one flank's helix, across the bottom and up the next, joined at the top by a line edge along the axis. No iso-line
  * crosses each loop once; a line with the flanks' slope does, crossing the line edge, which spans over half a period
@@ -3829,7 +3836,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
   curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut, ringCut, ringCutB,
-  threadSteep,
+  threadSteep, junctionCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

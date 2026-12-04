@@ -472,6 +472,26 @@ TEST_CASE("a cut crossing an edge inside another face's pole ring (ringCut, ring
   }
 }
 
+TEST_CASE("an edge across a closed B-spline's junction (junctionCut's row 17), split there by the builder: each half's "
+  "range running as its sameSense says, sampled the short way round (10.6 mm), every face meshed, watertight") {
+  cadgeom::Model m = load("junctionCut");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+  double along = 0;
+  for (int e = 0; e < m.edges(); e++) {
+    const cadgeom::Range r = m.edgeRange(e);
+    if (!std::isnan(r.lo) && !std::isnan(r.hi)) CHECK(m.edgeSameSense(e) ? r.hi > r.lo : r.hi < r.lo);
+    // (The halves: row 17 and the last row, the junction their shared vertex.)
+    if (e != 17 && e != m.edges() - 1) continue;
+    const std::vector<Vec3>& p = pm.edges().edge(e).points;
+    for (size_t i = 1; i < p.size(); i++) along += norm(p[i] - p[i - 1]);
+  }
+  CHECK(along > 10.5);
+  CHECK(along < 10.7);
+  for (int f = 0; f < m.faces(); f++) CHECK(pm.face(f).status == cadgeom::Status::ok);
+  CHECK(sharedEdges(m, pm, "junctionCut") == 0);
+}
+
 TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its point on its next-but-one segment "
   "moved off the line, the face meshed, watertight with its neighbour") {
   cadgeom::Model m = load("spikeCut");
