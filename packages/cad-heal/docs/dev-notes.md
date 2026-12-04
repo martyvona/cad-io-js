@@ -99,6 +99,7 @@ flowchart TD
 - **An edge far off its face, as an opt-in:** a bare use whose curve is past 100 edge tolerances and 10 deflections off its surface (the face fails by default) projected anyway, the face's loop following the projected feet, with a warning.
 - **Near-tangent faces left:** faces whose boundary in (u, v) crosses itself or runs through its own point where two edges leave a vertex under 2 degrees apart, which merging the near-tangent stretches could fix; to check against coincidentEdges as built, and their sizes against their tolerances (a face within its tolerance is another case).
 - **A fishtail cut:** a face's two edges whose curves cross just short of their shared vertex, within its tolerance, the vertex moved to the crossing and both edges ended there in every loop, built and set aside (it brought back one face of five candidates); trimOvershoot is the narrower rule, gated to loops in trouble. Faces about their tolerance's size cross mid-face, not at a fishtail, and are another case.
+- **Sheets of several closed shells made solids** (cad-brep's rule 11 makes a solid only of a sheet of one closed shell): nested shells an outer shell and its voids, disjoint ones separate solids, by point classification, with a diagnostic and an opt-out. One body in the corpus and the user's models (`trj7_k1-ac-203.stp` #2710, two closed shells).
 
 ## Decided, not built
 

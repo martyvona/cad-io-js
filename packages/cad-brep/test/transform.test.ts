@@ -100,8 +100,7 @@ function checkBaked(a: BrepData, b: BrepData, t: Transform, where: string): numb
     if (Number.isNaN(x[ra]!)) assert.ok(Number.isNaN(y[rb]!), what);
     else assert.ok(Math.abs(x[ra]! * s - y[rb]!) <= 1e-12 * s * x[ra]!, `${what}: ${y[rb]} for ${x[ra]! * s}`);
   };
-  assert.ok(Object.is(a.part.uncertainty[0], b.part.uncertainty[0]) || a.part.uncertainty[0] === b.part.uncertainty[0],
-    `${where}: the uncertainty`);
+  tolerances(a.part.uncertainty, b.part.uncertainty, 0, 0, `${where}: the uncertainty`);
   for (let k = 0; k < rowCount(a, 'edge'); k++) {
     const r = be.get(a.edge.id[k]!)?.[0];
     if (r !== undefined) tolerances(a.edge.tolerance, b.edge.tolerance, k, r, `${where}: edge ${k}'s tolerance`);
@@ -250,10 +249,10 @@ test('a baked transform is T of the original: points, curves, surfaces, p-curves
   for (const [name, make] of MODELS) {
     const original = retagged(make().finish(), new BrepBuilder());
     for (const [tn, t] of TRANSFORMS) {
-      const b = new BrepBuilder();
+      const b = new BrepBuilder({ uncertainty: 1e-3 });
       const baked = retagged(original, b, t);
       const where = `${name}, ${tn}`;
-      const n = checkBaked(retagged(original, new BrepBuilder()), baked, t, where);
+      const n = checkBaked(retagged(original, new BrepBuilder({ uncertainty: 1e-3 })), baked, t, where);
       assert.ok(n > 0, `${where}: nothing checked`);
       // Under a mirror the swept surfaces are left out, errors; nothing else is said.
       const swept = rowCount(original, 'surface') && name === 'every kind' && Math.sign(
@@ -503,6 +502,33 @@ test('swept surfaces: the profile scaled about its frame\'s origin, the directri
     }
     assert.ok(near(x.fixedReference, linear(t, [1, 0, 0]).map((y) => y / s), 1e-12), tn);
   }
+});
+
+test('the uncertainty scales with the items: by a model\'s one scale, else by its items\' largest', () => {
+  const scaled = (k: number): Transform => [k, 0, 0, 0, k, 0, 0, 0, k, 0, 0, 0];
+  const model = (uncertainty: number | undefined, scales: number[]) => {
+    const b = new BrepBuilder(uncertainty === undefined ? {} : { uncertainty });
+    const it = b.addItem({ kind: 'body', ref: b.addBody({ kind: 'solid', members: [{ ref: box(b, [1, 1, 1], [0, 0, 0],
+      10), sense: true }] }) });
+    for (const k of scales) b.addItem({ kind: 'instance', ref: it, transform: scaled(k) });
+    return b.finish();
+  };
+  // Drawn at 2 and at 0.5 beside the identity: the largest, 2.
+  assert.equal(model(0.01, [2, 0.5]).part.uncertainty[0], 0.02);
+  assert.equal(model(0.01, [0.5]).part.uncertainty[0], 0.01);
+  // Nested: the composed scale.
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const it = b.addItem({ kind: 'body', ref: b.addBody({ kind: 'solid', members: [{ ref: box(b, [1, 1, 1], [0, 0, 0],
+    10), sense: true }] }) });
+  b.addItem({ kind: 'instance', ref: b.addItem({ kind: 'instance', ref: it, transform: scaled(3) }),
+    transform: scaled(2) });
+  assert.ok(Math.abs(b.finish().part.uncertainty[0]! - 0.06) < 1e-15);
+  // transformBrep at 0.1 and at 1; none stays none; a shear leaves every item out and the uncertainty as it was.
+  const one = model(0.01, []);
+  assert.ok(Math.abs(transformBrep(one, scaled(0.1)).data.part.uncertainty[0]! - 0.001) < 1e-15);
+  assert.equal(transformBrep(one, scaled(1)).data.part.uncertainty[0], 0.01);
+  assert.ok(Number.isNaN(transformBrep(model(undefined, []), scaled(4)).data.part.uncertainty[0]!));
+  assert.equal(transformBrep(one, [1, 0, 0, 0.5, 1, 0, 0, 0, 1, 0, 0, 0]).data.part.uncertainty[0], 0.01);
 });
 
 test('a model baked again (transformBrep): its copies kept, every row at the transform', () => {

@@ -673,20 +673,7 @@ One part's B-rep as one `ArrayBuffer` (curves, surfaces and topology as typed-ar
 
 ### `cad-geom`
 
-Shape interrogation on B-rep models, C++ compiled to WebAssembly (`packages/cad-geom/build.sh module` builds `dist/cad_geom.{mjs,wasm}`; its design rules are in `packages/cad-geom/docs/dev-notes.md`): every curve kind evaluated to second derivatives, bounded, inverted globally and measured, surfaces at the level their lane has reached. `init()` loads the module (or a host's: `init({glue, wasm})`, as the backends take theirs); a `Geometry` holds one model's buffer, copied in once, and answers each query for a curve or surface row over a batch of parameters or points, results in typed arrays. Statuses and certainties are the contract's names (`STATUS`, `CERTAINTY`, per item as their codes); a row that can't be made says why in `status` rather than throwing. `dispose()` (or `using`) frees the model. `project(curve, surface, lo, hi, tol)` makes a 3D curve's p-curve on a surface, parameterized by the curve's own parameter: in closed form where a table allows (curves on planes, elementary surfaces' iso-lines), else traced and fitted with a 2D B-spline, its `error` measured in 3D between samples (status `ok` promises `error <= tol`), cut at poles, with the other copy where it lies on a seam (`seamTwin`). The face queries (`faceInfo`, `classifyOnFace`, `nestFace`, `selfIntersectFace`, `facePieces`) project the p-curves a model lacks (STEP files without them): each coedge's edge curve over its edge's range, the seam copy its use takes; `projectCoedge` and `evalCoedge` give a coedge's projection (at a tolerance given, `within` a looser one for how far the curve may lie off the surface, as tess-kerne projects) and the p-curve the face queries use, `setProjectMissingPcurves(false)` turns it off (those faces then `noPcurve`). `faceCreases(face, minAngle)` gives a face's C0 creases, for a mesher to meet as constraints: the iso-lines where its surface is only C0 by its form (a B-spline's knots of multiplicity at least its degree, an extrusion's or revolution's profile breaks, a closed surface's seam) and its normals jump by more than `minAngle`, clipped to the face, each piece `{isoU, at, lo, hi, jump}` with whether each end is on the face's boundary (past its loop by one to two (u, v) tolerances) or inside it, where the jump fades (C++: `creases.h`'s `findCreases` over a caller's own classification). C++ only so far: `intersectLine` (`surface.h`), a line against a surface within a tolerance, its crossings proven unique, tangencies and overlaps (a line lying in the surface) reported rather than resolved, for point classification.
-
-```ts
-import fs from 'node:fs';
-import { Geometry, STATUS } from '@ncotb/cad-geom';
-
-using g = await Geometry.open(fs.readFileSync('packages/cad-brep/test/reference/fixtures/curves-s1.cbr'));
-const circle = 5;                                       // a circle of radius 2 in a tilted frame
-const { lo, hi } = g.curveInfo(circle);                 // 0, 2 pi (period 2 pi)
-const e = g.evalCurve(circle, [0, Math.PI / 2], 1);     // per parameter: the point, then C'
-const inv = g.invertCurve(circle, e.values.subarray(0, 3), lo, hi, 1e-9);
-inv.params[0], STATUS[inv.statuses[0]!], inv.flags[0];  // 0, 'ok', 1 (on the seam)
-g.arcLength(circle, [0, Math.PI], 1e-12).value[0];      // 6.283185307179586
-```
+Shape interrogation on B-rep models in C++ compiled to WebAssembly: curves and surfaces evaluated, bounded, inverted and measured, p-curves projected, and the face queries (classification, nesting, creases) the mesher and the oracle share. [Its README](packages/cad-geom/README.md).
 
 ### `cad-oracle`
 

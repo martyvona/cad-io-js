@@ -594,7 +594,11 @@ export class BrepBuilder {
       dry.get(k)!.item(r);
     }
     for (const c of dry.values()) for (const k of c.reached) uses.set(k, (uses.get(k) ?? 0) + 1);
-    const out = new BrepBuilder(dec.part(base));
+    // The uncertainty is a length, so it scales with the items; items at different scales share one part row, which
+    // takes the largest scale (never too tight for any item, looser than the smaller copies need).
+    const info = dec.part(base), scale = Math.max(0, ...resolved.map((r) => r?.T.s ?? 0));
+    const out = new BrepBuilder(info.uncertainty !== undefined && scale > 0
+      ? { uncertainty: info.uncertainty * scale } : info);
     // (Copies the model already had, its rows' fresh ids among those copied again.)
     for (let k = 0; k < rowCount(base, 'copy'); k++) out.addCopy(dec.copy(base, k));
     let next = this.nextFresh, exhausted = false;
