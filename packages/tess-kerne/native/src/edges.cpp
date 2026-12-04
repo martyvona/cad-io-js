@@ -2064,10 +2064,11 @@ struct EdgeMesh::Impl {
           // Along the pole by the left-out uses' own p-curves: the copy nearest where they end.
           x = nearest(s0, e + given, P);
         } else if (p >= 0 && P > 0 && d == (F.sing[p].isoU ? 1 : 0)) {
-          // Along the pole: the jump runs its way, at most a period (0 where it doesn't jump).
+          // Along the pole: the jump runs its way, at most a period (0 where it doesn't jump, within rounding either
+          // way: a seam's two uses at u = 0 and -2.4e-16 are no jump, so a whole turn).
           double sg = jumpSign(p), delta = std::fmod((x - e) * sg, P);
           if (delta < 0) delta += P;
-          if (delta > P - 1e-9 * P) delta = 0;
+          if (delta < 1e-9 * P || delta > P - 1e-9 * P) delta = 0;
           if (delta == 0 && wholeTurn(from, k)) delta = P;
           x = e + sg * delta;
         }
@@ -2224,7 +2225,7 @@ struct EdgeMesh::Impl {
       double P = F.period[fr], e = fr ? a.y : a.x, x = fr ? b.y : b.x, sg = jumpSign(p);
       double delta = std::fmod((x - e) * sg, P);
       if (delta < 0) delta += P;
-      if (delta > P - 1e-9 * P) delta = 0;
+      if (delta < 1e-9 * P || delta > P - 1e-9 * P) delta = 0;
       if (delta == 0 && wholeTurn(K - 1, 0)) {
         delta = P;
         // Up a seam to the pole and back down it is a whole turn the face's way; where the coedges already turn a

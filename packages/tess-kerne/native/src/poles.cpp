@@ -251,7 +251,10 @@ std::vector<PoleRing> facePoles(const Model& m, int f, const Surface& s, const F
       for (auto [q0, q1] : ring.runs) {
         double q = freeOf(p.uv, S.isoU);
         if (period > 0) q = q0 + std::fmod(std::fmod(q - q0, period) + period, period);
-        in = in || (q >= q0 && q <= q1);
+        // (Within rounding of a run's end: a curve's nearest approach at the vertex where the run ends, a period's
+        // wrap putting it a bit past.)
+        const double slack = 1e-9 * (1 + std::fabs(q0) + std::fabs(q1));
+        in = in || (q >= q0 - slack && q <= q1 + slack);
       }
       if (in) clear = std::min(clear, df);
     };

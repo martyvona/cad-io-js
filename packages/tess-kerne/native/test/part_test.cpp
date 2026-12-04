@@ -492,6 +492,75 @@ TEST_CASE("an edge across a closed B-spline's junction (junctionCut's row 17), s
   CHECK(sharedEdges(m, pm, "junctionCut") == 0);
 }
 
+TEST_CASE("a loop down a seam edge to a sphere's pole and back up it (poleSeam: the two uses between other coedges; "
+  "poleSeamB: where the loop closes), the pole's u on one use -2.4e-16: a whole period along the pole between them, "
+  "each hemisphere meshed, its area 2 pi r^2 less its chords', watertight") {
+  for (const char* name : {"poleSeam", "poleSeamB"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    REQUIRE(m.faces() == 2);
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const uint32_t* id = m.u32(CBR_FACE_ID);
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      if (fm.status != cadgeom::Status::ok)
+        std::printf("  %s: #%u status %d (%s)\n", name, id[f], static_cast<int>(fm.status), fm.cause.c_str());
+      CHECK(fm.status == cadgeom::Status::ok);
+      const double r = id[f] == 2765 ? 10 : id[f] == 2792 ? 9 : id[f] == 1588 ? 59 : 60, want = 2 * M_PI * r * r;
+      double area = 0;
+      for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+        const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]];
+        area += 0.5 * norm(cadgeom::cross(b - a, fm.points[fm.triangles[t + 2]] - a));
+      }
+      // (Chords inside the sphere: under its area, by at most about the deflection over the radius.)
+      if (!(area < want && area > want * (1 - 2.5 * 0.1 / r)))
+        std::printf("  %s: #%u area %.9g want %.9g\n", name, id[f], area, want);
+      CHECK(area < want);
+      CHECK(area > want * (1 - 2.5 * 0.1 / r));
+    }
+    CHECK(sharedEdges(m, pm, name) == 0);
+  }
+}
+
+TEST_CASE("a seam's two uses at a pole a whole period apart within rounding either way (seamTurn: the pole's u 4e-15 "
+  "over or under the seam's, between two coedges or at the loop's closing junction): a whole turn along the pole, the "
+  "hemisphere meshed, its area 50 pi less its chords'") {
+  for (const char* name : {"seamTurnOver", "seamTurnUnder", "seamTurnClosingOver", "seamTurnClosingUnder"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok)
+      std::printf("  %s: status %d (%s)\n", name, static_cast<int>(fm.status), fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+    const double want = 50 * M_PI;
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]];
+      area += 0.5 * norm(cadgeom::cross(b - a, fm.points[fm.triangles[t + 2]] - a));
+    }
+    if (!(area < want && area > want * (1 - 2.5 * 0.1 / 5))) std::printf("  %s: area %.9g\n", name, area);
+    CHECK(area < want);
+    CHECK(area > want * (1 - 2.5 * 0.1 / 5));
+  }
+}
+
+TEST_CASE("an edge ending just past a sphere's pole where the loop's next edge starts, at the end of the pole's run "
+  "(poleVertex): that edge's nearest approach, the vertex, keeps the pole's ring inside it; every face meshed, "
+  "watertight") {
+  cadgeom::Model m = load("poleVertex");
+  REQUIRE(m.ok());
+  PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+  const uint32_t* id = m.u32(CBR_FACE_ID);
+  for (int f = 0; f < m.faces(); f++) {
+    const FaceMesh& fm = pm.face(f);
+    if (fm.status != cadgeom::Status::ok)
+      std::printf("  poleVertex: #%u status %d (%s)\n", id[f], static_cast<int>(fm.status), fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+  }
+  CHECK(sharedEdges(m, pm, "poleVertex") == 0);
+}
+
 TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its point on its next-but-one segment "
   "moved off the line, the face meshed, watertight with its neighbour") {
   cadgeom::Model m = load("spikeCut");
