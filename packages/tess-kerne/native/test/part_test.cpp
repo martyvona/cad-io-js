@@ -443,6 +443,35 @@ TEST_CASE("a face whose one loop lies within the part's tolerance of a pole (pol
   }
 }
 
+TEST_CASE("a cut crossing an edge inside another face's pole ring (ringCut, ringCutB: a cylinder's whole circles "
+  "through a sphere's pole, the cut's first crossing in the span the ring empties): made again outside every ring, "
+  "each face meshed, watertight, no edge sample inside a ring") {
+  for (const char* name : {"ringCut", "ringCutB"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const uint32_t* id = m.u32(CBR_FACE_ID);
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      if (fm.status != cadgeom::Status::ok)
+        std::printf("  %s: #%u status %d (%s)\n", name, id[f], static_cast<int>(fm.status), fm.cause.c_str());
+      CHECK(fm.status == cadgeom::Status::ok);
+    }
+    CHECK(sharedEdges(m, pm, name) == 0);
+    // (A ring's span is one chord to its pole, every face's fan and boundary alike: no sample inside it.)
+    int rings = 0, inside = 0;
+    for (int e = 0; e < pm.edges().edgeCount(); e++) {
+      const EdgeSamples& s = pm.edges().edge(e);
+      for (const cadgeom::Range& g : s.rings) {
+        rings++;
+        for (double t : s.t) inside += t > g.lo && t < g.hi;
+      }
+    }
+    CHECK(rings > 0);
+    CHECK_EQ(inside, 0);
+  }
+}
+
 TEST_CASE("a loop turning straight back along one line in (u, v) (spikeCut): its point on its next-but-one segment "
   "moved off the line, the face meshed, watertight with its neighbour") {
   cadgeom::Model m = load("spikeCut");

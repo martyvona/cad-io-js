@@ -3700,6 +3700,24 @@ export const poleLoopsCut = (): BrepBuilder => cut('trj3-pole-loops.cbr');
  */
 export const spikeCut = (): BrepBuilder => cut('trj7-spike.cbr');
 /**
+ * trj5_s1-ug-214 #75's cylinder #695 with every face sharing an edge with it, healed: its loops wind round it, one a
+ * whole circle (edge row 0) whose vertex is the pole of the hemisphere #697 beside it; the cut first crosses that
+ * circle in its span next to the vertex, inside the pole's ring.
+ */
+export const ringCut = (): BrepBuilder => cut('trj5-ring-cut.cbr');
+/**
+ * trj5_k1-sh-203 #1489's cylinder #1481 with every face sharing an edge with it, healed: two whole circles at its
+ * ends, each through a pole of the sphere beside it, the cut first crossing both inside their rings.
+ */
+export const ringCutB = (): BrepBuilder => cut('trj5-ring-cut-b.cbr');
+/**
+ * 2.stp #342's cylinder #3172, healed: the land of a thread some 70 turns long, between a whole circle and a loop down
+ * one flank's helix, across the bottom and up the next, joined at the top by a line edge along the axis. No iso-line
+ * crosses each loop once; a line with the flanks' slope does, crossing the line edge, which spans over half a period
+ * of the sheared coordinate.
+ */
+export const threadSteep = (): BrepBuilder => cut('thread-steep.cbr');
+/**
  * bug24594 #13's cylinder #49 (radius 5), healed, alone: a thread's band between a circle and a loop of V notches
  * (each one edge down one flank's helix and up the next's, 4.8 radians round), no line along the axis crossing it
  * once; a line leaning with the helices crosses the band 13.5 radians round. Its area r times its loop's in (u, v),
@@ -3810,7 +3828,8 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut, ringCut, ringCutB,
+  threadSteep,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

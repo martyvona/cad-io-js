@@ -16,7 +16,11 @@
 // doesn't wind (a hole) spans it, and then at the middle of the widest gap between all the loops' samples' values in
 // that direction (taken modulo the period, points at a pole left out); either only where every winding loop crosses
 // it once away from a pole (a vertex off its curve can take a loop back across; a loop through a pole crosses the
-// whole pole line there), else the next widest gap's. Each loop gets a sample where the cut crosses it.
+// whole pole line there), else the next widest gap's. Where no iso-line will do between two winding loops (a thread's
+// land between its flanks' helices), the cut leans: a line of constant slope in (u, v), slopes over a few periods
+// across the band tried first, then each long use's own. Each loop gets a sample where the cut crosses it. A change to
+// the edges that loses a crossing (a pole's ring emptying the span it lay in, for another face's fan) makes the cut
+// again, never through a span inside a ring.
 // Pseudo-edges are numbered after the model's edges.
 #pragma once
 
