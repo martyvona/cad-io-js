@@ -194,6 +194,16 @@ if [ ! -d "$_sj_repo/node_modules/typescript" ]; then
   _sj_warnings=$((_sj_warnings + 1))
   _sj_fix "(cd \"$_sj_repo\" && npm install)"
 fi
+# Git hooks: .githooks/ (pre-commit regenerates cad-brep's geometry icons from the viewer's), turned on here unless
+# the clone already uses other hooks.
+_sj_hooks=$(git -C "$_sj_repo" config core.hooksPath 2>/dev/null)
+if [ -z "$_sj_hooks" ]; then
+  git -C "$_sj_repo" config core.hooksPath .githooks
+elif [ "$_sj_hooks" != .githooks ]; then
+  printf '  %-8s %-12s %s\n' other git-hooks "(core.hooksPath is $_sj_hooks, not .githooks: see .githooks/)"
+  _sj_warnings=$((_sj_warnings + 1))
+  _sj_fix "git -C \"$_sj_repo\" config core.hooksPath .githooks"
+fi
 if [ ! -d "$_sj_repo/third_party/OCCT/.git" ] || [ ! -d "$_sj_repo/third_party/stepcode/.git" ]; then
   printf '  %-8s %-12s %s\n' missing third_party "(OCCT, stepcode, usd-brep, ... checkouts)"
   _sj_warnings=$((_sj_warnings + 1))
@@ -224,7 +234,7 @@ fi
 
 _sj_status=$((_sj_errors > 0))
 unset -f _sj_version _sj_ge _sj_fix _sj_fix_pkg _sj_report _sj_have
-unset _sj_os _sj_pkg _sj_errors _sj_warnings _sj_fixes _sj_emcc _sj_emv _sj_repo _sj_py _sj_typst _sj_timeout
+unset _sj_os _sj_pkg _sj_errors _sj_warnings _sj_fixes _sj_emcc _sj_emv _sj_repo _sj_py _sj_typst _sj_timeout _sj_hooks
 if [ $_sj_sourced = 1 ]; then
   unset _sj_sourced
   return $_sj_status 2>/dev/null || true

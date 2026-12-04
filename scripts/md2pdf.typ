@@ -46,10 +46,13 @@
   wide(block(fill: luma(245), inset: 6pt, radius: 2pt, width: 100%, it))
 }
 
-// Images from an `icons/` directory are glyphs in the text (the geometry icons in docs/icons/), a line high on
-// the baseline; others blocks, as cmarker places them.
+// Images from an `icons/` directory are glyphs in the text (the geometry icons in packages/cad-brep/icons/), a line
+// high on the baseline; others blocks, as cmarker places them. Typst reads no URLs: an image at this repository's
+// GitHub URL (raw or blob, any branch; package READMEs link so for npm) is read from the working tree.
+#let repo-url = regex("^https://(raw\\.githubusercontent\\.com/ncotb/kerne|github\\.com/ncotb/kerne/(blob|raw))/[^/]+/")
 #let picture(path, ..args) = {
-  let file = if path.starts-with("/") { path } else { dir + path }
+  let local = path.replace(repo-url, "/")
+  let file = if local.starts-with("/") { local } else { dir + local }
   if path.contains("icons/") { box(baseline: 15%, image(file, height: 1.1em, ..args)) } else { image(file, ..args) }
 }
 #cmarker.render(read(md), math: mitex, h1-level: 0, scope: (image: picture))
