@@ -11,7 +11,7 @@
 // w^(i) C^(k-i)) / w (Piegl and Tiller, eq. 4.8), each term by its own bound and w by its smallest control point.
 // Each bound is widened by the rounding of the differences that made its hodograph (carried pole by pole) and of
 // the blossom.
-// Polylines: segment k over [k, k + 1] (the library's parameterization, docs/brep-reference.md).
+// Polylines: segment k over [k, k + 1] (the library's parameterization, cad-brep's README.md).
 #include <algorithm>
 #include <cmath>
 
