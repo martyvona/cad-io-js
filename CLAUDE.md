@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Notes for working on kerne: how work is done here, the decisions every part depends on, and where the rest is. [`README.md`](README.md) is the user and developer documentation (building, the tools, the architecture, the APIs, the corpus, the tests, the roadmap and backlog); this file doesn't repeat it.
+Notes for working on kerne: how work is done here, the decisions every part depends on, and where the rest is. [`README.md`](README.md) is the user and developer documentation (building, the tools, the architecture, the packages, the roadmap); testing and the corpus are in [`docs/testing.md`](docs/testing.md), the backlog beyond each package's in [`docs/backlog.md`](docs/backlog.md); this file doesn't repeat it.
 
 **Topic notes**, read the one for the work at hand:
 
@@ -30,7 +30,7 @@ Notes for working on kerne: how work is done here, the decisions every part depe
 
 | Path | What |
 |---|---|
-| `docs/` | the topic notes above, and `step_tutorial.md` (STEP AP203/214/242 in practice, for users too); new notes go here; `icons/` the viewer's geometry icons for cad-brep's README, written by `UPDATE_DOC_ICONS=1 node --test packages/kerne-gui/test/doc-icons.test.ts` (the test fails when they're out of date) |
+| `docs/` | the topic notes above, `testing.md` (the corpus, the tests, the corpus checks), and `step_tutorial.md` (STEP AP203/214/242 in practice, for users too); new notes go here; `icons/` the viewer's geometry icons for cad-brep's README, written by `UPDATE_DOC_ICONS=1 node --test packages/kerne-gui/test/doc-icons.test.ts` (the test fails when they're out of date) |
 | `packages/*` | the 26 workspace packages (`packages/vite`: `@ncotb/vite`, the Vite preset) (each package's README for those that have their own documentation (the `step-*` packages, `cad-brep`, `cad-scene`, `kerne-occt`, `kerne-smlib`, `tess-workers`, `tess-cache`, the format packages, `kerne-cli`, the viewer `kerne-gui`), else the README's "Package APIs"); tests in each `test/` |
 | `packages/cad-brep/` | `src/layout.ts` (the B-rep buffer's format) and `src/analysis-layout.ts` (the analysis buffer's, its companion), `include/cad_brep.h` and `include/cad_analysis.h` (generated from them by `gen/header.ts`, its building blocks in `gen/common.ts`: run it after changing a layout; a test checks they're current); `src/columns.ts` the column format both share |
 | `packages/cad-geom/` | the interrogation core in C++ (its `docs/dev-notes.md`): `native/include/cad_geom/` the contracts, `native/src/` their implementations, `native/test/` C++ tests on our own harness (`check.h`; `fixtures.ts` embeds test models and reference shapes); `build.sh` (`libcadgeom.a` for WebAssembly or `T=native`; `test` runs the tests natively under ASan and UBSan and as WebAssembly; `module` links `dist/cad_geom.{mjs,wasm}` from the C API in `native/src/cad_geom_api.cpp`, which `src/index.ts` wraps; a guard refuses Eigen headers outside its allow-list) |
