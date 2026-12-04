@@ -3648,6 +3648,18 @@ function cut(file: string): BrepBuilder {
  */
 export const lmp1NeedleOrder = (): BrepBuilder => cut('lmp1-needle-order.cbr');
 /**
+ * LMP1 #173233's B-spline #1082378 with every face sharing an edge with it, healed: at the profiles' edge angle (7.5
+ * degrees) two triangles turned as shipped at the boundary, each collapse of their corners leaving one of the
+ * triangles it touches turned, so only collapseTurned's sweeps that take fewer turned mend them.
+ */
+export const lmp1FewerTurned = (): BrepBuilder => cut('lmp1-fewer-turned.cbr');
+/**
+ * LMP1 #172427's B-spline #1039663 with every face sharing an edge with it, healed (#1039657 among them, its boundary
+ * crossing itself, failing): #1039663 meshed after EdgeMesh::loosen, at the profiles' edge angle 5 triangles turned
+ * after collapseTurned's first sweep, 3 after the sweeps taking fewer.
+ */
+export const lmp1FewerLeft = (): BrepBuilder => cut('lmp1-fewer-left.cbr');
+/**
  * bug24383 #11's B-spline faces #11252 and #11253, smaller than its uncertainty of 0.0508 (their boundaries crossing
  * themselves in (u, v)), with every face sharing an edge with them, unhealed.
  */
@@ -3750,6 +3762,7 @@ export function underToleranceTriangles(): BrepBuilder {
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
 export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
+  lmp1FewerTurned, lmp1FewerLeft,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
   capBelow: () => cap(false, false, true),
