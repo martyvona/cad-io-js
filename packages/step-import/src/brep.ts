@@ -23,6 +23,12 @@ export interface StepBrepOptions {
   angle: number;
   /** The context's uncertainty in millimetres, if it gives one. */
   uncertainty?: number;
+  /**
+   * Where an ORIENTED_EDGE's edge_element is another ORIENTED_EDGE (Part 42's wr1 forbids it) and its loop doesn't
+   * chain there, the one EDGE_CURVE no ORIENTED_EDGE uses that joins the gap's two vertices instead, a warning each.
+   * Default true; false reads the chain of oriented edges as the file gives it.
+   */
+  repairNestedEdges?: boolean;
 }
 
 export interface StepBrepResult {
@@ -556,15 +562,51 @@ export function stepBrep(r: Reader, items: number[], o: StepBrepOptions, warn: W
     return out;
   }
 
-  /** An oriented edge (or a chain of them) to its edge curve and whether it's used forward. */
-  const unorient = (p: number): [number, boolean] => {
-    let forward = true, q = p;
+  /** An oriented edge (or a chain of them) to its edge curve, whether it's used forward, and the oriented edges. */
+  const unorient = (p: number): [number, boolean, number] => {
+    let forward = true, q = p, hops = 0;
     while (r.is(q, 'ORIENTED_EDGE')) {
       forward = forward === bool(q, 'orientation');
       q = r.ref(q, 'edge_element');
+      hops++;
     }
-    return [q, forward];
+    return [q, forward, hops];
   };
+
+  /** An oriented edge's vertices (positions) in its direction of use. */
+  const ends = (p: number): [number, number] => {
+    const [q, forward] = unorient(p);
+    const s = r.ref(q, 'edge_start'), e = r.ref(q, 'edge_end');
+    return forward ? [s, e] : [e, s];
+  };
+  /**
+   * The loop's i-th oriented edge, whose edge_element is an oriented edge: as unorient reads it where it chains with
+   * its neighbours in the loop or can't be repaired; else the one EDGE_CURVE no ORIENTED_EDGE uses that joins the
+   * end of the edge before it to the start of the edge after it (a writer's borrowing of another loop's oriented edge
+   * for the edge it meant: bug29979_firetherm_12.step), used in the direction that closes the gap.
+   */
+  function unnest(list: number[], i: number, read: [number, boolean]): [number, boolean] {
+    const n = list.length;
+    const a = ends(list[(i + n - 1) % n]!)[1], z = ends(list[(i + 1) % n]!)[0];
+    const [s, e] = ends(list[i]!);
+    if (n < 2 || a < 0 || z < 0 || a === z || (s === a && e === z)) return read;
+    const joins = r.referrers(a, 'EDGE_CURVE').filter((c) => {
+      const cs = r.ref(c, 'edge_start'), ce = r.ref(c, 'edge_end');
+      return ((cs === a && ce === z) || (cs === z && ce === a))
+        && !r.referrers(c, 'ORIENTED_EDGE', 'edge_element').length;
+    });
+    if (joins.length !== 1) {
+      note('an oriented edge whose edge_element is an oriented edge (Part 42\'s wr1), its loop not chaining there and '
+        + 'no single unused edge curve joining the gap (read as the file gives it)', list[i]!);
+      return read;
+    }
+    const c = joins[0]!;
+    warn(`B-rep model: oriented edge #${r.id(list[i]!)}'s edge_element is an oriented edge (#`
+      + `${r.id(r.ref(list[i]!, 'edge_element'))}; Part 42's wr1) and its loop doesn't chain there: edge curve `
+      + `#${r.id(c)}, the one no oriented edge uses joining the gap's vertices #${r.id(a)} and #${r.id(z)}, used in `
+      + 'its place (repairNestedEdges)', 'warning');
+    return [c, r.ref(c, 'edge_start') === a];
+  }
 
   // Evaluators of the curve rows made so far (a seam's p-curves).
   const evals = new Map<number, CurveEvaluator | undefined>();
@@ -611,8 +653,12 @@ export function stepBrep(r: Reader, items: number[], o: StepBrepOptions, warn: W
       sense: bool(bound, 'orientation'), id: id(bound) };
     if (r.is(l, 'EDGE_LOOP')) {
       const coedges: Coedge[] = [];
-      for (const oe of refsOf(r.attr(l, 'edge_list'))) {
-        const [q, forward] = unorient(oe);
+      const list = refsOf(r.attr(l, 'edge_list'));
+      for (let i = 0; i < list.length; i++) {
+        const oe = list[i]!;
+        let [q, forward, hops] = unorient(oe);
+        // (Only an oriented edge of an oriented edge pays for the check: wr1 broken, which almost no file does.)
+        if (hops > 1 && o.repairNestedEdges !== false) [q, forward] = unnest(list, i, [q, forward]);
         const e = edge(q);
         if (!e) return note('a loop with an edge that can\'t be read (the loop left out)', bound);
         const mine = e.pcurves.filter((x) => r.ref(x, 'basis_surface') === surfaceP);
