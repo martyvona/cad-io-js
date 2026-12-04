@@ -878,12 +878,12 @@ struct EdgeMesh::Impl {
    * moved point is its edge's; their chords' points at the crossing X within it, apart, and each on the face's side
    * of the other: not crossing in 3D), a chord's crossing where the curves only touch (LMP1 #172719's #1057813: two
    * edges leaving a vertex tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no
-   * split mends a crossing closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
-   * that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one nearest X of those
-   * where the surface at the new (u, v) is within that tolerance of p's point (as repairFolds) and neither of p's new
-   * segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves to p's other
-   * segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to four passes,
-   * until none is left.
+   * split mends a crossing closer than the chords' sag). One of the four ends, p, is moved along its own segment to
+   * just past X towards that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one
+   * nearest X of those where the surface at the new (u, v) is within that tolerance of p's point (as repairFolds) and
+   * neither of p's new segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves
+   * to p's other segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to
+   * four passes, until none is left.
    */
   int repairTouches(int f, std::vector<std::vector<BoundaryPoint>>& loops) const {
     const Face& F = faces[f];
@@ -927,8 +927,7 @@ struct EdgeMesh::Impl {
           const Vec2 X = A0 + sa * (A1 - A0);
           const Vec3 pa = LA[S->i].point + sa * (LA[a1].point - LA[S->i].point);
           const Vec3 pb = LB[T->i].point + sb * (LB[b1].point - LB[T->i].point);
-          // (Within the larger of the face's tolerance and its two edges': each moved point is its edge's.)
-          const double near = std::max({within, edgeTolerance(LA[a1].edgeIndex), edgeTolerance(LB[b1].edgeIndex)});
+          const double near = touchTolerance(f, LA[a1].edgeIndex, LB[b1].edgeIndex);
           if (!(norm(pa - pb) <= near)) continue;
           // (A touch, not a crossing: in 3D the chords at X apart past rounding (kTouchApart), each on the other's
           // side of the face (n x t, n the surface's S_u x S_v, t the chord's direction in its loop's order), as in
@@ -1008,6 +1007,14 @@ struct EdgeMesh::Impl {
 
   /** A model edge's tolerance (Tolerances::edge), 0 for a pseudo-edge or none. */
   double edgeTolerance(int e) const { return e >= 0 && e < nModel ? tols.edge(e) : 0; }
+
+  /**
+   * How close two uses of edges e1 and e2 in face f must come in 3D to touch (repairTouches, dropCusps): the larger
+   * of the face's tolerance and the two edges', a moved or dropped point being its edge's (the user's decision).
+   */
+  double touchTolerance(int f, int e1, int e2) const {
+    return std::max({tols.face(f), edgeTolerance(e1), edgeTolerance(e2)});
+  }
 
   /** The singularity (pole or apex) at 3D point p, or -1. */
   int poleAt(int f, Vec3 p) const {
@@ -1194,12 +1201,12 @@ struct EdgeMesh::Impl {
    * (LMP1 #172995's #1073191: a B-spline nearly tangent to a straight edge, 0.0056 past it 0.15 from their vertex,
    * the tolerance 0.0508; the curve itself, not its chords, so finer sampling doesn't help): while a segment of one
    * use near the junction crosses one of the other's in (u, v), the inside sample nearest the vertex that lies within
-   * the tolerance of the other's points in 3D and outside the corner's wedge is dropped from its edge, where the chord
-   * bridging it stays within the deflection of it. By the tolerance it is on the other edge. The wedge: from the
-   * vertex towards each use's first sample past the tolerance of the other, the face's way between them; within the
-   * crossing both uses' samples lie within the tolerance of each other, and only those outside it put the boundary
-   * across (a straight edge's lie on its own direction: dropping them mends nothing). From the edge, so every use
-   * loses it; its uses placed again. True where any went.
+   * the tolerance of the other's curve in 3D (touchTolerance) and outside the corner's wedge is dropped from its edge,
+   * where the chord bridging it stays within the deflection of it. By the tolerance it is on the other edge. The
+   * wedge: from the vertex towards each use's first sample past the tolerance of the other, the face's way between
+   * them; within the crossing both uses' samples lie within the tolerance of each other, and only those outside it put
+   * the boundary across (a straight edge's lie on its own direction: dropping them mends nothing). From the edge, so
+   * every use loses it; its uses placed again. True where any went.
    */
   bool dropCusps(int f) {
     constexpr int kNear = 8, kRounds = 8;
@@ -1220,6 +1227,8 @@ struct EdgeMesh::Impl {
           const int na = static_cast<int>(A.uv.size()), nb = static_cast<int>(B.uv.size());
           if (na < 2 || nb < 2 || A.index.size() != A.uv.size() || B.index.size() != B.uv.size()) break;
           const int ea = m.coedgeEdge(ca), eb = m.coedgeEdge(cb);
+          // (Within a touch's tolerance: a dropped sample is taken as on the other edge.)
+          const double within = touchTolerance(f, ea, eb);
           Vec2 sh = A.uv.back() - B.uv.front();
           for (int d = 0; d < 2; d++)
             if (F.period[d] > 0) (d ? sh.y : sh.x) = std::round((d ? sh.y : sh.x) / F.period[d]) * F.period[d];
@@ -1239,23 +1248,37 @@ struct EdgeMesh::Impl {
           if (!crossing) break;
           auto pointA = [&](int j) { return edges[ea].s.points[A.index[na - 1 - j]]; };
           auto pointB = [&](int j) { return edges[eb].s.points[B.index[j]]; };
-          // The other use's points near the junction, as a polyline.
+          // The other use's curve near the junction: each span between its samples there evaluated at kSub points
+          // (its chords alone sag by up to the deflection, which can be far past the tolerance: bicycle #15243's
+          // edge #152974 by 0.0045 against its 0.0018, the curves 8e-5 apart), as a polyline.
+          auto tA = [&](int j) { return edges[ea].s.t[A.index[na - 1 - j]]; };
+          auto tB = [&](int j) { return edges[eb].s.t[B.index[j]]; };
           auto near = [&](Vec3 x, bool ofA) {
+            constexpr int kSub = 16;
+            const Edge& O = edges[ofA ? eb : ea];
             double best = kInf;
             const int n = ofA ? std::min(kNear + 1, nb) : std::min(kNear + 1, na);
             for (int j = 0; j + 1 < n; j++) {
-              const Vec3 p = ofA ? pointB(j) : pointA(j), q = ofA ? pointB(j + 1) : pointA(j + 1), pq = q - p;
-              const double l2 = dot(pq, pq), t = l2 > 0 ? std::clamp(dot(x - p, pq) / l2, 0.0, 1.0) : 0;
-              best = std::fmin(best, norm(x - (p + t * pq)));
+              const double t0 = ofA ? tB(j) : tA(j), t1 = ofA ? tB(j + 1) : tA(j + 1);
+              Vec3 p = ofA ? pointB(j) : pointA(j);
+              for (int k = 1; k <= kSub; k++) {
+                const Vec3 q = k == kSub || !O.geom ? (ofA ? pointB(j + 1) : pointA(j + 1))
+                  : O.geom->at(t0 + (t1 - t0) * k / kSub);
+                const Vec3 pq = q - p;
+                const double l2 = dot(pq, pq), t = l2 > 0 ? std::clamp(dot(x - p, pq) / l2, 0.0, 1.0) : 0;
+                best = std::fmin(best, norm(x - (p + t * pq)));
+                p = q;
+                if (!O.geom) break;
+              }
             }
             return best;
           };
-          // The wedge's sides: towards each use's first sample past tol of the other (else its last near one).
+          // The wedge's sides: towards each use's first sample past `within` of the other (else its last near one).
           const Vec2 V = a(0);
           auto side = [&](bool ofA) {
             const int n = std::min(kNear, (ofA ? na : nb) - 1);
             for (int j = 1; j <= n; j++)
-              if (near(ofA ? pointA(j) : pointB(j), ofA) > tol) return (ofA ? a(j) : b(j)) - V;
+              if (near(ofA ? pointA(j) : pointB(j), ofA) > within) return (ofA ? a(j) : b(j)) - V;
             return (ofA ? a(n) : b(n)) - V;
           };
           // (The angle from x to y counterclockwise, in [0, 2 pi).)
@@ -1268,8 +1291,8 @@ struct EdgeMesh::Impl {
           const bool sense = m.faceSameSense(f);
           const double wedge = sense ? turn(dB, dA) : turn(dA, dB);
           auto outside = [&](Vec2 q) { return (sense ? turn(dB, q - V) : turn(dA, q - V)) > wedge * (1 + 1e-9); };
-          // Candidates nearest the vertex first, either side: an inside sample of its edge within tol of the other,
-          // outside the wedge.
+          // Candidates nearest the vertex first, either side: an inside sample of its edge within `within` of the
+          // other, outside the wedge.
           int dropE = -1, dropI = -1;
           for (int j = 1; j <= kNear && dropE < 0; j++)
             for (bool ofA : {true, false}) {
@@ -1279,7 +1302,7 @@ struct EdgeMesh::Impl {
               const int ns = static_cast<int>(edges[e].s.points.size());
               if (idx <= 0 || idx >= ns - 1) continue;
               const Vec3 x = edges[e].s.points[idx];
-              if (near(x, ofA) > tol || !outside(ofA ? a(j) : b(j))) continue;
+              if (near(x, ofA) > within || !outside(ofA ? a(j) : b(j))) continue;
               const Vec3 p = edges[e].s.points[idx - 1], q = edges[e].s.points[idx + 1], pq = q - p;
               const double l2 = dot(pq, pq), t = l2 > 0 ? std::clamp(dot(x - p, pq) / l2, 0.0, 1.0) : 0;
               if (norm(x - (p + t * pq)) > o.deflection) continue;
@@ -2162,6 +2185,34 @@ struct EdgeMesh::Impl {
       const double seamAt = d == 0 ? first(k).x : first(k).y;
       (d == 0 ? shift[k].x : shift[k].y) = nearest(seamAt, want, P) - seamAt;
       placed[k] = 1;
+    }
+    // A loop that meets a pole doesn't wind around the period along it (as the face API closes it: geom2d's addLoop).
+    // Where its regular junctions sum to whole periods along a pole's direction (two edges up to a pole and back down
+    // one meridian, the second placed by the first one's neighbour: trj4_k1_geo #542's #1868), the coedges after its
+    // first pole junction from `start` are moved back by them, the jump at that pole taking them up.
+    bool allPlaced = true;
+    for (int k = 0; k < K; k++) allPlaced = allPlaced && placed[k];
+    int firstPole = -1;
+    bool along[2] = {false, false};
+    for (int step = 0; step < K; step++)
+      if (int q = junctionPole(f, cs[(start + step) % K]); q >= 0) {
+        if (firstPole < 0) firstPole = step;
+        along[F.sing[q].isoU ? 1 : 0] = true;
+      }
+    if (allPlaced && firstPole >= 0) {
+      Vec2 gaps{0, 0};
+      for (int j = 0; j < K; j++)
+        if (junctionPole(f, cs[j]) < 0) gaps = gaps + (first((j + 1) % K) - last(j));
+      for (int d = 0; d < 2; d++) {
+        const double P = F.period[d];
+        if (!along[d] || !(P > 0)) continue;
+        const double back = P * std::round((d ? gaps.y : gaps.x) / P);
+        if (back == 0) continue;
+        for (int step = firstPole + 1; step < K; step++) {
+          Vec2& sh = shift[(start + step) % K];
+          (d ? sh.y : sh.x) += back;
+        }
+      }
     }
     for (int k = 0; k < K; k++)
       if (!placed[k]) ch.status = Status::singular;

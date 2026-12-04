@@ -723,6 +723,49 @@ TEST_CASE("pinchCut's #1039840 at a deflection of 0.0025: its first boundary's t
   CHECK(crossings <= 1);
 }
 
+TEST_CASE("a curve coming into its vertex past its neighbour by more than the part's tolerance but within the "
+  "neighbour's, measured to its curve, not its chords (junctionCuspCut; junctionCuspReversed, the neighbour first): "
+  "the sample dropped, the face meshed") {
+  for (const char* name : {"junctionCuspCut", "junctionCuspReversed"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const FaceMesh& fm = pm.face(0);
+    int crossings = 0;
+    for (const auto& L : pm.edges().face(0).loops)
+      for (size_t i = 0; i < L.size(); i++)
+        for (size_t j = i + 2; j < L.size(); j++) {
+          if (i == 0 && j + 1 == L.size()) continue;
+          const Vec2 a = L[i].uv, b = L[(i + 1) % L.size()].uv, c = L[j].uv, d = L[(j + 1) % L.size()].uv;
+          const double o1 = cadgeom::orient2d(a, b, c), o2 = cadgeom::orient2d(a, b, d);
+          const double o3 = cadgeom::orient2d(c, d, a), o4 = cadgeom::orient2d(c, d, b);
+          crossings += ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+        }
+    if (fm.status != cadgeom::Status::ok || crossings || fm.defectTurned)
+      std::printf("  %s: status %d (%s), crossings %d, turned %d\n", name, static_cast<int>(fm.status),
+        fm.cause.c_str(), crossings, fm.defectTurned);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(crossings, 0);
+    CHECK_EQ(fm.defectTurned, 0);
+    CHECK(sharedEdges(m, pm, name) == 0);
+  }
+}
+
+TEST_CASE("a cusp and a touch only the face's own tolerance covers, its edges' and the part's tighter "
+  "(junctionCuspFaceTolerance, looseFaceCut): found within the face's, the face meshed with no triangle turned") {
+  for (const char* name : {"junctionCuspFaceTolerance", "looseFaceCut"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok || fm.defectTurned)
+      std::printf("  %s: status %d (%s), turned %d\n", name, static_cast<int>(fm.status), fm.cause.c_str(),
+        fm.defectTurned);
+    CHECK(fm.status == cadgeom::Status::ok);
+    CHECK_EQ(fm.defectTurned, 0);
+  }
+}
+
 TEST_CASE("a spike on a plane (spikePlane): its point on the next-but-one segment moved off the line into the face "
   "by 1e-3 of the spike's length, the face meshed; not where the spike is longer than the tolerance (spikePlaneFar), "
   "the surface there farther from the point (spikePlaneLifted), a loop in the way (spikePlaneBlocked), or the corner "

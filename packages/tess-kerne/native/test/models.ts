@@ -1782,6 +1782,33 @@ function seamHemisphere(degenerate: boolean): BrepBuilder {
 }
 
 /**
+ * seamEdgePairCut's shape on the unit sphere, bare: the upper half bounded by its equator in two edges (u 3 pi / 2 to
+ * 2 pi, then 0 to 3 pi / 2) and a seam of two edges on the meridian u = 0, up one to the pole and down the other,
+ * their equator vertices distinct at (1, 0, 0); with `degenerate`, a degenerate edge at the pole between them. Area
+ * 2 pi.
+ */
+function seamEdgePair(degenerate: boolean): BrepBuilder {
+  const b = new BrepBuilder();
+  const vs = b.addVertex({ point: [1, 0, 0] }), vs2 = b.addVertex({ point: [1, 0, 0] });
+  const vb = b.addVertex({ point: [0, -1, 0] }), vp = b.addVertex({ point: [0, 0, 1] });
+  const circle = () => b.addCurve({ kind: 'circle', position: AXIS, radius: 1 });
+  const meridian = () => b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0], axis: [0, -1, 0],
+    xDir: [1, 0, 0] }, radius: 1 });
+  const e1 = b.addEdge({ curve: circle(), start: vb, end: vs, sameSense: true, range: [3 * Math.PI / 2, 2 * Math.PI] });
+  const up = b.addEdge({ curve: meridian(), start: vs, end: vp, sameSense: true, range: [0, Math.PI / 2] });
+  const down = b.addEdge({ curve: meridian(), start: vs2, end: vp, sameSense: true, range: [0, Math.PI / 2] });
+  const e2 = b.addEdge({ curve: circle(), start: vs2, end: vb, sameSense: true, range: [0, 3 * Math.PI / 2] });
+  const coedges: Coedge[] = [{ edge: e1, orientation: 'forward' }, { edge: up, orientation: 'forward' }];
+  if (degenerate)
+    coedges.push({ edge: b.addEdge({ start: vp, end: vp, sameSense: true, degenerate: true, tolerance: 1e-7 }),
+      orientation: 'forward' });
+  coedges.push({ edge: down, orientation: 'reversed' }, { edge: e2, orientation: 'forward' });
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: AXIS, radius: 1 }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+
+/**
  * A cone's side (radius 1 at z = 0, semi-angle 45 degrees, its apex (0, 0, -1) at v = -1) bounded by its base
  * circle and a seam line from the apex used both ways; with `degenerate`, a degenerate edge at the apex as the
  * cad-brep cone's (its p-curve the row v = -1). The seam's p-curves given, at u = 2 pi going up and u = 0 coming down.
@@ -3804,6 +3831,27 @@ export const looseEdgesCut = (): BrepBuilder => cut('bug32596-loose-edges.cbr');
  * bug32596 #113's face #281 (healed) alone: no tolerance of its own (the floor, 7e-9), one edge's 0.0018 and the
  * others' 2.9e-4 to 7.2e-4; touches in later rounds' boundaries that only the loose edge's tolerance covers.
  */
+/**
+ * cx-fs01_bicycle #2775's face #15243 (healed) alone: edge #154396 (no tolerance of its own: the part's 0.001) comes
+ * into its vertex nearly tangent to #152974 (0.0018), which runs along the surface's u = 1; its last inside sample's
+ * foot at u 1.0004, 0.00107 from #152974's curve but 0.0045 from its chords (their sag), the loop crossing there.
+ */
+/**
+ * trj4_k1_geo #542's face #1868 (healed) alone: a hemisphere (r 3.81) whose seam is two edges on one meridian, #1884
+ * up from the equator to the pole and #1893 back down, their equator vertices distinct at one point; the equator two
+ * edges, #1875 and #1902. Placed from #1875, both seam edges land beside it unless the loop is closed as the face API
+ * closes it (geom2d's addLoop).
+ */
+export const seamEdgePairCut = (): BrepBuilder => cut('trj4-seam-edge-pair.cbr');
+export const junctionCuspCut = (): BrepBuilder => cut('bicycle-junction-cusp.cbr');
+/** junctionCuspCut with its loop the other way round and its sense flipped: the same face, #152974 first at V. */
+export const junctionCuspReversed = (): BrepBuilder => cut('bicycle-junction-cusp-reversed.cbr');
+/**
+ * junctionCuspCut and looseEdgesCut with their edges' own tolerances removed and the face given one just above what
+ * they found the cusp or the touch within (0.0018, 6.2e-4): found now only within the face's.
+ */
+export const junctionCuspFaceTolerance = (): BrepBuilder => cut('bicycle-junction-cusp-face-tolerance.cbr');
+export const looseFaceCut = (): BrepBuilder => cut('bug32596-loose-face.cbr');
 export const oneLooseEdgeCut = (): BrepBuilder => cut('bug32596-one-loose-edge.cbr');
 /**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
@@ -3897,15 +3945,17 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   lanternSliver: () => lanternBand(0.3), meridianHemisphereLoose, offPoleRest: () => offPoleRest(),
   seamHemisphere: () => seamHemisphere(true), seamHemisphereBare: () => seamHemisphere(false),
   seamCone: () => seamCone(true), seamConeBare: () => seamCone(false),
+  seamEdgePair: () => seamEdgePair(false), seamEdgePairPole: () => seamEdgePair(true),
   offPoleRestLoose: () => offPoleRest(1e-3), wigglyBand, notchBand, bsplineTube, tubeQuarterPeriodUp, coarseProjection, farProjection,
   fineProjection, knotAtEnd, kinkAtEnd: () => kinkAtEnd(), kinkAtEndPlain: () => kinkAtEnd(0), cornerFold,
   sphereBelt: () => sphereBelt(3, 1, true), sphereBeltInward: () => sphereBelt(3, 1, false),
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut,
-  poleLoopsCut, spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex,
-  seamTurnOver, seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
+  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, seamEdgePairCut, junctionCuspCut, junctionCuspReversed,
+  junctionCuspFaceTolerance, looseFaceCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut,
+  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, seamTurnOver,
+  seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
