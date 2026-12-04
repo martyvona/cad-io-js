@@ -1,9 +1,10 @@
-// The canonical model's topology (README.md, "The canonical model", rules 1-5 and 7-11): what
+// The canonical model's topology (README.md, "The canonical model", rules 1-5 and 7-12): what
 // BrepBuilder.finish writes in place of the forms a source may use. Loops run as listed (a loop's sense and a face's
 // reversed uses baked in, a face used both ways copied), poly loops as edge loops of shared line edges, degenerate
-// edges out of loops, the outer loop first, shells by topology, a sheet of one closed shell a solid. Exact: no
-// tolerances, no evaluation. Works on the builder's row objects (types.ts); face, edge and body rows keep their
-// indices (new edges and face copies after them), shells are made anew.
+// edges out of loops, the outer loop first, shells by topology, a sheet of one closed shell a solid, an edge across a
+// closed curve's junction split there. Exact but for rules 10 and 12, which evaluate through the builder's callbacks.
+// Works on the builder's row objects (types.ts); face, edge and body rows keep their indices (new edges and face
+// copies after them), shells are made anew.
 
 import type { Body, BodyKind, Bound, Coedge, Curve, Edge, Face, Loop, Orientation, Point, Shell, ShellKind, Surface }
   from './types.ts';
@@ -67,6 +68,12 @@ export interface CanonicalInput {
   addVertex: (point: Point, tolerance: number | undefined) => number;
   /** How far apart a curve-bounded face's segments' ends may be and be joined: the part's uncertainty. */
   joinTolerance: number;
+  /**
+   * An edge with two vertices on a curve that closes without a period (geometry.ts's acrossJunction): its range
+   * written the way it runs, and where it runs across the curve's junction, the parameters there and the point.
+   */
+  junction: (e: Edge) => { range: [number, number]; split?: { at: [number, number]; point: Point; gap: number } }
+    | undefined;
   /** A problem with the source, said (with the face's id). */
   note: (message: string) => void;
 }
@@ -148,6 +155,40 @@ export function canonical(x: CanonicalInput): Canonical {
       ? (sameSense ? trimmed : [trimmed[1], trimmed[0]] as [number, number]) : undefined);
     return { ...e, curve, sameSense, ...(range ? { range } : {}) };
   });
+  // Rule 12: an edge across the junction of a curve that closes without a period (a closed B-spline: its parameter
+  // runs from its start to its end, and the edge from near its end round past the junction to near its start) is two
+  // edges, split there at a new vertex, the second after the model's edges with a fresh id; its uses each two, their
+  // p-curves dropped (no parameter on them is known at the junction). Every consumer then has edges whose ranges run
+  // as `sameSense` says. An edge's given range with an end at the junction is written as the end that runs it so.
+  const split = new Map<number, number>();
+  const nEdges = edges.length;
+  for (let k = 0; k < nEdges; k++) {
+    const e = edges[k]!;
+    if (e.curve === undefined || e.start === undefined || e.end === undefined || e.start === e.end) continue;
+    const j = x.junction(e);
+    if (!j) continue;
+    if (!j.split) {
+      if (e.range && (e.range[0] !== j.range[0] || e.range[1] !== j.range[1])) edges[k] = { ...e, range: j.range };
+      continue;
+    }
+    const v = x.addVertex(j.split.point, j.split.gap > 0 ? j.split.gap : undefined);
+    const { id: _, ...rest } = e, id = x.fresh(e.id);
+    edges[k] = { ...e, end: v, range: [j.range[0], j.split.at[0]] };
+    split.set(k, edges.length);
+    edges.push({ ...rest, start: v, range: [j.split.at[1], j.range[1]], ...(id === undefined ? {} : { id }) });
+    x.note(`an edge running across its closed curve's junction, split there into two edges`
+      + (e.id ? ` (#${e.id})` : ''));
+  }
+  // (A split use: the first half keeps its id, the second a fresh one copied from the source's.)
+  const halves = (c: CanonicalCoedge, source: number | undefined): CanonicalCoedge[] => {
+    const second = split.get(c.edge);
+    if (second === undefined) return [c];
+    const { pcurve: _, range: __, id: cid, ...rest } = c, id2 = x.fresh(source);
+    const a = { ...rest, ...(cid === undefined ? {} : { id: cid }) };
+    const b = { ...rest, edge: second, ...(id2 === undefined ? {} : { id: id2 }) };
+    return c.orientation === 'reversed' ? [b, a] : [a, b];
+  };
+
   // Rule 3: a poly loop's sides as line edges, one per pair of corner rows, shared by every loop that has it.
   const sides = new Map<string, number>();
   const side = (a: number, b: number): CanonicalCoedge => {
@@ -183,10 +224,10 @@ export function canonical(x: CanonicalInput): Canonical {
       if (l.kind === 'vertex') return { kind: 'vertex', vertex: l.vertex, ...base };
       let coedges: CanonicalCoedge[] = l.kind === 'poly'
         ? l.vertices.map((v, i) => side(v, l.vertices[(i + 1) % l.vertices.length]!))
-        : l.coedges.map((c) => {
+        : l.coedges.flatMap((c) => {
           const cid = id(c.id), range = joinedRange.get(c);
           const { id: _, ...rest } = c;
-          return { ...rest, ...(range ? { range } : {}), ...(cid === undefined ? {} : { id: cid }) };
+          return halves({ ...rest, ...(range ? { range } : {}), ...(cid === undefined ? {} : { id: cid }) }, c.id);
         });
       // Rule 7: an edge of no length out of its loop; a loop of nothing else a vertex loop at its point.
       const degenerate = coedges.filter((c) => edges[c.edge]!.degenerate);
@@ -287,7 +328,8 @@ export function canonical(x: CanonicalInput): Canonical {
   const bodies: CanonicalBody[] = x.bodies.map((b) => {
     const base = b.id === undefined ? {} : { id: b.id };
     if (b.kind === 'wire') {
-      return { kind: 'wire', declared: b.declared ?? 'wire', members: b.members.map((m) => m.ref), ...base };
+      return { kind: 'wire', declared: b.declared ?? 'wire',
+        members: b.members.flatMap((m) => split.has(m.ref) ? [m.ref, split.get(m.ref)!] : [m.ref]), ...base };
     }
     const uses = (m: Body['members'][number]) => {
       const s = x.shells[m.ref]!;

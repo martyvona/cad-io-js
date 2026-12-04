@@ -2821,6 +2821,17 @@ struct EdgeMesh::Impl {
       };
       // (And across no loop that doesn't wind: a hole whose values span the line, in any copy, would be cut through,
       // the cut's segment crossing its loop: lightarm-ap203 #92840's slot, u 5.30 to 5.38, its points' gap the widest.)
+      // (Nor on an edge's span inside a pole's ring, kept empty for another face's fan (cutRings): a sample there
+      // would be the cut's alone, the fan's chord passing it by. No rings yet on the first cut; remakeLostCuts.)
+      auto inRing = [&](const BoundaryPoint& a, const BoundaryPoint& b) {
+        if (a.kind != BoundaryPoint::edgeSample || b.kind != BoundaryPoint::edgeSample || a.edgeIndex != b.edgeIndex)
+          return false;
+        const Edge& E = edges[a.edgeIndex];
+        const double ta = E.s.t[a.sample], tb = E.s.t[b.sample];
+        for (const Range& g : E.s.rings)
+          if (ta >= g.lo && ta <= g.hi && tb >= g.lo && tb <= g.hi) return true;
+        return false;
+      };
       auto missesHoles = [&](double c0) {
         for (size_t k = 0; k < chains.size(); k++) {
           if (chains[k].winding[d] != 0) continue;
@@ -2844,7 +2855,7 @@ struct EdgeMesh::Impl {
             double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
             double c = nearest(c0, 0.5 * (xa + xb), P);
             if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
-            if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1])) return false;
+            if (atPole(ch.pts[i]) || atPole(ch.pts[i + 1]) || inRing(ch.pts[i], ch.pts[i + 1])) return false;
             crossings++;
           }
           if (crossings != 1) return false;
@@ -2877,9 +2888,12 @@ struct EdgeMesh::Impl {
     double cut = search();
     // A band between two winding loops that no iso-line crosses once each (a thread: its flanks' helices running
     // round the band's length, bug24593 #49): a line leaning by shear, tried where the other coordinate doesn't wrap,
-    // 64 slopes evenly over +/-4 periods across the band's height, the least leaning first. A loop whose uses turn (a
-    // V down one flank and up the next) has no slope that keeps it monotone, and its uses' own slopes say little:
-    // which slopes cross it once depends on where its turns lie. Iso-lines first: a face one cuts is cut as before.
+    // 64 slopes evenly over +/-4 periods across the band's height, the least leaning first; then each long use's own
+    // slope (one spanning half the band's height or more): parallel flanks steeper than that grid (2.stp #3172's
+    // thread, some 70 turns in 35 mm), which a cut with their slope crosses neither of. A loop whose uses turn (a V
+    // down one flank and up the next) has no slope that keeps it monotone, and its uses' own slopes say little where
+    // its flanks differ: which slopes cross it once depends on where its turns lie. Iso-lines first: a face one cuts
+    // is cut as before.
     const int oth = 1 - d;
     if (std::isnan(cut) && W.size() == 2 && pole < 0 && !(F.period[oth] > 0)) {
       double yLo = kInf, yHi = -kInf;
@@ -2899,6 +2913,24 @@ struct EdgeMesh::Impl {
         for (double k : slopes) {
           shear = k;
           if (!std::isnan(cut = search())) break;
+        }
+        std::vector<double> own;
+        for (int w : W) {
+          const Chain& ch = chains[w];
+          for (size_t i = 0, j; i < ch.pts.size(); i = j + 1) {
+            for (j = i; j + 1 < ch.pts.size() && ch.owner[j + 1] == ch.owner[i];) j++;
+            const Vec2 a = ch.pts[i].uv, b = ch.pts[j].uv;
+            const double dy = d ? b.x - a.x : b.y - a.y, dx = d ? b.y - a.y : b.x - a.x;
+            if (!(std::fabs(dy) >= 0.5 * (yHi - yLo))) continue;
+            const double k = dx / dy;
+            bool seen = false;
+            for (double o : own) seen = seen || std::fabs(o - k) <= 1e-9 * std::fabs(k);
+            if (!seen) own.push_back(k);
+          }
+        }
+        for (size_t i = 0; i < own.size() && std::isnan(cut); i++) {
+          shear = own[i];
+          cut = search();
         }
       }
       if (std::isnan(cut)) shear = 0, y0 = 0;
@@ -2990,12 +3022,15 @@ struct EdgeMesh::Impl {
             raw = coedges[co].s.uv[q];
             shiftD = xa - X(raw);
           }
+        // (Each value taken in the copy nearest the chord's between A's and B's, not A's: a span leaning across the cut
+        // can pass over half a period of X, a steep shear's (2.stp #3172's, 4.5 of 6.3 along a line edge).)
         double fa = xa - c;
+        const double t0 = ta, t1 = tb;
         Vec2 hint = raw;
         for (int it = 0; it < 80; it++) {
           double tm = 0.5 * (ta + tb);
           Vec2 q = coedgeUv(co, tm, hint);
-          double xm = nearest(X(q) + shiftD, xa, P) - c;
+          double xm = nearest(X(q) + shiftD, xa + (xb - xa) * (tm - t0) / (t1 - t0), P) - c;
           if ((xm < 0) == (fa < 0)) ta = tm, fa = xm;
           else tb = tm;
           hint = q;
@@ -3042,8 +3077,12 @@ struct EdgeMesh::Impl {
     Status st;
     E.s.t = sample(*E.geom, va, vb, false, criteria(E.spacing), st);
     E.s.status = st;
-    F.pseudo = static_cast<int>(edges.size());
-    edges.push_back(std::move(E));
+    if (F.pseudo >= 0) {
+      edges[F.pseudo] = std::move(E);
+    } else {
+      F.pseudo = static_cast<int>(edges.size());
+      edges.push_back(std::move(E));
+    }
     points(F.pseudo);
   }
 
@@ -3052,6 +3091,19 @@ struct EdgeMesh::Impl {
     for (size_t i = 0; i < E.s.t.size(); i++)
       if (E.s.t[i] == t) return E.s.points[i];
     return E.geom->at(t);
+  }
+  /**
+   * Each face whose cut crossing is no longer among its edge's samples (a ring cut removed it, or an undo restored the
+   * edge without it) cut again, its pseudo-edge replaced, its gaps searched as they now are (none inside a ring).
+   */
+  void remakeLostCuts() {
+    for (int f = 0; f < static_cast<int>(faces.size()); f++) {
+      const Face& F = faces[f];
+      if (F.cutDir < 0 || F.pseudo < 0 || !F.s) continue;
+      bool lost = false;
+      for (const Crossing& x : F.cross) lost = lost || (x.edge >= 0 && sampleIndex(x.edge, x.t) < 0);
+      if (lost) makeCut(f);
+    }
   }
   int sampleIndex(int e, double t) const {
     const Edge& E = edges[e];
@@ -3219,7 +3271,9 @@ struct EdgeMesh::Impl {
       if (l == F.loopA) joined.swap(rot);
       else joinedB.swap(rot);  // loop B, joined below
     }
-    if (F.cutDir >= 0 && !joined.empty()) {
+    // (Joined only where every winding loop's crossing was found: else the face has failed, said above. A cut made
+    // again and not found keeps its crossings as they were, lost.)
+    if (F.cutDir >= 0 && !joined.empty() && (F.loopB < 0 || !joinedB.empty())) {
       int d = F.cutDir;
       double P = F.period[d];
       const Edge& E = edges[F.pseudo];
@@ -3794,6 +3848,7 @@ Status EdgeMesh::cutRings(const std::vector<RingCut>& cuts) {
   }
   for (int e : touched)
     for (int co : I.edges[e].coedges) I.computeCoedge(co);
+  I.remakeLostCuts();
   return bad ? Status::invalidModel : Status::ok;
 }
 
@@ -3803,6 +3858,7 @@ void EdgeMesh::restore(int e, const EdgeSamples& saved) {
   if (e < 0 || e >= static_cast<int>(I.edges.size())) return;
   I.edges[e].s = saved;
   for (int c : I.edges[e].coedges) I.computeCoedge(c);
+  I.remakeLostCuts();
 }
 
 } // namespace tesskerne

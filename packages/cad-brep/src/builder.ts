@@ -6,7 +6,7 @@
 
 import { canonical } from './canonical.ts';
 import { clampCurve, clampSurface } from './clamp.ts';
-import { curveEvaluator, surfaceEvaluator } from './geometry.ts';
+import { acrossJunction, curveEvaluator, surfaceEvaluator } from './geometry.ts';
 import { writeColumns } from './columns.ts';
 import { Copier, type Draw } from './copy.ts';
 import { COLUMNS, type BrepData, MODEL_LAYOUT, openBrep, rowCount } from './data.ts';
@@ -500,6 +500,14 @@ export class BrepBuilder {
       }, fresh, curve: (k) => this.curveRows[k]!, surface: (k) => this.surfaceRows[k]!,
       curveRange: (k) => curveEvaluator(geometry(), k)?.range, ends,
       addVertex: (point, tolerance) => this.addVertex({ point, ...(tolerance === undefined ? {} : { tolerance }) }),
+      junction: (e) => {
+        const c = e.curve === undefined ? undefined : curveEvaluator(geometry(), e.curve);
+        if (!c || e.start === undefined || e.end === undefined) return undefined;
+        const tol = this.col('vertex', 'tolerance');
+        return acrossJunction(c, e.range, Array.from(points.a.subarray(3 * e.start, 3 * e.start + 3)),
+          Array.from(points.a.subarray(3 * e.end, 3 * e.end + 3)), e.sameSense,
+          [this.part.uncertainty ?? NaN, tol.a[e.start]!, tol.a[e.end]!]);
+      },
       joinTolerance: Number.isFinite(this.part.uncertainty) ? this.part.uncertainty! : DEFAULT_JOIN,
       note: (message) => this.diagnostics.push({ severity: 'warning', message }) });
     for (const e of c.edges) {
