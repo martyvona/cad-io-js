@@ -73,7 +73,7 @@ The rules cad-geom is built by, each with its main alternative and why it lost, 
 ## Testing
 
 - **The reference shapes** (`packages/cad-brep/test/reference/fixtures/`): models with closed-form answers for every curve and surface kind at several scales, mirrored and moved, and a catalogue of degenerate and ambiguous cases with the answer each query must give; `native/test/fixtures.ts` embeds them for the C++ tests, so WebAssembly tests need no file access.
-- **Native tests twice:** under AddressSanitizer and UBSan natively and as WebAssembly (`./build.sh test`); `test/native.test.ts` runs them as Node subtests. After planting bugs in native code, rebuild the test binaries and the module from the restored sources.
+- **Native tests twice:** under AddressSanitizer and UBSan natively and as WebAssembly (`./build.sh test`); `test/native.test.ts` runs them as Node subtests, after `npm test` builds them (`./build.sh test-build`). The build scripts rebuild by content, so after planting bugs in native code, running them again rebuilds from the restored sources whatever the files' times.
 - **Corpus checks** that exercise cad-geom: `brep_geometry`, `geom_curves`, `geom2d_corpus`, `pcurve_corpus` (kerne's `corpus_checks/`), with OCCT's results as a reference where it has one.
 
 ## What a fully rigorous implementation needs

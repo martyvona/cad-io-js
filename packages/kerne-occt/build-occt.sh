@@ -6,7 +6,9 @@
 # every run, so third_party/OCCT stays as fetched; a patch that no longer applies stops the build. The patches applied
 # are listed in build/occt-<name>/patches.txt, which build.sh compiles into the module (its version names them).
 #   build-occt.sh [<name> "<release flags>" ["<extra cxx flags>"] [overlay=1]]   default: Os "-Os"
-# JOBS sets the build parallelism (default: the number of CPUs).
+# JOBS sets the build parallelism (default: the number of CPUs). With no arguments it does nothing when build/occt-Os/
+# is fresh: built from the working tree's inputs (its patches, this script, the pinned OCCT and Emscripten), by the
+# record scripts/check-dist.ts keeps (scripts/fresh.sh; FORCE=1 rebuilds).
 # overlay=1 copies occt_overlay/*.pxx over the generated include stubs after configure (the VBernstein table
 # computed instead of stored: 1.71 instead of 2.18 MB brotli; not used (docs/dev-notes.md); see
 # occt_overlay/README.md).
@@ -27,6 +29,12 @@ SRC=$HERE/build/occt-src
 . "$HERE/../../scripts/emsdk-env.sh" "$(cd "$HERE/../.." && pwd)"
 NAME=${1:-Os}; REL=${2:--Os}; EXTRA=${3:-}; OVERLAY=${4:-0}
 D=$HERE/build/occt-$NAME
+. "$HERE/../../scripts/fresh.sh"
+# (Only the default build is recorded; another into build/occt-Os/ leaves it unrecorded, so never fresh.)
+INPUTS=
+if [ $# = 0 ]; then
+  if fresh "kerne-occt occt-Os" INPUTS; then exit 0; fi
+elif [ "$NAME" = Os ]; then rm -f "$D/inputs"; fi
 
 # The patched source: reset to the pinned commit (rewriting only files that differ, so make rebuilds only those),
 # then each patch applied, or the build stops.
@@ -64,3 +72,4 @@ start=$(date +%s)
 cmake --build . --target TKDESTEP TKMesh -j"${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}" \
   > build.log 2>&1
 echo "$NAME built in $(( $(date +%s) - start )) s"
+[ -z "$INPUTS" ] || record "kerne-occt occt-Os" "$INPUTS"
