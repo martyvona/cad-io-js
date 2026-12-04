@@ -3723,6 +3723,14 @@ export const looseEdgesCut = (): BrepBuilder => cut('bug32596-loose-edges.cbr');
  * bug32596 #113's face #281 (healed) alone: no tolerance of its own (the floor, 7e-9), one edge's 0.0018 and the
  * others' 2.9e-4 to 7.2e-4; touches in later rounds' boundaries that only the loose edge's tolerance covers.
  */
+/**
+ * cx-fs01_bicycle #2775's face #15243 (healed) alone: edge #154396 (no tolerance of its own: the part's 0.001) comes
+ * into its vertex nearly tangent to #152974 (0.0018), which runs along the surface's u = 1; its last inside sample's
+ * foot at u 1.0004, 0.00107 from #152974's curve but 0.0045 from its chords (their sag), the loop crossing there.
+ */
+export const junctionCuspCut = (): BrepBuilder => cut('bicycle-junction-cusp.cbr');
+/** junctionCuspCut with its loop the other way round and its sense flipped: the same face, #152974 first at V. */
+export const junctionCuspReversed = (): BrepBuilder => cut('bicycle-junction-cusp-reversed.cbr');
 export const oneLooseEdgeCut = (): BrepBuilder => cut('bug32596-one-loose-edge.cbr');
 /**
  * ohmm-ap242's part #1201's cone #51126 (healed) with the faces #51124 and #51125 beside it, each across one of its
@@ -3821,7 +3829,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   sphereBeltEven: () => sphereBelt(3, 2, true), sphereBeltEvenInward: () => sphereBelt(3, 2, false),
   planeHoleOnly, cornerFoldTightAgainst, skewPatch, quarterDiscSkew: () => quarterDiscPatch(true),
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
-  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
+  curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, junctionCuspCut, junctionCuspReversed, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut, spikeCut,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
