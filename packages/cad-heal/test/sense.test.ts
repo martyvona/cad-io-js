@@ -4,6 +4,7 @@ import { BrepBuilder, type BrepData, rowCount, validateBrep } from '@ncotb/cad-b
 import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
 import { faceWinding, senseLoops } from '../src/fix/sense.ts';
+import { cylinderSide, line2 } from './models.ts';
 
 const module = await init();
 const on = { fixes: { loopSense: true } };
@@ -147,10 +148,11 @@ test('a free arc the wrong way round: taken the other way, its sense turned', as
   const p = await healPart(halfCylinder({ wrong: true, pcurve: true }), on, module);
   assert.match(said(p)[0]!, /edge #11 taken the other way round its curve/);
   assert.ok(Math.abs(winding(p.model, 1)) < 1e-9);
-  // Off by default; and given back as healing the source so gives, healed again with it off.
-  assert.deepEqual(said(await healPart(d, {}, module)), []);
-  const again = await healPart(r.model, {}, module, undefined, r.analysis);
-  assert.deepEqual(new Uint8Array(again.model.buffer), new Uint8Array((await healPart(d, {}, module)).model.buffer));
+  // On by default; and given back as healing the source so gives, healed again with it off.
+  assert.deepEqual(said(await healPart(d, {}, module)), said(r));
+  const off = { fixes: { loopSense: false } };
+  const again = await healPart(r.model, off, module, undefined, r.analysis);
+  assert.deepEqual(new Uint8Array(again.model.buffer), new Uint8Array((await healPart(d, off, module)).model.buffer));
 });
 
 test('a cap\'s loop running the wrong way round its pole: left, said (loop or face, not this fix\'s)', async () => {
@@ -165,6 +167,12 @@ test('left: faces that bound a region, and a face two changes would each mend', 
   for (const d of [halfCylinder(), sphereCap(), halfCylinder({ topFree: true })]) {
     assert.equal(senseLoops(module, d), undefined);
   }
+  // A whole cylinder's side whose bottom p-curve runs in another parameter than its circle (u = 2 pi s, s in
+  // [0, 1]): its (u, v) off its edge, not told (pcurveReparam's to mend), though read so it would wind 2 pi times.
+  const side = cylinderSide({ bottom: { pcurve: line2([0, 0], [1, 0], 2 * Math.PI), range: [0, 1] } }).finish();
+  using g = new Geometry(module, new Uint8Array(side.buffer));
+  assert.equal(faceWinding(g, side, 0), undefined);
+  assert.equal(senseLoops(module, side), undefined);
   // Both arcs free: taking either the other way round mends it (the other half of the cylinder, or this one).
   const r = senseLoops(module, halfCylinder({ wrong: true, topFree: true }))!;
   assert.deepEqual(r.sensed, []);

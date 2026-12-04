@@ -299,8 +299,8 @@ Options:
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
                            pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
                            trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse,
-                           sliverCollapse, segmentJoin, loopSense (all on by default but shortEdgeCollapse,
-                           loopSense and the pcurveMissing ones, which make a p-curve for
+                           sliverCollapse, segmentJoin, loopSense (all on by default but shortEdgeCollapse and
+                           the pcurveMissing ones, which make a p-curve for
                            every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
                            pcurveMissing: the last two;
                            orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves

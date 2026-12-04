@@ -4,17 +4,16 @@ import { BrepBuilder } from '../../cad-brep/src/index.ts';
 import { box } from '../../cad-brep/test/models.ts';
 import { fixesOn, HEAL_FIXES, healPart, healScene } from '../src/index.ts';
 
-test('fixesOn: every fix but the pcurveMissing ones, shortEdgeCollapse and loopSense by default, none with heal false, each '
+test('fixesOn: every fix but the pcurveMissing ones and shortEdgeCollapse by default, none with heal false, each '
   + 'one off by name, unknown names refused', () => {
-  const byDefault = HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing') && f !== 'shortEdgeCollapse'
-    && f !== 'loopSense');
+  const byDefault = HEAL_FIXES.filter((f) => !f.startsWith('pcurveMissing') && f !== 'shortEdgeCollapse');
   assert.deepEqual(fixesOn(), byDefault);
   assert.deepEqual(fixesOn({ heal: true }), byDefault);
   assert.deepEqual(fixesOn({ heal: false }), []);
   assert.deepEqual(fixesOn({ heal: false, fixes: { pcurveMissingOnFreeForm: true } }), []);
   for (const f of HEAL_FIXES) {
     const all = { pcurveMissingOnPlane: true, pcurveMissingOnElementary: true, pcurveMissingOnFreeForm: true,
-      shortEdgeCollapse: true, sliverCollapse: true, loopSense: true };
+      shortEdgeCollapse: true, sliverCollapse: true };
     assert.deepEqual(fixesOn({ fixes: { ...all, [f]: false } }),
       HEAL_FIXES.filter((g) => g !== f), f);
   }
@@ -40,7 +39,8 @@ test('progress: each part, each step, and every PROGRESS_EVERY coedges through t
     diagnostics: [] } as unknown as import('@ncotb/cad-scene').Scene;
   await healScene(scene, { progress: (w) => said.push(w) }, await (await import('@ncotb/cad-geom')).init());
   assert.deepEqual(said, ['part 0 of 1', 'part 0 of 1: strayPole', 'part 0 of 1: segmentJoin',
-    'part 0 of 1: vertexSplit', 'part 0 of 1: poleClose', 'part 0 of 1: sliverCollapse', 'part 0 of 1: pcurveTight',
+    'part 0 of 1: vertexSplit', 'part 0 of 1: poleClose', 'part 0 of 1: sliverCollapse', 'part 0 of 1: loopSense',
+    'part 0 of 1: pcurveTight',
     'part 0 of 1: ranges and vertexTolerance', 'part 0 of 1: coincidentEdges', 'part 0 of 1: trimOvershoot',
     'part 0 of 1: vertexOnEdge',
     'part 0 of 1: orientShells', 'part 0 of 1: orientShells: faces', 'part 0 of 1: orientShells: shells',

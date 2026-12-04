@@ -71,13 +71,13 @@ Steps whose fix is off are skipped; the analysis and the judging measures are wr
 
 ## The fixes
 
-Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveMissing fixes, `shortEdgeCollapse` and `loopSense`). `fixes: { name: false }` turns one off, `{ name: true }` one on; `heal: false` turns all off. Source files are under `src/`.
+Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveMissing fixes and `shortEdgeCollapse`). `fixes: { name: false }` turns one off, `{ name: true }` one on; `heal: false` turns all off. Source files are under `src/`.
 
 | Fix | Default | Source | What it changes in the model |
 |---|---|---|---|
 | `strayPole` | on | `fix/poles.ts` | a 3D B-spline's pole lying more than 1,000 x the part's size outside it, inside a span under 1e-4 of the curve's knot range, its neighbours within the tolerance of each other: moved onto its neighbours' midpoint. Any other curve leaving its surface is reported, not repaired |
 | `segmentJoin` | on | `fix/join.ts` | a curve-bounded face whose boundary segments (edges without vertices) don't join as the source orders and turns them (cad-brep's rule 10 left them as segments, said at import), but every loop chains by its segments' nearest ends within the part's uncertainty: the uses turned and reordered as they meet, each loop run the way the face's side says where its image in (u, v) tells (the outer loop with the face's sense about the normal, the others against it), then joined as rule 10 joins: a vertex at each join, between the ends, its tolerance the gap; each edge's range its ends' parameters, a trimmed curve's edge on its basis (rows added) |
-| `loopSense` | off | `fix/sense.ts` | a face on a surface closed one way (cylinder, cone, sphere, revolution) whose loops wind round the period as no face can bound (twice or more, or once with no pole or apex that way: winding counted in its (u, v), steps between uses at a pole or apex as they are, others the nearest way round), mended where exactly one edge of it alone, between two vertices on a circle or ellipse, taken the other way round its curve (its sense turned, its range and its use's p-curve dropped) makes them bound one; else left, said (senses change) |
+| `loopSense` | on | `fix/sense.ts` | a face on a surface closed one way (cylinder, cone, sphere, revolution) whose loops wind round the period as no face can bound (twice or more, or once with no pole or apex that way: winding counted in its (u, v), steps between uses at a pole or apex as they are, others the nearest way round; not told where a use's (u, v) lies off its edge, a p-curve pcurveReparam has yet to mend), mended where exactly one edge of it alone, between two vertices on a circle or ellipse, taken the other way round its curve (its sense turned, its range and its use's p-curve dropped) makes them bound one; else left, said (senses change) |
 | `vertexSplit` | on | `fix/split.ts` | a vertex whose uses' joints each agree but fall in groups more than 0.1 x the tolerance apart: a vertex of its own for each group but the one nearest the vertex's point, at the group's curves' ends' mean, the group's edge ends moved to it (vertex rows added) |
 | `poleClose` | on | `fix/close.ts` | a face whose one loop is one use of an edge between two vertices within their tolerance of a pole of its surface: closed through the pole by two lines (to a vertex at the pole and back), where both lie within the tolerance of the surface; the pole's vertex shared by every face closed through it, the lines by faces of one shell (vertex, edge and coedge rows added) |
 | `shortEdgeCollapse` | off | `fix/collapse.ts` | an edge shorter than its tolerance: its uses dropped, its vertices merged (shortest first, only while a merged cluster stays within the tolerance), a loop left with no uses removed and a face left with no loop (rows removed) |
@@ -141,7 +141,7 @@ Heals every part with a B-rep model in place: `part.brep.model` replaced where i
 ### Constants and helpers (`@ncotb/cad-heal/options`, re-exported by `@ncotb/cad-heal`)
 
 - `HEAL_FIXES`: the 18 fix names, in the analysis's bit order (a new fix goes last); `HealFix` their type.
-- `FIXES_OFF_BY_DEFAULT`: `pcurveMissingOnPlane`, `pcurveMissingOnElementary`, `pcurveMissingOnFreeForm`, `shortEdgeCollapse`, `loopSense`.
+- `FIXES_OFF_BY_DEFAULT`: `pcurveMissingOnPlane`, `pcurveMissingOnElementary`, `pcurveMissingOnFreeForm`, `shortEdgeCollapse`.
 - `FIX_ALIASES`: names a host's settings take for several fixes (`pcurveMissing`: the elementary and free-form ones); `fixesNamed(name)` the fixes a typed name means (itself, an alias's, or none for an unknown name).
 - `fixesOn(opts)`: the fixes the options turn on, in `HEAL_FIXES` order (none where `heal` is false); throws on an unknown name. `fixesMask(fixes)`: the healing row's bitmask.
 - `HEAL_BY_DEFAULT` (true): whether importers heal unless told (step-import, `stepconv`, kerne-gui).

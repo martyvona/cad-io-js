@@ -30,15 +30,22 @@ export type SenseResult = RowsFrom & { sensed: Sensed[]; refused: { face: number
 
 /** Samples per use for its travel. */
 const SAMPLES = 32;
-
+/**
+ * How far a use's (u, v) may lie from its edge's point before its winding isn't told, in the largest of the part's
+ * tolerance, the edge's and the face API's own error placing uses it projects (a line projected onto a cylinder).
+ */
+const OFF = 10;
 
 /**
  * The winding of face f's loops round the surface's period P (in periods), or undefined where it can't be told (not
- * closed exactly one way, a use not evaluated).
+ * closed exactly one way, a use not evaluated, or its (u, v) off its edge: a p-curve in another parameter than its
+ * edge's, which pcurveReparam mends later).
  */
 export function faceWinding(g: Geometry, d: BrepData, f: number): { w: number; period: number; poles: number }
   | undefined {
-  const s = d.face.surface[f]!, si = g.surfaceInfo(s);
+  const s = d.face.surface[f]!, si = g.surfaceInfo(s), u0 = d.part.uncertainty[0]!;
+  const fi = g.faceInfo(f), tol = Math.max(Number.isFinite(u0) && u0 > 0 ? u0 : 1e-6,
+    fi.status === 'ok' && Number.isFinite(fi.placedError) ? fi.placedError : 0);
   if (si.status !== 'ok' || (si.uPeriod > 0) === (si.vPeriod > 0)) return undefined;
   // (c: the periodic coordinate; o: the other.)
   const c = si.uPeriod > 0 ? 0 : 1, o = 1 - c, P = c ? si.vPeriod : si.uPeriod;
@@ -63,6 +70,16 @@ export function faceWinding(g: Geometry, d: BrepData, f: number): { w: number; p
       const q = g.evalCoedge(k, ts, 0);
       if (q.status !== 'ok' || q.statuses.some((x) => x)) return undefined;
       const st = q.values.length / ts.length, at = (i: number) => [q.values[st * i]!, q.values[st * i + 1]!];
+      const E = d.coedge.edge[k]!, curve = d.edge.curve[E]!, off = OFF * Math.max(tol, d.edge.tolerance[E]! || 0);
+      if (curve >= 0) {
+        const xyz = g.evalCurve(curve, ts, 0), uv = g.evalSurface(s, Float64Array.from(ts.flatMap((_, i) => at(i))), 0);
+        if (xyz.status !== 'ok' || uv.status !== 'ok') return undefined;
+        const cs = xyz.values.length / ts.length, ss = uv.values.length / ts.length;
+        for (let i = 0; i < ts.length; i++) {
+          if (Math.hypot(xyz.values[cs * i]! - uv.values[ss * i]!, xyz.values[cs * i + 1]! - uv.values[ss * i + 1]!,
+            xyz.values[cs * i + 2]! - uv.values[ss * i + 2]!) > off) return undefined;
+        }
+      }
       // (A use through a pole, not only to it: a meridian, its u turning half a period there; not told.)
       for (let i = 1; i < ts.length - 1; i++) if (atPole(at(i)[o]!)) return undefined;
       for (let i = 1; i < ts.length; i++) {
