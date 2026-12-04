@@ -21,8 +21,8 @@ const module = await init();
  * its curve's end 0.19 off the vertex at a slant (the face API reads face 3's boundary as crossing itself there);
  * `tilt`: the strip and face 3 on the plane through the lower side rising `tilt` in z per unit of y (face 1 still
  * on z = 0); `skin`: the strip's own surface a plane, a quadratic B-spline through both sides rising 1 mm between
- * them and running on past them ('bulge'), or a bilinear B-spline patch whose domain ends between the sides' p-curves, given at v = 1.004
- * (the lower side) and 0.998 (the upper), so the points midway are past it ('clamp').
+ * them and running on past them ('bulge'), or a bilinear B-spline patch whose domain ends between the sides'
+ * p-curves, given at v = 1.004 (the lower side) and 0.998 (the upper), so the points midway are past it ('clamp').
  */
 function strip({ tol = 0.2, width = 0.1, top = 5, alone = false, item = false, slant = 0, overhang = 0,
   cross = false, tilt = 0, skin = 'plane' as 'plane' | 'bulge' | 'clamp' } = {}): BrepData {

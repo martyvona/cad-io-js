@@ -299,8 +299,8 @@ Options:
                            pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
                            pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
                            trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse,
-                           sliverCollapse, segmentJoin (all on by default but shortEdgeCollapse and the
-                           pcurveMissing ones, which make a p-curve for
+                           sliverCollapse, segmentJoin, loopSense (all on by default but shortEdgeCollapse,
+                           loopSense and the pcurveMissing ones, which make a p-curve for
                            every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
                            pcurveMissing: the last two;
                            orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
@@ -314,7 +314,9 @@ Options:
                            shorter than their tolerance, merging their vertices, removing a face left with none;
                            sliverCollapse removes a face narrower than its tolerance along its whole length, its
                            sides made one edge; segmentJoin joins a curve-bounded face's boundary segments that meet
-                           in another order or sense than the source gives)
+                           in another order or sense than the source gives; loopSense takes a face's free edge on
+                           a circle the other way round where its loops would otherwise wind round its surface as
+                           no face can)
       --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
                            than its edge's (default 0.0025: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default: cores - 1); 0: one at a time

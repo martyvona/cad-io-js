@@ -38,21 +38,26 @@
  * its tolerance along its whole length removed, its long sides made one edge, its short ends collapsed to vertices
  * (fix/sliver.ts). `segmentJoin` runs after strayPole, before vertexSplit: a curve-bounded face whose
  * boundary's segments (edges without vertices) don't join as the source orders and turns them, but do in another
- * order and sense within the part's uncertainty, joined so (fix/join.ts). (The order is also the healing row's bit order: a fix added goes last.)
+ * order and sense within the part's uncertainty, joined so (fix/join.ts). `loopSense` (off by
+ * default) runs after sliverCollapse: a face on a surface closed one way whose loops wind round the period as no face
+ * can, mended where one edge of it alone, taken the other way round its closed curve, makes them bound a region
+ * (fix/sense.ts).
+ * (The order is also the healing row's bit order: a fix added goes last.)
  */
 export const HEAL_FIXES = ['strayPole', 'pcurveMissingOnPlane', 'pcurveMissingOnElementary', 'pcurveMissingOnFreeForm',
   'pcurveReparam', 'pcurveReplace', 'pcurveEnds', 'edgeTolerance', 'vertexTolerance', 'orientShells', 'pcurveTight',
   'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide', 'poleClose',
-  'shortEdgeCollapse', 'sliverCollapse', 'segmentJoin'] as const;
+  'shortEdgeCollapse', 'sliverCollapse', 'segmentJoin', 'loopSense'] as const;
 export type HealFix = (typeof HEAL_FIXES)[number];
 
 /**
  * The fixes off unless asked for: the pcurveMissing fixes, since the face API and the tessellator project a missing
  * p-curve on demand, and the healed model stores one only where healing changes its edge; and shortEdgeCollapse, since
- * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance.
+ * the mesher fans a face under the tolerance and a collapse moves topology by up to the tolerance; and loopSense,
+ * until the user chooses its default.
  */
 export const FIXES_OFF_BY_DEFAULT: readonly HealFix[] = ['pcurveMissingOnPlane', 'pcurveMissingOnElementary',
-  'pcurveMissingOnFreeForm', 'shortEdgeCollapse'];
+  'pcurveMissingOnFreeForm', 'shortEdgeCollapse', 'loopSense'];
 
 /**
  * Names a host's settings take for several fixes at once (a viewer's healOn=, stepconv's --heal-on): `pcurveMissing`,
