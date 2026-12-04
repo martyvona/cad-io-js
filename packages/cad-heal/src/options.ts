@@ -38,12 +38,16 @@
  * its tolerance along its whole length removed, its long sides made one edge, its short ends collapsed to vertices
  * (fix/sliver.ts). `segmentJoin` runs after strayPole, before vertexSplit: a curve-bounded face whose
  * boundary's segments (edges without vertices) don't join as the source orders and turns them, but do in another
- * order and sense within the part's uncertainty, joined so (fix/join.ts). (The order is also the healing row's bit order: a fix added goes last.)
+ * order and sense within the part's uncertainty, joined so (fix/join.ts). `loopSense` runs after
+ * sliverCollapse: a face on a surface closed one way whose loops wind round the period as no face
+ * can, mended where one edge of it alone, taken the other way round its closed curve, makes them bound a region
+ * (fix/sense.ts).
+ * (The order is also the healing row's bit order: a fix added goes last.)
  */
 export const HEAL_FIXES = ['strayPole', 'pcurveMissingOnPlane', 'pcurveMissingOnElementary', 'pcurveMissingOnFreeForm',
   'pcurveReparam', 'pcurveReplace', 'pcurveEnds', 'edgeTolerance', 'vertexTolerance', 'orientShells', 'pcurveTight',
   'coincidentEdges', 'trimOvershoot', 'vertexOnEdge', 'vertexSplit', 'looseSide', 'poleClose',
-  'shortEdgeCollapse', 'sliverCollapse', 'segmentJoin'] as const;
+  'shortEdgeCollapse', 'sliverCollapse', 'segmentJoin', 'loopSense'] as const;
 export type HealFix = (typeof HEAL_FIXES)[number];
 
 /**
@@ -103,7 +107,7 @@ export const PCURVE_FIT_TOLERANCE = 0.0025;
  * The version of what healing makes: bumped when the same model and options heal to other bytes, so a model healed by
  * another version is healed again from its source's values rather than taken as healed (the analysis's healing row).
  */
-export const HEAL_VERSION = 17;
+export const HEAL_VERSION = 18;
 
 /** The fixes as the analysis's healing row holds them: a bit per fix, in HEAL_FIXES order. */
 export function fixesMask(fixes: Iterable<HealFix>): number {

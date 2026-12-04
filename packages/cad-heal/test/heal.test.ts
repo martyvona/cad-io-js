@@ -39,7 +39,8 @@ test('progress: each part, each step, and every PROGRESS_EVERY coedges through t
     diagnostics: [] } as unknown as import('@ncotb/cad-scene').Scene;
   await healScene(scene, { progress: (w) => said.push(w) }, await (await import('@ncotb/cad-geom')).init());
   assert.deepEqual(said, ['part 0 of 1', 'part 0 of 1: strayPole', 'part 0 of 1: segmentJoin',
-    'part 0 of 1: vertexSplit', 'part 0 of 1: poleClose', 'part 0 of 1: sliverCollapse', 'part 0 of 1: pcurveTight',
+    'part 0 of 1: vertexSplit', 'part 0 of 1: poleClose', 'part 0 of 1: sliverCollapse', 'part 0 of 1: loopSense',
+    'part 0 of 1: pcurveTight',
     'part 0 of 1: ranges and vertexTolerance', 'part 0 of 1: coincidentEdges', 'part 0 of 1: trimOvershoot',
     'part 0 of 1: vertexOnEdge',
     'part 0 of 1: orientShells', 'part 0 of 1: orientShells: faces', 'part 0 of 1: orientShells: shells',

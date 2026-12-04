@@ -91,7 +91,7 @@ test('stepconv healing usage errors', async () => {
       + "pcurveMissingOnElementary, pcurveMissingOnFreeForm, "
       + "pcurveReparam, pcurveReplace, pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, "
       + "coincidentEdges, trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse, "
-      + "sliverCollapse, segmentJoin, not 'nope'"],
+      + "sliverCollapse, segmentJoin, loopSense, not 'nope'"],
     [['--heal-on', ','], "--heal-on takes fixes from"],
     [['--heal-on', 'strayPole', '--heal-off', 'strayPole'], 'strayPole both in --heal-on and --heal-off'],
     [['--no-heal', '--heal-fit', '0.01'], '--no-heal and --heal-fit together'],
