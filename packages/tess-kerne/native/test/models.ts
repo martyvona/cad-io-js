@@ -2400,6 +2400,33 @@ function poleEdgeSector(w: number): BrepBuilder {
   return b;
 }
 export const seamPairPoleEdge = (): BrepBuilder => poleEdgeSector(2 * Math.PI);
+/**
+ * A sphere's lower half (radius 5) bounded by the equator (one closed edge, its vertex at u = 0) and a meridian seam
+ * edge from there to the pole, used down (its p-curve at u = 0) and back up (at u = `eps`, a few ulps of 2 pi either
+ * side of the seam): the two uses meet at the pole a whole period apart along it, which the jump between them must make
+ * whether eps puts it a hair over none or a hair under a period. With `closing`, the seam's uses are the loop's last
+ * and first, so that jump is the loop's closing junction. Its area 50 pi.
+ */
+function seamTurn(eps: number, closing: boolean): BrepBuilder {
+  const b = new BrepBuilder();
+  const R = 5;
+  const e0 = b.addVertex({ point: [R, 0, 0] }), p0 = b.addVertex({ point: [0, 0, -R] });
+  const seam = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: { origin: [0, 0, 0], axis: [0, 1, 0],
+    xDir: [1, 0, 0] }, radius: R }), start: e0, end: p0, sameSense: true, range: [0, Math.PI / 2] });
+  const equator = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: AXIS, radius: R }), start: e0, end: e0,
+    sameSense: true, range: [0, 2 * Math.PI] });
+  const around: Coedge = { edge: equator, orientation: 'reversed', pcurve: b.addCurve(line2([0, 0], [1, 0])) };
+  const down: Coedge = { edge: seam, orientation: 'forward', pcurve: b.addCurve(line2([0, 0], [0, -1])) };
+  const up: Coedge = { edge: seam, orientation: 'reversed', pcurve: b.addCurve(line2([eps, 0], [0, -1])) };
+  const coedges = closing ? [up, around, down] : [around, down, up];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: AXIS, radius: R }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
+  return b;
+}
+export const seamTurnOver = (): BrepBuilder => seamTurn(4e-15, false);
+export const seamTurnUnder = (): BrepBuilder => seamTurn(-4e-15, false);
+export const seamTurnClosingOver = (): BrepBuilder => seamTurn(4e-15, true);
+export const seamTurnClosingUnder = (): BrepBuilder => seamTurn(-4e-15, true);
 export const poleEdgeLune = (): BrepBuilder => poleEdgeSector(2);
 
 /**
@@ -3878,6 +3905,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
   curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut,
   poleLoopsCut, spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex,
+  seamTurnOver, seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),

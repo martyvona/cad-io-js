@@ -522,6 +522,29 @@ TEST_CASE("a loop down a seam edge to a sphere's pole and back up it (poleSeam: 
   }
 }
 
+TEST_CASE("a seam's two uses at a pole a whole period apart within rounding either way (seamTurn: the pole's u 4e-15 "
+  "over or under the seam's, between two coedges or at the loop's closing junction): a whole turn along the pole, the "
+  "hemisphere meshed, its area 50 pi less its chords'") {
+  for (const char* name : {"seamTurnOver", "seamTurnUnder", "seamTurnClosingOver", "seamTurnClosingUnder"}) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartMesher pm(m, options(0.1, 15 * M_PI / 180));
+    const FaceMesh& fm = pm.face(0);
+    if (fm.status != cadgeom::Status::ok)
+      std::printf("  %s: status %d (%s)\n", name, static_cast<int>(fm.status), fm.cause.c_str());
+    CHECK(fm.status == cadgeom::Status::ok);
+    const double want = 50 * M_PI;
+    double area = 0;
+    for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3) {
+      const Vec3 a = fm.points[fm.triangles[t]], b = fm.points[fm.triangles[t + 1]];
+      area += 0.5 * norm(cadgeom::cross(b - a, fm.points[fm.triangles[t + 2]] - a));
+    }
+    if (!(area < want && area > want * (1 - 2.5 * 0.1 / 5))) std::printf("  %s: area %.9g\n", name, area);
+    CHECK(area < want);
+    CHECK(area > want * (1 - 2.5 * 0.1 / 5));
+  }
+}
+
 TEST_CASE("an edge ending just past a sphere's pole where the loop's next edge starts, at the end of the pole's run "
   "(poleVertex): that edge's nearest approach, the vertex, keeps the pole's ring inside it; every face meshed, "
   "watertight") {
