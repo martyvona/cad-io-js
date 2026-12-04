@@ -142,7 +142,7 @@ done
 node corpus_checks/make_subsets.ts $G/Median_cx-fs01_bicycle.stp test_corpus/subsets/out_bike
 ```
 
-Then run any check, for example `node corpus_checks/writer_corpus.ts`; [Corpus Checks](#corpus-checks) below describes each one with its command line.
+Then run any check, for example `node corpus_checks/writer_corpus.ts`; [`corpus_checks/README.md`](corpus_checks/README.md) describes each one.
 
 **The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its Mermaid and MathJax options on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are Mermaid (` ```mermaid ` blocks), math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
 
@@ -165,220 +165,12 @@ Each package holds its TypeScript sources (`src/`), the JavaScript and declarati
 
 ## Command-Line Tools
 
-Both are in `packages/kerne-cli` (npm name `kerne-cli`), as `bin/step2json.ts` and `bin/stepconv.ts`. Both read a file or standard input (`-`), plain or gzipped (`.stpZ`, detected by content), write a summary and the diagnostics to standard error (`stepconv` the counts, then the first 20 errors and warnings, errors first, or with `-v` every one and the notes; `-q` silences it), and exit with 0 on success, 1 for a usage error, 2 when the input can't be read or the output can't be written. Problems in the file are diagnostics, not failures.
-
-### `step2json`: STEP to JSON
-
-```
-Usage: step2json [options] <file.stp | file.stpZ | ->
-
-  -o, --output <file>    write here instead of standard output
-  -m, --mode <mode>      raw (default): every instance, losslessly
-                         semantic: product structure, units, styles, validation properties
-      --ndjson           raw mode: one JSON value per line
-      --names            raw mode: annotate each record with its attribute names
-      --instances        semantic mode: list every product instance with its transform
-      --check            semantic mode: check every instance against the schema; adds diagnostics
-      --pretty           semantic mode: indent the output
-  -q, --quiet            no summary on standard error
-  -h, --help             show this help
-```
+`stepconv` converts STEP to three.js JSON, glTF/GLB, 3MF or STEP, meshing B-reps with a backend in a pool of workers through a mesh cache; `step2json` writes a STEP file as JSON, lossless (raw) or semantic (products, placements, units, styles). Both are in [`packages/kerne-cli`](packages/kerne-cli/README.md), which documents every option, what each format holds, and the tools as functions.
 
 ```sh
-step2json part.stp -o part.json                       # raw: every instance, losslessly, streamed
-step2json --ndjson --names part.stp > part.ndjson      # one instance per line, attribute names added
-gunzip -c part.stpZ | step2json - -o part.json         # standard input (gzipped input is also read directly)
-step2json -m semantic --instances --check --pretty assembly.stp -o assembly.json
+npx stepconv model.step -o model.glb       # in a checkout, or with @ncotb/kerne-cli installed
+npx step2json -m semantic model.step -o model.sem.json
 ```
-
-**Raw mode** is the lossless form: the header and every instance, attributes in file order, numbers keeping their integer or real form (`5` against `5.0`), references, enumerations, `$` and `*` explicit. It loads back into exactly the parsed model and writes back to equivalent Part 21; the whole corpus round-trips with no differences. Format:
-
-```
-{"format":"kerne raw","version":1,"source":"step",
-"header":[{"type":"FILE_DESCRIPTION","attrs":[["a test"],"2;1"]}, ...],
-"data":[{"instances":[
-{"id":1,"type":"CARTESIAN_POINT","attrs":["origin",[0.0,-1.5,1e-7]]},
-{"id":3,"type":"AXIS2_PLACEMENT_3D","attrs":["",{"ref":1},{"ref":2},null]},
-{"id":10,"parts":[{"type":"LENGTH_UNIT","attrs":[]},{"type":"NAMED_UNIT","attrs":[{"derived":true}]},{"type":"SI_UNIT","attrs":[{"enum":"MILLI"},{"enum":"METRE"}]}]},
-...]}]}
-```
-
-| Part 21 | JSON |
-|---|---|
-| real `5.` | `5.0` |
-| integer `5` | `5` |
-| string | `"x"` (decoded Unicode) |
-| `$` | `null` |
-| list | `[...]` |
-| typed `LENGTH_MEASURE(5.)` | `{"type":"LENGTH_MEASURE","value":5.0}` |
-| reference `#12` | `{"ref":12}` |
-| list of references | `{"refs":[1,2]}` |
-| enumeration `.T.` | `{"enum":"T"}` |
-| `*` | `{"derived":true}` |
-| binary | `{"bin":"0FF"}` |
-
-It is standard JSON (any parser reads it, though `JSON.parse` merges ints and reals); `lexical-json` reads it keeping the distinction. NDJSON: an envelope line with the header, a `{"data":{...}}` line opening each DATA section, then one instance per line. `--names` adds `"names":[...]` before each record's `"attrs"`; loading ignores it.
-
-**Semantic mode** is what the file means, as standard JSON: `{"format":"kerne semantic","version":1, file, roots, products, occurrences, representations, instances?, styles, validation, diagnostics}`. Products carry part number, name, description, version, life-cycle stage, shape representations and documents; occurrences their placement matrices (16 numbers, column-major, units converted); representations their contexts and units; styles the styled items with colours, transparency, overrides and layers; validation the CAx-IF validation properties in SI units. `--check` binds every instance with value checks and adds what it finds to the diagnostics.
-
-On the largest corpus file (59 MB, 537k instances), raw output takes 1.2 s and semantic 0.4 s.
-
-### `stepconv`: STEP to three.js, glTF, 3MF or STEP
-
-```
-Usage: stepconv [options] <file.stp | file.stpZ | -> -o <output>
-
-Formats:
-  threejs    .json        three.js JSON Object Scene format 4 (THREE.ObjectLoader)
-  glb        .glb         glTF 2.0, binary
-  gltf       .gltf        glTF 2.0, JSON with its buffer in a .bin beside it (or embedded: --gltf-embed)
-  step       .stp, .step  STEP AP242 (AP214: --step-schema), exact geometry; parts without it tessellated
-  3mf        .3mf         3MF core, closed meshes (an item per placed part; colours as basematerials)
-
-Options:
-  -o, --output <file>      the output file
-  -f, --format <format>    the output format, whatever the extension
-  -b, --backend <name>     kerne (our own tessellator, tess-kerne; the default), occt or smlib
-      --fallback <name>    the backend for parts the first fails (faces without triangles or wrong by their
-                           measures, open edges, errors): occt, smlib, kerne or none (default smlib, kerne for
-                           smlib); the part keeps the better mesh (a face missing worst)
-      --min-angle <deg>    kerne: the smallest angle its refinement aims for in the triangles, in degrees, 0 to
-                           30 (default its own, 10; 0 none)
-      --keep-failing       kerne, for debugging: keep the faces it would fail for their mesh (past the deflection,
-                           at the point cap, triangles turned against the surface) as meshed, so they're seen and no
-                           fallback meshes them; not with --cache
-      --coarse, --medium, --fine
-                           the meshing profile (default medium), with its deflections:
-                             coarse  0.2 mm, 30 deg, edges 15 deg
-                             medium  0.1 mm, 15 deg, edges 7.5 deg
-                             fine    0.05 mm, 7.5 deg, edges 3.75 deg
-  -d, --deflection <mm>    maximum distance between mesh and surface, in millimetres (default the profile's)
-      --angular-deflection <deg>
-                           maximum angle between adjacent mesh normals, in degrees (default the profile's);
-                           OCCT's one angle
-      --edge-angular-deflection <deg>
-                           maximum turn of an edge's tangent across a chord, in degrees (default the profile's, or
-                           half --angular-deflection where that's given); SMLib's one angle
-      --unit <mm|cm|m|in|ft>
-                           the length unit written (default: STEP and 3MF the source's, else mm; glTF and three.js
-                           m, their convention, which other readers assume whatever is written)
-      --with-edges         write B-rep edges (not 3MF, which has no lines)
-      --with-curves        write wireframe curves and points (not 3MF)
-      --unlit-lines        edges, curves and points in a flat colour: glTF with KHR_materials_unlit (three.js
-                           lines are always unlit; not 3MF)
-      --double-sided       render faces from both sides (not 3MF)
-      --keep-hidden        glTF: write hidden instances with KHR_node_visibility; 3MF: as ordinary parts
-                           (default: left out); three.js always writes them hidden
-      --keep-empty         keep assembly nodes with nothing to draw beneath them (default: left out; not 3MF,
-                           which never writes them)
-      --extras             our ids for picking and lookup: source ids, properties and face ranges (glTF extras,
-                           three.js userData, 3MF metadata); default: left out, as other systems don't read them
-      --gltf-compression <draco|meshopt|none>
-                           glTF geometry compression (default draco: KHR_draco_mesh_compression, triangles only,
-                           lossy; meshopt: EXT_meshopt_compression, every buffer, 16-bit positions)
-      --gltf-draco-bits <n>
-                           Draco's position quantization, bits over each part mesh's extent (default 14)
-      --gltf-instancing    each part placed more than once as one node with EXT_mesh_gpu_instancing (required),
-                           out of the assembly tree, losing its occurrence names (edges, curves and points stay
-                           a node per placement)
-      --gltf-embed         .gltf: the buffer embedded as base64 instead of a .bin beside it (a third bigger)
-      --3mf-colorgroup     3MF: colours as the Materials extension's colorgroup (print colours, opaque) instead
-                           of basematerials (display colours)
-      --3mf-assembly       3MF: one build item, the assembly as components, instead of an item per placed part
-      --3mf-surfaces       3MF: meshes that aren't closed manifolds, and parts the source says are open, as
-                           surface objects instead of left out
-      --step-schema <ap242|ap214>
-                           STEP: the schema (default ap242; ap214 for older readers, without tessellated geometry)
-      --step-meshes        STEP: B-rep parts meshed, and their meshes written as tessellated geometry beside their
-                           exact geometry, for readers that can't mesh it (AP242)
-      --heal, --no-heal    heal the parts' B-rep models before anything else reads them (cad-heal), or leave them
-                           exactly as imported (default: as imported); what healing changed is
-                           in the warnings, a tolerance grown past its limit an error
-      --heal-on <fixes>, --heal-off <fixes>
-                           these fixes on or off (comma-separated), healing on: strayPole, pcurveMissingOnPlane,
-                           pcurveMissingOnElementary, pcurveMissingOnFreeForm, pcurveReparam, pcurveReplace,
-                           pcurveEnds, edgeTolerance, vertexTolerance, orientShells, pcurveTight, coincidentEdges,
-                           trimOvershoot, vertexOnEdge, vertexSplit, looseSide, poleClose, shortEdgeCollapse (all on
-                           by default but shortEdgeCollapse and the pcurveMissing ones, which make a p-curve for
-                           every bare use on planes, on cylinders, cones, spheres and tori, and on other surfaces;
-                           pcurveMissing: the last two;
-                           orientShells turns a solid's shell facing into its material; pcurveTight fits p-curves
-                           tightly where the loose projections collapse a face; coincidentEdges merges consecutive
-                           edges within their tolerance of each other, removing a face left with no area;
-                           trimOvershoot trims two edges crossing near their vertex at the crossing; vertexOnEdge
-                           gives two loops of a face meeting at a point a shared vertex there; vertexSplit gives a
-                           vertex whose uses meet at points apart a vertex per point; looseSide gives a loose face
-                           with one loop on a sphere or torus the side away from its neighbours; poleClose closes a
-                           face's loop left open at a pole through the pole; shortEdgeCollapse collapses edges
-                           shorter than their tolerance, merging their vertices, removing a face left with none)
-      --heal-fit <mm>      the tolerance a p-curve healing makes for a bare use is fitted within, where tighter
-                           than its edge's (default 0.0025: as fine as the fine profile meshes)
-  -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default: cores - 1); 0: one at a time
-                           on the main thread, without a timeout
-      --timeout <s>        per part, in a worker (default 120); 0: none
-      --cache <dir>        cache tessellations in this directory
-      --cache-size <MB>    the cache's maximum size (default 1024)
-      --strict             exit 3 if a part fails to tessellate or is excluded (the output is written all the
-                           same)
-      --target <name>      rendering, manufacturing, analysis or none: what the meshes are for (cad-scene's README):
-                           the target's meshing limits asked of the backends, each face's mesh chosen between the
-                           backend's and the fallback's by its levels, a face in error withheld and its part
-                           failing the run: exit 4, nothing written (default: 3MF manufacturing, glTF and three.js
-                           rendering, STEP none)
-      --exclude-failing    with a target, the parts with a face in error (or that failed to tessellate) left out
-                           and the rest written, their errors still said
-      --describe-target <name>
-                           print the target's levels, each criterion's true limit, its meshing limits and when
-                           the fallback is asked; exit
-  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings
-  -q, --quiet              no summary on standard error
-  -h, --help               show this help
-```
-
-```sh
-stepconv motor.step -o motor.glb                                        # OCCT, medium, faces only, Draco
-stepconv --coarse motor.step -o motor.glb                               # fewer triangles (0.2 mm, 30 degrees)
-stepconv --fine -d 0.02 part.stp -o part.glb                            # fine's angle, a 0.02 mm distance
-stepconv motor.step -o motor.glb --gltf-compression meshopt --extras    # meshopt, with ids for picking
-stepconv motor.step -o motor.glb --gltf-instancing                      # repeated parts as GPU instances
-stepconv motor.step -o motor.json --with-edges --with-curves            # three.js with B-rep edges and wireframes
-stepconv motor.step -o motor.gltf --with-edges --unlit-lines            # motor.gltf + motor.bin
-stepconv motor.step -o motor.3mf --3mf-assembly --3mf-colorgroup        # one item, components following the tree
-stepconv -b occt -d 0.05 --angular-deflection 15 part.stp -o part.glb   # OCCT, finer
-stepconv --cache ~/.cache/kerne big.stp -o big.glb                  # a second run reads the meshes from the cache
-cat part.stp | stepconv - -f glb -o - > part.glb                        # standard input to standard output
-stepconv --strict part.stp -o part.glb || echo "some part failed"       # exit 3 if a part has no mesh
-stepconv part.stp -o part.3mf --exclude-failing                         # parts failing manufacturing left out
-stepconv part.stp -o part.glb --target none                             # no target: meshes as the backends give
-```
-
-The summary, for example:
-
-```
-1 parts (1 of 1 brep parts tessellated), 1 placed; 5628 triangles; 0.1 MB written
-import 0.0 s, tessellation 0.5 s (medium: 0.1 mm, 15 deg), export 0.0 s
-0 errors, 0 warnings, 1 notes
-```
-
-What each format holds:
-
-| | three.js JSON | glTF / GLB | 3MF |
-|---|---|---|---|
-| Tree | an `Object3D` tree following the assembly; a `Mesh` per placed part | a node tree following the assembly; a node per placed part (with `--gltf-instancing`, a node per repeated part, under the root) | by default a build item per placed part at its world transform (slicers may rearrange them), the instance path as its part number; `--3mf-assembly`: one item, nested component objects |
-| Sharing | geometries shared by the instances of a part (and look) | a mesh per look, shared across nodes | a mesh object per look |
-| Units, axes | metres (or `--unit`'s, which readers take for metres) and Y up, in each top object's matrix (a `Scene` holds them; no root group of ours) | metres (or `--unit`'s, likewise) and Y up, in each top node's matrix (no root node of ours) | the source's unit where 3MF has a name for it (`unit="inch"`), else millimetres, or `--unit`'s |
-| Colours | `MeshStandardMaterial`, sRGB | `pbrMetallicRoughness`, linear base colour, alpha blending | `basematerials` with alpha; `--3mf-colorgroup` the Materials extension (opaque) |
-| Metadata | names; with `--extras`, STEP ids, properties (the file's too), per-face ranges in `userData` | names; the source's copyright in `asset.copyright`; with `--extras`, the same as three.js in `extras` (with Draco, faces as a `_FACE` vertex attribute) | names, part numbers, the instance path as the item's part number; the core spec's metadata from the source (`Designer`, `CreationDate`, and a 3MF source's `Title`, `Description`, `Copyright`, `LicenseTerms`, `Rating`); with `--extras`, its names in `kerne:path` and the file's properties |
-| Compression | none | Draco (`KHR_draco_mesh_compression`, the triangles), or meshopt (`EXT_meshopt_compression` with `KHR_mesh_quantization`, every buffer), or none | deflate (zip) |
-| Hidden instances | `visible: false` | left out (or `KHR_node_visibility` with `--keep-hidden`) | left out (or kept) |
-| Edges, curves, points | `LineSegments`, `Points` children, on request (always unlit) | `LINES`, `POINTS` child nodes, on request (lit, or unlit with `--unlit-lines`) | none (3MF has no lines) |
-| Open shells (meshes that aren't closed manifolds, and parts the STEP file says are open shells) | written | written | left out with a warning (or `surface` objects with `--3mf-surfaces`) |
-
-**Empty assembly nodes**, those with nothing to draw beneath them (only parts that failed to tessellate, external references, hidden parts left out), are left out of three.js and glTF output unless `--keep-empty`; 3MF never writes them.
-
-**glTF instancing** (`--gltf-instancing`) and **glTF compression** (`--gltf-compression`, `--gltf-draco-bits`): what each does, and what it costs, is in [`gltf-export`'s README](packages/gltf-export/README.md#what-it-writes).
-
-Every mesh output has a target (`packages/cad-scene/README.md`, "Targets"): rendering for glTF and three.js, manufacturing for 3MF, none for STEP unless `--target` gives one. A face in error under it is withheld, and its part fails the run: exit 4, nothing written, the failing parts and faces in the summary; `--exclude-failing` writes the rest (with `--strict`, exit 3), `--target none` meshes as the backends give, as without a target. Faces warned of are counted in the summary per part. Without a target, parts that fail to tessellate don't fail the run; they are in the summary (with `--strict`, exit 3). OCCT's own messages are kept as warnings on their parts, not printed. Over the 517 corpus files, a run with the defaults takes about 200 s in all with 9 workers, nearly all of it tessellation; exporting is 6 s for glTF (with Draco), 15 s for three.js and 33 s for 3MF. The corpus's GLBs come to 34.5 MB with Draco, against 411 MB uncompressed; with edges and curves (which Draco leaves as they are), 90 MB with Draco and 109 MB with meshopt, against 461 MB.
 
 ## Viewer
 
@@ -525,22 +317,7 @@ The EXPRESS dictionaries for AP203, AP214 and AP242, generated from stepcode's s
 
 ### `lexical-json`
 
-JSON that keeps integers and reals apart by how they are written, as Part 21 does (`5` and `5.0` differ there, and a schema doesn't always say which a value is). Format-agnostic, for raw JSON of other CAD formats later.
-
-```ts
-import { parseJson, stringify, formatReal } from '@ncotb/lexical-json';
-
-// Integers come back as bigint, reals as number, as they were written: 5 and 5.0 stay different.
-const v = parseJson('{"count":5,"length":5.0,"big":12345678901234567890,"tiny":1e-7}') as Record<string, unknown>;
-console.log(typeof v.count, typeof v.length, v.big);         // bigint number 12345678901234567890n
-// And back: bigints as integers, numbers always as reals (shortest round-trip text, with '.0' or an exponent),
-// typed arrays as lists.
-console.log(stringify({ count: 5n, length: 5, list: new Float64Array([0.1, 2]) }));
-// {"count":5,"length":5.0,"list":[0.1,2.0]}
-console.log(formatReal(1e21), formatReal(-0));               // 1e+21 -0.0
-```
-
-`parseJson` takes bytes or a string; `formatInt` and `formatString` write single values.
+JSON that keeps integers and reals apart by how they are written, as Part 21 does (`5` and `5.0` differ): step-parser's raw JSON, and format-agnostic. [Its README](packages/lexical-json/README.md).
 
 ### `cad-brep`
 
@@ -569,129 +346,7 @@ Exact measures of B-rep models (edge lengths, areas, moments, fluxes, point clas
 
 ### `cad-kinematics`
 
-Rigid motions in 3D, with no dependencies (`src/index.ts`): the exponential and logarithm maps of SO(3) (rotations) and SE(3) (rotations with translations), and the screw motion between two poses. By Chasles' theorem, any rigid displacement is a rotation about some axis combined with a translation along that same axis; moving along that screw at an even pace interpolates between two poses, each point of a body travelling on a helix. The viewer's camera moves this way (`camera.ts`'s `screwCamera`: the turn of Look and fit's three steps).
-
-| Function | What |
-|---|---|
-| `so3Exp(w)`, `so3Log(R)` | a rotation vector to a 3x3 rotation matrix and back (the angle in $[0, \pi]$) |
-| `se3Exp({w, v})`, `se3Log(T)` | a twist to a 4x4 pose and back (the angle in $[0, \pi]$) |
-| `multiply(a, b)`, `invertPose(T)`, `scaleTwist(t, s)` | 4x4 products, a rigid pose's inverse, a twist scaled |
-| `screwMotion(from, to)` | the twist taking pose `from` to pose `to` in `from`'s own frame, and `at(s)`, the pose a fraction `s` of the way |
-| `screwInterpolate(from, to, s)` | one such pose |
-| `screwOf(twist)` | the screw's geometry: its angle, axis direction, the axis's point nearest the origin, its pitch and slide |
-
-#### Conventions
-
-Matrices are column-major `Float64Array`s, as cad-scene's: a rotation is 3x3 (`R[c * 3 + r]`), a pose 4x4 (`T[c * 4 + r]`), a rotation $R$ and a translation $p$ with the last row $0\ 0\ 0\ 1$:
-
-$$
-T = \begin{bmatrix} R & p \\ 0 & 1 \end{bmatrix}
-$$
-
-A rotation vector $\omega$ is the rotation's unit axis $\hat\omega$ scaled by its angle $\theta$ in radians, so $\theta = \lVert\omega\rVert$. A twist $\xi = (\omega, v)$ (`{w, v}`) has an angular part $\omega$ and a linear part $v$, both already scaled by the angle: it is the matrix
-
-$$
-[\xi] = \begin{bmatrix} [\omega]_\times & v \\ 0 & 0 \end{bmatrix}, \qquad [\omega]_\times = \begin{bmatrix} 0 & -\omega_z & \omega_y \\ \omega_z & 0 & -\omega_x \\ -\omega_y & \omega_x & 0 \end{bmatrix}
-$$
-
-and $\exp([\xi])$ is the pose it moves to. Scaling a twist by $s$ moves a fraction $s$ of the way, so the usual separate unit screw $\mathcal{S}$ and angle $\theta$ (exp of $[\mathcal{S}]\theta$) are one vector here. A pure translation has $\omega = 0$ and $v$ the whole translation.
-
-#### The exponential map
-
-With $\theta = \lVert\omega\rVert$ and three coefficients
-
-$$
-a = \frac{\sin\theta}{\theta}, \qquad b = \frac{1 - \cos\theta}{\theta^2} = \frac{2\sin^2(\theta/2)}{\theta^2}, \qquad c = \frac{\theta - \sin\theta}{\theta^3},
-$$
-
-Rodrigues' formula gives the rotation and the left Jacobian of SO(3), $V$, the translation:
-
-$$
-R = I + a[\omega]_\times + b[\omega]_\times^2, \qquad p = V v, \qquad V = I + b[\omega]_\times + c[\omega]_\times^2 .
-$$
-
-`so3Exp` writes $R$ directly, using $[\omega]_\times^2 = \omega\omega^T - \theta^2 I$. `se3Exp` computes $p$ from cross products, $p = v + b\,(\omega \times v) + c\,\omega \times (\omega \times v)$, with no matrix built. These are the textbook formulas for a unit axis, rewritten for one scaled by $\theta$: the extra $\theta$ factors go into $a$, $b$ and $c$. For $\omega = 0$ they give $R = I$ and $p = v$ (the coefficients' limits are $1$, $1/2$, $1/6$), so a pure translation needs no special case.
-
-#### The logarithm
-
-`so3Log(R)` finds $\omega$ with $\theta \in [0, \pi]$, the shortest turn. With
-
-$$
-\cos\theta = \frac{\operatorname{tr}R - 1}{2}, \qquad s = \tfrac12 \operatorname{vee}(R - R^T) = \tfrac12 \begin{bmatrix} R_{32} - R_{23} \\ R_{13} - R_{31} \\ R_{21} - R_{12} \end{bmatrix} = \sin\theta\,\hat\omega,
-$$
-
-the angle is $\theta = \operatorname{atan2}(\lVert s\rVert, \cos\theta)$, which is well conditioned everywhere. The usual $\arccos$ loses about half the digits near $0$ and near $\pi$, where its slope is infinite.
-
-- **Up to a right angle** ($\cos\theta > 0$): $\omega = (\theta / \sin\theta)\, s$.
-- **Past a right angle**, $s$ shrinks to nothing as $\theta \to \pi$ and stops saying the axis, so the axis comes from the symmetric part. Since $\tfrac12(R + R^T) = I + b[\omega]_\times^2 = I + (1 - \cos\theta)(\hat\omega\hat\omega^T - I)$,
-
-  $$
-  M = \hat\omega\hat\omega^T = \frac{\tfrac12(R + R^T) - I}{1 - \cos\theta} + I .
-  $$
-
-  Take the largest diagonal entry $M_{ii}$: $\hat\omega_i = \sqrt{M_{ii}}$, and $\hat\omega_j = M_{ij} / \hat\omega_i$ for the others. The axis's sign comes from $s$, which still says it short of $\pi$: negate if $\hat\omega \cdot s < 0$. Normalize, and $\omega = \theta\hat\omega$. The common shortcut $\sqrt{(R_{ii}+1)/2}$ is the same at exactly $\pi$; this form holds over the whole branch.
-
-At exactly $\pi$, $s = 0$: $\omega$ and $-\omega$ are equally short, and which one comes back is unspecified. A rotation past $\pi$ comes back as the shorter turn the other way.
-
-`se3Log(T)` takes $\omega$ from `so3Log`, then inverts $V$ to find $v = V^{-1}p$:
-
-$$
-V^{-1} = I - \tfrac12[\omega]_\times + d\,[\omega]_\times^2, \qquad d = \frac{1}{\theta^2}\left(1 - \frac{\theta}{2}\cot\frac{\theta}{2}\right),
-$$
-
-again from cross products: $v = p - \tfrac12(\omega \times p) + d\,\omega \times (\omega \times p)$. For $\omega = 0$ it gives $v = p$ ($d \to 1/12$).
-
-#### Screw motion between two poses
-
-`screwMotion(from, to)` computes the relative pose in `from`'s own (body) frame and its twist,
-
-$$
-\xi = \log\left(T_{\mathrm{from}}^{-1} T_{\mathrm{to}}\right),
-$$
-
-once. Its `at(s)` gives
-
-$$
-T(s) = T_{\mathrm{from}} \exp(s\,\xi),
-$$
-
-which is `from` at 0 and `to` at 1. Each step of the same size is the same motion in the moving frame, $T(s)^{-1}T(s + h) = \exp(h\xi)$, so the pace is even. Taking the twist in the world (spatial) frame instead, $\xi_s = \log(T_{\mathrm{to}}T_{\mathrm{from}}^{-1})$ with $T(s) = \exp(s\,\xi_s)\,T_{\mathrm{from}}$, traces the same path, since $\xi_s$ is $\xi$ carried over by $T_{\mathrm{from}}$. `invertPose` inverts a rigid pose by transposing its rotation ($R^T$, $-R^Tp$), so its rotation must be orthonormal.
-
-The decoupled alternative turns by SLERP while the translation goes straight. That is the viewer's Look and fit, Simultaneous (`interpolateCamera`), not this package.
-
-#### The screw's geometry
-
-`screwOf(twist)` gives the angle $\theta = \lVert\omega\rVert$, the axis direction $\hat\omega$, the slide along the axis $\hat\omega \cdot v$, the pitch (slide per radian) $h = \hat\omega \cdot v / \theta$, and the axis's point nearest the origin, $q = \omega \times v / \theta^2$. This holds because the screw about the line through $q$ along $\hat\omega$ with pitch $h$ has $v = -\omega \times q + h\theta\hat\omega$, so $\omega \times v = \theta^2 q_\perp$, where $q_\perp$ is $q$'s part perpendicular to the axis. Below an angle of $10^{-12}$ the twist counts as a pure translation: angle 0, direction $v/\lVert v\rVert$, pitch infinite, no point. A zero twist has direction 0 and pitch NaN.
-
-#### Near zero: every denominator
-
-Each division in the exponential and logarithm either has a guard where its denominator can reach zero, or can't get small.
-
-| Where | Denominator | Near zero |
-|---|---|---|
-| $a = \sin\theta/\theta$ | $\theta$ | series $1 - \theta^2/6$ below $10^{-6}$ |
-| $b = (1-\cos\theta)/\theta^2$ | $\theta^2$ | series $\tfrac12 - \theta^2/24$ below $10^{-6}$; above, computed as $2\sin^2(\theta/2)/\theta^2$, which doesn't cancel |
-| $c = (\theta - \sin\theta)/\theta^3$ | $\theta^3$ | series to $\theta^8$ below $0.1$ |
-| `so3Log` up to a right angle, $\theta/\sin\theta$ | $\sin\theta$ | series $1 + \theta^2/6$ below $10^{-6}$ (in this branch $\sin\theta$ is small only near 0) |
-| `so3Log` past a right angle, $M$ | $1 - \cos\theta$ | at least 1 there: no guard needed |
-| `so3Log` past a right angle, $\hat\omega_j$ | $\hat\omega_i = \sqrt{M_{ii}}$ | the largest diagonal entry of $\hat\omega\hat\omega^T$ (they sum to 1) is at least $1/3$: no guard needed |
-| $d$ in $V^{-1}$ | $\theta^2$, $\tan(\theta/2)$ | series to $\theta^6$ below $0.05$; $\theta \le \pi$, so $\tan(\theta/2)$ grows rather than vanishes |
-| `screwOf`: $\hat\omega$, $h$, $q$ | $\theta$, $\theta^2$ | below $10^{-12}$ a pure translation; a zero twist direction 0, pitch NaN |
-
-In the logarithm, a square root's argument made slightly negative by rounding is clamped to 0, and $\hat\omega$ is normalized after it's built.
-
-For $a$, $b$, $c$, $d$ and $\theta/\sin\theta$, the series matter only at the very bottom of their ranges, where the closed forms would divide 0 by 0. Above that, the closed forms are as accurate as the series to within double precision, since each of these terms is multiplied by $\theta^2$ or $\theta^3$. Planted bugs that moved the thresholds changed nothing measurable. The guards are still needed: without them, $\theta = 0$ gives NaN. The thresholds for $c$ and $d$ are wider than accuracy needs, which costs nothing.
-
-**A soft spot:** in `screwOf`, for angles just above the $10^{-12}$ cutoff, the axis point $q$ is about the translation divided by the angle. That is right (the axis of a tiny turn with a slide really is that far away), but ill-conditioned: a small change in the pose moves it a long way. Interpolation never uses `screwOf`; only callers that need the axis itself should watch for it.
-
-#### Tests
-
-`test/kinematics.test.ts` checks exp against an independent matrix exponential: the Taylor series of the 4x4 twist matrix after scaling by $2^{-k}$, then squaring $k$ times, with no closed form and no special cases. It runs over angles from 0 to $\pi$, the series' switch points either side, and linear parts from $10^{-3}$ to $10^4$. It also checks:
-- log against exp both ways (exp of log always, log of exp short of $\pi$), and turns past $\pi$;
-- the axis past a right angle about each coordinate axis;
-- the interpolation's ends, its even pace and its halves;
-- a turn about a fixed point keeping it, and a translation going straight;
-- `screwOf` recovering the axis, point, pitch and slide of known screws.
+Rigid motions: the exponential and logarithm maps of SO(3) and SE(3), and screw interpolation between poses, which the viewer's camera moves along. [Its README](packages/cad-kinematics/README.md).
 
 ### `cad-heal`
 
@@ -739,7 +394,7 @@ Each takes the scene and its export view (`exportView`) and writes one format, i
 
 ### `cli` (`kerne-cli`)
 
-The two tools (see [Command-Line Tools](#command-line-tools)), also as functions (`step2json(argv, io)`, `stepconv(argv, io)`). [Its README](packages/kerne-cli/README.md).
+The two tools (see [Command-Line Tools](#command-line-tools) and its README), also as functions (`step2json(argv, io)`, `stepconv(argv, io)`). [Its README](packages/kerne-cli/README.md).
 
 ## Test Corpus
 
@@ -778,53 +433,7 @@ The code was also checked by deliberately breaking it (a few dozen planted bugs 
 
 ### Corpus Checks
 
-They need the [test corpus](#test-corpus) (and some the backends built or the subsets made; see [Steps](#steps)), and run from any directory. Those that read the whole corpus take an optional list file first (default `test_corpus/files.txt`; paths relative to `test_corpus/third_party/`), and the tessellating ones a maximum file size in MB second, with a low default so a first run is quick; the committed logs used the values in the commands below. The longer ones print progress on standard error. Their timings vary widely with the machine and its power settings: the times quoted in this file and in `docs/` were measured on an Apple M4 Mac (10 cores: 4 performance, 6 efficiency) unless they name another host, and each log's first line is its host's (`host: ...`, from `scripts/host.ts`: CPU, cores and threads, memory, OS, Node, power state, load, and a fixed workload's speed on one thread and on all, which tells hosts, and one host's states, apart). `node scripts/host.ts` prints it for the machine at hand; record it with any timing. [`corpus_checks/README.md`](corpus_checks/README.md) has how to compare a run with its log.
-
-Several checks run together as a **round** share one mesh cache: `node corpus_checks/round.ts [--list <file>] [--max-mb <n>] [--out <dir>] <check> ...` empties `workdir/mesh-cache/`, then runs the checks in the order given, each with the list and size (default `test_corpus/files.txt`, 1000 MB) and `--max-old-space-size=12000`, its log in `workdir/round-<time>/<check>.log`. The checks that only consume meshes (`export_view`, `gltf_corpus`, `threejs_corpus`, `threemf_corpus`, `weld_survey`, `roundtrip_corpus`, `stepconv_corpus`, through `stepconv --cache`) mesh through it, so the round's first one meshes the corpus and the rest read its meshes, timeouts included, as a user's cache would; `stepconv_corpus`'s medium profile has entries of its own. The checks of meshing itself never use it, and a check run on its own meshes as before. The six consumers at the coarse profile take about 11 min as a round (2 of them the first, which meshes), and `stepconv_corpus` 9 more; with the cache, the seven took 30 min at the old settings where they took 52 one by one, their logs the same but for times.
-
-**Parsing and writing**
-
-- `parser_corpus.ts` parses every file and decodes every instance, tallies the diagnostics and decode errors, and checks each instance's attributes against the schema dictionaries (slot counts, derived slots, unknown entities). About 12 s: `node corpus_checks/parser_corpus.ts`
-- `parser_lenient_quotes.ts` lists the files and strings where the lenient end-of-string rule (a lone `'` ends a string only before `,` or `)`) reads differently from the strict one. About 4 s: `node corpus_checks/parser_lenient_quotes.ts`
-- `parser_bench.ts` measures scan and decode speed and the index's memory for the files it's given (paths relative to `test_corpus/third_party/`). Seconds: `node corpus_checks/parser_bench.ts gkv311-opencascade-dataset/step/Median_cx-fs01_bicycle.stp`
-- `writer_corpus.ts` parses every file, writes it, parses the output and compares every instance, the header and the DATA sections; then writes again (the bytes must be identical) and checks the fast path that copies instances' source bytes the same way. Expect 0 differences. About 1.5 min: `node corpus_checks/writer_corpus.ts`
-- `json_corpus.ts` takes every file through raw JSON and back (parse, JSON, load, Part 21, parse), comparing every instance at each step; it also checks that `JSON.parse` accepts the JSON, that writing it again gives the same bytes, and that NDJSON loads back the same. Expect 0 differences. About 1 min: `node corpus_checks/json_corpus.ts`
-- `number_kinds.ts` binds every integer and real to its schema slot and tallies what the schema says the slot holds (INTEGER, REAL, NUMBER, a SELECT, no context): context alone can't tell integers from reals, which is why raw JSON keeps the written form. About 1 min: `node corpus_checks/number_kinds.ts`
-
-**Schemas and binding**
-
-- `schema_corpus_check.ts`, the first dictionary check, with a crude tokenizer written before the parser existed; superseded by `parser_corpus.ts`, kept because `schema_xdict.ts` reads its log. About 7 s: `node corpus_checks/schema_corpus_check.ts > corpus_checks/schema_corpus_check.log`
-- `schema_xdict.ts` compares the four dictionaries' attribute layouts with AP242's, and looks up in AP242 the entities that log reports as unknown to a file's own schema. Under a second: `node corpus_checks/schema_xdict.ts corpus_checks/schema_corpus_check.log`
-- `bind_corpus.ts` binds every instance with value checks and tallies how instances bind and every diagnostic; it cross-checks each file's reverse references against its forward ones, and `instancesOf` against `isInstanceOf`. About 20 s: `node corpus_checks/bind_corpus.ts`
-
-**Semantics and import**
-
-- `semantic_corpus.ts` runs every semantic extractor on every file and tallies products, occurrences (and whether each got a placement), styles, layers, validation properties and diagnostics. About 5 s: `node corpus_checks/semantic_corpus.ts`
-- `products_occt.ts` checks product structure and placements against OCCT's assembly reader (`occt-import-js`): every B-rep vertex of every product instance, placed with our transforms, must be among OCCT's mesh vertices. Many minutes, since OCCT tessellates every file: `node corpus_checks/products_occt.ts test_corpus/files.txt 30`
-- `validation_occt.ts` compares the volume, area and centroid validation properties we extract with those computed from OCCT's meshes, for files with one root. Minutes: `node corpus_checks/validation_occt.ts test_corpus/files.txt 5`
-- `subset_corpus.ts` builds a subset for every shape representation the product structure reaches, as the importer does, and checks that it parses cleanly, matches its source instance for instance, and lacks only references dangling in the source. About 10 s: `node corpus_checks/subset_corpus.ts`
-- `import_corpus.ts` imports every file into a scene and checks it (`validate`, agreement with the semantic layer, every B-rep part's model holding items and without `validateBrep` errors), tallying parts, materials and layers; a second argument `none` skips the model checks. About 10 s: `node corpus_checks/import_corpus.ts`
-- `dangling_refs.ts` lists the importer's warnings of dangling references and the scan's references beyond the largest instance id, to compare with OCCT's "Unresolved Reference" messages. About 16 s: `node corpus_checks/dangling_refs.ts`
-
-**Tessellation**
-
-- `scene_occt.ts` checks the whole path (import, our OCCT backend, placement) against `occt-import-js`'s import of the same file: sampled vertices must lie on OCCT's surfaces, and sampled triangles must have OCCT's colours. About 4 min: `node corpus_checks/scene_occt.ts test_corpus/files.txt 5`
-- `backend_speed.ts` times tess-kerne and SMLib against OCCT as `stepconv` runs them: every file's brep parts through each backend's worker pool, back to back, with the defaults; it prints each backend's outcomes and run time, and, over the parts OCCT and another backend both mesh, the time and triangles of each by part size, then the slowest parts: `node --max-old-space-size=8192 corpus_checks/backend_speed.ts test_corpus/files.txt 1000`
-- `cache_check.ts` checks `tess-cache` with OCCT and SMLib over the subsets: every result read back from a new file store, and from a memory store, equals the backend's own; it times the backend alone and a first and second cached run. About 2 min: `node corpus_checks/cache_check.ts`
-- `native_route.ts` gives OCCT each B-rep part both ways the library can, the model built natively (`OcctTessellator({ route: 'native' })`) and written as STEP, and compares them face by face (ids, failures, triangles, OCCT's measures and validity, mesh area, orientation; curves and points by id; time), and, with the probe built (`build-probe.sh`), OCCT's points at the same parameters on every face and edge of the two routes' shapes before healing. `PLANT=angle`, `nudge` and `sense` plant bugs in the native route's model.
-- `smlib_occt.ts` runs every B-rep part's model through the SMLib backend and our OCCT backend (its native route), each in a worker pool, at the medium profile with measures, and compares them face by face: SMLib's status, faces missing or added, mesh and exact areas against OCCT's and both against the area oracle, faces facing opposite to OCCT's (told apart by which departs from the model face's normal), `faceFailures` on each side, the faces SMLib meshes again alone, each mesh's open model edges (edges of two or more meshed faces whose meshes don't meet along them, vertices matched exactly; against SMLib's own error for them), triangles and time (`SMLIB_TIMES=1`: SMLib's own build, tessellation and measure times), the builder's warnings. `FACES=<dir>` writes every problem face as a JSON line (where, its problems, its surface and edge-curve kinds, both backends' mesh and exact areas and the oracle's), for sorting failures into causes. About 12 min: `SMLIB_TIMES=1 node --max-old-space-size=8192 corpus_checks/smlib_occt.ts test_corpus/files.txt 1000`
-- `weld_survey.ts` welds every part's mesh by position (exactly, and within two tolerances), drops degenerate triangles, and classifies each mesh as closed, open, misoriented or non-manifold (3MF's rules for solids), split by whether the B-rep has free edges. About 4.5 min: `node --max-old-space-size=8192 corpus_checks/weld_survey.ts test_corpus/files.txt 1000`
-
-**Export**
-
-- `export_view.ts` checks the export view against `partInstances` for every file: each drawable part instance once at its path, world transforms with the mesh's origin, visibility, default materials, every triangle with the material the scene resolves for its face, equal instances sharing a look. About 3 min: `node corpus_checks/export_view.ts test_corpus/files.txt 1000`
-- `roundtrip_corpus.ts` exports every file with extras as three.js JSON, as GLB (uncompressed, Draco, meshopt, instanced) and as 3MF (an item per placed part, and components), reads each back with `threejs-import`, `gltf-import` and `3mf-import`, and compares it with what was written (`viewDifferences`: placements, names, visibility, every triangle's world corners, face id and colour, every edge, curve and point; lossless forms to 1e-4 mm, the codecs within their step, instancing within float32 rounding, 3MF without lines and within its float32 text); `PLANT=` perturbs the imported scenes to show it fails. About 31 min: `node --max-old-space-size=12000 corpus_checks/roundtrip_corpus.ts test_corpus/files.txt 1000`
-- `threejs_corpus.ts` exports every file to three.js JSON with edges, curves and extras, loads it with `THREE.ObjectLoader` and compares it with the export view: objects in tree order, world matrices, index counts, every triangle's colour and opacity. About 3.5 min: `node --max-old-space-size=8192 corpus_checks/threejs_corpus.ts test_corpus/files.txt 1000`
-- `gltf_corpus.ts` exports every file as GLB with edges, curves, hidden instances and extras, uncompressed, validates it with the Khronos glTF-Validator (errors are problems), reads it back with glTF-Transform and compares it with the export view: a node per placed part in tree order, visibility, world matrices, triangles and colours, one mesh per look. It also writes each file with Draco and with meshopt and compares the decoded triangles with the view, face by face (Draco's by `_FACE`, meshopt's by range) within what quantization allows, and every line and point vertex; and with instancing, every placement as a tree node or an instance at its world matrix, and no empty nodes. About 4 min: `node --max-old-space-size=8192 corpus_checks/gltf_corpus.ts test_corpus/files.txt 1000`
-- `threemf_corpus.ts` exports every file as 3MF (open meshes as surfaces, hidden instances kept), reads it back with lib3mf in strict mode and compares it with the export view: an item per placed part at its world transform, each object's type against lib3mf's manifold check and its volume's sign, every triangle's corners and colour; and the assembly form composed to the same objects and transforms. About 5.5 min: `node --max-old-space-size=8192 corpus_checks/threemf_corpus.ts test_corpus/files.txt 1000`
-- `stepconv_corpus.ts` runs `stepconv` with its defaults on every file in each format, in process, and spawns the command for a sample (third argument, default 20 files), reading each output back with its format's tools (glTF through the Draco decoder) and comparing it with the export view (part names and triangle counts in tree order, and no extras); the command's outputs must be byte-identical to the in-process ones. About 20 min: `node --max-old-space-size=8192 corpus_checks/stepconv_corpus.ts test_corpus/files.txt 1000`
-- `unit_scale.ts` reads every file twice, the second time with its length unit changed in its text, and holds every B-rep model, origin, mesh and placement to an oracle of what's a length ([cad-brep's README](packages/cad-brep/README.md#lengths)): the check that the scene is millimetres whatever the file's unit.
-- `step_roundtrip.ts` takes every file through `exportStep` (AP242, or `SCHEMA=ap214`; `UNIT=` another unit than the source's) and reads it back, binding the written file with every value checked, in three layers: (1) the scenes (every placed part's path, names, world transform, visibility and face colours; every model, table by table); (2) OCCT (`occt-import-js`) on the written file: every placed B-rep vertex where our transforms put it, every mesh's face colours ours, and its reading of the original compared, told apart where OCCT reads that otherwise than we do; and OCCT's points on every face's surface and every edge's curve at the same parameters from both files (`kerne-occt`'s probe, `build-probe.sh`); (3) the area oracle on both files, face by face. `PLANT=move|colour|angle` plants a bug in about one file in 10, which the layers must see. About 5 min: `node --max-old-space-size=12000 corpus_checks/step_roundtrip.ts test_corpus/files.txt 1000`
+Scripts that run kerne against the real-world corpus, each with its committed log: what each checks, how long it takes, and how to run them, alone, several files at once, or as a round sharing one mesh cache, is in [`corpus_checks/README.md`](corpus_checks/README.md). They need the [test corpus](#test-corpus) (and some the backends built; see [Steps](#steps)). The usual form: `node --max-old-space-size=8192 corpus_checks/<check>.ts test_corpus/files.txt 1000` (the list, then the maximum file size in MB); several in a round: `node corpus_checks/round.ts <check> ...`.
 
 ## Roadmap
 
