@@ -1,6 +1,6 @@
 // Where models come from: a URL (the dev server's /content/, the same server, or another that allows CORS), or local
 // files, picked with the File System Access API where the browser has it (desktop Chrome, in a secure context) and an
-// <input type="file"> elsewhere, or dropped on the page (docs/viewer.md). No copy of a file is kept: a local file as
+// <input type="file"> elsewhere, or dropped on the page (docs/dev-notes.md). No copy of a file is kept: a local file as
 // its File (read from disk again when needed), a URL fetched again, each checked against the SHA-256 it had when it
 // loaded (readAgain). No file system handles are stored. Models
 // below the content root (content/ beside the page: the dev server's /content/, and the demo models in a deployment)

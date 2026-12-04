@@ -1,4 +1,4 @@
-// The model worker: models imported, healed, meshed and exported off the page's thread (docs/viewer.md), by
+// The model worker: models imported, healed, meshed and exported off the page's thread (docs/dev-notes.md), by
 // loadModelIn (model-load.ts), its tessellation pool's workers nested in this one. Draco's decoder (for glTF) is given
 // its WebAssembly by URL, as Vite bundles it. One load at a time; a newer one (or a cancel) stops the last's meshing
 // (and the next load starts a new pool, as after clearing the cache from the page). Messages in: load, remesh (the
