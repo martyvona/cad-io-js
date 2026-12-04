@@ -415,6 +415,7 @@ struct EdgeMesh::Impl {
     bool projected = false;              // its p-curve projected from its edge's curve (the model gives none)
     double projectedTol = 0;             // the 3D distance its projection was made within
     bool loose = false;                  // projected at its edge's tolerance, not the tight one (EdgeMesh::loosen)
+    int counted = -1;                    // a projected use's bucket in ProjectionCounts (0 withinMesh, 1 pastTight)
     bool atVertex[2] = {false, false};   // a projected use's vertices' feet (its edge's start, end), where found
     int seamDir = -1;                    // a projected use on a seam in u (0) or v (1), its copy by the rule
     Vec2 vertexUv[2];
@@ -703,14 +704,14 @@ struct EdgeMesh::Impl {
    * ways along B: up to a point at one of A's in 3D (their vertex: an anchor, kept, offset 0 there), or to the first
    * point of B left of A's polyline (the face's side, the loops counterclockwise) whose segment outwards meets none of
    * A's (a clean end, kept, offset there the less of half its distance from A's polyline and the run's widest). B's
-   * points between are laid on A's polyline in (u, v) at their own feet, made monotone from one end's foot to the
-   * other's, and stepped left of it by the offset varying linearly between the ends', their 3D points kept. All or
-   * nothing: every moved point of B within the tolerance of A in 3D, the surface at each new (u, v) within it of its
-   * point, and B's new segments meeting none of the loops'.
+   * points between are laid on A's polyline in (u, v) at their own feet by 3D distance, made monotone from one end's
+   * foot to the other's, and stepped left of it by the offset varying linearly between the ends', their 3D points
+   * kept. All or nothing: every moved point of B within `within` of A in 3D, the surface at each new (u, v) within
+   * it of its point, and B's new segments meeting none of the loops'.
    */
-  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib) const {
+  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib,
+    double within) const {
     const Face& F = faces[f];
-    const double within = tols.face(f);
     std::vector<BoundaryPoint>&LA = loops[la], &LB = loops[lb];
     const size_t ka = LA.size(), kb = LB.size();
     const int ea = LA[(ia + 1) % ka].edgeIndex, eb = LB[(ib + 1) % kb].edgeIndex;
@@ -736,21 +737,36 @@ struct EdgeMesh::Impl {
     if (chain.size() < 2) return false;
     std::vector<double> at(chain.size(), 0);
     for (size_t c = 1; c < chain.size(); c++) at[c] = at[c - 1] + norm(LA[chain[c]].uv - LA[chain[c - 1]].uv);
-    // (The nearest point of A's polyline to q in (u, v): its arc length, distance, which side (orient2d's sign).)
+    // (A point of A's polyline: its arc length in (u, v), q's distance from it in (u, v), which side of A q lies
+    // (orient2d's sign).)
     struct Foot {
       double s = 0, d = kInf;
       int side = 0;
     };
-    auto foot = [&](Vec2 q) {
+    // (q's foot: the nearest in (u, v); with p3, q's 3D point, the nearest by 3D distance, at that segment's fraction
+    // in (u, v), as a run's points and its ends are placed. The (u, v) metric can be far from the surface's: on a
+    // sliver a unit of u spans the face's length and one of v its width, so the nearest in (u, v) can lie along the
+    // length, its surface point past the tolerance from q's (LMP1 #1039840).)
+    auto foot = [&](Vec2 q, const Vec3* p3 = nullptr) {
       Foot best;
+      double best3 = kInf;
       for (size_t c = 0; c + 1 < chain.size(); c++) {
         const Vec2 a = LA[chain[c]].uv, b = LA[chain[c + 1]].uv, ab = b - a;
-        const double l2 = dot(ab, ab), t = l2 > 0 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0;
-        const double d = norm(q - (a + t * ab));
-        if (d < best.d) {
-          const double o = cadgeom::orient2d(a, b, q);
-          best = {at[c] + t * (at[c + 1] - at[c]), d, o > 0 ? 1 : o < 0 ? -1 : 0};
+        double t;
+        if (p3) {
+          const Vec3 a3 = LA[chain[c]].point, ab3 = LA[chain[c + 1]].point - a3;
+          const double m2 = dot(ab3, ab3);
+          t = m2 > 0 ? std::clamp(dot(*p3 - a3, ab3) / m2, 0.0, 1.0) : 0;
+          const double d3 = norm(*p3 - (a3 + t * ab3));
+          if (!(d3 < best3)) continue;
+          best3 = d3;
+        } else {
+          const double l2 = dot(ab, ab);
+          t = l2 > 0 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0;
+          if (!(norm(q - (a + t * ab)) < best.d)) continue;
         }
+        const double d = norm(q - (a + t * ab)), o = cadgeom::orient2d(a, b, q);
+        best = {at[c] + t * (at[c + 1] - at[c]), d, o > 0 ? 1 : o < 0 ? -1 : 0};
       }
       return best;
     };
@@ -807,12 +823,13 @@ struct EdgeMesh::Impl {
     if (run.empty()) return false;
     // (Each moved point at its own foot on A's polyline, made monotone from e0's to e1's; the offset at an anchor 0,
     // at a clean end the least of its own distance's half and the run's widest distance from A.)
-    const double s0 = foot(LB[e0.at].uv).s, s1 = foot(LB[e1.at].uv).s, dir = s1 > s0 ? 1 : -1;
+    const double s0 = foot(LB[e0.at].uv, &LB[e0.at].point).s, s1 = foot(LB[e1.at].uv, &LB[e1.at].point).s;
+    const double dir = s1 > s0 ? 1 : -1;
     if (!(s1 != s0)) return false;
     double wide = 0;
     std::vector<double> place(run.size());
     for (size_t r = 0; r < run.size(); r++) {
-      const Foot fr = foot(LB[run[r]].uv);
+      const Foot fr = foot(LB[run[r]].uv, &LB[run[r]].point);
       wide = std::max(wide, fr.d), place[r] = fr.s;
     }
     const double step = 1e-9 * std::fabs(s1 - s0);
@@ -857,13 +874,13 @@ struct EdgeMesh::Impl {
 
   /**
    * Face f's loops' touches uncrossed, counted: where two segments of two model edges' uses cross in (u, v) while
-   * the curves there stay within the face's tolerance of each other in 3D (their chords' points at the crossing X
-   * within it, apart, and each on the face's side of the other: not crossing in 3D), a chord's crossing where the
-   * curves only touch (LMP1 #172719's #1057813: two edges leaving a vertex
-   * tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no split mends a crossing
-   * closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
+   * the curves there stay within the tolerance of each other in 3D (the larger of the face's and the two edges': a
+   * moved point is its edge's; their chords' points at the crossing X within it, apart, and each on the face's side
+   * of the other: not crossing in 3D), a chord's crossing where the curves only touch (LMP1 #172719's #1057813: two
+   * edges leaving a vertex tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no
+   * split mends a crossing closer than the chords' sag). One of the four ends, p, is moved along its own segment to just past X towards
    * that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one nearest X of those
-   * where the surface at the new (u, v) is within the tolerance of p's point (as repairFolds) and neither of p's new
+   * where the surface at the new (u, v) is within that tolerance of p's point (as repairFolds) and neither of p's new
    * segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves to p's other
    * segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to four passes,
    * until none is left.
@@ -910,7 +927,9 @@ struct EdgeMesh::Impl {
           const Vec2 X = A0 + sa * (A1 - A0);
           const Vec3 pa = LA[S->i].point + sa * (LA[a1].point - LA[S->i].point);
           const Vec3 pb = LB[T->i].point + sb * (LB[b1].point - LB[T->i].point);
-          if (!(norm(pa - pb) <= within)) continue;
+          // (Within the larger of the face's tolerance and its two edges': each moved point is its edge's.)
+          const double near = std::max({within, edgeTolerance(LA[a1].edgeIndex), edgeTolerance(LB[b1].edgeIndex)});
+          if (!(norm(pa - pb) <= near)) continue;
           // (A touch, not a crossing: in 3D the chords at X apart past rounding (kTouchApart), each on the other's
           // side of the face (n x t, n the surface's S_u x S_v, t the chord's direction in its loop's order), as in
           // (u, v) the loops have it; where the curves cross in 3D, or meet at X, it's a crossing, the splits' or a
@@ -942,7 +961,7 @@ struct EdgeMesh::Impl {
             if (!(dp > 0 && dq > 0) || !(dp < bestD)) continue;
             const Vec2 to = X + (1e-3 * dp / dq) * (q.uv - X);
             SurfacePoint sp;
-            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= within)) continue;
+            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= near)) continue;
             const size_t k = L.size(), ip = ends[e].at;
             const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
             bool clear = true;
@@ -956,7 +975,8 @@ struct EdgeMesh::Impl {
           }
           if (best < 0) {
             // (No one end: B's run, else A's, moved.)
-            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i) || moveRun(f, loops, T->loop, T->i, S->loop, S->i))
+            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i, near) ||
+              moveRun(f, loops, T->loop, T->i, S->loop, S->i, near))
               n++, moved++;
             continue;
           }
@@ -985,6 +1005,9 @@ struct EdgeMesh::Impl {
     }
     return C.pcurve->eval(t, 0, q);
   }
+
+  /** A model edge's tolerance (Tolerances::edge), 0 for a pseudo-edge or none. */
+  double edgeTolerance(int e) const { return e >= 0 && e < nModel ? tols.edge(e) : 0; }
 
   /** The singularity (pole or apex) at 3D point p, or -1. */
   int poleAt(int f, Vec3 p) const {
@@ -1846,10 +1869,11 @@ struct EdgeMesh::Impl {
       p = projectCurve(*E.curve, r, *faces[C.face].s, edgeTol, &ends, &source);
       ok = p.status == Status::ok && !p.pieces.empty();
       madeAt = edgeTol;
-      if (ok) projections.atEdgeTolerance++;
-    } else if (ok) {
-      projections.withinMesh++;
     }
+    // (A use projected again, EdgeMesh::loosen's, leaves the bucket it was counted in: only a projected one is.)
+    int* const bucket[2] = {&projections.withinMesh, &projections.pastTight};
+    if (C.counted >= 0) (*bucket[C.counted])--, C.counted = -1;
+    if (ok) C.counted = madeAt > tight ? 1 : 0, (*bucket[C.counted])++;
     // (A curve far off the surface, by the projection's measure, is placed on its feet's p-curve where the
     // projection gives one: inverting each of its samples, a global search each, finds only that it is far off
     // (bug29979 #174483's edge #417105, 200 mm off face #279826's B-spline, 730 samples at 0.5 s each). Within

@@ -150,11 +150,12 @@ struct CoedgeSamples {
 
 /**
  * The uses without p-curves whose edges have 3D curves, by how they were sampled: through a projection within 0.05
- * x the deflection of their feet, through one at the edge's tolerance (the curve farther off its surface than
- * that), or by inversion (no projection ok).
+ * x the deflection of their feet (the tight tolerance), through one made within more than that (fitted near the
+ * feet past it, the curve farther off its surface, or at the edge's tolerance), or by inversion (no projection ok).
+ * Each use once, as it was last projected (EdgeMesh::loosen's again).
  */
 struct ProjectionCounts {
-  int withinMesh = 0, atEdgeTolerance = 0, byInversion = 0;
+  int withinMesh = 0, pastTight = 0, byInversion = 0;
   /** Of those placed, how many lay far off their surface (past offSurfaceLimit), on their feet's p-curve. */
   int farOff = 0;
 };

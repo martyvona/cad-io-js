@@ -1608,10 +1608,13 @@ TEST_CASE("a curve's break at an end's point within rounding is that point: no s
   CHECK(em.face(0).status == cadgeom::Status::ok);
 }
 
-TEST_CASE("a projected use's inside samples at their points' feet, not the p-curve's: at the edge's tolerance or not") {
+TEST_CASE("a projected use's inside samples at their points' feet, not the p-curve's: past the tight tolerance or "
+  "not, counted so") {
   // coarseProjection's bottom edge, 0.004 off its cylinder under a tolerance of 0.01: fitted at the mesh's (5e-4),
   // its p-curve ok within the edge's, its samples polished to the feet, (atan2(y, x), z). fineProjection's, 1e-4 off,
-  // within the mesh's tolerance: polished the same. Neither falls back to a fit at the edge's tolerance.
+  // within the mesh's tolerance: polished the same. The first's three uses off the surface past the tight tolerance
+  // (the bottom and the sides, which end at its ends) counted as made past it, the second's none; loosened (fitted
+  // again at the edge's tolerance) those three move no count, and none of the second's is refitted.
   for (const char* name : {"coarseProjection", "fineProjection"}) {
     cadgeom::Model m = load(name);
     REQUIRE(m.ok());
@@ -1630,10 +1633,28 @@ TEST_CASE("a projected use's inside samples at their points' feet, not the p-cur
     if (!(worst <= 1e-9)) std::printf("  %s: a sample %.3g from its foot\n", name, worst);
     CHECK(worst <= 1e-9);
     CHECK(em.face(0).status == cadgeom::Status::ok);
+    const bool coarse = std::string(name) == "coarseProjection";
     const ProjectionCounts& pc = em.projections();
-    CHECK(pc.atEdgeTolerance == 0);
-    CHECK(pc.withinMesh > 0);
+    const int uses = pc.withinMesh + pc.pastTight + pc.byInversion;
+    CHECK_EQ(pc.pastTight, coarse ? 3 : 0);
+    CHECK_EQ(pc.byInversion, 0);
+    CHECK(uses > 0);
+    CHECK_EQ(em.loosen(0), coarse ? 3 : 0);
+    CHECK_EQ(em.loosen(0), 0);
+    CHECK_EQ(pc.pastTight, coarse ? 3 : 0);
+    CHECK_EQ(pc.withinMesh + pc.pastTight + pc.byInversion, uses);
   }
+  // farProjection's bottom, 0.05 off (5 x its tolerance): no projection ok, by inversion, with the sides that end at
+  // its ends; the top projected within the tight tolerance.
+  cadgeom::Model m = load("farProjection");
+  REQUIRE(m.ok());
+  EdgeOptions o;
+  o.deflection = 0.01;
+  EdgeMesh em(m, o);
+  const ProjectionCounts& pc = em.projections();
+  CHECK_EQ(pc.byInversion, 3);
+  CHECK_EQ(pc.withinMesh, 1);
+  CHECK_EQ(pc.pastTight, 0);
 }
 
 TEST_CASE("a use's given p-curve a whole period off its surface's own range, the surface closed in fact: used") {
