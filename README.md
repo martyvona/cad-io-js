@@ -97,7 +97,7 @@ None of these comes with the repository. `source env.sh` (below) checks every on
 | CMake | 3.10+ | configuring the OCCT build |
 | make | any | building OCCT |
 | Emscripten (emsdk) | 6.0.12 exactly, fetched | compiling OCCT, SMLib, our wrappers and our own C++ to WebAssembly; it brings its own clang, so the OCCT build needs no other C++ compiler. Not installed on the system: `scripts/fetch-emsdk.sh` installs the pinned emsdk and Emscripten into `third_party/emsdk/` (about 1.7 GB), which `env.sh` and the build scripts use whatever `emcc` the shell has |
-| a C/C++ toolchain for the host (Xcode command-line tools, or gcc) | any | the C++ tests run natively (`build.sh test` in `cad-geom`, `cad-oracle` and `tess-kerne`, under AddressSanitizer and UBSan), SMLib's native build (`T=native`), and the optional native test of the `VBernstein` patch (`packages/kerne-occt/occt_overlay/test/table_test.cpp`) |
+| a C/C++ toolchain for the host (Xcode command-line tools, or gcc) | any | `npm test`, which builds the C++ tests of `cad-geom`, `cad-oracle` and `tess-kerne` to run natively (under AddressSanitizer and UBSan), SMLib's native build (`T=native`), and the optional native test of the `VBernstein` patch (`packages/kerne-occt/occt_overlay/test/table_test.cpp`) |
 | python3 with `venv` | 3.8+, optional | extracting the JT, QIF and IGES specifications' text; the `VBernstein` patch's tests |
 | Typst | 0.15.1, fetched | `scripts/md2pdf.sh` (PDFs of the Markdown documents); not installed on the system: `scripts/fetch-typst.sh` fetches the official binary and the Typst packages it uses, pinned and checksummed, into `third_party/typst/` (`md2pdf.sh` does so itself on first use) |
 
@@ -121,9 +121,11 @@ packages/kerne-smlib/build.sh         # the SMLib backend, linked: packages/kern
 packages/cad-geom/build.sh module    # the interrogation core: packages/cad-geom/dist/cad_geom.{mjs,wasm} (test: C++ tests)
 packages/tess-kerne/build.sh module  # our tessellator, the default backend: packages/tess-kerne/dist/tess_kerne.{mjs,wasm}
 packages/cad-oracle/build.sh module  # exact measures: packages/cad-oracle/dist/cad_oracle.{mjs,wasm} (test: C++ tests)
-npm test                             # the package tests
+npm test                             # the C++ test binaries built (if changed), then the package tests
 npm run typecheck
 ```
+
+Every build script does nothing when what it builds is current, its inputs' contents unchanged since it was built (`scripts/check-dist.ts` keeps the records; `FORCE=1` rebuilds), so running them all again after a pull rebuilds only what the pull changed.
 
 Then the tools run as commands: `stepconv model.step -o model.glb`. `npm install` links them into `node_modules/.bin`, which `env.sh` puts on your `PATH` (at its end, so the dev dependencies' tools there, such as `tsc`, don't shadow ones you have installed). Without `env.sh`, run them as `npx stepconv ...` from inside the repository, or as `node packages/kerne-cli/bin/stepconv.ts ...`. The parser, importer, scene and exporters need none of the native builds; only tessellation does (one backend is enough: `stepconv -b occt --fallback none` with OCCT alone, without tess-kerne and SMLib, the defaults otherwise); healing and the exact measures need `cad-geom`'s and `cad-oracle`'s modules.
 
