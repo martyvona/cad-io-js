@@ -13,7 +13,6 @@
 ../models/onshape/FireSpokeViralSphere.step
 ../models/onshape/Iron.step
 ../models/onshape/Kuka.step
-../models/onshape/LMP1.step
 ../models/onshape/LMP1.stpZ
 ../models/onshape/LaPavoni.step
 ../models/onshape/VW.step
