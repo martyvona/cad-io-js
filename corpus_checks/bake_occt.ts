@@ -1,16 +1,17 @@
-// The builder's baking of transforms (docs/brep-reference.md) against OCCT, over the corpus: each part's model baked at
-// three similarities (a mirror; a turn, a scale of 2.5 and a move; a mirror, a turn and a scale of 0.3), each meshed by
-// our OCCT backend (the native route) and compared, face by face, with OCCT's mesh of the model as it is, mapped by the
-// transform: OCCT's measured area times s^2 (within 1e-6, its own precision), validity, the mesh's area-weighted mean
-// normal times Q and centroid through T, whether both meshed it. Faces of loose geometry are counted apart: OCCT
-// ignores a loose face's sense, and a loose surface has none, so a mirror may show them the other way round. OCCT isn't
-// scale-invariant, so the scaled transforms' meshes differ a little on some faces (counted). Under the mirror, OCCT's
-// own meshing differs on two models, not the bake (whose normals there are Q times the original's at every face): the
-// s1 head back (all its exports), where OCCT meshes a sphere face of the model as it is over three times its area and
-// turns its shell over, while the mirrored copy meshes as its geometry says; and Checking_Fixture_Clamping.STEP #5594,
-// where OCCT meshes two faces short of its own measured area, less short mirrored, and judges two faces' validity by
-// handedness. Planted bugs, in about every 10th part's mirror: PLANT=move bakes it 1% of its size off, PLANT=scale at a
-// scale 0.1% off; each must be seen. (A face turned over in a shell isn't: OCCT's healing orients closed shells.)
+// The builder's baking of transforms (packages/cad-brep/README.md, "Transforms") against OCCT, over the corpus: each
+// part's model baked at three similarities (a mirror; a turn, a scale of 2.5 and a move; a mirror, a turn and a scale
+// of 0.3), each meshed by our OCCT backend (the native route) and compared, face by face, with OCCT's mesh of the model
+// as it is, mapped by the transform: OCCT's measured area times s^2 (within 1e-6, its own precision), validity, the
+// mesh's area-weighted mean normal times Q and centroid through T, whether both meshed it. Faces of loose geometry are
+// counted apart: OCCT ignores a loose face's sense, and a loose surface has none, so a mirror may show them the other
+// way round. OCCT isn't scale-invariant, so the scaled transforms' meshes differ a little on some faces (counted).
+// Under the mirror, OCCT's own meshing differs on two models, not the bake (whose normals there are Q times the
+// original's at every face): the s1 head back (all its exports), where OCCT meshes a sphere face of the model as it is
+// over three times its area and turns its shell over, while the mirrored copy meshes as its geometry says; and
+// Checking_Fixture_Clamping.STEP #5594, where OCCT meshes two faces short of its own measured area, less short
+// mirrored, and judges two faces' validity by handedness. Planted bugs, in about every 10th part's mirror: PLANT=move
+// bakes it 1% of its size off, PLANT=scale at a scale 0.1% off; each must be seen. (A face turned over in a shell
+// isn't: OCCT's healing orients closed shells.)
 // Several files at once (runner.ts), each child with its own OCCT; the log as from one process.
 // Usage: node --max-old-space-size=8192 corpus_checks/bake_occt.ts [file-list.txt] [max MB, default 3]
 import fs from 'node:fs';

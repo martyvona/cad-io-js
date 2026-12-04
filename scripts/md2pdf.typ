@@ -46,7 +46,7 @@
   wide(block(fill: luma(245), inset: 6pt, radius: 2pt, width: 100%, it))
 }
 
-// Images from an `icons/` directory are glyphs in the text (docs/brep-reference.md's geometry icons), a line high on
+// Images from an `icons/` directory are glyphs in the text (the geometry icons in docs/icons/), a line high on
 // the baseline; others blocks, as cmarker places them.
 #let picture(path, ..args) = {
   let file = if path.starts-with("/") { path } else { dir + path }

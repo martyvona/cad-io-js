@@ -1,8 +1,8 @@
 // Lengths in millimetres over the corpus: every file imported as it is and again with its length unit changed in its
 // text (millimetres to centimetres, else centimetres to millimetres, else metres to kilometres: the same numbers, every
 // length then k = 10, 0.1 or 1000 times as long), and the two scenes compared against an oracle of their own
-// (packages/step-import/test/unit-oracle.ts, written from docs/brep-reference.md's list of what's a length, not from
-// step-import): in every B-rep model each real times k where it's a length, the same where it isn't (directions,
+// (packages/step-import/test/unit-oracle.ts, written from packages/cad-brep/README.md's list of what's a length, not
+// from step-import): in every B-rep model each real times k where it's a length, the same where it isn't (directions,
 // angles, knots, weights, parameters), a p-curve's coordinates times its surface's factors (k on a length parameter: a
 // plane's u and v, a cylinder's and cone's v; a 2D line by its direction times its magnitude); ints and ids the same (a
 // length within 1e-12 of the model's size, though not its own last bits, counted apart: rounding in values the builder

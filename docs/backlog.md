@@ -14,7 +14,7 @@ Known work not yet scheduled. What is planned, in order, is the README's Roadmap
 
 The research behind these is in [`file_format_research.md`](file_format_research.md).
 
-- **OCCT BREP and FreeCAD**, import and export through the B-rep model: our BREP parser into the model, BREP written by our own writer or by OCCT after the native builder (`brep-model.md`, Exporters); OCCT documents (`.xbf`) with them; then QIF; IGES's MSBO form if IGES is taken up.
+- **OCCT BREP and FreeCAD**, import and export through the B-rep model: our BREP parser into the model, BREP written by our own writer or by OCCT after the native builder (file_format_research.md, "OCCT BREP"); OCCT documents (`.xbf`) with them; then QIF; IGES's MSBO form if IGES is taken up.
 - **Exporting STL and OBJ** (the mesh helpers are there).
 
 ## Geometry and tessellation

@@ -1,4 +1,4 @@
-// The native builder (docs/brep-model.md, phase 7): a part's cad-brep buffer (cad_brep.h) as OCCT shapes, built through
+// The native builder (docs/dev-notes.md): a part's cad-brep buffer (cad_brep.h) as OCCT shapes, built through
 // OCCT's public API (Geom, BRep_Builder), for the wrapper to heal and mesh as it does what its STEP reader makes.
 // Provenance (docs/licensing.md): written from ISO 10303-42's parameterizations (as cad-brep's evaluators implement
 // them, packages/cad-brep/src/geometry.ts) and OCCT's API documentation (its headers); what OCCT's STEP translator
@@ -19,7 +19,7 @@
 //     used forward: no senses); a face against its surface (same_sense false) is built with its wires reversed, then
 //     reversed itself, so its outer wire runs counter-clockwise about the face's normal as Part 42 has it.
 //   - Edges, loops and p-curves as the translator makes them (edge(), edgeLoop(), vertexLoop()); the model has no
-//     degenerate edges or poly loops (docs/brep-reference.md, "The canonical model"): healing adds its own degenerate
+//     degenerate edges or poly loops (cad-brep's README.md, "The canonical model"): healing adds its own degenerate
 //     edges where a wire needs one, as it does for the same model written as STEP.
 //   - Tolerances: a vertex's the model's, else 1e-7, edges and faces 1e-7, vertices raised to their distances from
 //     their edges' curves (as the STEP translator builds); the part's uncertainty is healing's tolerance and the

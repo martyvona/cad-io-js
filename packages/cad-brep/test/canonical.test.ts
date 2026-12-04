@@ -1,4 +1,4 @@
-// The builder's canonical topology (docs/brep-reference.md, "The canonical model"): each rule on a model built in a
+// The builder's canonical topology (README.md, "The canonical model"): each rule on a model built in a
 // source's forms, against what the rule says the rows become; the result valid, and itself again when built anew.
 
 import assert from 'node:assert/strict';

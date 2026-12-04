@@ -1,8 +1,8 @@
-// Rigid placements (docs/brep-model.md): every occurrence's and part reference's transform a rotation and a
+// Rigid placements (docs/dev-notes.md): every occurrence's and part reference's transform a rotation and a
 // translation. Each placement's stretch (a mirror, a scale, a shear: the polar decomposition's) is baked into what it
 // places: a component copied per distinct stretch reaching it (its own placements then take the stretch in turn), a
 // part per distinct stretch at its references, its meshes exactly and its B-rep where the stretch is a similarity (a
-// mirror, an even scale; docs/brep-reference.md, "Transforms"). Placements that are rotations to the precision of the
+// mirror, an even scale; cad-brep's README.md, "Transforms"). Placements that are rotations to the precision of the
 // data (TRANSFORM_TOLERANCE) are left as they are: no copies for rounding.
 
 import { faceOutlines, rowCount, transformBrep } from '@ncotb/cad-brep';
