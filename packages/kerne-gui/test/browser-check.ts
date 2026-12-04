@@ -544,7 +544,7 @@ await check('tree spinners', async () => {
 // Replacing a model while it's meshing: the bicycle's meshing is cancelled once it has begun (its load ends at
 // once: the workers are stopped), the GLB shown alone, and STEP meshes again after (a new pool), from the cache (the
 // assembly was meshed above); and with OCCT, then SMLib, when that's the backend chosen.
-// Zooming while a model loads (docs/viewer.md): the bicycle, meshed without the cache, is fitted to its
+// Zooming while a model loads (docs/dev-notes.md): the bicycle, meshed without the cache, is fitted to its
 // estimated sphere before its first mesh is drawn, then only zooms out, at most once a second, ending fitted to all
 // that loaded; zoom all then fits the sphere made from the meshes. Moving the view stops it.
 await check('zoom while loading', async () => {
@@ -6963,9 +6963,8 @@ await check('auto hide and select all', async () => {
     JSON.stringify(a.detailParents) === JSON.stringify(a.shownPaths), `detail: ${j}`);
   return undefined;
 });
-// About... (File): the authors, Marsette Vona first; the license; the repository's link; in a build, licenses.md's
-// and the README's and STEP tutorial's PDFs, which are there; no model open, or the model's file, objects and
-// triangles.
+// About... (File): the authors, Marsette Vona first; the license; the repository's link; in a build, licenses.md's,
+// which is there; no links to PDFs; no model open, or the model's file, objects and triangles.
 await check('about', async () => {
   const about = (query: string) => page(query, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
@@ -6977,21 +6976,16 @@ await check('about', async () => {
       href: a.href, target: a.target, rel: a.rel }));
     const licenses = links.find((l) => /licenses\.md$/.test(l.href));
     const status = licenses ? (await fetch(licenses.href)).status : undefined;
-    const pdfs = links.filter((l) => /\.pdf$/.test(l.href));
-    const pdf = pdfs.length ? await Promise.all(pdfs.map((l) => fetch(l.href).then(async (r) => ({
-      name: l.href.split('/').pop(), status: r.status,
-      magic: new TextDecoder().decode((await r.arrayBuffer()).slice(0, 5)) })))) : undefined;
-    const pdfLine = [...d.querySelectorAll('p')].find((p) => p.querySelector('a[href$=".pdf"]'))?.textContent;
     // (The line saying the server has another version hidden, as it hasn't: the update badge check.)
     const text = [...d.querySelectorAll(':is(h2, p, table, .buttons):not([hidden])')].map((e) => e.textContent)
       .join('');
     const rows = [...d.querySelectorAll('tr')].map((r) => [...r.cells].map((c) => c.textContent));
     d.querySelector('.buttons button').click();
     await new Promise((res) => setTimeout(res, 100));
-    return { title: d.querySelector('h2').textContent, text, links, status, pdf, pdfLine, closed: !d.isConnected, rows,
+    return { title: d.querySelector('h2').textContent, text, links, status, closed: !d.isConnected, rows,
       triangles: viewer.stats()?.triangles, folders: ui.gui.foldersRecursive().map((f) => f._title) };
   })()`) as Promise<{ after: { title: string; text: string; links: { href: string; target: string; rel: string }[];
-    status?: number; pdf?: { name: string; status: number; magic: string }[]; pdfLine?: string; closed: boolean;
+    status?: number; closed: boolean;
     rows: string[][]; triangles?: number; folders: string[] } }>;
   const a = (await about('?check')).after;
   const m = (await about(`?url=${encodeURIComponent('/content/as1.stp')}&check`)).after;
@@ -7004,9 +6998,7 @@ await check('about', async () => {
   expect(a.links.some((l) => l.href === 'https://github.com/ncotb/kerne') &&
     a.links.every((l) => l.target === '_blank' && l.rel === 'noopener'), `the links: ${j}`);
   expect(base === '/' ? a.status === undefined : a.status === 200, `licenses.md (a build's only): ${j}`);
-  expect(base === '/' ? a.pdf === undefined : a.pdfLine === 'PDF documentation and STEP tutorial.' &&
-    JSON.stringify(a.pdf?.map((p) => p.name)) === '["README.pdf","step_tutorial.pdf"]' &&
-    a.pdf!.every((p) => p.status === 200 && p.magic === '%PDF-'), `the PDFs (a build's only): ${j}`);
+  expect(!a.links.some((l) => /\.pdf$/.test(l.href)), `no PDFs: ${j}`);
   expect(a.closed, `closed: ${j}`);
   return undefined;
 });
@@ -11371,7 +11363,7 @@ await check('missing file', async () => {
 // What a build holds (printing nothing as it's made): one Draco decoder (draco3dgltf's, for gltf-import in the import
 // worker: the GLBs above loaded through it) and its encoder (for Export..., gltf-export there); licenses.md with the
 // npm packages' licenses, OCCT's and SMLib's, not precached by its service worker (which precaches the backends'
-// modules), nor are version.json (update-check.ts) and the documents' PDFs. Symbol.dispose set where the engine lacks
+// modules), nor is version.json (update-check.ts); no PDFs. Symbol.dispose set where the engine lacks
 // it (dispose-symbols.ts, WebKit's) first in the page and each of the viewer's workers: before any class's
 // [Symbol.dispose] method and the `using` helper; tess-workers' own worker, which holds both without it, never started.
 if (staticServer) {
@@ -11389,14 +11381,11 @@ if (staticServer) {
       'licenses.md');
     expect(!fs.existsSync(path.join(dist, '.vite')), 'Vite\'s own licenses file left');
     const sw = fs.readFileSync(path.join(dist, 'sw.js'), 'utf8');
-    // (The PDFs are named in the navigation fallback's denylist, not in the precache list's entries.)
     expect(sw.includes('kerne_occt-') && sw.includes('kerne_smlib-') && sw.includes('tess_kerne-') &&
       !sw.includes('licenses.md') &&
-      !sw.includes('version.json') &&
-      !/url:"[^"]*\.pdf"/.test(sw), 'the precache list');
-    for (const pdf of ['README.pdf', 'step_tutorial.pdf']) {
-      expect(fs.readFileSync(path.join(dist, pdf)).subarray(0, 5).toString() === '%PDF-', `no ${pdf}`);
-    }
+      !sw.includes('version.json'), 'the precache list');
+    expect(!assets.some((f) => f.endsWith('.pdf')) && !fs.readdirSync(dist).some((f) => f.endsWith('.pdf')),
+      'PDFs in the build');
     expect(fs.existsSync(path.join(dist, 'version.json')), 'no version.json');
     const code = (f: string) => fs.readFileSync(path.join(dist, 'assets', f), 'utf8');
     const entries = assets.filter((f) => /^(index|model-worker|tess-worker|edge-worker)-.*\.js$/.test(f));
@@ -11414,63 +11403,6 @@ if (staticServer) {
       && code(f).includes('[Symbol.dispose]'));
     expect(unshimmed.every((f) => /^worker\.browser-/.test(f) && !assets.some((g) => g.endsWith('.js')
       && code(g).includes(f))), `classes with [Symbol.dispose] elsewhere: ${unshimmed}`);
-    return undefined;
-  });
-}
-
-// The documents' PDFs (a build only), as About's links open them: navigated to in a tab the service worker controls,
-// the server's PDF, not the app shell (the worker answers navigations it doesn't know with index.html).
-if (staticServer) {
-  await check('document PDFs', async () => {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }) as { sessionId: string };
-    const evaluate = async (expression: string) => {
-      const e = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId) as
-        { result: { value: unknown }; exceptionDetails?: { text: string } };
-      if (e.exceptionDetails) throw new Error(e.exceptionDetails.text);
-      return e.result.value;
-    };
-    const settled = async (want: (v: unknown) => boolean, expression: string) => {
-      let v: unknown;
-      for (let t = 0; t < 300; t++) {
-        v = await evaluate(expression).catch(() => undefined);
-        if (want(v)) return v;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return v;
-    };
-    try {
-      await send('Page.enable', {}, sessionId);
-      await send('Page.navigate', { url: `http://localhost:${port}${base}?check` }, sessionId);
-      await settled((v) => !!v, 'document.body?.dataset.report ?? null');
-      let controlled = await settled((v) => v === true, '!!navigator.serviceWorker.controller');
-      if (!controlled) {
-        await send('Page.reload', {}, sessionId);
-        controlled = await settled((v) => v === true, '!!navigator.serviceWorker.controller');
-      }
-      expect(controlled === true, 'no service worker controls the page');
-      // Each navigation's response as the tab got it (headless Chrome downloads a PDF rather than showing it, so the
-      // document can't be asked): its type, and whether the service worker answered.
-      const got: Record<string, { mimeType: string; fromServiceWorker: boolean }> = {};
-      const listener = (e: { method: string; params: Record<string, unknown>; sessionId?: string }) => {
-        if (e.sessionId !== sessionId || e.method !== 'Network.responseReceived' || e.params.type !== 'Document') return;
-        const r = e.params.response as { url: string; mimeType: string; fromServiceWorker?: boolean };
-        const name = new URL(r.url).pathname.split('/').pop()!;
-        got[name] = { mimeType: r.mimeType, fromServiceWorker: r.fromServiceWorker === true };
-      };
-      headless.events.add(listener);
-      await send('Network.enable', {}, sessionId);
-      const pdfs = ['README.pdf', 'step_tutorial.pdf'];
-      for (const pdf of pdfs) {
-        await send('Page.navigate', { url: `http://localhost:${port}${base}${pdf}` }, sessionId);
-        for (let t = 0; t < 100 && !got[pdf]; t++) await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      headless.events.delete(listener);
-      expect(pdfs.every((p) => got[p]?.mimeType === 'application/pdf' && !got[p].fromServiceWorker),
-        `the PDFs as opened: ${JSON.stringify(got)}`);
-    } finally {
-      await send('Target.closeTarget', { targetId });
-    }
     return undefined;
   });
 }
