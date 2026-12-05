@@ -648,6 +648,47 @@ export function cuspPlane(o: CuspOptions = {}): BrepBuilder {
 }
 
 /**
+ * Two edges one curve by the tolerance where their p-curves cross (z = 0, tolerance 0.01): the loop from V = (0, 0)
+ * along A (y = 0, samples at 0.393 and 0.6) to (2, 0), up to (2, 1), to P = (1, 0.002), and back to V along B through
+ * (0.6, 0.007), a dip D = (0.4, -1e-6) just under A, (0.39, 0.003) and ten points 0.003 above A, its p-curve its 3D:
+ * B's chords into and out of D cross A's in 3D as in (u, v), more than dropCusps' reach from V (by B's samples), and
+ * D moved above A mends both. lift: B's points from (0.6, 0.007) on that far above the plane, with loose B's tolerance
+ * 0.05 (the face's still 0.01), else the curves past the tolerance apart. uncertainty: the part's, the tolerance.
+ * a: A's samples in place of 0.393 and 0.6; b: B's points in place of (0.6, 0.007), D, (0.39, 0.003).
+ */
+export interface OneCurveOptions {
+  lift?: number;
+  loose?: boolean;
+  uncertainty?: number;
+  a?: number[];
+  b?: number[][];
+}
+export function oneCurvePlane(o: OneCurveOptions = {}): BrepBuilder {
+  const { lift = 0, loose = false, uncertainty = 0.01, a: aAt = [0.393, 0.6] } = o;
+  const bAt = o.b ?? [[0.6, 0.007], [0.4, -1e-6], [0.39, 0.003]];
+  const b = new BrepBuilder({ uncertainty });
+  const vV = b.addVertex({ point: [0, 0, 0] }), vQ = b.addVertex({ point: [2, 0, 0] });
+  const vR = b.addVertex({ point: [2, 1, 0] }), vP = b.addVertex({ point: [1, 0.002, 0] });
+  const poly = (points: number[][], start: number, end: number, tolerance?: number) => b.addEdge({
+    curve: b.addCurve({ kind: 'polyline', points }), start, end, sameSense: true, range: [0, points.length - 1],
+    ...(tolerance ? { tolerance } : {}) });
+  const line = (p: number[], q: number[], start: number, end: number) => b.addEdge({ curve: b.addCurve(line2(p,
+    [q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!])), start, end, sameSense: true, range: [0, 1] });
+  const a = poly([[0, 0, 0], ...aAt.map((x) => [x, 0, 0]), [2, 0, 0]], vV, vQ);
+  const uv = [[1, 0.002], ...bAt,
+    ...Array.from({ length: 10 }, (_, k) => [0.35 - 0.03 * k, 0.003]), [0, 0]];
+  const bb = poly(uv.map(([x, y], k) => [x!, y!, k > 0 && k < uv.length - 1 ? lift : 0]), vP, vV,
+    loose ? 0.05 : undefined);
+  const pcurve = b.addCurve({ kind: 'polyline', points: uv });
+  const e = [a, line([2, 0, 0], [2, 1, 0], vQ, vR), line([2, 1, 0], [1, 0.002, 0], vR, vP), bb];
+  sheet(b, b.addFace({ surface: b.addSurface({ kind: 'plane', position: AXIS }), sameSense: true, loops: [{
+    kind: 'edge', bound: 'outer', sense: true,
+    coedges: e.map((edge, k) => ({ edge, orientation: 'forward' as const, ...(k === 3 ? { pcurve } : {}) })),
+  }] }));
+  return b;
+}
+
+/**
  * A crossing at an angle on z = 0 (tolerance 0.01): the loop from V = (0, 0) along A (y = 0, samples every 0.125) to
  * (2, 0), up to (2, 1), to P = (1, 0.5), and back to V along B, whose p-curve runs (0.52, 0.02), (0.4999, -0.0001)
  * across A at 45 degrees, its 3D points 0.001 along A from there and 1e-5 above it: in 3D B is on A's face side,
@@ -3874,6 +3915,13 @@ export const threadCut = (): BrepBuilder => cut('bug24594-thread.cbr');
  */
 export const cuspCut = (): BrepBuilder => cut('lmp1-cusp.cbr');
 /**
+ * LMP1 #172719's #1058227, not healed (default healing merges the pair, coincidentEdges): its edges #550154 and
+ * #550806 run within 2e-3 mm of each other over a stretch (0.16e-3 at their nearest) under a tolerance of 0.137, and
+ * their p-curves cross in (u, v) inside it, near (0.96869, 0.70234), the curves crossing there in 3D too: one curve by
+ * the tolerance.
+ */
+export const oneCurveCut = (): BrepBuilder => cut('lmp1-one-curve.cbr');
+/**
  * LMP1 #172433's B-spline slivers #1039840 and #1039871 (healed), each 34.5 mm long, 0.005 to 0.04 mm wide under a
  * tolerance of 0.29 and 0.245, pinched toward the surface's pole lines u = 0 and 1, where one unit of u spans the
  * length and one of v the width. Their long sides cross in (u, v) near the pinches within the tolerance in 3D; on
@@ -4018,7 +4066,7 @@ export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curv
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
   sharpCornerPlane: () => planePolygon([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0.002, 0.001, 0]]),
-  threadBand, threadCut, cuspCut, coarseConeCut,
+  threadBand, threadCut, cuspCut, oneCurveCut, coarseConeCut,
   cuspPlane: () => cuspPlane(), cuspPlaneClean: () => cuspPlane({ cross: false }),
   cuspPlaneCrossing: () => cuspPlane({ inThreeD: true }), cuspPlaneFar: () => cuspPlane({ far: true }),
   cuspPlaneGap: () => cuspPlane({ aOff: 0.006, bLift: 0.006, zig: true }),
@@ -4026,6 +4074,11 @@ export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curv
   cuspPlaneZig: () => cuspPlane({ zig: true }),
   cuspPlaneGapLone: () => cuspPlane({ lone: true, dip: 1e-9, rise: 1e-3, aOff: 0.006, bLift: 0.008, kink: -0.002 }),
   cuspPlaneLone: () => cuspPlane({ lone: true }), cuspPlaneRotated: () => cuspPlane({ rotate: true }),
+  oneCurvePlane: () => oneCurvePlane(), oneCurveLoose: () => oneCurvePlane({ lift: 0.02, loose: true }),
+  oneCurveApart: () => oneCurvePlane({ lift: 0.02 }), oneCurveNarrow: () => oneCurvePlane({ uncertainty: 0.7 }),
+  oneCurveHalf: () => oneCurvePlane({ lift: 0.007 }), oneCurveWide: () => oneCurvePlane({ uncertainty: 0.43 }),
+  oneCurveShortA: () => oneCurvePlane({ a: [0.398, 0.402], b: [[0.6, 0.007], [0.4, -1e-6], [0.33, 0.003]] }),
+  oneCurveShortB: () => oneCurvePlane({ b: [[0.405, 0.003], [0.4, -1e-6], [0.395, 0.003]] }),
   cuspAngle,
   curlPlane: () => curlPlane(), curlPlaneNarrow: () => curlPlane(0.005),
   curlPlaneLifted: () => curlPlane(4, 0.5),

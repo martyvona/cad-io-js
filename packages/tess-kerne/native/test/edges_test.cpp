@@ -2231,3 +2231,35 @@ TEST_CASE("splitPlaces: each added parameter in its span, near ones dropped by a
   CHECK(differ == 0);
   CHECK(exactCases > 2000);
 }
+
+TEST_CASE("one curve by the tolerance at the first sampling (oneCurvePlane, oneCurveLoose): one point moved, within "
+  "its own edge's tolerance; not where a chord's end lies past it from the other chord, the two chords' lengths "
+  "apart (oneCurveShortA: A's chords short, B's long; oneCurveShortB: the other way)") {
+  for (const char* name : {"oneCurvePlane", "oneCurveLoose", "oneCurveShortA", "oneCurveShortB"}) {
+    const bool one = std::strncmp(name, "oneCurveShort", 13) != 0, loose = std::strcmp(name, "oneCurveLoose") == 0;
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    EdgeOptions o;
+    o.angle = 15 * M_PI / 180;
+    EdgeMesh em(m, o);
+    const FaceBoundary fb = em.face(0);
+    // (The plane is z = 0, (u, v) its (x, y): a point moved is one whose (u, v) isn't its 3D point's (x, y); B's dip
+    // D = (0.4, -1e-6).)
+    Vec2 at{NAN, NAN};
+    double off = NAN;
+    int moved = 0;
+    for (const auto& L : fb.loops)
+      for (const BoundaryPoint& q : L) {
+        if (std::fabs(q.point.x - 0.4) < 1e-9 && std::fabs(q.point.y + 1e-6) < 1e-9)
+          at = q.uv, off = std::hypot(q.uv.x - q.point.x, q.uv.y - q.point.y, q.point.z);
+        moved += q.uv.x != q.point.x || q.uv.y != q.point.y;
+      }
+    if ((fb.foldsRepaired > 0) != one || (at.y > 0) != one || moved != (one ? 1 : 0))
+      std::printf("  %s: repaired %d, D at (%.9g, %.9g) %g off, %d moved\n", name, fb.foldsRepaired, at.x, at.y, off,
+        moved);
+    CHECK((fb.foldsRepaired > 0) == one);
+    CHECK((at.y > 0) == one);
+    CHECK(moved == (one ? 1 : 0));
+    if (loose) CHECK(off > 0.01 && off <= 0.05);
+  }
+}
