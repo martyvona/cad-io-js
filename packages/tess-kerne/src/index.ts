@@ -56,6 +56,18 @@ export function overBudgetMessage(id: number, expected: number, budget: number):
     + `triangles, past the free-form budget of ${n(budget)} (freeFormStretchBudget); it will likely miss the smallest `
     + 'angle. A screw thread, say: defeature it, or raise the budget for a slow, heavy tessellation';
 }
+/**
+ * The warning for the faces stopped at a point cap PartOptions::memoryBudget (`budget` bytes) lowered: ids, and each
+ * one's cap from and to. Written for the user: such a face is coarser than asked.
+ */
+export function memoryCappedMessage(ids: number[], from: number[], to: number[], budget: number): string {
+  const n = (x: number) => Math.round(x).toLocaleString('en-US');
+  const gb = `${(budget / 2 ** 30).toFixed(2)} GiB`;
+  return `${ids.length} ${ids.length === 1 ? 'face' : 'faces'} whose point cap was lowered to fit the part's memory `
+    + `budget (${gb}, memoryBudget), refined only to it: ${ids.map((id, i) => `#${id} (${n(to[i]!)} triangles, `
+    + `not ${n(from[i]!)})`).join(', ')}. Defeature them, mesh at a lower stretch cap, or raise the budget where `
+    + 'there is the memory';
+}
 /** result.h's Status, by code. */
 const STATUS = ['ok', 'unsupported', 'outOfDomain', 'singular', 'noConvergence', 'invalidModel'];
 /** tess_kerne_api.cpp's edge kinds, by code. */
@@ -138,6 +150,7 @@ interface KerneExports {
   _tc_set_elementary_width_size: Fn;
   _tc_set_free_form_stretch_cap: Fn;
   _tc_set_stretch_budgets: Fn;
+  _tc_set_memory_budget: Fn;
   _tc_set_flip_shape: Fn;
   _tc_set_edge_angle: Fn;
   _tc_part_size: Fn;
@@ -325,6 +338,13 @@ export interface KerneInitOptions {
    * angle (part.h's PartOptions::flipShape); default false. A request's flipShape takes its place for that request.
    */
   flipShape?: boolean;
+  /**
+   * The part's memory budget in bytes, against which each face's point cap is lowered to fit what the part holds
+   * and its meshing takes, with a warning naming the faces (part.h's PartOptions::memoryBudget); 0: none; absent: the
+   * module's, WebAssembly's 4 GB less half a GB. Lower on phones. A request's memoryBudget takes its place for that
+   * request.
+   */
+  memoryBudget?: number;
 }
 
 async function fetchBytes(url: URL): Promise<Uint8Array> {
@@ -373,6 +393,7 @@ export class KerneTessellator implements Tessellator {
   /** The last configure's free-form budget, for its warnings. */
   private lastFreeFormBudget = STRETCH_BUDGET;
   private flipShape = false;
+  private memoryBudget: number | undefined;
   readonly info: TessellatorInfo = {
     name: 'tess-kerne', version: VERSION, license: 'AGPL-3.0-only', formats: ['cad-brep'], supportsFaceIds: true,
     supportsEdges: true, supportsCurves: true, readsAnalysis: true,
@@ -409,6 +430,7 @@ export class KerneTessellator implements Tessellator {
     this.elementaryStretchBudget = opts.elementaryStretchBudget ?? STRETCH_BUDGET;
     this.freeFormStretchBudget = opts.freeFormStretchBudget ?? STRETCH_BUDGET;
     this.flipShape = opts.flipShape ?? false;
+    this.memoryBudget = opts.memoryBudget;
     if (wasm instanceof WebAssembly.Module && version === undefined) throw new TypeError(
       'tess-kerne: init({wasm}) with a compiled WebAssembly.Module needs a version, since it has no bytes to hash');
     const glueUrl = glue === undefined ? new URL('../dist/tess_kerne.mjs', import.meta.url).href : String(glue);
@@ -603,6 +625,12 @@ export class KerneTessellator implements Tessellator {
     const overBudget = list('overBudget'), overBudgetExpected = list('overBudgetExpected');
     overBudget.forEach((id, i) => diagnostics.push({ severity: 'warning', message: overBudgetMessage(id,
       overBudgetExpected[i]!, this.lastFreeFormBudget) }));
+    // (PartOptions::memoryBudget: one warning naming every face it held back.)
+    const memoryCapped = list('memoryCapped');
+    if (memoryCapped.length) {
+      diagnostics.push({ severity: 'warning', message: memoryCappedMessage(memoryCapped, list('memoryCappedFrom'),
+        list('memoryCappedTo'), Number(diag['memoryBudget'])) });
+    }
     const graded = list('graded'), gradedStretch = list('gradedStretch');
     if (graded.length) {
       diagnostics.push({ severity: 'info', message: `${graded.length} elementary faces whose size metric expected `
@@ -702,7 +730,7 @@ export class KerneTessellator implements Tessellator {
    */
   private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
     | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize' | 'freeFormStretchCap' | 'elementaryStretchBudget'
-    | 'freeFormStretchBudget' | 'flipShape' | 'analysis' | 'measures'>):
+    | 'freeFormStretchBudget' | 'flipShape' | 'memoryBudget' | 'analysis' | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -740,6 +768,7 @@ export class KerneTessellator implements Tessellator {
     this.lastFreeFormBudget = req.freeFormStretchBudget ?? this.freeFormStretchBudget;
     m._tc_set_stretch_budgets(req.elementaryStretchBudget ?? this.elementaryStretchBudget, this.lastFreeFormBudget);
     m._tc_set_flip_shape((req.flipShape ?? this.flipShape) ? 1 : 0);
+    m._tc_set_memory_budget(req.memoryBudget ?? this.memoryBudget ?? -1);
     m._tc_set_edge_angle(edgeAngle(req));
     return an;
   }

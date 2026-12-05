@@ -132,7 +132,7 @@ test('the key changes with the backend, every request option and the payload, an
   assert.equal(await cacheKey(info, { ...req, minAngle: undefined }), k);
   // Likewise the other meshing limits; and the target, which no backend reads (its limits are those fields).
   assert.equal(await cacheKey(info, { ...req, maxEdge: undefined, elementaryStretchCap: undefined,
-    flipShape: undefined }), k);
+    flipShape: undefined, memoryBudget: undefined }), k);
   assert.equal(await cacheKey(info, { ...req, target: TARGETS.analysis }), k);
   // A request without an edges' angle keys as one naming its default, half the faces' (edgeAngle).
   assert.equal(await cacheKey(info, { ...req, edgeAngularDeflection: req.angularDeflection / 2 }), k);
@@ -165,6 +165,8 @@ test('the key changes with the backend, every request option and the payload, an
     [info, { ...req, freeFormStretchBudget: 1000 }],
     [info, { ...req, flipShape: true }],
     [info, { ...req, flipShape: false }],
+    [info, { ...req, memoryBudget: 2 ** 31 }],
+    [info, { ...req, memoryBudget: 0 }],
     [info, { ...req, minAngle: undefined, maxEdge: 0.2 }],
     [info, { ...req, data: new Uint8Array([1, 2, 4]) }],
     [info, { ...req, data: new Uint8Array([1, 2]) }],

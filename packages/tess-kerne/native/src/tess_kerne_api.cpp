@@ -82,6 +82,11 @@ double elementaryStretchBudget = PartOptions{}.elementaryStretchBudget;
 double freeFormStretchBudget = PartOptions{}.freeFormStretchBudget;
 // PartOptions::flipShape for the next calls.
 bool flipShape = PartOptions{}.flipShape;
+// PartOptions::memoryBudget's default here: WebAssembly's 4 GB less half a GB for what the account doesn't count (the
+// model, the edges' meshes, the allocator's slack, the caller's copies).
+constexpr double kDefaultMemoryBudget = 3.5 * 1073741824.0;
+// PartOptions::memoryBudget for the next calls (0: none).
+double memoryBudget = kDefaultMemoryBudget;
 // PartOptions::edgeAngle for the next calls (radians; negative: the faces' angle).
 double edgeAngle = -1;
 // x in JSON, round-tripping.
@@ -190,6 +195,7 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.elementaryStretchBudget = elementaryStretchBudget;
   opts.freeFormStretchBudget = freeFormStretchBudget;
   opts.flipShape = flipShape;
+  opts.memoryBudget = memoryBudget;
   opts.edgeAngle = edgeAngle;
   opts.countInsertions = countInsertions;
   opts.countAngles = countAngles;
@@ -279,6 +285,14 @@ void tc_set_free_form_stretch_cap(double cap) { freeFormStretchCap = std::isfini
 void tc_set_stretch_budgets(double elementary, double freeForm) {
   elementaryStretchBudget = std::isfinite(elementary) && elementary > 0 ? elementary : 0;
   freeFormStretchBudget = std::isfinite(freeForm) && freeForm > 0 ? freeForm : 0;
+}
+
+/**
+ * The next calls' PartOptions::memoryBudget, bytes: 0 none; negative or not finite the default, WebAssembly's 4 GB less
+ * half a GB (kDefaultMemoryBudget).
+ */
+void tc_set_memory_budget(double bytes) {
+  memoryBudget = !std::isfinite(bytes) || bytes < 0 ? kDefaultMemoryBudget : bytes;
 }
 
 /** The next calls' PartOptions::flipShape: each face's interior sides flipped for its facets' shape (off: 0). */
@@ -383,8 +397,8 @@ static int tessellatePart(const uint8_t* data, int size, double linear, double a
   PartMesher pm(m, opts);
   std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, fanned, curled, sampled,
     againstSense, holesOnly;
-  std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount, graded, overBudget;
-  std::string gradedStretch = "[", overBudgetExpected = "[";
+  std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount, graded, overBudget, memoryCapped;
+  std::string gradedStretch = "[", overBudgetExpected = "[", memoryCappedFrom = "[", memoryCappedTo = "[";
   // (Each face kept with a defect, PartOptions::keepDefects: [id, turned, deviation over max(d, tol), capped 0/1, past
   // the limits 0/1, its edges off its surface past max(d, tol): 1 an edge, 2 a vertex, else 0, its id, the distance
   // in mm].)
@@ -443,6 +457,11 @@ static int tessellatePart(const uint8_t* data, int size, double linear, double a
     if (fm.overBudget > 0)
       overBudgetExpected += (overBudget.empty() ? "" : ",") + num(std::round(fm.overBudget)),
         overBudget.push_back(faceId[f]);
+    if (fm.capBeforeMemory > 0 && fm.capped) {
+      const char* sep = memoryCapped.empty() ? "" : ",";
+      memoryCappedFrom += sep + num(fm.capBeforeMemory), memoryCappedTo += sep + num(fm.cap);
+      memoryCapped.push_back(faceId[f]);
+    }
     uint32_t base = static_cast<uint32_t>(result.positions.size() / 3), start = static_cast<uint32_t>(
       result.indices.size());
     if (fm.status == Status::ok && !fm.triangles.empty()) {
@@ -668,7 +687,10 @@ static int tessellatePart(const uint8_t* data, int size, double linear, double a
     ",\"ringBlocked\":" + ids(ringBlocked) + ",\"ringBlockedRounds\":" + ids(ringBlockedRounds) +
     ",\"splitsDropped\":" + ids(dropped) + ",\"splitsDroppedCount\":" + ids(droppedCount) + ",\"capped\":" +
     ids(capped) + ",\"graded\":" + ids(graded) + ",\"gradedStretch\":" + gradedStretch + "]" +
-    ",\"overBudget\":" + ids(overBudget) + ",\"overBudgetExpected\":" + overBudgetExpected + "]" + ",\"kept\":" + kept +
+    ",\"overBudget\":" + ids(overBudget) + ",\"overBudgetExpected\":" + overBudgetExpected + "]" +
+    ",\"memoryCapped\":" + ids(memoryCapped) + ",\"memoryCappedFrom\":" + memoryCappedFrom + "]" +
+    ",\"memoryCappedTo\":" + memoryCappedTo + "]" + ",\"memoryBudget\":" + num(opts.memoryBudget) +
+    ",\"kept\":" + kept +
     "]" +
     ",\"refusedBy\":" + ids(refusedBy) + ",\"inserted\":" + ids(inserted) + ",\"thin\":" + ids(thin) +
     ",\"thinArea\":" + thinArea + "]" + ",\"folds\":" +
@@ -805,7 +827,10 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
  * point cap: FaceMesh::capped), "graded" and "gradedStretch" (the faces whose stretch cap
  * PartOptions::elementaryStretchBudget raised, and the cap each took: FaceMesh::gradedStretch), "overBudget" and
  * "overBudgetExpected" (the free-form faces PartOptions::freeFormStretchBudget left their own stretch, and the
- * triangles their capped metric expected: FaceMesh::overBudget), "kept" (the faces kept with a defect,
+ * triangles their capped metric expected: FaceMesh::overBudget), "memoryCapped", "memoryCappedFrom" and
+ * "memoryCappedTo" (the faces stopped at a point cap PartOptions::memoryBudget lowered, from what to what:
+ * FaceMesh::capBeforeMemory and capped; a face whose lowered cap its mesh didn't reach meshes as without it),
+ * "memoryBudget" (the budget in bytes, 0 none), "kept" (the faces kept with a defect,
  * PartOptions::keepDefects: [face id, triangles
  * turned, measured deviation over max(d, tol) where past the limit else 0, 1 if at its point cap, 1 if past the
  * keep limits, 1 if an edge or 2 if a vertex lies off its surface past max(d, tol) else 0, that edge's or vertex's

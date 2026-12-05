@@ -35,6 +35,14 @@ namespace tesskerne {
 constexpr int kDeviationReport = 64;
 /** PartOptions::keepSteiner: a face meshed this many times already is seeded with its last mesh's points. */
 constexpr int kKeepSteinerFrom = 3;
+/**
+ * PartOptions::memoryBudget's account, bytes a triangle: what a part keeps of each face's triangles through its rounds
+ * (its output, its (u, v), the boundary's points and fixed segments, the C API's output buffers), and what a face's
+ * meshing takes of its cap at its height (the mesher's, the flips' and the checks' tables besides). Measured natively
+ * on sit-stand-ap203 #1663 (malloc's bytes in use: about 103 kept, 24 more for the output, and 290 for the meshing,
+ * the verdicts' own budget apart), rounded up; WebAssembly's 32-bit pointers take less.
+ */
+constexpr double kKeptBytesPerTriangle = 128, kMeshingBytesPerTriangle = 320;
 /** PartOptions::retryStretch: the split rounds after the retries past the rounds' own, at most. */
 constexpr int kRetryRounds = 16;
 /** PartOptions::areaBalance's passes over the faces at most. */
@@ -336,7 +344,7 @@ struct PartMesher::Impl {
   struct CollapseInfo {
     std::vector<Vec2> uv;
     std::vector<std::pair<int32_t, int32_t>> sample;
-    std::set<std::pair<int32_t, int32_t>> fixed;
+    SortedPairs fixed;
     bool usable = false;
   };
   std::vector<CollapseInfo> collapseInfo;
@@ -1859,7 +1867,7 @@ struct PartMesher::Impl {
         const double sAB = dot(pc - pa, pb - pa) / dot(pb - pa, pb - pa);
         if (!(sAB > 0 && sAB < 1)) continue;
         // (An interior long edge: snapping C onto it is in docs/dev-notes.md's backlog, never needed on the corpus.)
-        if (!si.fixed.count(key(A, B))) continue;
+        if (!std::binary_search(si.fixed.begin(), si.fixed.end(), key(A, B))) continue;
         // A boundary span of a model edge: its curve's point nearest C's projection. A split there would fall under
         // the floor: C, interior, collapsed onto the nearer end of AB. (Splitting a longer span there, every face's
         // triangle on it split too, is in docs/dev-notes.md's backlog.)
@@ -2255,9 +2263,14 @@ struct PartMesher::Impl {
 
   /** A capped face's cause: its cap, and how many triangles it stopped at. */
   static std::string capCause(const FaceMesh& fm) {
-    char why[200];
-    std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f: %.0f expected)",
-      fm.triangles.size() / 3, fm.cap, fm.capExpected);
+    char why[300];
+    if (fm.capBeforeMemory > 0)
+      std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f, lowered from "
+        "%.0f to fit the part's memory budget: %.0f expected)", fm.triangles.size() / 3, fm.cap, fm.capBeforeMemory,
+        fm.capExpected);
+    else
+      std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f: %.0f "
+        "expected)", fm.triangles.size() / 3, fm.cap, fm.capExpected);
     return why;
   }
   /** A failure's cause, led by the cap's where the face was kept past failCapped and so failed for another defect. */
@@ -2528,7 +2541,7 @@ struct PartMesher::Impl {
   std::vector<char> thrown;
 
   void failThrown(int f, const std::exception& e) {
-    const double cap = faces[f].cap, expected = faces[f].capExpected;
+    const double cap = faces[f].cap, expected = faces[f].capExpected, before = faces[f].capBeforeMemory;
     faces[f] = {};
     memos[f].reset();
     dropCaches(f);
@@ -2551,7 +2564,7 @@ struct PartMesher::Impl {
     }
     faces[f].status = Status::noConvergence;
     faces[f].cause = why;
-    faces[f].cap = cap, faces[f].capExpected = expected;
+    faces[f].cap = cap, faces[f].capExpected = expected, faces[f].capBeforeMemory = before;
   }
 
   /** Per model edge, the faces whose loops use it (shippedBeside's neighbours). */
@@ -2785,6 +2798,16 @@ struct PartMesher::Impl {
       out.cause = "expected count only (PartOptions::expectedOnly)";
       return;
     }
+    // (PartOptions::memoryBudget: every face's triangles held, its own last mesh's too until this one replaces it.)
+    out.capBeforeMemory = 0;
+    if (o.memoryBudget > 0) {
+      double held = 0;
+      for (const FaceMesh& g : faces) held += static_cast<double>(g.triangles.size() / 3);
+      const double verdicts = o.reuseVerdicts ? static_cast<double>(o.verdictBudget) : 0;
+      const double room = std::floor((o.memoryBudget - verdicts - kKeptBytesPerTriangle * held) /
+        kMeshingBytesPerTriangle);
+      if (out.cap > room) out.capBeforeMemory = out.cap, out.cap = std::max(0.0, room);
+    }
     mo.maxPoints = o.maxPointsPerFace >= 0 ? o.maxPointsPerFace : static_cast<int>(std::min(out.cap / 2, 1e9));
     mo.minAngle = o.minAngle;
     mo.bisectLong = o.d.maxEdge > 0;
@@ -3015,7 +3038,9 @@ struct PartMesher::Impl {
       last[f] = {};
       last[f].meshings = meshings;
     }
-    if (o.keepSteiner && (mesh.status == Status::ok || mesh.status == Status::noConvergence)) {
+    // (Kept only where the next meshing seeds from it, a part holding every face's.)
+    if (o.keepSteiner && last[f].meshings >= kKeepSteinerFrom &&
+      (mesh.status == Status::ok || mesh.status == Status::noConvergence)) {
       last[f].boundary.assign(d.points.begin(), d.points.begin() + nb);
       last[f].steiner.assign(mesh.points.begin() + nb, mesh.points.end());
       last[f].segments = std::move(segsUv);
@@ -3353,8 +3378,12 @@ struct PartMesher::Impl {
       for (size_t i = 0; i < bp.size() && i < n; i++)
         si.sample[i] = bp[i].kind == BoundaryPoint::edgeSample
           ? std::pair<int32_t, int32_t>{bp[i].edgeIndex, bp[i].sample} : std::pair<int32_t, int32_t>{-2, -1};
-      for (auto [a, b] : segs) si.fixed.insert({std::min(a, b), std::max(a, b)});
-      si.fixed.insert(ringSegments.begin(), ringSegments.end());
+      SortedPairs fixed;
+      for (auto [a, b] : segs) fixed.push_back({std::min(a, b), std::max(a, b)});
+      fixed.insert(fixed.end(), ringSegments.begin(), ringSegments.end());
+      std::sort(fixed.begin(), fixed.end());
+      // (Copied at its size: shrink_to_fit would swallow a bad_alloc.)
+      si.fixed = SortedPairs(fixed.begin(), std::unique(fixed.begin(), fixed.end()));
       si.usable = true;
     }
     // The fans: each ring's chain to its pole, a point of its own (the run's edge sample there, else the surface's).

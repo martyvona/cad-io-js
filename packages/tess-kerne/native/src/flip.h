@@ -80,14 +80,17 @@ std::vector<size_t> sectorKeep(double ta, const std::vector<double>& th, double 
 /** A point's (u, v): false where it has none (a fan's pole). */
 using UvOf = std::function<bool(int32_t, cadgeom::Vec2&)>;
 
+/** Pairs of points, each low index first, sorted (else std::invalid_argument where taken; a face's fixed segments). */
+using SortedPairs = std::vector<std::pair<int32_t, int32_t>>;
+
 /**
  * Point C of `triangles` collapsed onto its neighbour E (part.h's PartOptions::collapseTurned): every triangle at C
  * takes E, and the two that had both are to go, their indices in `gone`, highest first, for the caller to remove.
  * Only where C is in no `fixed` pair, C and E share exactly two neighbours (the result manifold), and every
  * triangle that takes E keeps the sign of its area in (u, v) (none folds over). Else false, triangles unchanged.
  */
-bool collapseVertex(const UvOf& uv, std::vector<int32_t>& triangles, int32_t C, int32_t E,
-  const std::set<std::pair<int32_t, int32_t>>& fixed, std::vector<size_t>& gone);
+bool collapseVertex(const UvOf& uv, std::vector<int32_t>& triangles, int32_t C, int32_t E, const SortedPairs& fixed,
+  std::vector<size_t>& gone);
 
 /**
  * Whether the triangle at points p with normals n is a needle for collapseNeedles: no wider across its longest edge
@@ -109,7 +112,7 @@ using PointPredicate = std::function<bool(int32_t)>;
  * the rest at C take E in place. Swept again while a sweep collapses any, `sweeps` at most. Returns the collapses.
  */
 int collapseNeedles(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& triangles, size_t count,
-  std::vector<char>& dead, const std::set<std::pair<int32_t, int32_t>>& fixed, const PointPredicate& movable,
+  std::vector<char>& dead, const SortedPairs& fixed, const PointPredicate& movable,
   const std::function<double(int32_t, int32_t)>& length, const TrianglePredicate& needle,
   const TrianglePredicate& turned, const TrianglePredicate& refused, const TrianglePredicate& holds, int sweeps);
 

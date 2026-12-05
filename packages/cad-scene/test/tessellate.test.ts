@@ -177,6 +177,18 @@ test('tessellateScene: minAngle passed to each request and kept on its level whe
   }
 });
 
+test('tessellateScene: memoryBudget passed to each part\'s request where given; else none has one', async () => {
+  for (const memoryBudget of [undefined, 2 ** 31, 0]) {
+    const t = fake(), s = scene();
+    await tessellateScene(s, t, memoryBudget === undefined ? {} : { memoryBudget });
+    assert.ok(t.seen.length > 0);
+    for (const q of t.seen) {
+      assert.equal(q.memoryBudget, memoryBudget);
+      assert.ok('memoryBudget' in q === (memoryBudget !== undefined));
+    }
+  }
+});
+
 test('tessellateScene: a part\'s analysis (healed) passed with its request, its bytes; a part without one none',
   async () => {
   const t = fake(), s = scene();

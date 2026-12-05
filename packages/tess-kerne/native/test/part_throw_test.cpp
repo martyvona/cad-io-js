@@ -148,6 +148,28 @@ TEST_CASE("a face that throws asks no splits: bumpPair's gentle face the same wh
   CHECK(throwEach("bumpPairSharpFirst", false) > 10);
 }
 
+TEST_CASE("a face whose cap memoryBudget lowered keeps it said when its meshing throws: its cap, and the cap before") {
+  const cadgeom::Model m = load("cube");
+  CHECK(m.ok());
+  PartOptions o = throwOptions();
+  o.verdictBudget = size_t{1} << 20;
+  o.memoryBudget = static_cast<double>(o.verdictBudget) + 320 * 1000.0;
+  // (At its first meshing's last allocation, its cap made: counted with nothing thrown first.)
+  target = 0, throwAt = -1, counted = 0, kind = 0, past = false, current = -1;
+  { PartMesher count(m, o); }
+  CHECK(counted > 10);
+  throwAt = counted, counted = 0, past = false, current = -1;
+  {
+    PartMesher pm(m, o);
+    const FaceMesh& F = pm.face(0);
+    CHECK(F.status == cadgeom::Status::noConvergence);
+    CHECK(F.cause.rfind("out of memory meshing it (", 0) == 0);
+    CHECK_EQ(F.cap, 1000.0);
+    CHECK(F.capBeforeMemory > F.cap);
+  }
+  target = -1;
+}
+
 TEST_CASE("tc_tessellate: the part's meshing throwing past its faces' catch (its output's buffers) fails the part, "
   "-1 and the cause; the next call meshes it as before") {
   const tessfixtures::Model* t = tessfixtures::model("cube");
