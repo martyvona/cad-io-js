@@ -2889,26 +2889,70 @@ struct EdgeMesh::Impl {
           if (ta >= g.lo && ta <= g.hi && tb >= g.lo && tb <= g.hi) return true;
         return false;
       };
+      // (Each hole's values along the cut's direction, a to b, where they span less than a period.)
+      std::vector<std::pair<double, double>> holeSpans;
+      for (size_t k = 0; k < chains.size(); k++) {
+        if (chains[k].winding[d] != 0) continue;
+        double a = INFINITY, b = -INFINITY;
+        for (const BoundaryPoint& q : chains[k].pts) {
+          const double x = X(q.uv);
+          a = std::min(a, x), b = std::max(b, x);
+        }
+        if (b - a < P) holeSpans.push_back({a, b});
+      }
       auto missesHoles = [&](double c0) {
-        for (size_t k = 0; k < chains.size(); k++) {
-          if (chains[k].winding[d] != 0) continue;
-          double a = INFINITY, b = -INFINITY;
-          for (const BoundaryPoint& q : chains[k].pts) {
-            const double x = X(q.uv);
-            a = std::min(a, x), b = std::max(b, x);
-          }
-          if (!(b - a < P)) continue;
+        for (const auto& [a, b] : holeSpans) {
           const double first = c0 + std::ceil((a - c0) / P) * P;
           if (first <= b) return false;
         }
         return true;
       };
+      // The winding loops' segments by their boxes in (X, the other coordinate) (LoopIndex), so a candidate's
+      // crossings are found by the line's copies a period apart, not a scan of every segment: each copy, c0 + k P (the
+      // same doubles nearest gives) within the loop's values, is a line the segments crossing it meet, their boxes
+      // too (inclusive): a segment crosses only the copy nearest its middle, between its ends. Where the copies are
+      // too many to ask for, or a loop's values aren't finite, a scan.
+      constexpr double kMostCopies = 64;
+      std::vector<std::vector<BoundaryPoint>> wound(W.size());
+      std::vector<LoopIndex::Box> extent(W.size());
+      for (size_t w = 0; w < W.size(); w++) {
+        LoopIndex::Box& e = extent[w];
+        e = {INFINITY, -INFINITY, INFINITY, -INFINITY};
+        for (const BoundaryPoint& q : chains[W[w]].pts) {
+          BoundaryPoint t = q;
+          t.uv = {X(q.uv), d ? q.uv.x : q.uv.y};
+          e = {std::min(e.u0, t.uv.x), std::max(e.u1, t.uv.x), std::min(e.v0, t.uv.y), std::max(e.v1, t.uv.y)};
+          wound[w].push_back(t);
+        }
+      }
+      LoopIndex index(wound);
+      std::vector<size_t> found;
+      auto crossing = [&](size_t w, double c0) -> const std::vector<size_t>& {
+        found.clear();
+        const size_t n = wound[w].size();
+        const LoopIndex::Box& e = extent[w];
+        const double k0 = std::ceil((e.u0 - c0) / P), k1 = std::floor((e.u1 - c0) / P);
+        if (!(std::isfinite(e.u0) && std::isfinite(e.u1) && std::isfinite(e.v0) && std::isfinite(e.v1) &&
+          std::isfinite(k0) && std::isfinite(k1) && k1 - k0 <= kMostCopies)) {
+          for (size_t i = 0; i + 1 < n; i++) found.push_back(i);
+          return found;
+        }
+        for (double k = k0; k <= k1; k++) {
+          const double c = c0 + k * P;
+          index.forEach({c, c, e.v0, e.v1}, [&](int l, size_t j) {
+            if (l == static_cast<int>(w) && j + 1 < n) found.push_back(j);
+          });
+        }
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        return found;
+      };
       auto once = [&](double c0) {
         if (!missesHoles(c0)) return false;
-        for (int w : W) {
+        for (size_t w = 0; w < W.size(); w++) {
           int crossings = 0;
-          const Chain& ch = chains[w];
-          for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
+          const Chain& ch = chains[W[w]];
+          for (size_t i : crossing(w, c0)) {
             double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
             double c = nearest(c0, 0.5 * (xa + xb), P);
             if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
