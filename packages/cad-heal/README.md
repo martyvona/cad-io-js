@@ -95,7 +95,7 @@ Each fix is on by default but those in `FIXES_OFF_BY_DEFAULT` (the three pcurveM
 | `trimOvershoot` | on | `fix/overshoot.ts` | two consecutive edges of a loop in trouble whose curves cross within the part's uncertainty near their vertex and run on past it: both trimmed at the crossing, their p-curves with them, the vertex moved there and its tolerance measured again |
 | `vertexOnEdge` | on | `fix/touch.ts` | two loops of one face meeting at a point to rounding (1e-6 x the tolerance) without a shared vertex: the edge split at the other loop's vertex, or the two coincident vertices merged |
 | `orientShells` | on | `fix/shells.ts` | faces turned whole where a shell uses an edge twice the same way; a face's sense flipped to its loops' where they run against it, its neighbours agree and the loops' 3D winding confirms; a solid's closed shell facing the wrong way for its nesting turned, by its exact signed volume and point classification |
-| `looseSide` | on | `fix/side.ts` | a loose face (no shell uses it) with one loop on a sphere or torus: its loop reversed where its neighbours' regions put it on the side against Part 42's (its sense kept) |
+| `looseSide` | on | `fix/side.ts` | a loose face (no shell uses it) with one loop on a sphere or torus: its loop reversed where its neighbours' regions put it on the side against Part 42's (its sense kept); a loose face on a surface not closed both ways whose loops run against its sense (the oracle's orientation flag): its loops reversed, the region they bound being its only bounded reading (its sense kept). Only loose faces are measured |
 
 How they interact:
 

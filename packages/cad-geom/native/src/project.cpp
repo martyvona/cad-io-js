@@ -349,21 +349,13 @@ void align(const Job& job, Pcurve& out) {
 
 void seams(const Job& job, Pcurve& out) {
   for (int dir = 0; dir < 2; dir++) {
-    const double period = dir == 0 ? job.dom.uPeriod : job.dom.vPeriod, lo = dir == 0 ? job.dom.u.lo : job.dom.v.lo;
+    const double period = dir == 0 ? job.dom.uPeriod : job.dom.vPeriod;
     if (!(period > 0)) continue;
     bool on = false, all = true;
     for (const PcurvePiece& p : out.pieces) {
       if (p.poleLine) continue;
       for (int i = 0; i <= 8 && all; i++) {
-        const Vec2 q = at(p, p.t.lo + (p.t.hi - p.t.lo) * i / 8);
-        Vec2 snap = q;
-        double& x = dir == 0 ? snap.x : snap.y;
-        x = lo + period * std::round((x - lo) / period);
-        SurfacePoint a, b;
-        job.s.eval(q.x, q.y, 0, a), job.s.eval(snap.x, snap.y, 0, b);
-        // At the seam in 3D, and in (u, v) (a pole's points are at every u, the seam's among them).
-        const double off = std::fabs(dir == 0 ? q.x - snap.x : q.y - snap.y);
-        all = norm(a.p - b.p) <= job.tol && off <= 10 * uvTol(job.s, q, job.tol) + 1e-12 * period;
+        all = atSeam(job.s, job.dom, dir, at(p, p.t.lo + (p.t.hi - p.t.lo) * i / 8), job.tol);
         on = true;
       }
     }
@@ -638,6 +630,18 @@ const std::vector<EndFoot>& EndSearchCache::feet(uint64_t key, const Surface& s,
   const Certainty c = e.feet.size() == 1 ? Certainty::unique : Certainty::ambiguous;
   for (EndFoot& k : e.feet) k.certainty = c;
   return e.feet;
+}
+
+bool atSeam(const Surface& s, const SurfaceDomain& dom, int dir, Vec2 q, double tol) {
+  const double period = dir == 0 ? dom.uPeriod : dom.vPeriod, lo = dir == 0 ? dom.u.lo : dom.v.lo;
+  if (!(period > 0)) return false;
+  Vec2 snap = q;
+  double& x = dir == 0 ? snap.x : snap.y;
+  x = lo + period * std::round((x - lo) / period);
+  SurfacePoint a, b;
+  s.eval(q.x, q.y, 0, a), s.eval(snap.x, snap.y, 0, b);
+  const double off = std::fabs(dir == 0 ? q.x - snap.x : q.y - snap.y);
+  return norm(a.p - b.p) <= tol && off <= 10 * project::uvTol(s, q, tol) + 1e-12 * period;
 }
 
 bool seamUseTakesTwin(const Pcurve& p, bool useForward, bool faceSameSense) {

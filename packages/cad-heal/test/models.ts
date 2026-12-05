@@ -242,6 +242,10 @@ export interface BallOpts {
    * v = asin 0.6 by u): its loop's coedge rows then move when it's reversed.
    */
   halves?: boolean;
+  /** The flat (a plane disk) also used by a sheet's open shell, so not loose. */
+  flatInShell?: boolean;
+  /** The sphere's face no item (its row kept, used by nothing): the flat the only loose face. */
+  noBallItem?: boolean;
 }
 
 /**
@@ -251,8 +255,8 @@ export interface BallOpts {
  * sphere's right side is the ball less its cap (area 8 pi x 1.6 = 40.2), the side away from the flat; the cap is
  * 3.2 pi = 10.05.
  */
-export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = false, lift = 0, halves = false }:
-  BallOpts = {}): BrepBuilder {
+export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = false, lift = 0, halves = false,
+  flatInShell = false, noBallItem = false }: BallOpts = {}): BrepBuilder {
   const b = new BrepBuilder({ uncertainty: 1e-6 });
   const h = 1.2, r = 1.6, up = { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] };
   const sphere = b.addSurface({ kind: 'sphere', position: up, radius: 2 });
@@ -274,7 +278,7 @@ export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = fals
   } else uses = [{ edge: ring(h), orientation: o }];
   const ball = b.addFace({ surface: sphere, sameSense: true, id: 1, loops: [{ kind: 'edge', bound: 'outer',
     coedges: uses }] });
-  b.addItem({ kind: 'face', ref: ball, id: 1 });
+  if (!noBallItem) b.addItem({ kind: 'face', ref: ball, id: 1 });
   if (flat === 'none') return b;
   const z = h + lift;
   if (flat === 'split') {
@@ -319,6 +323,10 @@ export function ballWithFlat({ cap = false, flat = 'plane', flatBackwards = fals
   const disk = b.addFace({ surface, sameSense: true, id: 2, loops: [{ kind: 'edge', bound: 'outer',
     coedges: [{ edge: ring(z), orientation: flatBackwards ? 'reversed' : 'forward' }] }] });
   b.addItem({ kind: 'face', ref: disk, id: 2 });
+  if (flatInShell) {
+    const shell = b.addShell({ kind: 'open', faces: [{ face: disk, sense: true }] });
+    b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
+  }
   return b;
 }
 

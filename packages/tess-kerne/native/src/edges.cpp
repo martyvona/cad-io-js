@@ -19,6 +19,7 @@
 #include <string>
 
 #include "cad_geom/curve.h"
+#include "cad_geom/sense.h"
 #include "cad_geom/predicates.h"
 #include "cad_geom/project.h"
 #include "cad_geom/surface.h"
@@ -418,7 +419,6 @@ struct EdgeMesh::Impl {
     bool loose = false;                  // projected at its edge's tolerance, not the tight one (EdgeMesh::loosen)
     int counted = -1;                    // a projected use's bucket in ProjectionCounts (0 withinMesh, 1 pastTight)
     bool atVertex[2] = {false, false};   // a projected use's vertices' feet (its edge's start, end), where found
-    int seamDir = -1;                    // a projected use on a seam in u (0) or v (1), its copy by the rule
     Vec2 vertexUv[2];
     std::map<double, SurfaceInversion> inverted;  // by edge parameter: each sample inverted once
     double givenMiss = 0;                // a given p-curve used: its inside samples' largest distance from their points
@@ -1719,10 +1719,7 @@ struct EdgeMesh::Impl {
    */
   double jumpSignAt(int f, int p, double mean) const {
     const Face& F = faces[f];
-    int fr = F.sing[p].isoU ? 1 : 0;
-    bool top = F.sing[p].at > mean;
-    double sgn = fr == 0 ? (top ? -1 : 1) : (top ? 1 : -1);
-    return m.faceSameSense(f) ? sgn : -sgn;
+    return poleJumpSign(F.sing[p].isoU, F.sing[p].at, mean, m.faceSameSense(f));
   }
 
   /**
@@ -1922,7 +1919,6 @@ struct EdgeMesh::Impl {
     // The use runs start to end forward, end to start reversed.
     const bool back = m.coedgeOrientation(c) == CBR_ORIENTATION_REVERSED;
     const bool twin = (p.seamU || p.seamV) && seamUseTakesTwin(p, back ? t0 > t1 : t1 > t0, m.faceSameSense(C.face));
-    C.seamDir = p.seamU ? 0 : p.seamV ? 1 : -1;
     std::vector<double> poles;
     for (const PcurvePiece& q : p.pieces)
       if (q.poleLine) poles.push_back(q.t.lo);
@@ -1974,7 +1970,7 @@ struct EdgeMesh::Impl {
     int winding[2] = {0, 0};
     Status status = Status::ok;
     std::vector<int> owner;  // per point: the coedge (-1: a pole fill)
-    bool againstSense = false;  // a projected seam use's side (by the rule) against where its loop has it
+    bool againstSense = false;  // loopSense says the loop runs against the face's sense (sense.h)
   };
 
   /** The coedge's points as BoundaryPoints, shifted. */
@@ -2009,6 +2005,49 @@ struct EdgeMesh::Impl {
   int junctionPole(int f, int c) const {
     const CoedgeSamples& s = coedges[c].s;
     return s.index.empty() ? -1 : poleAt(f, edges[m.coedgeEdge(c)].s.points[s.index.back()]);
+  }
+
+  /**
+   * The loop's uses as sense.h's loopSense reads them: each coedge's samples as its p-curve gives them, as the face
+   * API's (loopSense unrolls the loop itself; chain()'s placement would differ from the face API's across a joint at a
+   * pole), on a seam by seamOf (the part's tolerance, as the face API's: not the projection's own flag, whose
+   * tolerance differs).
+   */
+  std::vector<SenseUse> senseUses(int f, const std::vector<int>& cs, const std::vector<SensePole>& poles) const {
+    const Face& F = faces[f];
+    std::vector<SenseUse> out;
+    for (size_t k = 0; k < cs.size(); k++) {
+      const int c = cs[k];
+      const Coedge& C = coedges[c];
+      SenseUse u{C.s.uv, m.coedgeEdge(c), -1};
+      u.seam = seamOf(*F.s, F.dom, u.pts, poles, tol);
+      out.push_back(std::move(u));
+    }
+    return out;
+  }
+
+  /** The joints after each of the loop's uses for loopSense: at a pole by junctionPole, on its line by onPoleLine. */
+  std::vector<SenseJoint> senseJoints(int f, const std::vector<int>& cs, const std::vector<SensePole>& poles) const {
+    const size_t K = cs.size();
+    std::vector<SenseJoint> out(K);
+    for (size_t k = 0; k < K; k++) {
+      const int p = junctionPole(f, cs[k]);
+      out[k].pole = p;
+      if (p < 0) continue;
+      const SensePole& g = poles[static_cast<size_t>(p)];
+      const Vec2 a = coedges[cs[k]].s.uv.back(), b = coedges[cs[(k + 1) % K]].s.uv.front();
+      out[k].exact = onPoleLine(g.isoU ? a.x : a.y, g.at, g.span) && onPoleLine(g.isoU ? b.x : b.y, g.at, g.span);
+    }
+    return out;
+  }
+
+  /** The face's singularities as loopSense's poles (junctionPole's indices). */
+  std::vector<SensePole> sensePoles(int f) const {
+    std::vector<SensePole> out;
+    const Face& F = faces[f];
+    for (const Singularity& g : F.sing)
+      out.push_back({g.isoU, g.at, g.isoU ? F.dom.u.hi - F.dom.u.lo : F.dom.v.hi - F.dom.v.lo});
+    return out;
   }
 
   /**
@@ -2224,36 +2263,14 @@ struct EdgeMesh::Impl {
     // Each seam use's side against its direction and the face's sense: the face's other points on its left.
     for (int k = 0; k < K; k++) {
       if (!amb[k]) continue;
-      int d = coedges[cs[k]].ambiguous[0] ? 0 : 1, other = 1 - d;
-      Vec2 a = first(k), b = last(k);
-      double dir = other == 1 ? b.y - a.y : b.x - a.x, seamAt = d == 0 ? a.x : a.y, mean = 0;
+      const int d = coedges[cs[k]].ambiguous[0] ? 0 : 1;
+      double mean = 0;
       int count = 0;
       for (int j = 0; j < K; j++) {
         if (amb[j]) continue;
         for (Vec2 q : coedges[cs[j]].s.uv) mean += (d == 0 ? q.x + shift[j].x : q.y + shift[j].y), count++;
       }
-      if (!count || dir == 0) continue;
-      // Left of (0, dir) is -u; left of (dir, 0) is +v.
-      double want = (d == 0 ? -dir : dir) * (sense ? 1 : -1), got = mean / count - seamAt;
-      if (want * got <= 0) ch.status = Status::singular;
-    }
-    // A projected seam use took its copy by the rule (its direction and the face's sense); where its loop has the
-    // face's other points on its other side, the loop runs against the face's sense (a face turned while its loop
-    // isn't): meshed as the face's sense has it, the contradiction reported, which is right left to healing.
-    for (int k = 0; k < K; k++) {
-      const Coedge& C = coedges[cs[k]];
-      if (amb[k] || !C.projected || C.seamDir < 0) continue;
-      int d = C.seamDir, other = 1 - d;
-      Vec2 a = first(k), b = last(k);
-      double dir = other == 1 ? b.y - a.y : b.x - a.x, seamAt = d == 0 ? a.x : a.y, mean = 0;
-      int count = 0;
-      for (int j = 0; j < K; j++) {
-        if (amb[j] || m.coedgeEdge(cs[j]) == m.coedgeEdge(cs[k])) continue;
-        for (Vec2 q : coedges[cs[j]].s.uv) mean += (d == 0 ? q.x + shift[j].x : q.y + shift[j].y), count++;
-      }
-      if (!count || dir == 0) continue;
-      double want = (d == 0 ? -dir : dir) * (sense ? 1 : -1), got = mean / count - seamAt;
-      if (want * got <= 0) ch.againstSense = true;
+      if (count && seamUseSide(d, first(k), last(k), mean / count, sense) < 0) ch.status = Status::singular;
     }
     // Emitted from coedge 0: each junction once (the end of the one before), pole jumps filled.
     for (int k = 0; k < K; k++) {
@@ -2287,9 +2304,9 @@ struct EdgeMesh::Impl {
         // Up a seam to the pole and back down it is a whole turn the face's way; where the coedges already turn a
         // whole period between those two uses (down the seam, round, back up it: the loop runs against the face's
         // sense, a face turned in the source, trj6_b1-ec #10's #18689), the jump undoes that turn instead of making it
-        // two, and the contradiction is reported as a projected seam use's is (againstSense).
+        // two (loopSense reports the contradiction).
         const double travel = e - (fr ? b0.y : b0.x);
-        if (std::fabs(travel) > 0.5 * P && travel * sg > 0) sg = -sg, ch.againstSense = true;
+        if (poleTurnAgainst(travel, P, sg)) sg = -sg;
       }
       (fr ? b.y : b.x) = e + sg * delta;
     }
@@ -2314,6 +2331,8 @@ struct EdgeMesh::Impl {
           F.period[d];
         ch.winding[d] = static_cast<int>(std::lround(w));
       }
+    const std::vector<SensePole> poles = sensePoles(f);
+    ch.againstSense = loopSense(senseUses(f, cs, poles), senseJoints(f, cs, poles), F.period, poles, sense) > 0;
     return ch;
   }
 

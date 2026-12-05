@@ -30,7 +30,9 @@
  * at the other loop's vertex, or two coincident vertices merged (fix/touch.ts). `vertexSplit` runs after strayPole,
  * before the curves' fixes: a vertex whose uses' joints each agree but meet at points apart given a vertex per point
  * (fix/split.ts). `looseSide` runs after orientShells: a loose face on a sphere or torus with one loop is given the
- * side its neighbours' regions say, its loop reversed where Part 42's side is the other (fix/side.ts). `poleClose`
+ * side its neighbours' regions say, its loop reversed where Part 42's side is the other, and a loose face on a surface
+ * not closed both ways whose loops run against its sense (the oracle's orientation flag) has them reversed, the
+ * region they bound its only bounded reading (fix/side.ts). `poleClose`
  * runs after vertexSplit, before the curves' fixes: a face whose one loop is one use of an edge between two vertices
  * within their tolerance of a pole closed through the pole by two lines (fix/close.ts). `shortEdgeCollapse` (off by
  * default) runs after poleClose: an edge shorter than its tolerance collapsed, its vertices merged, a face left with no
@@ -107,7 +109,7 @@ export const PCURVE_FIT_TOLERANCE = 0.0025;
  * The version of what healing makes: bumped when the same model and options heal to other bytes, so a model healed by
  * another version is healed again from its source's values rather than taken as healed (the analysis's healing row).
  */
-export const HEAL_VERSION = 19;
+export const HEAL_VERSION = 20;
 
 /** The fixes as the analysis's healing row holds them: a bit per fix, in HEAL_FIXES order. */
 export function fixesMask(fixes: Iterable<HealFix>): number {

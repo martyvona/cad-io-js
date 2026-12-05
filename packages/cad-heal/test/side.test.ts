@@ -5,7 +5,9 @@ import { Geometry, init } from '@ncotb/cad-geom';
 import { init as initOracle, FLAGS, Oracle, trusted } from '@ncotb/cad-oracle';
 import { analysisFor } from '@ncotb/cad-brep';
 import { healPart } from '../src/index.ts';
-import { looseSides, openPatch } from '../src/fix/side.ts';
+import { looseAgainstSense, looseFaces, looseSides, openPatch } from '../src/fix/side.ts';
+import { turnFaces } from '../src/fix/shells.ts';
+import { MODELS } from '../../cad-brep/test/models.ts';
 import { type BallOpts, ballWithFlat } from './models.ts';
 
 const module = await init(), oracle = await initOracle();
@@ -124,4 +126,63 @@ test('the oracle\'s loose flag: only a loose face on a closed surface whose side
   const alone = await healPart(model({ cap: true, flat: 'none' }), {}, module);
   assert.equal((await analysisFor(alone.model, alone.analysis!)).face.turned[0], 0);
   assert.deepEqual(flags(alone.model, 0, alone.analysis!.buffer).flags, ['loose']);
+});
+
+test('looseSide against the sense: a loose face\'s loops reversed where they run against it on a surface not closed '
+  + 'both ways; its sense right, a closed surface or a shell, untouched', async () => {
+  const flatUse = (d: BrepData) => d.coedge.orientation[d.loop.first[d.face.firstLoop[1]!]!]!;
+  const measure = (d: BrepData, f: number) => {
+    using o = new Oracle(oracle, d.buffer);
+    return o.face(f);
+  };
+  const DISK = Math.PI * 1.6 * 1.6;
+  // The flat (a loose plane disk) backwards: its loop runs against its sense, its only bounded region the disk.
+  const back = model({ flatBackwards: true });
+  assert.deepEqual(measure(back, 1).flags, ['orientation']);
+  assert.deepEqual(looseAgainstSense(oracle, back, looseFaces(back)), [1]);
+  const r = await healPart(back, {}, module);
+  assert.notEqual(flatUse(r.model), flatUse(back));
+  const m = measure(r.model, 1);
+  assert.deepEqual(m.flags, []);
+  assert.ok(trusted(m) && Math.abs(m.area.value - DISK) < 1e-6 * DISK, `${m.area.value}`);
+  assert.deepEqual(r.diagnostics.filter((x) => x.message.startsWith('looseSide')).map((x) => [x.severity, x.message]),
+    [['warning', 'looseSide: 1 loose face on surfaces not closed both ways whose loops ran against its sense (the '
+      + 'region they bound the only bounded one there) given that region, its loops reversed: #2']]);
+  assert.equal((await analysisFor(r.model, r.analysis!)).face.turned[1], 4);
+  // The sphere is still the neighbours' (the rest of the ball, its loop kept), the flat's turn not changing its vote.
+  assert.equal(sphereUse(r.model), sphereUse(back));
+  // Its switch, and healing again or off.
+  const off = await healPart(back, { fixes: { looseSide: false } }, module);
+  assert.equal(flatUse(off.model), flatUse(back));
+  assert.equal((await healPart(r.model, {}, module, undefined, r.analysis)).changed, false);
+  assert.equal(flatUse((await healPart(r.model, { heal: false }, module, undefined, r.analysis)).model),
+    flatUse(back));
+  // The flat in its sense: untouched.
+  for (const o of [{}, { flat: 'bspline' }] as BallOpts[]) {
+    const d = model(o);
+    assert.deepEqual(looseAgainstSense(oracle, d, looseFaces(d)), [], JSON.stringify(o));
+    assert.equal(flatUse((await healPart(d, {}, module)).model), flatUse(d), JSON.stringify(o));
+  }
+  // The sphere (closed both ways), its loop either way: the neighbours' rule's, not this one's.
+  for (const cap of [true, false]) {
+    const d = model({ cap, flat: 'none' });
+    assert.deepEqual(looseAgainstSense(oracle, d, looseFaces(d)), [], `cap ${cap}`);
+    assert.equal(sphereUse((await healPart(d, {}, module)).model), sphereUse(d), `cap ${cap}`);
+  }
+  // The flat alone loose (the sphere no item): the neighbours' rule has nothing, this one still turns it.
+  const solo = model({ flatBackwards: true, noBallItem: true });
+  assert.deepEqual(looseFaces(solo), [1]);
+  assert.deepEqual(looseSides(module, solo, [1])!.reversed, [1]);
+  assert.notEqual(flatUse((await healPart(solo, {}, module)).model), flatUse(solo));
+  // The flat backwards and used by a sheet's shell as well: not loose, left (a shell's faces are orientShells').
+  const shelled = model({ flatBackwards: true, flatInShell: true });
+  assert.ok(measure(shelled, 1).flags.includes('orientation'));
+  assert.deepEqual(looseFaces(shelled), [0]);
+  assert.equal(flatUse((await healPart(shelled, { fixes: { orientShells: false } }, module)).model),
+    flatUse(shelled));
+  // A shelled face whose loop runs against its sense (a cube's face turned in place): not loose, not measured here.
+  const cube = turnFaces(MODELS.cube().finish(), new Set([0]), false).model;
+  assert.ok(measure(cube, 0).flags.includes('orientation'));
+  assert.deepEqual(looseFaces(cube), []);
+  assert.equal(looseSides(module, cube, looseAgainstSense(oracle, cube, looseFaces(cube))), undefined);
 });
