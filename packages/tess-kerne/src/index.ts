@@ -633,7 +633,8 @@ export class KerneTessellator implements Tessellator {
     const against = list('againstSense');
     if (against.length) {
       diagnostics.push({ severity: 'warning', message: `${against.length} faces with a loop against the face's sense `
-        + '(a seam use\'s side by the face\'s sense contradicts its loop), meshed as the face\'s sense has it: faces '
+        + '(a seam use\'s side, or a jump along a pole line, by the face\'s sense contradicts its loop: cad-geom\'s '
+        + 'loopSense), meshed as the face\'s sense has it: faces '
         + `${against.slice(0, 10).join(', ')}${against.length > 10 ? ', ...' : ''}` });
     }
     return result;

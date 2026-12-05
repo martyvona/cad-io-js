@@ -737,6 +737,20 @@ export class Geometry {
       tolerance: tolerance as Float64Array };
   }
 
+  /**
+   * Whether each of the face's loops runs against its sense, by the rule the mesher's chain() shares (sense.h's
+   * loopSense) on the face API's own reading of the loop (cg_face_sense): per loop -1 undecided (the rule's scope: a
+   * loop winding a period, a joint near a pole but not on its line, seam uses whose side means nothing, or verdicts
+   * that disagree), 0 agrees or nothing to say, else bits: 1 a seam use's side says against, 2 a jump along a pole
+   * line between two uses of one edge does. `periodic` false where the surface isn't periodic (every loop 0).
+   */
+  faceSense(face: number, loops: number): { status: FaceStatus; periodic: boolean; against: Int32Array } {
+    const [s, out] = this.call('face_sense', face, { out: 'i32', n: loops + 1 });
+    const o = out as Int32Array;
+    return s !== 0 ? { status: faceStatus(s), periodic: false, against: new Int32Array(loops) }
+      : { status: 'ok', periodic: o[0] === 1, against: o.slice(1) };
+  }
+
   /** nest2 on the face's loops: each loop's parent among the face's loops (-1 outermost, and vertex loops). */
   nestFace(face: number, loops: number, tol3d = NaN):
     { status: FaceStatus; nest: Status; parents: Int32Array } {

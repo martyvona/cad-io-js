@@ -247,4 +247,12 @@ bool readPcurve(const double* in, size_t n, std::shared_ptr<const Curve> curve, 
  */
 bool seamUseTakesTwin(const Pcurve& p, bool useForward, bool faceSameSense);
 
+/**
+ * Whether (u, v) point q is at a seam of the surface (domain `dom`) in direction `dir` (0: the line u = lo + k
+ * period, 1: v likewise): its 3D point within `tol` of the seam's, and q within 10 (u, v) tolerances of the line (a
+ * pole's points are at every u, the seam's among them). A projection's seamU and seamV are this at every sample;
+ * sense.h's seam uses with given p-curves are this at every one of their points. False where `dir` isn't periodic.
+ */
+bool atSeam(const Surface& s, const SurfaceDomain& dom, int dir, Vec2 q, double tol);
+
 } // namespace cadgeom
