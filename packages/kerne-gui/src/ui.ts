@@ -192,17 +192,23 @@ export type UiEvent =
 
 /** How long the status line, and the details while nothing is selected, stay after they last changed. */
 const HIDE_AFTER = 5000;
+/** A status line longer than this many characters stays twice as long (a load's summary takes a while to read). */
+const LONG_STATUS = 80;
 
 /**
  * Shows an element again (fading it out after HIDE_AFTER with no change, by its `faded` class, unless `stay`): call it
- * whenever its content changes.
+ * whenever its content changes. `long`: a text longer than that, as it is when the time is up (the call may come
+ * before the text is set), stays HIDE_AFTER more.
  */
-function autoHide(el: HTMLElement): (stay?: boolean) => void {
+function autoHide(el: HTMLElement, long = Infinity): (stay?: boolean) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return (stay = false) => {
     clearTimeout(timer);
     el.classList.remove('faded');
-    timer = stay ? undefined : setTimeout(() => el.classList.add('faded'), HIDE_AFTER);
+    timer = stay ? undefined : setTimeout(() => {
+      if ((el.textContent ?? '').length > long) timer = setTimeout(() => el.classList.add('faded'), HIDE_AFTER);
+      else el.classList.add('faded');
+    }, HIDE_AFTER);
   };
 }
 
@@ -274,7 +280,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   new ResizeObserver(covered).observe(viewer.renderer.domElement);
   // Where events go (ui.onEvent), usable before `ui` exists (say is called while the controls are being built).
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
-  const statusShown = autoHide(status);
+  const statusShown = autoHide(status, LONG_STATUS);
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
   // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: a plain one
   // while the file is read, healing's while healing is under way, meshing's while meshing is (its `healing` and

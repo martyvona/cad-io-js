@@ -3450,14 +3450,15 @@ await check('problems dialog', async () => {
   const summaryOk = (s: Seen, r: Read | null, name: string) => {
     const t = summaryOf(s, name), k = s.fallbackWhole + s.fallbackFaces;
     const failed = s.total - s.meshedParts;
-    const backends = name === 'face-failed.stp' ? '; tess-kerne;' : `; tess-kerne, fallback smlib${k ? `: ${
-      plurals(k, 'part')}` : ''}`;
+    const backends = name === 'face-failed.stp' ? 'tess-kerne' : 'tess-kerne/smlib';
+    const fallback = k ? ` (smlib: ${plurals(k, 'part')}` : '';
     const all = s.cache ? s.cache.hits + s.cache.misses : 0;
-    const meshes = `; ${plurals(all, 'mesh', 'meshes')}${s.cache?.hits ? ` (${s.cache.hits} cached)` : ''}`;
+    const meshes = `; ${plurals(all, 'mesh', 'meshes')}${s.cache?.hits ? ` (${s.cache.hits} cached)` : ''}, `;
     return r?.first === t && s.status.startsWith(`${name}: `)
-      && /^[\d.]+s(?: \([^)]*\))?; \w+ profile, rendering target;/.test(t)
+      && new RegExp(`^[\\d.]+s(?: \\([^)]*\\))?; \\w+/rendering ${backends}; `).test(t)
       && t.includes(`; ${plurals(s.total, 'part')}${failed ? ` (${failed} failed)` : ''}, `)
-      && t.includes(backends) && !!s.cache && (t.includes(`${meshes};`) || t.endsWith(meshes));
+      && (!k || t.includes(fallback)) && (k > 0 || !t.includes('(smlib:')) && !!s.cache && t.includes(meshes)
+      && / tris(;|$)/.test(t);
   };
   for (const [name, s] of [['broken.stp', broken], ['as1.stp', clean], ['warned.stp', warned],
     ['face-failed.stp', face], ['broken.stp', quiet]] as const) {
@@ -3668,7 +3669,7 @@ await check('item errors and warnings', async () => {
           'dialog.cv-dialog[open]'); if (x) return x; await frame(); } })();
         entry.dialog = { title: d.querySelector('h2').textContent,
           errors: d.querySelectorAll('.table.errors tr').length, warnings: d.querySelectorAll('.table.warnings tr')
-            .length, intro: d.querySelector('p').textContent.slice(0, 60),
+            .length,
           sources: [...d.querySelectorAll('tr')].map((r) => r.cells[0].textContent) };
         d.querySelector('button.primary').click();
         for (let t = 0; t < 100 && d.isConnected; t++) await frame();
@@ -3701,7 +3702,7 @@ await check('item errors and warnings', async () => {
     return out;
   })()`;
   type Entry = { path: string; kind: string; got: string | null; want: string | null; header: boolean;
-    dialog?: { title: string; errors: number; warnings: number; intro: string; sources: string[] } };
+    dialog?: { title: string; errors: number; warnings: number; sources: string[] } };
   type Seen = { nodes: Entry[]; counts: { errors: number; warnings: number }; sources: string[];
     view?: { id: number; selectable: string | null; header: { icon?: string; name?: string; first: boolean } | null;
       rowIcon: string | null;
@@ -3722,9 +3723,9 @@ await check('item errors and warnings', async () => {
       expect(e.got === e.want && !e.header, `${file} ${e.path}: ${e.got} for ${e.want}: ${j}`);
       if (!e.got) continue;
       const [, ne, nw] = e.got.match(/^(\d+) Errors?, (\d+) Warnings?/)!.map(Number);
-      expect(!!e.dialog && e.dialog.errors === ne && e.dialog.warnings === nw && named(e, e.dialog.title, ': ') &&
-        e.dialog.intro.startsWith('Those of ') && named(e, e.dialog.intro.slice(9), e.kind === 'face' ? ', from'
-        : ' and everything in it'),
+      // (Titled by what it covers: a face, else the node and everything in it.)
+      expect(!!e.dialog && e.dialog.errors === ne && e.dialog.warnings === nw && named(e, e.dialog.title,
+        e.kind === 'face' ? ': ' : ' and everything in it: '),
       `${file} ${e.path}'s dialog: ${JSON.stringify(e)}`);
     }
     // The top nodes hold every error and warning; a file without has no item anywhere.
@@ -6964,7 +6965,8 @@ await check('tree scrolls sideways', async () => {
   return undefined;
 });
 // The status line stays while a load is under way, however long it says nothing new (a file held back here; a slow
-// part's meshing alike), a spinner before its text, and fades 5 s after the load ends, the spinner gone. The plain
+// part's meshing alike), a spinner before its text, and fades 5 s after the load ends (10 s: its summary is over 80
+// characters), the spinner gone. The plain
 // spinner while the file is read (after another load's meshing too), meshing's from its scene (no healing in check
 // pages), told with each status.
 await check('status kept while loading', async () => {
@@ -7013,16 +7015,20 @@ await check('status kept while loading', async () => {
     out.busyAfter = status.classList.contains('busy');
     out.spinningAfter = spinner();
     out.seconds = (performance.now() - t) / 1000;
+    out.long = status.textContent.length > 80;
     await wait(5600);
+    out.at56 = faded();
+    await wait(5000);
     out.after = faded();
     return out;
   })()`);
   const j = JSON.stringify(r.after);
-  const o = r.after as { during: boolean; text: string; busy: boolean; spinning: string; ended: boolean;
+  const o = r.after as { during: boolean; text: string; busy: boolean; spinning: string; ended: boolean; long: boolean;
+    at56: boolean;
     busyAfter: boolean; spinningAfter: string; after: boolean; kindDuring: string; told: string[];
     meshingThen: boolean; reading: string[] };
   expect(!o.during && /loading/.test(o.text), `shown while the file is held back: ${j}`);
-  expect(!o.ended && o.after, `faded 5 s after the load: ${j}`);
+  expect(!o.ended && o.after && o.at56 === !o.long, `faded 5 s after the load, 10 s for a long line: ${j}`);
   expect(o.busy && o.spinning === 'status-spin' && !o.busyAfter && o.spinningAfter === 'none',
     `a spinner while loading, none after: ${j}`);
   expect(o.kindDuring === 'plain 2px' && o.told.length > 2 && o.told.every((x) => x.startsWith('importing')
@@ -7032,7 +7038,8 @@ await check('status kept while loading', async () => {
   expect(o.meshingThen && JSON.stringify(o.reading) === '["plain"]', `a load started while meshing: ${j}`);
   return undefined;
 });
-// The status line fades 5 s after it last changed, and comes back when it changes; the details too, but only while
+// The status line fades 5 s after it last changed (10 s for one over 80 characters), and comes back when it changes;
+// the details too (5 s whatever their length), but only while
 // nothing is selected. Select all (Selection) selects what a click could at the pick level, leaving out what's hidden.
 await check('auto hide and select all', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
@@ -7055,6 +7062,15 @@ await check('auto hide and select all', async () => {
     out.sameText = faded(status);
     ui.say('two');
     out.newText = faded(status);
+    // 80 characters: 5 s; 81: 10 s.
+    ui.say('x'.repeat(81));
+    await wait(5600);
+    out.longAt56 = faded(status);
+    await wait(5000);
+    out.longAt106 = faded(status);
+    ui.say('y'.repeat(80));
+    await wait(5600);
+    out.eightyAt56 = faded(status);
     // On by default.
     out.detailsDefault = button('Selected details').getValue();
     button('Selected details').setValue(false);
@@ -7105,7 +7121,7 @@ await check('auto hide and select all', async () => {
   const a = r.after;
   const j = JSON.stringify({ ...a, part: a.part.length, shown: a.shown.length });
   expect(a.statusAt4 === false && a.statusAt56 === true && a.statusOpacity === '0' && a.sameText === true &&
-    a.newText === false,
+    a.newText === false && a.longAt56 === false && a.longAt106 === true && a.eightyAt56 === true,
     `the status line: ${j}`);
   expect(a.detailsShown === true && a.detailsNothing === true && a.detailsSelected === false &&
     a.detailsKept === false && a.detailsReshown === true, `the details: ${j}`);

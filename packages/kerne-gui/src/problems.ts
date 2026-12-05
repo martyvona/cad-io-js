@@ -190,8 +190,8 @@ export async function copyText(text: string, what: string): Promise<boolean> {
 
 /**
  * Shows a model's errors and warnings in a modal (a load's once meshed, when it has errors; About's link at any time),
- * or with `item` (a node in words, `nut_1 and everything in it`: its context menu) those pertaining to it
- * (itemDiagnostics):
+ * or with `item` (a node in words, `nut_1 and everything in it`: its context menu, the title naming it) those
+ * pertaining to it (itemDiagnostics):
  * a list of each, scrolling on its own, or "None."; a Copy button for each kind's ids; from `meshing`, whose meshes
  * the model's parts have (meshedByText) and the mesh cache's part in the last meshing (cacheRunText); `summary` first,
  * the load's (load-summary.ts), for the whole model's. Resolves when it's closed.
@@ -234,12 +234,10 @@ export async function showProblems(name: string, diagnostics: readonly Diagnosti
       }) };
   };
   const errors = ofKind(diagnostics, 'error').length;
-  await showDialog({ title: `${name}: ${problemCounts(diagnostics) || 'no errors or warnings'}`, error: errors > 0,
-    body: [...(summary ? [summary] : []), `${item ? `Those of ${item}, f` : 'F'}rom reading the file, healing it and meshing ` +
-      'it; #n is the STEP instance (the part\'s shape ' +
-      'representation, or the entity itself) it came from; the Copy buttons copy them, for Selection\'s Select by ' +
-      'ID. The target\'s warnings, meshes kept that miss one of its limits, aren\'t counted.',
-    ...(meshed ? [meshed] : []),
+  // (A node's: titled by what it covers, `nut_1 and everything in it`.)
+  await showDialog({ title: `${item ?? name}: ${problemCounts(diagnostics) || 'no errors or warnings'}`,
+    error: errors > 0,
+    body: [...(summary ? [summary] : []), ...(meshed ? [meshed] : []),
     section('error', 'Errors'), section('warning', 'Warnings'), section('target', 'Target warnings')],
     // (Drawn right to left from the primary: Copy error IDs, Copy warning IDs, OK.)
     buttons: [{ label: 'OK', value: 'ok', primary: true }, copy(['warning', 'target'], 'Copy warning IDs'),
