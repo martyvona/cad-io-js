@@ -219,6 +219,32 @@ TEST_CASE("LoopIndex: two long runs nearly level in (u, v), a thread face's long
   CHECK(most <= 32);
 }
 
+TEST_CASE("LoopIndex: a query on a long level run looks at few nodes and boxes, before and after many moves") {
+  // (The cost, not the answer: a tree that doesn't prune by its nodes' boxes, splits a run along u across v, or never
+  // takes its moved segments back in answers the same, only slower.)
+  Loops loops(1);
+  auto& L = loops[0];
+  const int n = 100000;
+  for (int i = 0; i < n; i++) L.push_back({}), L.back().uv = {static_cast<double>(i) / n, 1e-9 * (i % 3)};
+  for (int i = n; i-- > 0;) L.push_back({}), L.back().uv = {static_cast<double>(i) / n, 1 + 1e-9 * (i % 3)};
+  LoopIndex index(loops);
+  auto perQuery = [&] {
+    const uint64_t before = index.cost();
+    for (int q = 0; q < 1000; q++) {
+      const size_t j = static_cast<size_t>(q) * 397 % (L.size() - 1);
+      index.forEach(LoopIndex::box(L[j].uv, L[j + 1].uv), [](int, size_t) {});
+    }
+    return static_cast<double>(index.cost() - before) / 1000;
+  };
+  // (About 2 x 2 log2(n / 8) nodes and a few leaves' boxes: under 200 at this size; a scan is 200,000.)
+  CHECK(perQuery() < 200);
+  for (int k = 0; k < 5000; k++) {
+    const size_t j = static_cast<size_t>(k) * 7919 % L.size();
+    index.move(0, j, L[j].uv + Vec2{0, 1e-12});
+  }
+  CHECK(perQuery() < 400);
+}
+
 TEST_CASE("LoopIndex: far outliers: a small box's query still visits few segments") {
   // (The squares again, 40,000 segments, with loops far off: a chord across everything, points 1e9 away in u and in
   // v: none of them may make the many near the query visited.)
