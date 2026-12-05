@@ -767,6 +767,181 @@ TEST_CASE("selfIntersect2: a figure eight crosses, a square doesn't, a pinched l
   CHECK_NEAR(x.crossings[0].tb, 4, 0, 1e-12);
 }
 
+/** A degree-1 B-spline through pts (one piece, straight between its knots 0, 1, ...), kept for the test's run. */
+const Curve* polyPiece(const std::vector<Vec2>& pts) {
+  BSpline b;
+  b.degree = 1;
+  b.dim = 2;
+  b.knots.push_back(0);
+  for (size_t i = 0; i < pts.size(); i++) b.knots.push_back(static_cast<double>(i));
+  b.knots.push_back(static_cast<double>(pts.size() - 1));
+  for (const Vec2& q : pts) b.poles.insert(b.poles.end(), {q.x, q.y});
+  keep.push_back(std::make_unique<Spline2>(b));
+  return keep.back().get();
+}
+
+TEST_CASE("selfIntersect2: one piece crossing itself, a loop in a cubic: found, at both its parameters") {
+  // The Bezier (0, 0), (3, 1), (-1, 1), (2, 0), symmetric about x = 1 (t to 1 - t): it crosses itself where
+  // x(t) = 9 t - 21 t^2 + 14 t^3 = 1 off t = 1/2, t = 1/2 -+ sqrt(84) / 28; y = 3 t (1 - t) > 0 inside, so the
+  // closing line along y = 0 meets it only at its ends.
+  BSpline q;
+  q.degree = 3;
+  q.dim = 2;
+  q.knots = {0, 0, 0, 0, 1, 1, 1, 1};
+  q.poles = {0, 0, 3, 1, -1, 1, 2, 0};
+  keep.push_back(std::make_unique<Spline2>(q));
+  const Curve* cubic = keep.back().get();
+  Loop2 l;
+  l.pieces = {{cubic, {0, 1}, false}, {line({2, 0}, {0, 0}), {0, 1}, false}};
+  Intersections2 x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK(!x.crossings[0].tangent);
+  CHECK_NEAR(x.crossings[0].ta, 0.5 - std::sqrt(84.0) / 28, 0, 1e-9);
+  CHECK_NEAR(x.crossings[0].tb, 0.5 + std::sqrt(84.0) / 28, 0, 1e-9);
+  CHECK_NEAR(x.crossings[0].p.x, 1, 0, 1e-9);
+  CHECK(x.overlaps.empty());
+  // The same piece run backwards: the same crossing.
+  l.pieces = {{line({0, 0}, {2, 0}), {0, 1}, false}, {cubic, {0, 1}, true}};
+  x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK_NEAR(x.crossings[0].ta, 1.5 - std::sqrt(84.0) / 28, 0, 1e-9);
+  CHECK_NEAR(x.crossings[0].tb, 1.5 + std::sqrt(84.0) / 28, 0, 1e-9);
+}
+
+TEST_CASE("selfIntersect2: a figure eight in one piece crosses; a circle in one piece, and three quarters of one "
+  "closed by lines, don't; an arc past a whole turn overlaps itself") {
+  // (0, 0), (2, 2), (2, 0), (0, 2), back: its sides crossing at (1, 1), halfway along the first and the third.
+  Loop2 l;
+  l.pieces = {{polyPiece({{0, 0}, {2, 2}, {2, 0}, {0, 2}, {0, 0}}), {0, 4}, false}};
+  Intersections2 x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK(!x.crossings[0].tangent);
+  CHECK_NEAR(x.crossings[0].ta, 0.125, 0, 1e-12);
+  CHECK_NEAR(x.crossings[0].tb, 0.625, 0, 1e-12);
+  CHECK_NEAR(x.crossings[0].p.x, 1, 0, 1e-12);
+  CHECK_NEAR(x.crossings[0].p.y, 1, 0, 1e-12);
+  keep.push_back(std::make_unique<Arc2>(Vec2{0, 0}, 1));
+  const Curve* circle = keep.back().get();
+  l.pieces = {{circle, {0, 2 * pi}, false}};
+  x = selfIntersect2(l, 1e-9);
+  CHECK(x.crossings.empty() && x.overlaps.empty());
+  l.pieces = {{circle, {0, 1.5 * pi}, false}, {line({0, -1}, {0, 0}), {0, 1}, false},
+    {line({0, 0}, {1, 0}), {0, 1}, false}};
+  x = selfIntersect2(l, 1e-9);
+  CHECK(x.crossings.empty() && x.overlaps.empty());
+  // A quarter turn past a whole one, closed by the chord back: its first quarter run again, the same way along. (The
+  // loop passes the overlap's ends at the chord's vertices too, where it may report crossings: nowhere else.)
+  l.pieces = {{circle, {0, 2.5 * pi}, false}, {line({0, 1}, {1, 0}), {0, 1}, false}};
+  x = selfIntersect2(l, 1e-9);
+  auto at = [](double t, double want) { return std::fabs(t - want) < 1e-6; };
+  for (const Crossing& c : x.crossings) CHECK((at(c.ta, 0) && at(c.tb, 0.8)) || (at(c.ta, 0.2) && at(c.tb, 1)));
+  REQUIRE(x.overlaps.size() == 1);
+  CHECK(x.overlaps[0].sameDirection);
+  CHECK_NEAR(x.overlaps[0].a.lo, 0, 0, 1e-6);
+  CHECK_NEAR(x.overlaps[0].a.hi, 0.2, 0, 1e-6);  // a quarter turn of 2.5 pi, of piece 0
+  CHECK_NEAR(x.overlaps[0].b.lo, 0.8, 0, 1e-6);
+  CHECK_NEAR(x.overlaps[0].b.hi, 1, 0, 1e-6);
+}
+
+TEST_CASE("selfIntersect2: one piece through a point of itself at its own corner: touching from one side, crossing "
+  "to the other") {
+  // (0, 0) to (4, 0), up to (4, 2), down to (2, 0) on the first side, then up to (0, 2): it comes back to (2, 0) and
+  // leaves on the side it came from.
+  Loop2 l;
+  l.pieces = {{polyPiece({{0, 0}, {4, 0}, {4, 2}, {2, 0}, {0, 2}}), {0, 4}, false},
+    {line({0, 2}, {0, 0}), {0, 1}, false}};
+  Intersections2 x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK(x.crossings[0].tangent);
+  CHECK_NEAR(x.crossings[0].ta, 0.125, 0, 1e-12);  // halfway along the first side: t = 0.5 of [0, 4]
+  CHECK_NEAR(x.crossings[0].tb, 0.75, 0, 1e-12);   // the corner at t = 3
+  // Leaving below it instead, to (0, -2): across.
+  l.pieces = {{polyPiece({{0, 0}, {4, 0}, {4, 2}, {2, 0}, {0, -2}}), {0, 4}, false},
+    {line({0, -2}, {0, 0}), {0, 1}, false}};
+  x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK(!x.crossings[0].tangent);
+}
+
+TEST_CASE("selfIntersect2: a piece crossing or folding back on itself within its own blur, at a zigzag or past its "
+  "closure: no contact; past it, one") {
+  const double t = 1e-3;
+  // A steep zigzag back across its bottom side: from (0.5, 0) up to (0.5 - 0.6 t, 1.8 t), down to (0.5 + 0.2 t,
+  // -1.8 t), crossing the side again at x = 0.5 - 0.2 t; the arc between within 1.84 t of there (and folding back
+  // within tol at its top, an overlap by intersect2's rule, within 2 t of where it began).
+  Loop2 l;
+  l.pieces = {{polyPiece({{0, 0}, {0.5, 0}, {0.5 - 0.6 * t, 1.8 * t}, {0.5 + 0.2 * t, -1.8 * t}, {1, -1.8 * t}, {1, 1},
+    {0, 1}, {0, 0}}), {0, 7}, false}};
+  Intersections2 x = selfIntersect2(l, t);
+  CHECK(x.crossings.empty() && x.overlaps.empty());
+  // A square in one piece, its end past its start: down from (0, 1) to (1.5 t, -0.1 t), crossing the first side at
+  // about x = 1.5 t, the arc through its ends within 1.5 t of there.
+  l.pieces = {{polyPiece({{0, 0}, {1, 0}, {1, 1}, {0, 1}, {1.5 * t, -0.1 * t}}), {0, 4}, false}};
+  x = selfIntersect2(l, t);
+  CHECK(x.crossings.empty() && x.overlaps.empty());
+  // Its end well past: to (0.1, -0.1), crossing the first side at x = 0.05.
+  l.pieces = {{polyPiece({{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0.1, -0.1}}), {0, 4}, false}};
+  x = selfIntersect2(l, t);
+  REQUIRE(x.crossings.size() == 1);
+  CHECK(!x.crossings[0].tangent);
+  CHECK_NEAR(x.crossings[0].p.x, 0.1 / 1.1, 0, 1e-9);
+}
+
+TEST_CASE("selfIntersect2: a hairpin, one piece folding back along itself at a corner: an overlap") {
+  // (0, 0) to (2, 0), back to (1, 0), up to (1, 1) and (0, 1): [1, 2] along the first side retraced, the piece's
+  // t in [0.5, 1] and [1, 2] (where it turns off the side, the overlap's end, not a crossing). The corner at t = 2 is
+  // a knot inside the piece, where the two pieces of it either side are cut: each judged by its own side's direction.
+  Loop2 l;
+  l.pieces = {{polyPiece({{0, 0}, {2, 0}, {1, 0}, {1, 1}, {0, 1}}), {0, 4}, false},
+    {line({0, 1}, {0, 0}), {0, 1}, false}};
+  Intersections2 x = selfIntersect2(l, 1e-9);
+  CHECK(x.crossings.empty());
+  REQUIRE(x.overlaps.size() == 1);
+  CHECK_NEAR(x.overlaps[0].a.lo, 0.125, 0, 1e-9);
+  CHECK_NEAR(x.overlaps[0].a.hi, 0.25, 0, 1e-9);
+  CHECK_NEAR(x.overlaps[0].b.lo, 0.25, 0, 1e-9);
+  CHECK_NEAR(x.overlaps[0].b.hi, 0.5, 0, 1e-9);
+  CHECK(!x.overlaps[0].sameDirection);
+  // Folding back through a cusp inside a smooth span, its speed 0 there, unannounced (this curve's singular() gives
+  // none): x = 1 - 4 u + 5 u^2 along y = 0, from (1, 0) back to its cusp at u = 0.4 (x = 0.2), then out to (2, 0),
+  // passing x = 1 again at u = 0.8; closed by lines through (2, 1) and (1, 1).
+  BSpline q;
+  q.degree = 2;
+  q.dim = 2;
+  q.knots = {0, 0, 0, 1, 1, 1};
+  q.poles = {1, 0, -1, 0, 2, 0};
+  keep.push_back(std::make_unique<Spline2>(q));
+  const Curve* cusp = keep.back().get();
+  l.pieces = {{cusp, {0, 1}, false}, {line({2, 0}, {2, 1}), {0, 1}, false}, {line({2, 1}, {1, 1}), {0, 1}, false},
+    {line({1, 1}, {1, 0}), {0, 1}, false}};
+  x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.overlaps.size() == 1);
+  CHECK(!x.overlaps[0].sameDirection);
+  CHECK_NEAR(x.overlaps[0].a.lo, 0, 0, 1e-6);
+  CHECK_NEAR(x.overlaps[0].a.hi, 0.4, 0, 1e-4);
+  CHECK_NEAR(x.overlaps[0].b.lo, 0.4, 0, 1e-4);
+  CHECK_NEAR(x.overlaps[0].b.hi, 0.8, 0, 1e-6);
+  // The same with the cusp at u = 1/2, where a bisection's steps meet (no step holds it, so only the directions either
+  // side of the meeting see it): x = (u - 1/2)^2 (1 + 2 u) = 1/4 - u/2 - u^2 + 2 u^3, from 1/4 to 0 and out to 3/4,
+  // passing 1/4 again where 2 u^3 - u^2 - u/2 = 0 past 1/2: u = (1 + sqrt(5)) / 4.
+  BSpline q2;
+  q2.degree = 3;
+  q2.dim = 2;
+  q2.knots = {0, 0, 0, 0, 1, 1, 1, 1};
+  q2.poles = {0.25, 0, 0.25 - 0.5 / 3, 0, 0.25 - 1.0 / 3 - 1.0 / 3, 0, 0.75, 0};
+  keep.push_back(std::make_unique<Spline2>(q2));
+  const Curve* cusp2 = keep.back().get();
+  l.pieces = {{cusp2, {0, 1}, false}, {line({0.75, 0}, {0.75, 1}), {0, 1}, false},
+    {line({0.75, 1}, {0.25, 1}), {0, 1}, false}, {line({0.25, 1}, {0.25, 0}), {0, 1}, false}};
+  x = selfIntersect2(l, 1e-9);
+  REQUIRE(x.overlaps.size() == 1);
+  CHECK(!x.overlaps[0].sameDirection);
+  CHECK_NEAR(x.overlaps[0].a.lo, 0, 0, 1e-6);
+  CHECK_NEAR(x.overlaps[0].a.hi, 0.5, 0, 1e-4);
+  CHECK_NEAR(x.overlaps[0].b.lo, 0.5, 0, 1e-4);
+  CHECK_NEAR(x.overlaps[0].b.hi, (1 + std::sqrt(5.0)) / 4, 0, 1e-6);
+}
+
 TEST_CASE("intersect2: many crossings close together, each found") {
   // y = 0.01 sin(40 pi x) against y = 0 over x in (0.01, 0.99): crossings at x = k / 40, k = 1..39.
   class Wave final : public Curve {

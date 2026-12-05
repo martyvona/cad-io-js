@@ -65,7 +65,10 @@ struct Intersections2 {
  */
 Intersections2 intersect2(const Curve& a, Range ra, const Curve& b, Range rb, double tol);
 
-/** Where a loop meets itself away from its pieces' shared ends (ta, tb as piece index + parameter fraction). */
+/**
+ * Where a loop meets itself away from its pieces' shared ends (ta, tb as piece index + parameter fraction), a piece
+ * crossing, touching or folding back onto itself included.
+ */
 Intersections2 selfIntersect2(const Loop2& loop, double tol);
 
 /** The signed area a loop encloses (positive counterclockwise), with its error estimate. */

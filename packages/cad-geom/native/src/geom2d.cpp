@@ -221,11 +221,28 @@ void closest(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1, double& sa, double& sb) {
 
 // ---- Exact refinement ----
 
+/** A parameter a few ulps from t toward `end`, not past it: a side's own derivatives where t is a break. */
+double toward(double t, double end) {
+  double u = t + std::copysign(8 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(t)), end - t);
+  return end == t || (end > t ? u >= end : u <= end) ? t : u;
+}
+
+/**
+ * c at t in r, its derivatives at r's ends those of r's own side: a break there (a knot inside the curve, where a
+ * piece of it is cut) has the other side's.
+ */
+P2 atIn(const Curve& c, Range r, double t) {
+  if (t != r.lo && t != r.hi) return at(c, t);
+  P2 e = at(c, t == r.lo ? toward(t, r.hi) : toward(t, r.lo));
+  e.p = at(c, t).p;
+  return e;
+}
+
 /** t on c in r nearest q, by Newton from t0 (local; clamped to r). */
 double project(const Curve& c, Range r, Vec2 q, double t0) {
   double t = std::clamp(t0, r.lo, r.hi);
   for (int it = 0; it < 40; it++) {
-    P2 e = at(c, t);
+    P2 e = atIn(c, r, t);
     Vec2 d = e.p - q;
     double f = dot(d, e.d1), fp = dot(e.d1, e.d1) + dot(d, e.d2);
     if (!(fp > 0)) break;
@@ -239,7 +256,7 @@ double project(const Curve& c, Range r, Vec2 q, double t0) {
 /** A local minimum of |a(ta) - b(tb)| from (ta, tb), by Newton on the squared distance's gradient (clamped). */
 void minimize(const Curve& a, Range ra, const Curve& b, Range rb, double& ta, double& tb) {
   for (int it = 0; it < 60; it++) {
-    P2 A = at(a, ta), B = at(b, tb);
+    P2 A = atIn(a, ra, ta), B = atIn(b, rb, tb);
     Vec2 d = A.p - B.p;
     double ga = dot(d, A.d1), gb = -dot(d, B.d1);
     double haa = dot(A.d1, A.d1) + dot(d, A.d2), hbb = dot(B.d1, B.d1) - dot(d, B.d2), hab = -dot(A.d1, B.d1);
@@ -269,7 +286,7 @@ void minimize(const Curve& a, Range ra, const Curve& b, Range rb, double& ta, do
 double signedGap(const Curve& a, const Curve& b, Range rb, double t, double& tb) {
   Vec2 q = at(a, t).p;
   tb = project(b, rb, q, tb);
-  P2 B = at(b, tb);
+  P2 B = atIn(b, rb, tb);
   double g = len(q - B.p), s = cross(B.d1, q - B.p);
   return s < 0 ? -g : g;
 }
@@ -436,11 +453,6 @@ Intersections2 intersect2(const Curve& a, Range ra, const Curve& b, Range rb, do
       contacts.erase(contacts.begin() + static_cast<long>(j));
       j = i;
     }
-  // (A parameter a few ulps from t toward `end`, not past it: the side's own derivatives where t is a knot.)
-  auto toward = [](double t, double end) {
-    double u = t + std::copysign(8 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(t)), end - t);
-    return end == t || (end > t ? u >= end : u <= end) ? t : u;
-  };
   for (const Contact& c : contacts) {
     // The rule (the file's comment): the local shape where the gap is least against the tolerance at each end, each
     // end's side by its own one-sided derivatives (a knot's kink: a polyline along a line up to its knot, then away).
@@ -951,6 +963,214 @@ Side classifyBoundary(const Boundary& bd, Vec2 p, const Periods& per, double tol
   return Side::out;
 }
 
+/**
+ * Whether two passages through one point touch rather than cross: b's directions back (bi) and on (bo) on one side of
+ * a's (the turn from ao counterclockwise to ai).
+ */
+bool touching(Vec2 ai, Vec2 ao, Vec2 bi, Vec2 bo) {
+  auto angle = [](Vec2 v) { return std::atan2(v.y, v.x); };
+  auto between = [&](double x, double lo, double hi) {
+    const double tau = 6.283185307179586;
+    double d = std::fmod(x - lo + 2 * tau, tau), w = std::fmod(hi - lo + 2 * tau, tau);
+    return d > 0 && d < w;
+  };
+  const double a0 = angle(ao), a1 = angle(ai);
+  return between(angle(bi), a0, a1) == between(angle(bo), a0, a1);
+}
+
+/** The angle between directions a and b (0 to pi), 0 where either has no length. */
+double turnBetween(Vec2 a, Vec2 b) {
+  return len(a) > 0 && len(b) > 0 ? std::fabs(std::atan2(cross(a, b), dot(a, b))) : 0;
+}
+
+/**
+ * How far c's direction turns over [a, b], a smooth span or part of one: a bound by derivBound where the speed stays
+ * away from 0 (|C''| over the least speed, times the step), else the turns along 8 chords from its start's tangent.
+ */
+double turnOver(const Curve& c, double a, double b) {
+  double d2;
+  const double w = b - a;
+  if (c.derivBound({a, b}, 2, d2) == Status::ok) {
+    const double least = len(at(c, 0.5 * (a + b)).d1) - d2 * w / 2;
+    if (least > 0) return d2 * w / least;
+  }
+  // From the start's tangent along the chords, each turn from the last direction with a length (a cusp's tangent has
+  // none, its chords either side do); the turn into the end's tangent is the next step's corner.
+  double turn = 0;
+  Vec2 prev = at(c, toward(a, b)).d1, prevP = at(c, a).p;
+  auto onto = [&](Vec2 d) {
+    if (!(len(d) > 0)) return;
+    turn += turnBetween(prev, d);
+    prev = d;
+  };
+  for (int k = 1; k <= 8; k++) {
+    const Vec2 p = at(c, a + w * k / 8).p;
+    onto(p - prevP);
+    prevP = p;
+  }
+  return turn;
+}
+
+/**
+ * c over r cut where its direction has turned by up to a quarter turn since the last cut, so that two neighbouring
+ * pieces together turn by less than a half turn and can't meet but at their shared end (an arc meeting itself turns by
+ * at least a half turn between): the cuts, r's ends included, and per piece the turn at its end (a corner's), which
+ * may fold the next piece back onto it.
+ */
+void quarterTurns(const Curve& c, Range r, std::vector<double>& cuts, std::vector<double>& corners) {
+  constexpr double kQuarter = 1.5707963267948966;
+  std::vector<double> br, sg;
+  c.breaks(r, br);
+  c.singular(r, sg);
+  br.insert(br.end(), sg.begin(), sg.end());
+  br.push_back(r.lo);
+  br.push_back(r.hi);
+  std::sort(br.begin(), br.end());
+  br.erase(std::unique(br.begin(), br.end()), br.end());
+  br.erase(std::remove_if(br.begin(), br.end(), [&](double t) { return t < r.lo || t > r.hi; }), br.end());
+  cuts = {r.lo};
+  corners.clear();
+  double turned = 0;
+  auto cut = [&](double t, double corner) {
+    if (t > cuts.back()) {
+      cuts.push_back(t);
+      corners.push_back(corner);
+    }
+    turned = 0;
+  };
+  for (size_t s = 0; s + 1 < br.size(); s++) {
+    const double lo = br[s], hi = br[s + 1];
+    if (!(hi > lo)) continue;
+    if (s > 0) {
+      // The corner at a break: one-sided directions either side of it.
+      const double corner = turnBetween(at(c, toward(lo, br[s - 1])).d1, at(c, toward(lo, hi)).d1);
+      if (turned + corner >= kQuarter) cut(lo, corner);
+      else turned += corner;
+    }
+    // Leaves of a bisection each turning by under an eighth turn (a cusp's interval, at the depth limit, cut alone).
+    std::vector<std::pair<double, int>> stack{{hi, 0}};
+    double t0 = lo;
+    while (!stack.empty()) {
+      auto [t1, depth] = stack.back();
+      const double turn = turnOver(c, t0, t1);
+      if (turn < kQuarter / 2 || depth >= 30) {
+        stack.pop_back();
+        // Where two leaves meet, a cusp neither leaf holds (its speed 0 there): the one-sided directions either side,
+        // as at a break.
+        const double corner = t0 > lo ? turnBetween(at(c, toward(t0, lo)).d1, at(c, toward(t0, t1)).d1) : 0;
+        if (turn >= kQuarter / 2) {
+          cut(t0, corner);
+          cut(t1, 0);
+        } else {
+          if (turned + corner + turn >= kQuarter) cut(t0, corner);
+          else turned += corner;
+          turned += turn;
+        }
+        t0 = t1;
+      } else {
+        stack.back().second = depth + 1;
+        stack.push_back({0.5 * (t0 + t1), depth + 1});
+      }
+    }
+  }
+  if (cuts.back() < r.hi) cut(r.hi, 0);
+  corners.pop_back();
+}
+
+/** How far c over [a, b] strays from p, by 64 steps (an estimate). */
+double strays(const Curve& c, double a, double b, Vec2 p) {
+  double far = 0;
+  for (int k = 0; k <= 64; k++) far = std::max(far, len(at(c, a + (b - a) * k / 64).p - p));
+  return far;
+}
+
+/**
+ * Where c over r meets itself, within tol: pieces of under a quarter turn intersected pairwise, neighbours only across
+ * a corner (where they may fold back), their shared end not a contact. A contact is one only where the arc between its
+ * two passages strays more than 2 tol from it (an overlap: the run from its start round to its end), and, where the
+ * piece is its loop's only one (`whole`, its ends one point), so does the arc the other way, through its ends: else
+ * the curve never left the point but by its own blur (a turn back within the tolerance, a closure's ends passing each
+ * other within it).
+ */
+Intersections2 selfIntersectCurve(const Curve& c, Range r, double tol, bool whole) {
+  Intersections2 out;
+  out.status = Status::ok;
+  std::vector<double> cuts, corners;
+  quarterTurns(c, r, cuts, corners);
+  const int m = static_cast<int>(cuts.size()) - 1;
+  std::vector<Box3> boxes(m);
+  for (int k = 0; k < m; k++)
+    if (c.bound({cuts[k], cuts[k + 1]}, boxes[k]) != Status::ok) boxes[k] = {{-kInf, kInf}, {-kInf, kInf}, {0, 0}};
+  auto apart = [&](const Crossing& k) {
+    const double lo = std::min(k.ta, k.tb), hi = std::max(k.ta, k.tb);
+    return strays(c, lo, hi, k.p) > 2 * tol
+      && (!whole || std::max(strays(c, hi, r.hi, k.p), strays(c, r.lo, lo, k.p)) > 2 * tol);
+  };
+  for (int i = 0; i < m; i++)
+    for (int j = i + 1; j < m; j++) {
+      const bool next = j == i + 1;
+      if (next && !(corners[i] > 0)) continue;
+      const Box3 &A = boxes[i], &B = boxes[j];
+      if (A.x.lo - tol > B.x.hi || B.x.lo - tol > A.x.hi || A.y.lo - tol > B.y.hi || B.y.lo - tol > A.y.hi) continue;
+      Intersections2 x = intersect2(c, {cuts[i], cuts[i + 1]}, c, {cuts[j], cuts[j + 1]}, tol);
+      if (x.status != Status::ok) out.status = x.status;
+      for (Crossing k : x.crossings) {
+        if (!apart(k)) continue;
+        // At a cut inside r (a corner, or a turn between pieces) the contact is found once per piece beside it, each
+        // at a range's end, which intersect2 can't call crossing: judged by the passages' directions (selfIntersect2
+        // keeps one of the copies).
+        bool atCut = false;
+        for (int q = 1; q < m; q++) atCut = atCut || k.ta == cuts[q] || k.tb == cuts[q];
+        if (atCut) {
+          auto passage = [&](double t, Vec2& in, Vec2& on) {
+            in = -at(c, toward(t, r.lo)).d1;
+            on = at(c, toward(t, r.hi)).d1;
+          };
+          Vec2 ai, ao, bi, bo;
+          passage(k.ta, ai, ao);
+          passage(k.tb, bi, bo);
+          k.tangent = touching(ai, ao, bi, bo);
+        }
+        out.crossings.push_back(k);
+      }
+      for (const Overlap& o : x.overlaps)
+        if (!next || o.a.hi > o.a.lo) out.overlaps.push_back(o);
+    }
+  // One stretch along itself is found once per pair of cuts it spans: one overlap, as intersect2 gives one, and the
+  // crossings where the cuts beside it touch its ends are its ends. (An overlap's ends are where the gap reaches tol,
+  // so the same end found from two pairs can be up to about 2 tol apart, or the two overlaps overlap a little.)
+  auto meet = [&](double hi, double lo) { return lo <= hi || len(at(c, hi).p - at(c, lo).p) <= 2 * tol; };
+  std::sort(out.overlaps.begin(), out.overlaps.end(),
+    [](const Overlap& x, const Overlap& y) { return x.a.lo < y.a.lo; });
+  std::vector<Overlap> merged;
+  for (const Overlap& o : out.overlaps) {
+    if (!merged.empty()) {
+      Overlap& p = merged.back();
+      if (p.sameDirection == o.sameDirection && meet(p.a.hi, o.a.lo)
+        && (o.sameDirection ? meet(p.b.hi, o.b.lo) : meet(o.b.hi, p.b.lo))) {
+        p.a.hi = std::max(p.a.hi, o.a.hi);
+        p.b = {std::min(p.b.lo, o.b.lo), std::max(p.b.hi, o.b.hi)};
+        continue;
+      }
+    }
+    merged.push_back(o);
+  }
+  // An overlap is one only where the run from its start round to its end strays more than 2 tol from where it began
+  // (as a contact's arc must): a fold back within that is the curve's blur.
+  out.overlaps.clear();
+  for (const Overlap& o : merged) {
+    const double lo = std::min(o.a.lo, o.b.lo), hi = std::max(o.a.hi, o.b.hi);
+    if (strays(c, lo, hi, at(c, lo).p) > 2 * tol) out.overlaps.push_back(o);
+  }
+  auto within = [&](double t, Range q) { return meet(t, q.lo) && meet(q.hi, t); };
+  out.crossings.erase(std::remove_if(out.crossings.begin(), out.crossings.end(), [&](const Crossing& k) {
+    for (const Overlap& o : out.overlaps)
+      if ((within(k.ta, o.a) && within(k.tb, o.b)) || (within(k.tb, o.a) && within(k.ta, o.b))) return true;
+    return false;
+  }), out.crossings.end());
+  return out;
+}
+
 } // namespace
 
 Intersections2 selfIntersect2(const Loop2& loop, double tol) {
@@ -985,10 +1205,11 @@ Intersections2 selfIntersect2(const Loop2& loop, double tol) {
     return s;
   };
   for (int i = 0; i < n; i++)
-    for (int j = i + 1; j < n; j++) {
+    for (int j = i; j < n; j++) {
       const LoopPiece &A = loop.pieces[i], &B = loop.pieces[j];
       bool neighbours = j == i + 1 || (i == 0 && j == n - 1);
-      Intersections2 x = intersect2(*A.curve, A.range, *B.curve, B.range, tol);
+      Intersections2 x = i == j ? selfIntersectCurve(*A.curve, A.range, tol, n == 1)
+                                : intersect2(*A.curve, A.range, *B.curve, B.range, tol);
       if (x.status != Status::ok) out.status = x.status;
       for (const Crossing& c : x.crossings) {
         double sa = snap(i, c.ta), sb = snap(j, c.tb);
@@ -1018,16 +1239,7 @@ Intersections2 selfIntersect2(const Loop2& loop, double tol) {
           Vec2 ai, ao, bi, bo;
           passage(sa, ai, ao);
           passage(sb, bi, bo);
-          // b's directions on both sides of a's passage (the turn from ai to ao, counterclockwise): a crossing.
-          auto angle = [](Vec2 v) { return std::atan2(v.y, v.x); };
-          auto between = [&](double x, double lo, double hi) {
-            const double tau = 6.283185307179586;
-            double d = std::fmod(x - lo + 2 * tau, tau), w = std::fmod(hi - lo + 2 * tau, tau);
-            return d > 0 && d < w;
-          };
-          double a0 = angle(ao), a1 = angle(ai);
-          bool b1 = between(angle(bi), a0, a1), b2 = between(angle(bo), a0, a1);
-          r.tangent = b1 == b2;
+          r.tangent = touching(ai, ao, bi, bo);
         }
         add(r);
       }
