@@ -9198,9 +9198,9 @@ await check('view cube', async () => {
     const lit = async (q, o = {}) => {
       await frame();
       send('pointermove', at(q), { button: -1, buttons: 0, ...o });
-      // (Drawn again by the move itself.)
-      await frame();
-      await frame();
+      // (Drawn again by the move itself, which sets g.lit: waited for, not counted in animation frames, as the
+      // viewer draws at most 30 times a second, which is every fourth frame on a 120 Hz display.)
+      await viewer.frames.whenIdle();
       return g.lit ? g.lit.join() : null;
     };
     {
