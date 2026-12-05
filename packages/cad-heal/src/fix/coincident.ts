@@ -387,10 +387,19 @@ export function fromVertex(params: Params, d: BrepData, e: number, v: number): [
   return !r ? undefined : d.edge.start[e] === v ? r : [r[1], r[0]];
 }
 
-/** Measures one pair (rows of d): on the curves, else on the uses' images; undefined where it isn't one to merge. */
-function measure(g: Geometry, params: Params, d: BrepData, p: Pair, tolOf: (e: number) => number):
+/**
+ * Measures one pair (rows of d): on the curves, else on the uses' images; undefined where it isn't one to merge.
+ * Each way, the pair as the loop has it and swapped: the stretch is measured along the second edge, so a mirror copy
+ * (its loop's order reversed) would measure along the other one and could pass where this one doesn't (LMP1
+ * #172719's #550137 and #550156: 1.387 mm one way, 1.321 the other, against 10 x the tolerance 1.371). Both must
+ * pass; the stretch merged is the pair's as the loop has it, crossed where either way's crossed.
+ */
+export function measure(g: Geometry, params: Params, d: BrepData, p: Pair, tolOf: (e: number) => number):
   Stretch | undefined {
-  return measureCurves(g, params, d, p, tolOf) ?? measureImages(g, params, d, p, tolOf);
+  const one = (q: Pair) => measureCurves(g, params, d, q, tolOf) ?? measureImages(g, params, d, q, tolOf);
+  const s = one(p), r = s && one({ ...p, a: p.b, b: p.a });
+  // (Crossed either way: each way samples its own stretch, so the mirror copy's crossing is the other way's.)
+  return s && r ? { ...s, crossed: s.crossed || r.crossed, crossedAway: s.crossedAway || r.crossedAway } : undefined;
 }
 
 /** measure on the curves: the pair leaving v together and within the tolerance for LENGTH x it. */

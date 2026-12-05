@@ -3,7 +3,8 @@ import test from 'node:test';
 import { analysisFor, BrepBuilder, type BrepData, validateBrep, writeBrep } from '@ncotb/cad-brep';
 import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
-import { AT_VERTEX, LENGTH, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
+import { AT_VERTEX, LENGTH, measure, MIN_LENGTH, mergeCoincident, PART, RETRACE } from '../src/fix/coincident.ts';
+import { tolerances } from '../src/measure.ts';
 import { GROWTH } from '../src/fix/tolerance.ts';
 
 const module = await init();
@@ -21,28 +22,32 @@ const quad = (p: number[][]) => ({ kind: 'bspline' as const, degree: 2, knots: [
  * 10: steeper, B and C would make a cusp at their corner too.) `disk`: a fourth face (id 4), a disk on z = 10 bounded
  * by a circle edge without vertices (a curve-bounded surface's boundary). `pcurve`: A's uses given p-curves (the
  * plane's (u, v) is (x, y)), B-spline lines at half its parameter, and no range (as sources give them); 'line': lines
- * at its parameter, unbounded, and B's uses theirs at its parameter too, none with a range.
+ * at its parameter, unbounded, and B's uses theirs at its parameter too, none with a range. `mirror`: its mirror image
+ * in y = 0 (y negated, every loop reversed so the faces still face +z): F's loop then has B before A at V.
  */
-function cusp(k: number, tol: number, L = 10, disk = false, pcurve: boolean | 'line' = false): BrepData {
+function cusp(k: number, tol: number, L = 10, disk = false, pcurve: boolean | 'line' = false, mirror = false):
+  BrepData {
   const b = new BrepBuilder({ uncertainty: 1e-6 });
   const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
-  const h = k * L * L, top = h + 5;
+  const h = k * L * L, top = h + 5, my = mirror ? -1 : 1;
   const pts: number[][] = [];
-  const P = (x: number, y: number) => (pts.push([x, y, 0]), b.addVertex({ point: [x, y, 0] }));
+  const P = (x: number, y: number) => (pts.push([x, my * y, 0]), b.addVertex({ point: [x, my * y, 0] }));
   const V = P(0, 0), P0 = P(L, 0), Q = P(L, h), a1 = P(L, -5), a2 = P(0, -5), b1 = P(0, top), b2 = P(L, top);
   const E = (c: ReturnType<typeof line> | ReturnType<typeof quad>, s: number, e: number, id = 0) =>
     b.addEdge({ curve: b.addCurve(c), start: s, end: e, sameSense: true, tolerance: tol, ...(id ? { id } : {}) });
   const pt = (v: number) => pts[v]!;
   const A = E(line([L, 0, 0], [0, 0, 0]), P0, V, 11);
-  const B = E(quad([[0, 0, 0], [L / 2, 0, 0], [L, h, 0]]), V, Q, 12);
-  const C = E(line([L, h, 0], [L, 0, 0]), Q, P0, 13);
+  const B = E(quad([[0, 0, 0], [L / 2, 0, 0], [L, my * h, 0]]), V, Q, 12);
+  const C = E(line([L, my * h, 0], [L, 0, 0]), Q, P0, 13);
   const ea = [E(line(pt(P0), pt(a1)), P0, a1), E(line(pt(a1), pt(a2)), a1, a2), E(line(pt(a2), pt(V)), a2, V)];
   const eb = [E(line(pt(V), pt(b1)), V, b1), E(line(pt(b1), pt(b2)), b1, b2), E(line(pt(b2), pt(Q)), b2, Q)];
   const fwd = (edge: number) => ({ edge, orientation: 'forward' as const });
   const rev = (edge: number) => ({ edge, orientation: 'reversed' as const });
-  const face = (id: number, coedges: { edge: number; orientation: 'forward' | 'reversed'; pcurve?: number }[]) =>
-    ({ face: b.addFace({ surface: plane, sameSense: true, id, loops: [{ kind: 'edge', bound: 'outer', coedges }] }),
-      sense: true });
+  type Use = { edge: number; orientation: 'forward' | 'reversed'; pcurve?: number };
+  const back = (us: Use[]) => us.reverse().map((u) => ({ ...u, orientation: u.orientation === 'forward'
+    ? 'reversed' as const : 'forward' as const }));
+  const face = (id: number, coedges: Use[]) => ({ face: b.addFace({ surface: plane, sameSense: true, id,
+    loops: [{ kind: 'edge', bound: 'outer', coedges: mirror ? back(coedges) : coedges }] }), sense: true });
   // (A bounded p-curve: a line's has no ends to tell the use's start by.)
   const pc = () => pcurve === 'line' ? { pcurve: b.addCurve({ kind: 'line', point: [L, 0], direction: [-1, 0],
     magnitude: 1 }) } : pcurve ? { pcurve: b.addCurve({ kind: 'bspline', degree: 1, knots: [0, L / 2],
@@ -573,4 +578,35 @@ test('coincidentEdges given a geometry: its first round on it where it\'s on the
   const o = mergeCoincident(module, d, undefined, { geometry: g, model: other })!;
   assert.deepEqual(new Uint8Array(o.model.buffer), new Uint8Array(plain.model.buffer));
   g.dispose();
+});
+
+test('coincidentEdges: a pair measured alike in its mirror copy (its loop\'s order reversed), each way along both '
+  + 'edges, near the gate', () => {
+  // The cusp at 0.05: B within the tolerance of A for about sqrt(0.05 / k), along B a little longer than along A, so
+  // near k = 0.2 the stretch passes LENGTH x the tolerance measured along one and not the other (LMP1 #172719 and its
+  // mirror #172922).
+  const said = new Set<boolean>();
+  for (let k = 0.195; k <= 0.2051; k += 0.0005) {
+    const passes = (mirror: boolean) => {
+      const d = cusp(k, 0.05, 10, false, false, mirror);
+      using g = new Geometry(module, new Uint8Array(d.buffer));
+      const f = [...d.face.id].indexOf(1), l = d.face.firstLoop[f]!, c = d.loop.first[l]!;
+      const params = (e: number) => {
+        const r = g.edgeParams(e);
+        return r.status === 'ok' ? [r.t0, r.t1] as [number, number] : undefined;
+      };
+      // (V is the first vertex; F's loop A, B, C, or mirrored C, B, A reversed.)
+      const p = mirror ? { f, l, a: c + 1, b: c + 2, v: 0 } : { f, l, a: c, b: c + 1, v: 0 };
+      return measure(g, params, d, p, tolerances(d).edge) !== undefined;
+    };
+    const x = passes(false);
+    assert.equal(passes(true), x, `k ${k}`);
+    said.add(x);
+  }
+  assert.deepEqual([...said].sort(), [false, true]);
+  // Their crossing in (u, v) (what puts the loop in trouble) either way's: y = x^2 / 10 at 0.01 merged in both copies,
+  // up to where it parts by a tenth of the tolerance.
+  const merged = (mirror: boolean) => mergeCoincident(module, cusp(0.1, 0.01, 10, false, false, mirror))?.merged
+    .map((m) => [+m.length.toFixed(4), m.crossed]);
+  assert.deepEqual([merged(false), merged(true)], [[[0.1, true]], [[0.1, true]]]);
 });
