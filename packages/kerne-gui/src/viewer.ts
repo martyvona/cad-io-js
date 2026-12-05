@@ -294,6 +294,8 @@ export class Viewer {
   private alertsStale = true;
   /** Where the mouse is over the view, no button down (client pixels); undefined elsewhere. */
   private hoverAt?: { x: number; y: number };
+  /** Where a mouse (or pen) last was over the view, pressed or not (client pixels); undefined once it leaves. */
+  private mouseAt?: { x: number; y: number };
   /** What the pointer was last found over (a key: hoverKey), so onHover is told of changes only. */
   private hovered = '';
   private hoverQueued = false;
@@ -551,6 +553,13 @@ export class Viewer {
     });
     canvas.addEventListener('pointerdown', () => this.leaveHover());
     canvas.addEventListener('pointerleave', () => this.leaveHover());
+    // Where the mouse is, for centreUnderMouse (c): not touch, whose finger isn't over anything once lifted.
+    for (const type of ['pointermove', 'pointerdown'] as const) {
+      canvas.addEventListener(type, (e) => {
+        this.mouseAt = e.pointerType === 'touch' ? undefined : { x: e.clientX, y: e.clientY };
+      });
+    }
+    canvas.addEventListener('pointerleave', () => { this.mouseAt = undefined; });
     // Where each zoom gesture begins (zoomAt): a run of wheel (or touchpad) events, a middle-button drag, two fingers
     // down (their midpoint).
     canvas.addEventListener('wheel', (e) => {
@@ -707,7 +716,7 @@ export class Viewer {
    * is: the nearest of what's drawn along it (hitsAlong; first midway between the nearest and the farthest), or with
    * nothing there, the orbit centre left where it is.
    */
-  centreAt(clientX: number, clientY: number): void {
+  centreAt(clientX: number, clientY: number): boolean {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height * 2 - 1));
     this.display.updateWorldMatrix(true, true);
@@ -716,6 +725,20 @@ export class Viewer {
     const { hits } = hitsAlong(this.camera, this.display, ndc, this.pixelSize(), this.clipped,
       (q) => this.sections.capHits(q));
     if (hits.length) this.orbitAbout(hits[0]!.point);
+    return hits.length > 0;
+  }
+
+  /**
+   * The orbit centre onto the nearest of what's drawn under the mouse (centreAt), the view as it is, nothing selected
+   * or zoomed (the c key: a click selects, a right-click or a trackpad's long press opens the menu, and a middle
+   * button may be missing). Told to the controls' `end` listeners (the recorder's camera event), as a drag's end is.
+   * False with the mouse elsewhere, over the gnomon, or nothing drawn there.
+   */
+  centreUnderMouse(): boolean {
+    const at = this.mouseAt;
+    if (!at || this.gnomonTarget(at.x, at.y) || !this.centreAt(at.x, at.y)) return false;
+    this.controls.dispatchEvent({ type: 'end' });
+    return true;
   }
 
   /**

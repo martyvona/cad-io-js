@@ -1716,6 +1716,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     else if (s.type === 'tree') set(openControl!, !tree.open);
     else if (s.type === 'selectNone') press(noneControl);
     else if (s.type === 'reveal') press(revealControl);
+    else if (s.type === 'centre') viewer.centreUnderMouse();
     else if (s.type === 'detail') {
       // Faces, edges, curves and vertices picked, shown in the tree and drawn; or parts, and neither.
       const on = selection.level !== 'detail';

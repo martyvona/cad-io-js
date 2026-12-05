@@ -6338,6 +6338,74 @@ await check('look along an axis and fit', async () => {
     `a Y-up file: the world's iso: ${JSON.stringify(glb.after)}`);
   return undefined;
 });
+// c: the orbit centre onto the nearest of what's drawn under the mouse, the view as it was (the target drawn where the
+// mouse is, the model where it was, the zoom kept), nothing selected; recorded as the camera. Nothing under it, the
+// mouse gone from the view, or a finger's last place: nothing.
+await check('orbit centre key', async () => {
+  const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
+    await cadViewer.ready;
+    await settled();
+    const v = viewer, canvas = v.renderer.domElement, rect = canvas.getBoundingClientRect();
+    const send = (type, x, y, pointerType = 'mouse') => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true,
+      pointerId: 1, isPrimary: true, pointerType, clientX: x, clientY: y }));
+    const key = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true,
+      cancelable: true }));
+    const px = (p) => { v.camera.updateMatrixWorld(); const q = p.clone().project(v.camera);
+      return [rect.left + (q.x + 1) / 2 * rect.width, rect.top + (1 - q.y) / 2 * rect.height]; };
+    // A point off centre where several things are along the line of sight (the nearest the one to take), and one where
+    // nothing is.
+    let at, empty;
+    for (let i = 2; i < 18 && !(at && empty); i++) for (let k = 2; k < 18 && !(at && empty); k++) {
+      const x = rect.left + i / 20 * rect.width, y = rect.top + k / 20 * rect.height;
+      const hit = v.pickAt(x, y), along = v.picksAt(x, y);
+      if (hit && !at && along.length > 1 && along.at(-1).point.distanceTo(hit.point) > 1 &&
+        Math.hypot(x - (rect.left + rect.width / 2), y - (rect.top + rect.height / 2)) > 60) at = { x, y };
+      if (!hit && !empty) empty = { x, y };
+    }
+    const out = { found: !!at && !!empty };
+    const centre = v.modelSphere().center.clone();
+    const before = { target: v.controls.target.clone(), model: px(centre), zoom: v.camera.zoom };
+    cadViewer.record(true);
+    send('pointermove', at.x, at.y);
+    key();
+    await settled();
+    // (The view's own pick, by the ids: what's drawn there, the nearest.)
+    const nearest = v.pickAt(at.x, at.y)?.point;
+    out.moved = v.controls.target.distanceTo(before.target);
+    out.onNearest = nearest ? v.controls.target.distanceTo(nearest) : -1;
+    out.targetAt = px(v.controls.target).map((c, i) => c - [at.x, at.y][i]);
+    out.modelAt = px(centre).map((c, i) => c - before.model[i]);
+    out.zoom = v.camera.zoom / before.zoom;
+    out.selected = ui.selected().length;
+    const rec = cadViewer.record(false);
+    out.cameras = rec.events.filter((e) => e.type === 'camera').length;
+    // Nothing there, the mouse gone, a finger: the orbit centre stays.
+    const still = () => v.controls.target.clone();
+    let t = still();
+    send('pointermove', empty.x, empty.y);
+    key();
+    out.empty = v.controls.target.distanceTo(t);
+    send('pointermove', at.x + 5, at.y + 5);
+    send('pointerleave', at.x + 5, at.y + 5);
+    t = still();
+    key();
+    out.left = v.controls.target.distanceTo(t);
+    send('pointerdown', at.x + 5, at.y + 5, 'touch');
+    send('pointerup', at.x + 5, at.y + 5, 'touch');
+    t = still();
+    key();
+    out.touch = v.controls.target.distanceTo(t);
+    return out;
+  })()`) as { after: Record<string, any> };
+  const a = r.after, j = JSON.stringify(a);
+  expect(a.found && a.moved > 0.1 && a.onNearest >= 0 && a.onNearest < 0.01, `onto the nearest under the mouse: ${j}`);
+  // (The target drawn at the mouse, or within an edge's or vertex's pick distance of it where one's nearest.)
+  expect(a.targetAt.every((d: number) => Math.abs(d) < 4) && a.modelAt.every((d: number) => Math.abs(d) < 1) &&
+    Math.abs(a.zoom - 1) < 1e-12 && a.selected === 0, `the view as it was, nothing selected: ${j}`);
+  expect(a.cameras === 1, `recorded as the camera: ${j}`);
+  expect(a.empty === 0 && a.left === 0 && a.touch === 0, `nothing there, the mouse gone, a finger: ${j}`);
+  return undefined;
+});
 await check('keyboard shortcuts', async () => {
   // (Other checks' keys forgotten first, before the page's scripts: they're in the same browser, and the hints must
   // show here for the mouse alone.)
