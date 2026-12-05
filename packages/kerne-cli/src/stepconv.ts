@@ -16,7 +16,7 @@ import { Readable, type Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import { DEFAULT_MESH_PROFILE, describeTarget, edgeAngle, exportView, FallbackTessellator,
   MESH_PROFILE_NAMES, MESH_PROFILES, meshDeflections, meshProfileOf, partInstances, LENGTH_UNITS, poolTidier,
-  TARGET_NAMES, TARGETS,
+  TARGET_NAMES, TARGETS, targetTimeoutMs,
   tessellateScene, type Deflections, type Diagnostic, type ExportView, type LengthUnitName,
   type Scene, type TargetName, type Tessellator } from '@ncotb/cad-scene';
 import { threemf } from '@ncotb/3mf-export';
@@ -264,7 +264,8 @@ ${PROFILE_LINES}
                            than its edge's (default ${PCURVE_FIT_TOLERANCE}: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default ${defaultWorkers()}); 0: one at a time
                            on the main thread, without a timeout
-      --timeout <s>        per part, in a worker (default ${DEFAULT_TIMEOUT_MS / 1000}); 0: none
+      --timeout <s>        per part, in a worker (default ${DEFAULT_TIMEOUT_MS / 1000}; under the analysis target
+                           ${TARGETS.analysis.limits!.timeoutMs! / 1000}); 0: none
       --cache <dir>        cache tessellations in this directory
       --cache-size <MB>    the cache's maximum size (default ${DEFAULT_FILE_BYTES / 2 ** 20})
       --strict             exit 3 if a part fails to tessellate or is excluded (the output is written all the
@@ -281,7 +282,8 @@ ${PROFILE_LINES}
       --describe-target <name>
                            print the target's levels, each criterion's true limit, its meshing limits and when
                            the fallback is asked; exit
-  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings
+  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings,
+                           and says the time per part in a worker
   -q, --quiet              no summary on standard error
   -h, --help               show this help
 `;
@@ -530,6 +532,8 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
   };
 
   let tess: Tessellator | undefined;
+  // (A --timeout given is the user's, above or below the target's; else the target's, else the pool's default.)
+  const timeoutMs = o.timeout !== undefined ? timeout * 1000 : targetTimeoutMs(target);
   // Each backend's cache, by its name; one store for both.
   const cached = new Map<string, CachedTessellator>();
   // The first backend's pool, which heals too, and tidies FallbackTessellator's results.
@@ -542,7 +546,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
       if (workers > 0) {
         t = new WorkerTessellator(
           { backend: { module: import.meta.resolve(b.module), export: b.export, ...(options ? { options } : {}) },
-            workers, ...(o.timeout === undefined ? {} : { timeoutMs: timeout * 1000 }) });  // else the pool's default
+            workers, ...(timeoutMs === undefined ? {} : { timeoutMs }) });  // else the pool's default
         pool ??= t as WorkerTessellator;
       } else {
         const mod = (await import(b.module)) as Record<string, new () => Tessellator>;
@@ -630,7 +634,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
     abandon();
     // (The summary's placed parts and triangles those the output would have had.)
     if (!o.quiet) io.stderr.write(summary(scene, meshes.size, exportView(scene, wanted), diagnostics, times, 0,
-      cached, deflections, o.verbose, healing, o['keep-failing']));
+      cached, deflections, o.verbose, healing, o['keep-failing'], pool?.timeoutMs));
     return 4;
   }
   for (const i of failing) scene.parts[i]!.lods = [];
@@ -667,7 +671,7 @@ export async function stepconv(argv: string[], io: Io): Promise<number> {
 
   if (!o.quiet) {
     io.stderr.write(summary(scene, meshing ? meshes.size : undefined, view, diagnostics, times, written, cached,
-      deflections, o.verbose, healing, o['keep-failing']));
+      deflections, o.verbose, healing, o['keep-failing'], pool?.timeoutMs));
   }
   const failed = scene.parts.filter((p, i) => p.brep && !meshes.has(i)).length + failing.filter((i) =>
     meshes.has(i)).length;
@@ -694,10 +698,13 @@ export function failingParts(scene: Scene, meshes: ReadonlyMap<number, unknown>,
   return out;
 }
 
-/** The run's summary; `meshed` undefined when nothing was (STEP output). */
+/**
+ * The run's summary; `meshed` undefined when nothing was (STEP output); `timeoutMs` the backend's pool's time per part
+ * (--verbose says it; absent: no pool).
+ */
 function summary(scene: Scene, meshed: number | undefined, view: ExportView, diagnostics: readonly Diagnostic[],
   times: Record<string, number>, written: number, cached: ReadonlyMap<string, CachedTessellator>,
-  deflections: Deflections, verbose: boolean, healed: boolean, keptFailing = false): string {
+  deflections: Deflections, verbose: boolean, healed: boolean, keptFailing = false, timeoutMs?: number): string {
   const brep = scene.parts.filter((p) => p.brep).length;
   let placed = 0, triangles = 0;
   const walk = (n: ExportView['roots'][number]) => {
@@ -727,6 +734,9 @@ function summary(scene: Scene, meshed: number | undefined, view: ExportView, dia
       + `misses${c.errors ? `, ${c.errors} errors` : ''}\n`;
   }
   if (keptFailing) text += 'debugging (--keep-failing): kerne kept the faces it would fail for their mesh\n';
+  if (verbose && timeoutMs !== undefined) {
+    text += `time per part in a worker: ${timeoutMs > 0 ? `${timeoutMs / 1000} s` : 'none'}\n`;
+  }
   const count = (sev: Diagnostic['severity']) => diagnostics.filter((d) => d.severity === sev).length;
   text += `${count('error')} errors, ${count('warning')} warnings, ${count('info')} notes\n`;
   return text + listed(diagnostics, verbose);

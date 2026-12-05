@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AREA, CHECK, chooseFace, classify, classifyAll, compareFaces, CRITERIA, describeTarget, EXPECTED,
   type FaceClass, type FaceRecords, H_FLOOR, ORIENTATION, resolveTarget, TARGET_NAMES, TARGETS, type TargetName,
-  wantsFallback } from '../src/index.ts';
+  targetTimeoutMs, wantsFallback } from '../src/index.ts';
 
 const D = 0.1, ANGLE = 0.26;
 const ctx = { linearDeflection: D, angularDeflection: ANGLE };
@@ -153,7 +153,8 @@ test('the targets as tess-kerne\'s README has them; describeTarget names each cr
   + 'limits and the fallback\'s trigger', () => {
   assert.deepEqual(TARGETS.rendering.meshing, { minAngle: deg(10) });
   assert.deepEqual(TARGETS.manufacturing.meshing, { minAngle: deg(10), elementaryStretchCap: 16 });
-  assert.deepEqual(TARGETS.analysis.meshing, { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16,
+  assert.deepEqual(TARGETS.analysis.meshing, { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 1,
+    elementaryWidthSize: 1, freeFormStretchCap: 1, elementaryStretchBudget: 200_000, freeFormStretchBudget: 200_000,
     flipShape: true });
   assert.equal(TARGETS.rendering.ceiling, 10_000_000);
   const text = describeTarget(TARGETS.analysis);
@@ -166,7 +167,11 @@ test('the targets as tess-kerne\'s README has them; describeTarget names each cr
   assert.match(text, /^ {2}k .*: error$/m);
   assert.match(text, /^ {2}i .*: allowed$/m);
   assert.match(text, /meshing limits: smallest angle 10 deg, longest edge 5 % of the part's size, elementary/);
-  assert.match(text, /meshing limits: .*, shape flips$/m);
+  assert.match(text,
+    new RegExp('meshing limits: .*, elementary faces\' stretch capped at 1, their size at most 1 x their width, '
+      + 'free-form faces\' stretch capped at 1 \\(their own where an even mesh would take over 200000 triangles\\), '
+      + 'shape flips$', 'm'));
+  assert.doesNotMatch(describeTarget(TARGETS.manufacturing), /their width/);
   assert.doesNotMatch(describeTarget(TARGETS.manufacturing), /shape flips/);
   assert.deepEqual(TARGET_NAMES.map((t) => TARGETS[t].fallbackOn), ['error', 'error', 'warn']);
   assert.match(text, /^ {2}fallback: asked where a face misses a true limit \(warned of or in error\), or the part /m);
@@ -232,4 +237,17 @@ test('wantsFallback: an error under every target; a warning only where the targe
     assert.equal(wantsFallback(cl({}, TARGETS[t]), TARGETS[t]), false, t);
     assert.equal(wantsFallback(cl({ minAngle: deg(8) }, TARGETS[t]), TARGETS[t]), t === 'analysis', t);
   }
+});
+
+test('targetTimeoutMs: analysis a part 900 s in a worker, the others and none the pool\'s default; a host\'s lower '
+  + 'limit wins, a higher one or none (0) gives the target\'s', () => {
+  assert.equal(targetTimeoutMs(TARGETS.analysis), 900_000);
+  assert.equal(targetTimeoutMs(TARGETS.rendering), undefined);
+  assert.equal(targetTimeoutMs(TARGETS.manufacturing), undefined);
+  assert.equal(targetTimeoutMs(undefined), undefined);
+  assert.equal(targetTimeoutMs(TARGETS.analysis, 60_000), 60_000);
+  assert.equal(targetTimeoutMs(TARGETS.analysis, 1_800_000), 900_000);
+  assert.equal(targetTimeoutMs(TARGETS.analysis, 0), 900_000);
+  assert.equal(targetTimeoutMs(TARGETS.rendering, 60_000), 60_000);
+  assert.equal(targetTimeoutMs(undefined, 0), 0);
 });

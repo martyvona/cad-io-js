@@ -5,6 +5,7 @@
 // each face's boundary meshed through mesh2d.h, its 3D area against the face's own in closed form, and cuts, pole
 // lines, seams by inversion and splits checked by what they must give.
 #include <tess_kerne/edges.h>
+#include <algorithm>
 #include <cstring>
 #include <tess_kerne/mesh2d.h>
 #include <tess_kerne/part.h>
@@ -2162,4 +2163,71 @@ TEST_CASE("a cut's line in (u, v), iso or leaning (detail::IsoGeom): its derivat
     CHECK_EQ(bad2, 0);
     CHECK_EQ(badD, 0);
   }
+}
+
+TEST_CASE("splitPlaces: each added parameter in its span, near ones dropped by a tenth of the span, exact ones kept, "
+  "as a scan of every one kept before over random edges either way") {
+  // The rule written plainly: each one's span found from the start, each added one against every one kept before.
+  auto plain = [](const std::vector<double>& t, std::vector<double> add, std::vector<double> exact) {
+    const bool up = t.back() > t.front();
+    auto before = [&](double a, double b) { return up ? a < b : a > b; };
+    auto spanOf = [&](double x) {
+      size_t sp = 0;
+      while (sp + 2 < t.size() && !before(x, t[sp + 1])) sp++;
+      return sp;
+    };
+    auto width = [&](size_t sp) { return std::fabs(t[sp + 1] - t[sp]); };
+    std::sort(add.begin(), add.end(), before);
+    std::vector<std::pair<size_t, double>> news;
+    for (double x : add) {
+      const size_t sp = spanOf(x);
+      if (!news.empty() && news.back().first == sp && std::fabs(x - news.back().second) < 0.1 * width(sp)) continue;
+      news.push_back({sp, x});
+    }
+    if (exact.empty()) return news;
+    std::sort(exact.begin(), exact.end(), before);
+    std::vector<std::pair<size_t, double>> both;
+    for (double x : exact)
+      if (both.empty() || both.back().second != x) both.push_back({spanOf(x), x});
+    for (auto [sp, x] : news) {
+      bool near = false;
+      for (auto [sq, y] : both) near = near || (sq == sp && std::fabs(x - y) < 0.1 * width(sp));
+      if (!near) both.push_back({sp, x});
+    }
+    std::sort(both.begin(), both.end(), [&](const auto& a, const auto& b) { return before(a.second, b.second); });
+    return both;
+  };
+  // By hand: spans [0, 1], [1, 3]; 0.5 and 0.55 one (a tenth of 1), 1 in the second span, 2.1 near the exact 2.
+  {
+    auto p = splitPlaces({0, 1, 3}, {0.55, 0.5, 1, 2.1, 2.9}, {2, 2});
+    std::vector<std::pair<size_t, double>> want = {{0, 0.5}, {1, 1}, {1, 2}, {1, 2.9}};
+    CHECK(p == want);
+  }
+  std::mt19937 rng(2026);
+  std::uniform_real_distribution<double> unit(0, 1);
+  int differ = 0, exactCases = 0;
+  for (int c = 0; c < 4000; c++) {
+    const int n = 2 + static_cast<int>(rng() % 12);
+    std::vector<double> t{0};
+    for (int i = 1; i < n; i++) t.push_back(t.back() + 0.05 + unit(rng));
+    if (c % 2) std::reverse(t.begin(), t.end());
+    // Parameters anywhere in the edge, clustered (so a tenth of a span matters), some at samples, some repeated.
+    auto pick = [&] {
+      const double lo = std::min(t.front(), t.back()), hi = std::max(t.front(), t.back());
+      const int how = static_cast<int>(rng() % 4);
+      if (how == 0) return t[rng() % t.size()];
+      const double x = lo + (hi - lo) * unit(rng);
+      return how == 1 ? std::round(x * 20) / 20 : x;
+    };
+    std::vector<double> add, exact;
+    for (int k = static_cast<int>(rng() % 30); k > 0; k--) add.push_back(pick());
+    if (c % 3) {
+      for (int k = 1 + static_cast<int>(rng() % 8); k > 0; k--) exact.push_back(pick());
+      exactCases++;
+    }
+    if (rng() % 4 == 0 && !add.empty()) add.push_back(add[rng() % add.size()]);
+    if (!(splitPlaces(t, add, exact) == plain(t, add, exact))) differ++;
+  }
+  CHECK(differ == 0);
+  CHECK(exactCases > 2000);
 }

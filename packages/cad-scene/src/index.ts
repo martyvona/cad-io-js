@@ -21,7 +21,8 @@ export { AREA, CHECK, RECORDS_VERSION, composeRecords, DEFAULT_MIN_ANGLE, EXPECT
   recordFilled, recordOriented, recordsFromJson, recordSewn, recordsJson, shareExpected } from './records.ts';
 export { chooseFace, type ClassifyContext, classify, classifyAll, compareFaces, CRITERIA, type Criterion,
   type CriterionClass, describeTarget, type FaceClass, type FaceClasses, H_FLOOR, H_MULTIPLE, type Level,
-  resolveTarget, type Target, TARGET_NAMES, type TargetName, TARGETS, wantsFallback } from './targets.ts';
+  resolveTarget, type Target, TARGET_NAMES, type TargetName, TARGETS, targetTimeoutMs, wantsFallback }
+  from './targets.ts';
 export { JOIN_CORNER, JOIN_SNAP, joinedMessage, joinEdges, joinResult, type Joined } from './join.ts';
 export { dispatchOrder, type PartOrder } from './order.ts';
 export { manyFacesGap, manyFacesMessage, ZIP_SPLIT_CORNERS, ZIP_WIDTH, type Zipped, zipFaces, zipJoin, zippedMessage,

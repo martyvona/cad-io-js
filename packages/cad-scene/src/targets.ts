@@ -30,11 +30,15 @@ export interface Target {
   /**
    * What the target asks of the backends' meshing (the package's README.md: backends are told the true limits):
    * the smallest angle (f's true limit too), the longest edge as a fraction of the part's size (g's; absent: none),
-   * elementary faces' size metric's stretch capped from the start, shape flips after meshing; sent in each request
-   * (TessellationRequest's minAngle, maxEdge, elementaryStretchCap, flipShape), which backends that can't aim at one
-   * ignore.
+   * elementary faces' size metric's stretch capped from the start and their size held to a multiple of their width,
+   * free-form faces' stretch capped from the start, the budgets past which those caps give way, shape flips after
+   * meshing; sent in each request (TessellationRequest's minAngle, maxEdge, elementaryStretchCap,
+   * elementaryWidthSize, freeFormStretchCap, elementaryStretchBudget, freeFormStretchBudget, flipShape), which
+   * backends that can't aim at one ignore.
    */
-  meshing: { minAngle: number; maxEdge?: number; elementaryStretchCap?: number; flipShape?: boolean };
+  meshing: { minAngle: number; maxEdge?: number; elementaryStretchCap?: number; elementaryWidthSize?: number;
+    freeFormStretchCap?: number; elementaryStretchBudget?: number; freeFormStretchBudget?: number;
+    flipShape?: boolean };
   /**
    * Where FallbackTessellator asks the fallback for a part: wherever a primary face is in error under the target
    * (`error`), or wherever one misses any true limit, warned of or in error (`warn`); and wherever the part failed.
@@ -42,6 +46,12 @@ export interface Target {
   fallbackOn: 'error' | 'warn';
   /** (h)'s ceiling, triangles per face: 10M on desktops, 2M on phones and tablets. */
   ceiling: number;
+  /**
+   * The resources a part may take under it where they differ from the host's defaults: `timeoutMs` a part's meshing
+   * in a worker (absent: the pool's, tess-workers' DEFAULT_TIMEOUT_MS). A host with a lower limit of its own keeps
+   * it (targetTimeoutMs).
+   */
+  limits?: { timeoutMs?: number };
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
@@ -60,13 +70,25 @@ export const TARGETS: Readonly<Record<TargetName, Target>> = {
     meshing: { minAngle: deg(10), elementaryStretchCap: 16 }, levels: { ...common, a: { error: 1 },
       b: { warn: 1, errorFraction: 0.15 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 },
       m: { warn: 1, errorFraction: 0.01 }, f: { warn: 1 }, g: { warn: 1 } } },
-  analysis: { name: 'analysis', ceiling: DESKTOP_CEILING, fallbackOn: 'warn',
-    meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 16, flipShape: true },
+  analysis: { name: 'analysis', ceiling: DESKTOP_CEILING, fallbackOn: 'warn', limits: { timeoutMs: 900_000 },
+    meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 1, elementaryWidthSize: 1, freeFormStretchCap: 1,
+      elementaryStretchBudget: 200_000, freeFormStretchBudget: 200_000, flipShape: true },
     levels: { ...common, a: { error: 1 },
       b: { error: 1 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, m: { warn: 1, errorFraction: 0.001 },
       f: { warn: 1, error: 1.5 },
       g: { warn: 1, error: 1.5 } } },
 };
+
+/**
+ * A part's time limit in a worker under `target`, ms: the target's (Target.limits), the host's own (`hostMs`, where it
+ * sets one) where lower; undefined where neither sets one (the pool's default). 0 is none, so higher than any.
+ */
+export function targetTimeoutMs(target: Target | undefined, hostMs?: number): number | undefined {
+  const own = target?.limits?.timeoutMs;
+  if (own === undefined) return hostMs;
+  if (hostMs === undefined || hostMs === 0) return own;
+  return Math.min(own, hostMs);
+}
 
 /** One criterion's class for a face: with the measured value, its true limit and their ratio where it has them. */
 export interface CriterionClass {
@@ -239,7 +261,11 @@ export function describeTarget(t: Target): string {
   lines.push(`  meshing limits: smallest angle ${+(m.minAngle * 180 / Math.PI).toFixed(2)} deg`
     + `${m.maxEdge !== undefined ? `, longest edge ${100 * m.maxEdge} % of the part's size` : ''}`
     + `${m.elementaryStretchCap !== undefined ? `, elementary faces' stretch capped at ${m.elementaryStretchCap}`
-      : ''}${m.flipShape ? ', shape flips' : ''}`);
+      : ''}${m.elementaryWidthSize !== undefined ? `, their size at most ${m.elementaryWidthSize} x their width` : ''}`
+    + `${m.freeFormStretchCap !== undefined ? `, free-form faces' stretch capped at ${m.freeFormStretchCap}` : ''}`
+    + `${m.freeFormStretchBudget ? ` (their own where an even mesh would take over ${m.freeFormStretchBudget} `
+      + 'triangles)' : ''}`
+    + `${m.flipShape ? ', shape flips' : ''}`);
   lines.push(`  fallback: asked where a face ${t.fallbackOn === 'error' ? 'is in error'
     : 'misses a true limit (warned of or in error)'}, or the part failed`);
   return lines.join('\n') + '\n';

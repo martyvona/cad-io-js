@@ -208,7 +208,7 @@ In C++, `cadoracle::Oracle` (`oracle.h`) is the same over a buffer it views with
 
 ### Building and testing
 
-`./build.sh` builds the library against cad-geom's (`T=wasm` or `T=native`), `./build.sh module` the WebAssembly module `src/index.ts` loads, `./build.sh test` the C++ tests in `native/test/` on cad-geom's harness and fixtures, natively under AddressSanitizer and UBSan and as WebAssembly. `test/*.test.ts` test the TypeScript layer on built faces and cad-brep's reference shapes, and run the native tests. Over the corpus: `corpus_checks/oracle_corpus.ts` (areas against OCCT's and SMLib's measures, classified by their meshes) and `classify_corpus.ts` (point classification, against OCCT's with `OCCT=1`).
+`./build.sh` builds the library against cad-geom's (`T=wasm` or `T=native`), `./build.sh module` the WebAssembly module `src/index.ts` loads, `./build.sh test` the C++ tests in `native/test/` on cad-geom's harness and fixtures, natively under AddressSanitizer and UBSan and as WebAssembly (`./build.sh test-build` builds them without running them, as `npm test` does first); each does nothing when what it builds is fresh (kerne's `scripts/check-dist.ts`; `FORCE=1` rebuilds). `test/*.test.ts` test the TypeScript layer on built faces and cad-brep's reference shapes, and run the native tests. Over the corpus: `corpus_checks/oracle_corpus.ts` (areas against OCCT's and SMLib's measures, classified by their meshes) and `classify_corpus.ts` (point classification, against OCCT's with `OCCT=1`).
 
 ## License
 

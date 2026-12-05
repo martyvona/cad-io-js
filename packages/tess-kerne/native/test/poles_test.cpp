@@ -11,7 +11,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include "brep_models.h"
@@ -95,6 +97,33 @@ struct Setup {
     return true;
   }
 };
+
+/** poleGroups by a scan of the groups for each ring: the first group whose first pole is within tol. */
+std::vector<std::vector<std::pair<int, int>>> scanGroups(const std::vector<std::vector<PoleRing>>& rings, double tol) {
+  std::vector<std::vector<std::pair<int, int>>> groups;
+  std::vector<Vec3> points;
+  for (int f = 0; f < static_cast<int>(rings.size()); f++)
+    for (int k = 0; k < static_cast<int>(rings[f].size()); k++) {
+      if (rings[f][k].kase == Case::outside) continue;
+      size_t g = 0;
+      while (g < points.size() && cadgeom::norm(points[g] - rings[f][k].pole) > tol) g++;
+      if (g == points.size()) points.push_back(rings[f][k].pole), groups.emplace_back();
+      groups[g].push_back({f, k});
+    }
+  return groups;
+}
+
+/** Rings at the given poles, `per` to a face, every third outside. */
+std::vector<std::vector<PoleRing>> ringsAt(const std::vector<Vec3>& poles, int per) {
+  std::vector<std::vector<PoleRing>> rings((poles.size() + per - 1) / per);
+  for (size_t i = 0; i < poles.size(); i++) {
+    PoleRing r;
+    r.kase = i % 3 == 2 ? Case::outside : Case::clear;
+    r.pole = poles[i];
+    rings[i / per].push_back(r);
+  }
+  return rings;
+}
 
 bool near(double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fmax(std::fabs(a), std::fabs(b)); }
 
@@ -359,4 +388,61 @@ TEST_CASE("one reach per pole across its faces: the least any asks, each face's 
     CHECK(near(ringReach(*s.surfaces[f], *s.at(f, 1), s.at(f, 1)->radius), 0.5 * small, 1e-9));
   }
   CHECK_EQ(s.at(1, -5)->reach, south);
+}
+
+TEST_CASE("poleGroups: the groups a scan of the groups finds, in its order, through a grid") {
+  // Clusters of poles a little under and over tol apart, on cell boundaries (multiples of 2 tol) and off them, near
+  // the origin and far from it: chains (a within tol of b, b of c, not a of c) split as the scan splits them, by the
+  // first pole of each group.
+  const double tol = 1e-3;
+  std::mt19937_64 rng(7);
+  std::uniform_real_distribution<double> unit(-1, 1);
+  std::vector<Vec3> poles;
+  for (const double far : {0.0, 1e6, -3.7e4}) {
+    for (int c = 0; c < 200; c++) {
+      const Vec3 centre{far + 2 * tol * std::round(50 * unit(rng)), 2 * tol * std::round(50 * unit(rng)),
+        c % 2 ? 0.37 * unit(rng) : 2 * tol * 7};
+      for (int j = 0; j < 4; j++)
+        poles.push_back(centre + Vec3{unit(rng), unit(rng), unit(rng)} * (j % 2 ? 0.55 * tol : 1.2 * tol));
+      poles.push_back(centre + Vec3{0.999 * tol, 0, 0});
+      poles.push_back(centre + Vec3{1.998 * tol, 0, 0});
+    }
+  }
+  std::shuffle(poles.begin(), poles.end(), rng);
+  for (int per : {1, 3, 7}) {
+    const auto rings = ringsAt(poles, per);
+    const auto want = scanGroups(rings, tol);
+    CHECK(poleGroups(rings, tol) == want);
+    size_t shared = 0;
+    for (const auto& g : want) shared += g.size() > 1;
+    CHECK(shared > 100);
+    CHECK(want.size() > 300);
+  }
+  // Poles the grid can't hold: not a number (it joins the first group), infinite, past 2^52 cells (1e17 past 2^63);
+  // a tol of 0 and one not finite (every group loose). tol and -denorm_min: within tol, two cells of tol apart.
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const std::vector<Vec3> odd{{1, 2, 3}, {nan, 0, 0}, {1, 2, 3.0005}, {inf, 0, 0}, {1e300, 0, 0}, {1e300, 0, 0},
+    {-inf, 1, 1}, {1, 2, 3.0015}, {0, 0, 0}, {1e20, 1e20, 1e20}, {1e17, 0, 0}, {1e20, 1e20, 1e20}, {nan, 1, 1}};
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  for (const std::vector<Vec3>& ps : {odd, std::vector<Vec3>{{nan, nan, nan}, {1, 0, 0}, {5, 0, 0}},
+         std::vector<Vec3>{{tol, 0, 0}, {-tiny, 0, 0}}, std::vector<Vec3>{{0, -tiny, 0}, {0, tol, 0}}})
+    for (double t : {tol, 0.0, inf, 1e290})
+      for (int per : {1, 2}) {
+        const auto rings = ringsAt(ps, per);
+        CHECK(poleGroups(rings, t) == scanGroups(rings, t));
+      }
+}
+
+TEST_CASE("one reach per pole on a part of many poles: sphereGrid's 288, none shared") {
+  Setup s("sphereGrid", 0.1, 0.26);
+  REQUIRE(s.rings.size() == 144u);
+  const auto groups = poleGroups(s.rings, s.tols.part());
+  CHECK(groups == scanGroups(s.rings, s.tols.part()));
+  CHECK_EQ(groups.size(), 288u);
+  for (const auto& g : groups) CHECK_EQ(g.size(), 1u);
+  std::vector<const cadgeom::Surface*> sp;
+  for (const auto& p : s.surfaces) sp.push_back(p.get());
+  shareRings(sp, s.rings, s.tols.part());
+  for (const auto& face : s.rings)
+    for (const PoleRing& r : face) CHECK_EQ(r.reach, r.wanted);
 }

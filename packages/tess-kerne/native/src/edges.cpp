@@ -8,6 +8,7 @@
 #include "tess_kerne/edges.h"
 
 #include "tess_kerne/criteria.h"
+#include "loop_index.h"
 #include "cad_analysis.h"
 
 #include <algorithm>
@@ -709,8 +710,8 @@ struct EdgeMesh::Impl {
    * kept. All or nothing: every moved point of B within `within` of A in 3D, the surface at each new (u, v) within
    * it of its point, and B's new segments meeting none of the loops'.
    */
-  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib,
-    double within) const {
+  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, LoopIndex& index, int la, size_t ia,
+    int lb, size_t ib, double within) const {
     const Face& F = faces[f];
     std::vector<BoundaryPoint>&LA = loops[la], &LB = loops[lb];
     const size_t ka = LA.size(), kb = LB.size();
@@ -860,15 +861,16 @@ struct EdgeMesh::Impl {
     std::vector<bool> mine(kb, false);
     for (size_t j : run) mine[j] = true;
     for (size_t p = 0; p + 1 < path.size(); p++)
-      for (const auto& M : loops)
-        for (size_t j = 0; j < M.size(); j++) {
-          const size_t j1 = (j + 1) % M.size();
-          if (&M == &LB && (mine[j] || mine[j1] || (j == e0.at && j1 == (e0.at + 1) % kb) ||
-            (j1 == e1.at && j == (e1.at + kb - 1) % kb)))
-            continue;
-          if (segmentsMeet(path[p], path[p + 1], M[j].uv, M[j1].uv)) return false;
-        }
-    for (size_t r = 0; r < run.size(); r++) LB[run[r]].uv = to[r];
+      if (index.any(LoopIndex::box(path[p], path[p + 1]), [&](int l, size_t j) {
+        const std::vector<BoundaryPoint>& M = loops[l];
+        const size_t j1 = (j + 1) % M.size();
+        if (&M == &LB && (mine[j] || mine[j1] || (j == e0.at && j1 == (e0.at + 1) % kb) ||
+          (j1 == e1.at && j == (e1.at + kb - 1) % kb)))
+          return false;
+        return segmentsMeet(path[p], path[p + 1], M[j].uv, M[j1].uv);
+      }))
+        return false;
+    for (size_t r = 0; r < run.size(); r++) index.move(LB, run[r], to[r]);
     return true;
   }
 
@@ -912,8 +914,10 @@ struct EdgeMesh::Impl {
       std::sort(segs.begin(), segs.end(), [](const Seg& x, const Seg& y) { return x.lo < y.lo; });
       // (A move leaves the extents stale for the rest of the pass: what they hide, the next pass sees.)
       int moved = 0;
+      LoopIndex index(loops);
+      TouchPairs pairs(index, loops, segs);
       for (size_t s = 0; s < segs.size(); s++)
-        for (size_t t = s + 1; t < segs.size() && segs[t].lo <= segs[s].hi; t++) {
+        for (size_t t = pairs.first(s); t < segs.size(); t = pairs.next(s, t)) {
           const Seg *S = &segs[s], *T = &segs[t];
           std::vector<BoundaryPoint>&LA = loops[S->loop], &LB = loops[T->loop];
           const size_t a1 = (S->i + 1) % LA.size(), b1 = (T->i + 1) % LB.size();
@@ -963,23 +967,22 @@ struct EdgeMesh::Impl {
             if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= near)) continue;
             const size_t k = L.size(), ip = ends[e].at;
             const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
-            bool clear = true;
-            for (const auto& M : loops)
-              for (size_t j = 0; j < M.size() && clear; j++) {
-                if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
-                const Vec2 c = M[j].uv, d = M[(j + 1) % M.size()].uv;
-                clear = !segmentsMeet(before, to, c, d) && !segmentsMeet(to, after, c, d);
-              }
+            const bool clear = !index.any(LoopIndex::box(before, to, after), [&](int m, size_t j) {
+              const std::vector<BoundaryPoint>& M = loops[m];
+              if (&M == &L && (j == ip || (j + 1) % k == ip)) return false;
+              const Vec2 c = M[j].uv, d = M[(j + 1) % M.size()].uv;
+              return segmentsMeet(before, to, c, d) || segmentsMeet(to, after, c, d);
+            });
             if (clear) best = e, bestD = dp, bestTo = to;
           }
           if (best < 0) {
             // (No one end: B's run, else A's, moved.)
-            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i, near) ||
-              moveRun(f, loops, T->loop, T->i, S->loop, S->i, near))
+            if (moveRun(f, loops, index, S->loop, S->i, T->loop, T->i, near) ||
+              moveRun(f, loops, index, T->loop, T->i, S->loop, S->i, near))
               n++, moved++;
             continue;
           }
-          (*ends[best].L)[ends[best].at].uv = bestTo;
+          index.move(*ends[best].L, ends[best].at, bestTo);
           n++, moved++;
         }
       if (!moved) break;
@@ -1172,9 +1175,10 @@ struct EdgeMesh::Impl {
 
   /**
    * Edge e's inside samples within the smaller of the part's tolerance and a tenth of the deflection of either end in
-   * 3D dropped (but those in `keep`: a crease's exact ones, a cut's crossings): by the model's tolerance they're the vertex, and beside a
-   * vertex whose feet are clamped onto a side of the face's box one can reverse the loop there in (u, v) (LMP1
-   * #1044101: a sliver turned, its span frozen). From the edge, so every use loses it and the faces stay conforming.
+   * 3D dropped (but those in `keep`: a crease's exact ones, a cut's crossings): by the model's tolerance they're the
+   * vertex, and beside a vertex whose feet are clamped onto a side of the face's box one can reverse the loop there in
+   * (u, v) (LMP1 #1044101: a sliver turned, its span frozen). From the edge, so every use loses it and the faces stay
+   * conforming.
    * Not the tolerance alone: a coarse one (LMP1's 0.11, past the deflection) would drop detail the faces need there
    * (failed 313 -> 716 over 656 parts); nor the refinement floor: the angle samples small arcs finer than that, and
    * a pole's sample can lie within it.
@@ -1188,8 +1192,9 @@ struct EdgeMesh::Impl {
     std::vector<double> t{E.s.t.front()};
     std::vector<Vec3> p{a};
     for (size_t i = 1; i + 1 < n; i++) {
-      const bool kept = std::find(keep.begin(), keep.end(), E.s.t[i]) != keep.end();
-      if (!kept && (norm(E.s.points[i] - a) <= within || norm(E.s.points[i] - b) <= within)) continue;
+      if ((norm(E.s.points[i] - a) <= within || norm(E.s.points[i] - b) <= within)
+        && std::find(keep.begin(), keep.end(), E.s.t[i]) == keep.end())
+        continue;
       t.push_back(E.s.t[i]), p.push_back(E.s.points[i]);
     }
     t.push_back(E.s.t.back()), p.push_back(b);
@@ -3662,6 +3667,49 @@ bool EdgeMesh::endSpanFrozen(int e, int span) const {
   return !(norm(I.edges[e].geom->at(g) - end) > kNearEndMargin * std::fmin(I.tol, 0.1 * I.o.deflection));
 }
 
+std::vector<std::pair<size_t, double>> splitPlaces(const std::vector<double>& t, std::vector<double> add,
+  std::vector<double> exact) {
+  bool up = t.back() > t.front();
+  auto before = [&](double a, double b) { return up ? a < b : a > b; };
+  std::sort(add.begin(), add.end(), before);
+  // Each new one in its span; one within a tenth of the span of the last kept in the same span is dropped.
+  std::vector<std::pair<size_t, double>> news;
+  size_t sp = 0;  // (the requests sorted, each one's span is at or past the last's)
+  for (double x : add) {
+    while (sp + 2 < t.size() && !before(x, t[sp + 1])) sp++;
+    double width = std::fabs(t[sp + 1] - t[sp]);
+    if (!news.empty() && news.back().first == sp && std::fabs(x - news.back().second) < 0.1 * width) continue;
+    news.push_back({sp, x});
+  }
+  // The exact ones in their spans too, each kept (but one at another's parameter), the others' then dropped where
+  // within a tenth of the span of one.
+  if (!exact.empty()) {
+    std::vector<std::pair<size_t, double>> both;
+    std::sort(exact.begin(), exact.end(), before);
+    sp = 0;
+    for (double x : exact) {
+      while (sp + 2 < t.size() && !before(x, t[sp + 1])) sp++;
+      if (!both.empty() && both.back().second == x) continue;
+      both.push_back({sp, x});
+    }
+    // Each new one against the exact ones in its span (a run of them, both sorted, so a cursor). The new ones kept
+    // in a span are already a tenth of it apart.
+    const size_t exacts = both.size();
+    size_t q = 0;
+    for (auto [span, x] : news) {
+      const double reach = 0.1 * std::fabs(t[span + 1] - t[span]);
+      while (q < exacts && both[q].first < span) q++;
+      bool near = false;
+      for (size_t r = q; r < exacts && both[r].first == span && !near; r++)
+        near = std::fabs(x - both[r].second) < reach;
+      if (!near) both.push_back({span, x});
+    }
+    std::sort(both.begin(), both.end(), [&](const auto& a, const auto& b) { return before(a.second, b.second); });
+    news = std::move(both);
+  }
+  return news;
+}
+
 Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
   revision_++;
   Impl& I = *impl_;
@@ -3730,37 +3778,7 @@ Status EdgeMesh::split(const std::vector<SplitRequest>& requests) {
     Impl::Edge& E = I.edges[e];
     const std::vector<double> t = E.s.t;
     const std::vector<Vec3> pts = E.s.points;
-    bool up = t.back() > t.front();
-    auto before = [&](double a, double b) { return up ? a < b : a > b; };
-    std::sort(add[e].begin(), add[e].end(), before);
-    // Each new one in its span; one within a tenth of the span of the last kept in the same span is dropped.
-    std::vector<std::pair<size_t, double>> news;
-    for (double x : add[e]) {
-      size_t sp = 0;
-      while (sp + 2 < t.size() && !before(x, t[sp + 1])) sp++;
-      double width = std::fabs(t[sp + 1] - t[sp]);
-      if (!news.empty() && news.back().first == sp && std::fabs(x - news.back().second) < 0.1 * width) continue;
-      news.push_back({sp, x});
-    }
-    // The exact ones in their spans too, each kept (but one at another's parameter), the others' then dropped where
-    // within a tenth of the span of one.
-    if (!exact[e].empty()) {
-      std::vector<std::pair<size_t, double>> both;
-      std::sort(exact[e].begin(), exact[e].end(), before);
-      for (double x : exact[e]) {
-        size_t sp = 0;
-        while (sp + 2 < t.size() && !before(x, t[sp + 1])) sp++;
-        if (!both.empty() && both.back().second == x) continue;
-        both.push_back({sp, x});
-      }
-      for (auto [sp, x] : news) {
-        bool near = false;
-        for (auto [sq, y] : both) near = near || (sq == sp && std::fabs(x - y) < 0.1 * std::fabs(t[sp + 1] - t[sp]));
-        if (!near) both.push_back({sp, x});
-      }
-      std::sort(both.begin(), both.end(), [&](const auto& a, const auto& b) { return before(a.second, b.second); });
-      news = std::move(both);
-    }
+    const std::vector<std::pair<size_t, double>> news = splitPlaces(t, add[e], exact[e]);
     E.s.t.clear();
     E.s.points.clear();
     size_t k = 0;

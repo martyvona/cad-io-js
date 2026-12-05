@@ -175,7 +175,8 @@ Options:
                            than its edge's (default 0.0025: as fine as the fine profile meshes)
   -j, --workers <n>        parts tessellated (and healed) at once, each in a worker (default: cores - 1); 0: one at a time
                            on the main thread, without a timeout
-      --timeout <s>        per part, in a worker (default 120); 0: none
+      --timeout <s>        per part, in a worker (default 120; under the analysis target
+                           900); 0: none
       --cache <dir>        cache tessellations in this directory
       --cache-size <MB>    the cache's maximum size (default 1024)
       --strict             exit 3 if a part fails to tessellate or is excluded (the output is written all the
@@ -190,7 +191,8 @@ Options:
       --describe-target <name>
                            print the target's levels, each criterion's true limit, its meshing limits and when
                            the fallback is asked; exit
-  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings
+  -v, --verbose            the summary lists every error, warning and note, not the first 20 errors and warnings,
+                           and says the time per part in a worker
   -q, --quiet              no summary on standard error
   -h, --help               show this help
 ```

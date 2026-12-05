@@ -6,15 +6,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CHECK, faceRecords, openEdges, oracleMeasures, setAreaOracle, type TessellationProgress,
-  type TessellationResult } from '@ncotb/cad-scene';
+import { CHECK, faceRecords, openEdges, oracleMeasures, setAreaOracle, TARGETS,
+  type TessellationProgress, type TessellationResult } from '@ncotb/cad-scene';
 import { MODELS } from '../../cad-brep/test/models.ts';
+import { judgeByTarget } from '../../cad-scene/src/tessellate.ts';
 import { ballWithFlat, bsplineCylinder, line2, looseTorusPatch } from '../../cad-heal/test/models.ts';
 import { areaOracle, init as initOracle } from '../../cad-oracle/src/index.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { type KerneFactory, KerneTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD,
-  progressReporter,
-  ROUNDS_HEAD, VERSION } from '../src/index.ts';
+  overBudgetMessage, progressReporter,
+  ROUNDS_HEAD, STRETCH_BUDGET, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
   poleRowFan, spikeCut,
@@ -1357,4 +1358,53 @@ test('init({collapseNeedles}): OCC8228 #10\'s folded B-spline #64818, its needle
 test('init({collapseNeedles}): bug27693_cornetta #22, needles whose free end is on an edge left: every border '
   + 'unchanged', { timeout: 120_000, skip: corpus('bug27693_cornetta-step.stp') }, async () => {
   await needlesOffOn('bug27693_cornetta-step.stp', 22);
+});
+
+test('freeFormStretchBudget: bsplineTrough under the analysis target\'s limits, its budget lowered, keeps its own '
+  + 'stretch with a warning for the user naming it; triage then withholds it for its smallest angle, the warning '
+  + 'beside; at the default budget it meshes isotropic and passes', { skip }, async () => {
+  const data = new Uint8Array(TESS_MODELS.bsplineTrough().finish().buffer), model = openBrep(data);
+  const t = new KerneTessellator();
+  await t.init();
+  const judged = async (budget?: number) => {
+    const r = await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.1, angularDeflection: 0.26,
+      ...TARGETS.analysis.meshing, ...(budget !== undefined ? { freeFormStretchBudget: budget } : {}) });
+    const records = faceRecords({ linearDeflection: 0.1, minAngle: TARGETS.analysis.meshing.minAngle }, r, model,
+      { partSize: t.partSize(data) });
+    return judgeByTarget({ ...r, records }, TARGETS.analysis, { linearDeflection: 0.1, angularDeflection: 0.26,
+      backend: 'kerne' });
+  };
+  const id = model.face.id[0]!;
+  const over = await judged(1000);
+  const warning = over.result.diagnostics.find((d) => d.message.startsWith(`face #${id}: meshed with long, thin`));
+  assert.ok(warning, JSON.stringify(over.result.diagnostics));
+  assert.equal(warning.severity, 'warning');
+  assert.match(warning.message, /about [\d,]+ triangles, past the free-form budget of 1,000 \(freeFormStretchBudget\);/);
+  assert.match(warning.message, /defeature it, or raise the budget/);
+  assert.deepEqual(over.withheld, [id]);
+  const error = over.diagnostics.find((d) => d.severity === 'error' && d.source?.id === id);
+  assert.match(error!.message, new RegExp(`^face #${id}: .*smallest angle.*so withheld`));
+  const within = await judged();
+  assert.equal(STRETCH_BUDGET, 200_000);
+  assert.deepEqual(within.withheld, []);
+  assert.equal(within.result.diagnostics.some((d) => /free-form budget/.test(d.message)), false);
+  assert.equal(overBudgetMessage(7, 5_266_210.4, 200_000), 'face #7: meshed with long, thin triangles, as an even '
+    + 'mesh of it would take about 5,266,210 triangles, past the free-form budget of 200,000 (freeFormStretchBudget); '
+    + 'it will likely miss the smallest angle. A screw thread, say: defeature it, or raise the budget for a slow, '
+    + 'heavy tessellation');
+});
+
+test('elementaryStretchBudget: widthCylinder isotropic past a budget of 1 says its graded stretch cap, 1.5, in its '
+  + 'info; at the default budget, nothing', { skip }, async () => {
+  const data = new Uint8Array(TESS_MODELS.widthCylinder().finish().buffer);
+  const t = new KerneTessellator();
+  await t.init();
+  const said = async (budget?: number) => (await t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.1,
+    angularDeflection: 0.26, elementaryStretchCap: 1, ...(budget !== undefined ? { elementaryStretchBudget: budget }
+      : {}) })).diagnostics.filter((d) => /elementaryStretchBudget/.test(d.message));
+  const graded = await said(1);
+  assert.equal(graded.length, 1);
+  assert.equal(graded[0]!.severity, 'info');
+  assert.match(graded[0]!.message, /: #\d+ \(1\.5\)$/);
+  assert.deepEqual(await said(), []);
 });

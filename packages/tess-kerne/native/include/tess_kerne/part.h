@@ -148,6 +148,41 @@ struct PartOptions {
    */
   double elementaryStretchCap = 0;
   /**
+   * Elementary faces' size metric held in 3D, every way, to this times the face's width (Deflections::widthSize in
+   * their criteria, the retry's too), so a narrow face's long boundary segments are past the size and split: its
+   * triangles across it, not along it. With an isotropic metric (elementaryStretchCap 1) a plane's size is maxEdge
+   * whatever its width. 0: not held.
+   */
+  double elementaryWidthSize = 0;
+  /**
+   * Where elementaryStretchCap is under kMaxGradedStretch: an elementary face whose size metric expects more than this
+   * many triangles over its first boundary (FaceMesh::capExpected's count) has its cap doubled, to at most
+   * kMaxGradedStretch, while it expects more (FaceMesh::gradedStretch, an info), so a face far larger than its
+   * deflection (a 64 m torus at 0.1 mm) costs less. 0: not graded.
+   */
+  double elementaryStretchBudget = 200000;
+  /**
+   * The largest stretch cap elementaryStretchBudget grades a face's to. minAngle holds in the metric, so at a stretch s
+   * a face's least angle in 3D is about atan(tan(minAngle) / s): at 1.5, 6.7 degrees for minAngle 10, the analysis
+   * target's (f) error level; any more and the graded faces fail it.
+   */
+  static constexpr double kMaxGradedStretch = 1.5;
+  /**
+   * Free-form faces' (all but elementaryStretchCap's kinds) size metric's stretch capped at this from their first
+   * meshing, their retry's too (at most retryStretch). Their point cap's multiple is then freeFormCapMultiple, not
+   * capMultiple: where a curvature band narrower than the criteria's grid hides from the expected count (a near-cusp
+   * along a long extrusion), the face ends at its cap and fails rather than taking the part past its time limit.
+   * 0: never.
+   */
+  double freeFormStretchCap = 0;
+  double freeFormCapMultiple = 8;
+  /**
+   * Where freeFormStretchCap is set: a free-form face whose capped size metric expects more triangles than this over
+   * its first boundary keeps its own stretch (FaceMesh::overBudget, a warning: a screw thread isotropic asks millions
+   * of points along its helix, and its edges' samples alone take minutes). 0: none.
+   */
+  double freeFormStretchBudget = 200000;
+  /**
    * Elementary faces' MeshOptions::lensAngle, in radians: a point encroaches a fixed segment only where it sees it at
    * this angle or more in the metric, so a triangle under minAngle beside a segment within the size (a capped stretch's
    * needles along a cylinder's circles) is mended by a point nearer it. Free-form faces keep the diametral circle:
@@ -344,7 +379,9 @@ constexpr int kInsertionKinds = 11;
 struct FaceMesh {
   /**
    * ok; or why the face has no mesh: unsupported (a surface kind cad-geom lacks, a face with no loops),
-   * invalidModel (a boundary that isn't a domain), or the boundary's or the mesher's own status.
+   * invalidModel (a boundary that isn't a domain), the boundary's or the mesher's own status, or noConvergence where
+   * its meshing threw (std::bad_alloc, out of memory, or another std::exception; the face not meshed again, the
+   * part's other faces meshed on).
    */
   Status status = Status::unsupported;
   /**
@@ -452,6 +489,10 @@ struct FaceMesh {
   bool curled = false;
   /** Its point cap in triangles (PartOptions::capFloor and the rest) and the expected count it came from. */
   double cap = 0, capExpected = 0;
+  /** The stretch cap PartOptions::elementaryStretchBudget raised its first criteria's to, else 0. */
+  double gradedStretch = 0;
+  /** Where PartOptions::freeFormStretchBudget left it its own stretch: its capped metric's expected count; else 0. */
+  double overBudget = 0;
   /** Whether refinement stopped at the point cap (maxPointsPerFace): the face failed, or kept (failCapped false). */
   bool capped = false;
   /** Its boundary's FaceBoundary::againstSense: a loop against the face's sense, meshed as the sense has it. */

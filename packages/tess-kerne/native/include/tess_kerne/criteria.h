@@ -37,6 +37,13 @@ struct Deflections {
    * retryNarrowSize, for a face retried far over its patch.
    */
   double narrowSize = 0;
+  /**
+   * The size metric's size in 3D, every way, at most this times the face's width (SurfaceCriteria::setBoundaryLoops;
+   * not below the refinement floor), measured along the surface rather than straight across (across a seam, from
+   * one use to the other, the width is the way round); on any face, a plane too; 0: not held.
+   * PartOptions::elementaryWidthSize.
+   */
+  double widthSize = 0;
 };
 
 /**
@@ -119,6 +126,11 @@ public:
    * deviation check (max(d, the face's tolerance)), where that distance is under it. None by default.
    */
   virtual void setBoundaryPoints(const std::vector<std::pair<cadgeom::Vec2, cadgeom::Vec3>>& points) { (void)points; }
+  /**
+   * Its memos of the surface's points and normals freed, each made again to the same bits when next asked: a part
+   * holds every face's criteria through its rounds, and each face's memos (up to a million points each) add up.
+   */
+  virtual void dropMemos() const {}
   /** A boundary point in a loop's order: its (u, v), its own 3D point, whether a model edge's sample. */
   struct LoopPoint {
     cadgeom::Vec2 uv;
