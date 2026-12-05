@@ -39,9 +39,10 @@ export function duration(ms: number): string {
 const many = (n: number, one: string, more = `${one}s`) => `${compact(n)} ${n === 1 ? one : more}`;
 
 /**
- * The summary: `6m10s (import 12s, heal 1m02s, mesh 4m56s); medium profile, rendering target; 2.1M tris; 120 parts
- * (2 failed), 5.4k faces; tess-kerne, fallback smlib: 3 parts, 41 faces; 130 meshes (100 cached); 2 errors, 15
- * warnings`. A share of the time under a hundredth of it is left out (import, what's left: reading, importing,
+ * The summary: `6m10s (import 12s, heal 1m02s, mesh 4m56s); medium/rendering tess-kerne/smlib; 120 parts (2 failed),
+ * 5.4k faces (smlib: 3 parts, 41 faces); 130 meshes (100 cached), 2.1M tris; 2 errors, 15 warnings` (the profile and
+ * target, then the primary backend and the fallback; the fallback's share of the parts and faces where it meshed
+ * any). A share of the time under a hundredth of it is left out (import, what's left: reading, importing,
  * handing the meshes over; healing with healing off), and the breakdown with it where one share is all of it. The
  * meshes: the backends' requests (the primary's for each part, the fallback's where it was asked), as the mesh
  * cache counted them (`cacheRun`; none said with the cache off).
@@ -56,27 +57,28 @@ export function loadSummary(f: LoadFacts): string {
     if (shares.length > 1) time += ` (${shares.map(([k, v]) => `${k} ${duration(v)}`).join(', ')})`;
   }
   out.push(time);
-  if (meshed && (f.profile || f.target)) {
-    out.push([f.profile ? `${f.profile} profile` : '', f.target ? `${f.target} target` : ''].filter(Boolean)
-      .join(', '));
-  }
-  out.push(`${compact(f.triangles)} tris`);
-  if (meshed) {
-    const parts = many(f.parts!.total, 'part') + (f.parts!.failed ? ` (${compact(f.parts!.failed)} failed)` : '');
-    out.push(m?.faces ? `${parts}, ${many(m.faces, 'face')}` : parts);
-  }
   const by = m?.meshedBy;
-  if (meshed && by) {
-    const toFallback = by.parts.fallback + by.parts.mixed, faces = m?.fallbackFaces ?? 0;
-    const used = by.fallback && (toFallback || faces) ? `: ${[toFallback ? many(toFallback, 'part') : '',
-      faces ? many(faces, 'face') : ''].filter(Boolean).join(', ')}` : '';
-    out.push(by.fallback ? `${by.primary}, fallback ${by.fallback}${used}` : by.primary);
+  if (meshed) {
+    const how = [f.profile, f.target].filter(Boolean).join('/');
+    const backends = by ? (by.fallback ? `${by.primary}/${by.fallback}` : by.primary) : '';
+    if (how || backends) out.push([how, backends].filter(Boolean).join(' '));
+    let parts = many(f.parts!.total, 'part') + (f.parts!.failed ? ` (${compact(f.parts!.failed)} failed)` : '');
+    if (m?.faces) parts += `, ${many(m.faces, 'face')}`;
+    const toFallback = by ? by.parts.fallback + by.parts.mixed : 0, faces = m?.fallbackFaces ?? 0;
+    if (by?.fallback && (toFallback || faces)) {
+      parts += ` (${by.fallback}: ${[toFallback ? many(toFallback, 'part') : '', faces ? many(faces, 'face') : '']
+        .filter(Boolean).join(', ')})`;
+    }
+    out.push(parts);
   }
+  // The meshes asked for (where the cache counted them) beside the triangles they made.
   const run = m?.cacheRun;
+  let tris = `${compact(f.triangles)} tris`;
   if (meshed && run?.length) {
     const hits = run.reduce((n, r) => n + r.hits, 0), all = hits + run.reduce((n, r) => n + r.misses, 0);
-    if (all) out.push(many(all, 'mesh', 'meshes') + (hits ? ` (${compact(hits)} cached)` : ''));
+    if (all) tris = `${many(all, 'mesh', 'meshes')}${hits ? ` (${compact(hits)} cached)` : ''}, ${tris}`;
   }
+  out.push(tris);
   const problems = [f.errors ? many(f.errors, 'error') : '', f.warnings ? many(f.warnings, 'warning') : '']
     .filter(Boolean).join(', ');
   if (problems) out.push(problems);
