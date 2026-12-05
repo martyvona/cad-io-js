@@ -1757,6 +1757,19 @@ export function wholeTorus(): BrepBuilder {
   return b;
 }
 
+/**
+ * n by n whole unit spheres with no loops (their natural extents), 3 apart on z = 0, each with its two poles: many
+ * poles on one part, none shared.
+ */
+export function sphereGrid(n = 12): BrepBuilder {
+  const b = new BrepBuilder();
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++)
+      sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: { ...AXIS, origin: [3 * i, 3 * j, 0] },
+        radius: 1 }), sameSense: true, loops: [] }));
+  return b;
+}
+
 /** A whole unit sphere bounded by a vertex loop on its equator, at (0, 1, 0): its natural extent, area 4 pi. */
 export function wholeSphereVertex(): BrepBuilder {
   const b = new BrepBuilder();
@@ -3961,7 +3974,8 @@ export function underToleranceTriangles(): BrepBuilder {
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
-export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
+export const MODELS = { bsplineTrough: () => bsplineTrough(), sphereGrid: () => sphereGrid(),
+  curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
   lmp1FewerTurned, lmp1FewerLeft,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
@@ -4013,7 +4027,8 @@ export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curv
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
   curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, seamEdgePairCut, junctionCuspCut, junctionCuspReversed,
   junctionCuspFaceTolerance, looseFaceCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut,
-  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, widthStrip, widthCylinder, seamTurnOver,
+  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, widthStrip, widthCylinder,
+  seamTurnOver,
   seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),
