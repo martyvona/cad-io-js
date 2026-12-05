@@ -1836,7 +1836,8 @@ await check('view context menu', async () => {
 // time (asked for again, the same panel, where it was, the new list in it),
 // listing everything along the line of sight at the point right-clicked, nearest first: as many as hiding the nearest
 // part and picking again peels off there (the ids' pick sees only the nearest), the rows as the tree's (icon, name).
-// The cursor on the first row from the start, outlined and in the highlight's colour, its node alerted in the view
+// The node the menu was asked for on no longer highlighted (view or tree). The cursor on the first row from the start,
+// outlined and in the highlight's colour, its node alerted in the view
 // (drawn as the alerts are, over everything) in the highlight's colour too, the failed faces' alerts unchanged; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
 // its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
@@ -1941,6 +1942,7 @@ await check('pick list', async () => {
       return { focused: cls('focused'), alert: cls('alert'), hovered: cls('hovered'), selected: cls('selected'),
         alerted: [...viewer.alerted], picked: [...ui.selected()], outline: h.outline.length + h.marks.length,
         treeSelected: [...document.querySelectorAll('#tree .tree-row.selected')].map((x) => +x.dataset.id),
+        treeHovered: document.querySelectorAll('#tree .tree-row.hovered').length,
         cursorBg: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
           x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller,
         marks: [viewer.nodeAlerts.count, viewer.nodeAlerts.line.color.getHexString(), viewer.alerts.count] };
@@ -2120,6 +2122,8 @@ await check('pick list', async () => {
   expect(s(a.start, 0) && a.start.cursorBg === blue && a.start.marks[0] > 0 && a.start.marks[1] === '1f3fff'
     && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
     `the cursor at first: ${j}`);
+  // (The highlight the menu's right-click put on its node, in the view and the tree, gone once the list opens.)
+  expect(a.start.outline === 0 && a.start.treeHovered === 0, `no highlight left by the menu: ${j}`);
   expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
   expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && a.hoverBg === 'rgb(31, 63, 255)' && s(a.hover, 0),
     `hovered: ${j}`);

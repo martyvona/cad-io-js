@@ -1296,6 +1296,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
         buttons: [{ label: 'OK', value: 'ok', primary: true }] });
       return;
     }
+    // (The highlight the menu's press left on its node, in the view and the tree, goes: the list's rows highlight.)
+    cursorOff();
     pickListShown = showPickList({ model: nodes, ids, selected: () => selected, multi: () => selection.multi,
       style: rowColours,
       onSelect: (s) => {
