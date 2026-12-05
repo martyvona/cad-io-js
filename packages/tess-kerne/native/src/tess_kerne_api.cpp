@@ -71,6 +71,13 @@ double minAngle = PartOptions{}.minAngle;
 double maxEdgeFraction = 0;
 // PartOptions::elementaryStretchCap for the next calls (0: none).
 double elementaryStretchCap = 0;
+// PartOptions::elementaryWidthSize for the next calls (0: none).
+double elementaryWidthSize = 0;
+// PartOptions::freeFormStretchCap for the next calls (0: none).
+double freeFormStretchCap = 0;
+// PartOptions::elementaryStretchBudget and freeFormStretchBudget for the next calls (0: none).
+double elementaryStretchBudget = PartOptions{}.elementaryStretchBudget;
+double freeFormStretchBudget = PartOptions{}.freeFormStretchBudget;
 // PartOptions::flipShape for the next calls.
 bool flipShape = PartOptions{}.flipShape;
 // PartOptions::edgeAngle for the next calls (radians; negative: the faces' angle).
@@ -176,6 +183,10 @@ PartOptions partOptions(const Model& m, double linear, double angular, double& p
   opts.capFloor = capFloor, opts.capMultiple = capMultiple, opts.capCeiling = capCeiling;
   opts.minAngle = minAngle;
   opts.elementaryStretchCap = elementaryStretchCap;
+  opts.elementaryWidthSize = elementaryWidthSize;
+  opts.freeFormStretchCap = freeFormStretchCap;
+  opts.elementaryStretchBudget = elementaryStretchBudget;
+  opts.freeFormStretchBudget = freeFormStretchBudget;
   opts.flipShape = flipShape;
   opts.edgeAngle = edgeAngle;
   opts.countInsertions = countInsertions;
@@ -207,7 +218,7 @@ std::string ids(const std::vector<uint32_t>& v) {
 extern "C" {
 
 /** The API's version (src/index.ts's API_VERSION). */
-int tc_api_version() { return 24; }
+int tc_api_version() { return 25; }
 
 /** Whether the next calls project uses without p-curves (PartOptions::projectMissingPcurves; default 1). */
 void tc_set_project(int on) { project = on != 0; }
@@ -246,6 +257,27 @@ void tc_set_max_edge(double fraction) { maxEdgeFraction = std::isfinite(fraction
  * meshing; 0 (or under 1, or not finite): none.
  */
 void tc_set_elementary_stretch_cap(double cap) { elementaryStretchCap = std::isfinite(cap) && cap >= 1 ? cap : 0; }
+
+/**
+ * The next calls' PartOptions::elementaryWidthSize: elementary faces' size held to this times their width; 0 (or not
+ * positive, or not finite): none.
+ */
+void tc_set_elementary_width_size(double k) { elementaryWidthSize = std::isfinite(k) && k > 0 ? k : 0; }
+
+/**
+ * The next calls' PartOptions::freeFormStretchCap: free-form faces' stretch capped at this from their first meshing,
+ * their point cap's multiple then PartOptions::freeFormCapMultiple; 0 (or under 1, or not finite): none.
+ */
+void tc_set_free_form_stretch_cap(double cap) { freeFormStretchCap = std::isfinite(cap) && cap >= 1 ? cap : 0; }
+
+/**
+ * The next calls' PartOptions::elementaryStretchBudget and freeFormStretchBudget (expected triangles; 0, negative or
+ * not finite: none).
+ */
+void tc_set_stretch_budgets(double elementary, double freeForm) {
+  elementaryStretchBudget = std::isfinite(elementary) && elementary > 0 ? elementary : 0;
+  freeFormStretchBudget = std::isfinite(freeForm) && freeForm > 0 ? freeForm : 0;
+}
 
 /** The next calls' PartOptions::flipShape: each face's interior sides flipped for its facets' shape (off: 0). */
 void tc_set_flip_shape(int on) { flipShape = on != 0; }
@@ -352,7 +384,8 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   PartMesher pm(m, opts);
   std::vector<uint32_t> failed, failedRows, failedStatus, refused, unsplit, unsettled, fanned, curled, sampled,
     againstSense, holesOnly;
-  std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount;
+  std::vector<uint32_t> ringBlocked, ringBlockedRounds, capped, dropped, droppedCount, graded, overBudget;
+  std::string gradedStretch = "[", overBudgetExpected = "[";
   // (Each face kept with a defect, PartOptions::keepDefects: [id, turned, deviation over max(d, tol), capped 0/1, past
   // the limits 0/1, its edges off its surface past max(d, tol): 1 an edge, 2 a vertex, else 0, its id, the distance
   // in mm].)
@@ -396,6 +429,11 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
   const double tol = tols.part();
   for (int f = 0; f < m.faces(); f++) {
     const FaceMesh& fm = pm.face(f);
+    if (fm.gradedStretch > 0)
+      gradedStretch += (graded.empty() ? "" : ",") + num(fm.gradedStretch), graded.push_back(faceId[f]);
+    if (fm.overBudget > 0)
+      overBudgetExpected += (overBudget.empty() ? "" : ",") + num(std::round(fm.overBudget)),
+        overBudget.push_back(faceId[f]);
     uint32_t base = static_cast<uint32_t>(result.positions.size() / 3), start = static_cast<uint32_t>(
       result.indices.size());
     if (fm.status == Status::ok && !fm.triangles.empty()) {
@@ -620,7 +658,9 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
     ",\"againstSense\":" + ids(againstSense) + ",\"holesOnly\":" + ids(holesOnly) + ",\"folded\":" + ids(folded) +
     ",\"ringBlocked\":" + ids(ringBlocked) + ",\"ringBlockedRounds\":" + ids(ringBlockedRounds) +
     ",\"splitsDropped\":" + ids(dropped) + ",\"splitsDroppedCount\":" + ids(droppedCount) + ",\"capped\":" +
-    ids(capped) + ",\"kept\":" + kept + "]" +
+    ids(capped) + ",\"graded\":" + ids(graded) + ",\"gradedStretch\":" + gradedStretch + "]" +
+    ",\"overBudget\":" + ids(overBudget) + ",\"overBudgetExpected\":" + overBudgetExpected + "]" + ",\"kept\":" + kept +
+    "]" +
     ",\"refusedBy\":" + ids(refusedBy) + ",\"inserted\":" + ids(inserted) + ",\"thin\":" + ids(thin) +
     ",\"thinArea\":" + thinArea + "]" + ",\"folds\":" +
     std::to_string(folds) + ",\"projections\":[" + std::to_string(pc.withinMesh) + "," +
@@ -720,7 +760,11 @@ const uint32_t* tc_point_ids() { return result.pointIds.data(); }
  * is, and in how many rounds: FaceMesh::ringBlocked), "splitsDropped" and "splitsDroppedCount" (the faces whose
  * refinement asked for a split of a segment that is no edge's, crease's or ring's, and how many requests:
  * FaceMesh::splitsDropped; none expected), "capped" (the faces failed for refinement stopped at the
- * point cap: FaceMesh::capped), "kept" (the faces kept with a defect, PartOptions::keepDefects: [face id, triangles
+ * point cap: FaceMesh::capped), "graded" and "gradedStretch" (the faces whose stretch cap
+ * PartOptions::elementaryStretchBudget raised, and the cap each took: FaceMesh::gradedStretch), "overBudget" and
+ * "overBudgetExpected" (the free-form faces PartOptions::freeFormStretchBudget left their own stretch, and the
+ * triangles their capped metric expected: FaceMesh::overBudget), "kept" (the faces kept with a defect,
+ * PartOptions::keepDefects: [face id, triangles
  * turned, measured deviation over max(d, tol) where past the limit else 0, 1 if at its point cap, 1 if past the
  * keep limits, 1 if an edge or 2 if a vertex lies off its surface past max(d, tol) else 0, that edge's or vertex's
  * id, its distance in mm: FaceMesh::offSurface] each), "poles"

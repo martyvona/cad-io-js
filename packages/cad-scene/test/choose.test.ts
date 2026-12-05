@@ -357,7 +357,11 @@ test('tessellateScene\'s target: its limits in each request, faces in error with
   const req = b.seen[0]!;
   assert.equal(req.minAngle, TARGETS.analysis.meshing.minAngle);
   assert.equal(req.maxEdge, 0.05);
-  assert.equal(req.elementaryStretchCap, 16);
+  assert.equal(req.elementaryStretchCap, 1);
+  assert.equal(req.elementaryWidthSize, 1);
+  assert.equal(req.freeFormStretchCap, 1);
+  assert.equal(req.elementaryStretchBudget, 200_000);
+  assert.equal(req.freeFormStretchBudget, 200_000);
   assert.equal(req.flipShape, true);
   assert.equal(req.target, TARGETS.analysis);
   assert.equal(req.records, true);

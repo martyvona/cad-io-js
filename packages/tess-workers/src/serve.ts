@@ -54,7 +54,8 @@ function buffers(r: TessellationResult): ArrayBuffer[] {
 interface RecordHelper {
   partSize(data: Uint8Array): number;
   expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
-    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number>;
+    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize'
+    | 'freeFormStretchCap' | 'elementaryStretchBudget' | 'freeFormStretchBudget' | 'analysis'>): Map<number, number>;
 }
 const isHelper = (t: unknown): t is RecordHelper => typeof (t as RecordHelper | undefined)?.expectedCounts
   === 'function' && typeof (t as RecordHelper).partSize === 'function';
@@ -75,9 +76,9 @@ const recordHelper = (tess: Tessellator) => isHelper(tess) ? Promise.resolve(tes
 
 /**
  * The last parts' record inputs by a hash of their payload, analysis and the request's deflections and meshing limits
- * (minAngle, maxEdge, elementaryStretchCap: the expected counts depend on them): a
- * part meshed by a primary and then a fallback (two pools, each its own workers, so per worker only when one worker
- * meshes it twice) or asked again counted once.
+ * (minAngle, maxEdge, elementaryStretchCap, elementaryWidthSize, freeFormStretchCap, the budgets: the expected counts
+ * depend on them): a part meshed by a primary and then a fallback (two pools, each its own workers, so per worker only
+ * when one worker meshes it twice) or asked again counted once.
  */
 const inputsCache = new Map<string, RecordInputs>();
 const INPUTS_KEPT = 8;
@@ -91,7 +92,8 @@ async function withRecords(tess: Tessellator, req: TessellationRequest, r: Tesse
     .padStart(2, '0')).join('');
   const key = `${isHelper(tess) ? 'own' : 'helper'}:${req.recordExpected ? 1 : 0}:${req.linearDeflection},`
     + `${req.angularDeflection},${edgeAngle(req)},${req.minAngle ?? ''},${req.maxEdge ?? ''},`
-    + `${req.elementaryStretchCap ?? ''}:`
+    + `${req.elementaryStretchCap ?? ''},${req.elementaryWidthSize ?? ''},${req.freeFormStretchCap ?? ''},`
+    + `${req.elementaryStretchBudget ?? ''},${req.freeFormStretchBudget ?? ''}:`
     + `${await hex(data)}:${req.analysis ? await hex(req.analysis) : ''}`;
   let inputs = inputsCache.get(key);
   if (!inputs) {
