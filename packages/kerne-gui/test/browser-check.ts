@@ -3335,7 +3335,8 @@ await check('problems dialog', async () => {
       };
       const button = (label) => [...d.querySelectorAll('button')].find((b) => b.textContent === label);
       return { title: d.querySelector('h2')?.textContent ?? null, error: d.classList.contains('error'),
-        errors: list('errors'), warnings: list('warnings'), targets: list('targets'),
+        first: d.querySelector('p')?.textContent ?? null, errors: list('errors'), warnings: list('warnings'),
+        targets: list('targets'),
         copyErrors: button('Copy error IDs')?.disabled ?? null,
         copyWarnings: button('Copy warning IDs')?.disabled ?? null,
         meshed: [...d.querySelectorAll('p')].map((p) => p.textContent).find((t) => / meshed[:,]/.test(t)) ?? null };
@@ -3383,7 +3384,7 @@ await check('problems dialog', async () => {
     return out;
   })()`;
   type List = { rows: string[][]; none: string | null; scrolls: string; heading: string | null };
-  type Read = { title: string | null; error: boolean; errors: List; warnings: List; targets: List;
+  type Read = { title: string | null; error: boolean; first: string | null; errors: List; warnings: List; targets: List;
     copyErrors: boolean | null; copyWarnings: boolean | null; meshed: string | null };
   type Seen = { open: boolean; auto: Read | null; warnings: number; targets: number; errors: number; status: string;
     meshedParts: number; total: number; cache: { hits: number; failureHits: number; misses: number } | null;
@@ -3438,9 +3439,28 @@ await check('problems dialog', async () => {
   };
   const said = (s: Seen) => counts(s) ? s.status.endsWith(`; ${counts(s)} (details from the About box)`)
     : !/error|warning|About/.test(s.status);
+  // The status line's summary (load-summary.ts), the dialog's first paragraph too: the parts, the profile and target,
+  // the backends (the fallback's parts counted from its warnings), the meshes the caches counted (the page's only
+  // run), the cached ones where any.
+  const summaryOf = (s: Seen, name: string) => s.status.slice(`${name}: `.length).replace(' (details from the About '
+    + 'box)', '');
+  const plurals = (n: number, w: string, ws = `${w}s`) => `${n} ${n === 1 ? w : ws}`;
+  const summaryOk = (s: Seen, r: Read | null, name: string) => {
+    const t = summaryOf(s, name), k = s.fallbackWhole + s.fallbackFaces;
+    const failed = s.total - s.meshedParts;
+    const backends = name === 'face-failed.stp' ? '; tess-kerne;' : `; tess-kerne, fallback smlib${k ? `: ${
+      plurals(k, 'part')}` : ''}`;
+    const all = s.cache ? s.cache.hits + s.cache.misses : 0;
+    const meshes = `; ${plurals(all, 'mesh', 'meshes')}${s.cache?.hits ? ` (${s.cache.hits} cached)` : ''}`;
+    return r?.first === t && s.status.startsWith(`${name}: `)
+      && /^[\d.]+s(?: \([^)]*\))?; \w+ profile, rendering target;/.test(t)
+      && t.includes(`; ${plurals(s.total, 'part')}${failed ? ` (${failed} failed)` : ''}, `)
+      && t.includes(backends) && !!s.cache && (t.includes(`${meshes};`) || t.endsWith(meshes));
+  };
   for (const [name, s] of [['broken.stp', broken], ['as1.stp', clean], ['warned.stp', warned],
     ['face-failed.stp', face], ['broken.stp', quiet]] as const) {
     expect(said(s), `${name}'s status line: ${s.status}`);
+    expect(summaryOk(s, s.fromAbout, name), `${name}'s summary: ${s.status} | ${s.fromAbout?.first}`);
     expect(s.link && shown(s, s.fromAbout, name) && !!s.fromAboutClosed && s.aboutStill,
       `${name} from About: ${JSON.stringify(s.fromAbout)}`);
     expect(s.console.length === 0, `${name}: nothing in the console: ${JSON.stringify(s.console)}`);
@@ -4305,7 +4325,9 @@ await check('tessellated STEP', async () => {
   })()`) as { stats?: { triangles: number; segments: number }; after: { parts: { total: number }; status: string } };
   expect(ftc.stats!.triangles === 3368 && ftc.stats!.segments === 1883,
     `FTC 08: ${JSON.stringify(ftc.stats)}, expected 3368 triangles, 1883 edge segments`);
-  expect(ftc.after.parts.total === 0 && /^ftc08-tg.stp: [\d.]+ s$/.test(ftc.after.status), `FTC 08 meshed: ${JSON.stringify(ftc.after)}`);
+  // (Nothing meshed: the time and the triangles alone.)
+  expect(ftc.after.parts.total === 0 && /^ftc08-tg.stp: [\d.]+s; 3.4k tris$/.test(ftc.after.status),
+    `FTC 08 meshed: ${JSON.stringify(ftc.after)}`);
   const r = await page(`?url=${encodeURIComponent('/content/cube-tess.stp')}&check`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
     const again = async () => {

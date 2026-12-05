@@ -10,7 +10,8 @@
 
 import { faceOutlines, openAnalysis, openBrep } from '@ncotb/cad-brep';
 import { chooseLod, partInstances, tessellateScene, type Diagnostic, type LodWanted,
-  type Measures, type Mesh, type Scene, type SceneBounds, TARGETS, type TargetName } from '@ncotb/cad-scene';
+  type Measures, type Mesh, type Scene, type SceneBounds, TARGETS, type TargetName, type TessellationResult,
+  type Tessellator } from '@ncotb/cad-scene';
 import { healScene, type PartHealer, poolHealer } from '@ncotb/cad-heal';
 import type { PoolTessellator } from '@ncotb/tess-workers/browser';
 import { import3mf } from '@ncotb/3mf-import';
@@ -32,7 +33,51 @@ import { deflectionsOf, healingOf, minAngleOf, targetOf, wantedOf, type Tessella
 export interface Meshing { backend: string; workers: number; cache?: CacheStats; pools?: number; meshedBy?: MeshedBy;
   cacheRun?: CacheRun[];
   /** The mesh cache's limit in bytes (tess-cache's storageLimit: the browser's quota's share, the device's cap). */
-  cacheLimit?: number }
+  cacheLimit?: number;
+  /** The faces of the parts meshed (facesOf), and how many of them the fallback meshed. */
+  faces?: number; fallbackFaces?: number;
+  /** Milliseconds healing took (healIn, about nothing with healing off) and meshing (tessellateScene) after it. */
+  healMs?: number; meshMs?: number }
+
+/**
+ * A result's faces (its ranges' source ids, each once: those withheld too, as their ranges stay) and how many the
+ * fallback meshed: `meshedBy`'s (a target's fallback, cad-scene's fallback.ts), else from the name the per-face
+ * fallback gives (`tess-kerne 1, with 2 faces by smlib 3`), else all of them where the fallback (`fallback`, its name)
+ * meshed the part whole.
+ */
+export function facesOf(r: Pick<TessellationResult, 'faces' | 'meshedBy' | 'backend'>, fallback?: string):
+  { faces: number; fallback: number } {
+  const ids = new Set(r.faces.flatMap((f) => (f.entityId === null ? [] : [f.entityId])));
+  let fb = 0;
+  if (r.meshedBy) fb = r.meshedBy.faces.length;
+  else if (fallback && r.backend) {
+    const some = /, with (\d+) faces? by /.exec(r.backend);
+    if (some) fb = Number(some[1]);
+    else if (r.backend === fallback || r.backend.startsWith(`${fallback} `)) fb = ids.size;
+  }
+  return { faces: ids.size, fallback: fb };
+}
+
+/**
+ * A tessellator whose results are counted as they pass (facesOf, summed in `tally`), the rest of it as it is; the
+ * fallback by the tessellator's name (FallbackTessellator's `primary+fallback`).
+ */
+export function countingFaces(tess: Tessellator): { tess: Tessellator; tally: { faces: number; fallback: number } } {
+  const tally = { faces: 0, fallback: 0 }, fallback = tess.info.name.split('+')[1];
+  const tessellate: Tessellator['tessellate'] = async (req, onProgress) => {
+    const r = await tess.tessellate(req, onProgress);
+    const n = facesOf(r, fallback);
+    tally.faces += n.faces;
+    tally.fallback += n.fallback;
+    return r;
+  };
+  // (A proxy, not a copy: a class's methods keep their `this`.)
+  return { tess: new Proxy(tess, { get: (t, k) => {
+    if (k === 'tessellate') return tessellate;
+    const v = Reflect.get(t, k) as unknown;
+    return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+  } }), tally };
+}
 
 /**
  * A backend's mesh cache over one load or Mesh again: its requests (a part's, or the fallback's for a part or some of
@@ -364,13 +409,16 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   if (cancelled()) return;
   // (The caches' counts as this run starts: its own are the change.)
   const cachesBefore = tessellation.describe()?.caches;
+  const t0 = performance.now();
   const healed = await healIn(scene, settings, pool, n, emit, cancelled);
   if (cancelled()) return;
+  const t1 = performance.now();
+  const counted = countingFaces(tess);
   // Faces that fail to mesh, and parts that do (errors, timeouts), outlined from the file (cad-scene's `outlines`).
   const min = minAngleOf(settings), target = targetOf(settings);
   // Each part's mesh, to find its backend after (its Lod's, added once every part is meshed).
   const made = new Map<number, Mesh>();
-  const { diagnostics } = await tessellateScene(scene, tess, { ...deflectionsOf(settings),
+  const { diagnostics } = await tessellateScene(scene, counted.tess, { ...deflectionsOf(settings),
     ...(min !== undefined ? { minAngle: min } : {}), ...(target ? { target } : {}), edges: true, outlines: true,
     // (The parts the cache holds first, so they show at once, then the largest first, so a large part doesn't start
     // last and keep the run going alone.)
@@ -387,6 +435,7 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
       emit({ type: 'mesh', part, mesh, ...(measures ? { measures } : {}), ...(found ? { foundEdges: found } : {}),
         ...held }, [...meshBuffers(mesh), ...(found ? [found.buffer as ArrayBuffer] : []), ...partModelBuffers(held)]);
     } });
+  const t2 = performance.now();
   await before;
   if (cancelled()) return;
   const described = tessellation.describe();
@@ -396,7 +445,8 @@ export async function meshModelIn(scene: Scene, settings: TessellationSettings, 
   if (described) {
     const { caches, ...d } = described;
     const cacheRun = caches?.length && cachesBefore ? cacheRunOf(cachesBefore, caches) : undefined;
-    meshing = { ...d, workers: n, meshedBy, ...(cacheRun ? { cacheRun } : {}) };
+    meshing = { ...d, workers: n, meshedBy, ...(cacheRun ? { cacheRun } : {}), faces: counted.tally.faces,
+      fallbackFaces: counted.tally.fallback, healMs: t1 - t0, meshMs: t2 - t1 };
   }
   emit({ type: 'done', diagnostics: [...healed, ...diagnostics], ...(meshing ? { meshing } : {}),
     ...(scene.bounds ? { bounds: scene.bounds } : {}) });

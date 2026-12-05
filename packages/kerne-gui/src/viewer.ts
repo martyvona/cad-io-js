@@ -89,6 +89,8 @@ export interface ModelInfo {
   meshing?: Meshing;
   /** The meshing settings it was meshed with (the controls' may have changed since, until Mesh again). */
   meshedWith?: MeshedWith;
+  /** Its load's (or last Mesh again's) summary, once it's done (ui.ts: load-summary.ts). */
+  summary?: string;
 }
 
 /** The meshing settings that decide a model's meshes. */

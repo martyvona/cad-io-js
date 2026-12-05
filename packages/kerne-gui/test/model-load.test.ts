@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import type { Mesh, Scene, TessellationRequest, TessellationResult, Tessellator } from '@ncotb/cad-scene';
-import { cacheRunOf, defectsInError, edgesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable,
+import { cacheRunOf, countingFaces, defectsInError, edgesOf, facesOf, handOver, importModel, isLent, levelBuffers, loadModelIn, meshable,
   meshBuffers, meshModelIn, needModels, needsEdges, edgeJobs, ownBuffers, postable, takeBack, type ModelEvent,
   type ModelInput }
   from '../src/model-load.ts';
@@ -267,16 +267,22 @@ test('loadModelIn: the scene (postable), a mesh per placed brep part, then the e
     const weldedMeshes = welded.filter((e) => e.type === 'mesh') as Extract<ModelEvent, { type: 'mesh' }>[];
     assert.ok(weldedMeshes.length === 5 && weldedMeshes.every((e) => e.foundEdges?.length === 0));
     const done = events.at(-1) as Extract<ModelEvent, { type: 'done' }>;
-    assert.deepEqual(done.meshing, { backend: 'fake 1', pools: 1, workers: 2, meshedBy: { primary: 'fake',
-      parts: { primary: 5, fallback: 0, mixed: 0 } } });
+    // (Healing's and meshing's times, and the faces: one a part here, none the fallback's, there being none.)
+    const { healMs, meshMs, ...rest } = done.meshing!;
+    assert.ok(healMs! >= 0 && meshMs! > 0, `${healMs} ${meshMs}`);
+    assert.deepEqual(rest, { backend: 'fake 1', pools: 1, workers: 2, meshedBy: { primary: 'fake',
+      parts: { primary: 5, fallback: 0, mixed: 0 } }, faces: 5, fallbackFaces: 0 });
     // A primary and a fallback: each part's by its mesh's backend (the primary's with faces the fallback's: either
     // way FallbackTessellator names it).
     const both: ModelEvent[] = [];
     await loadModelIn({ input: stepInput() }, DEFAULT_SETTINGS, 3, fake(0, 'tess-kerne+smlib', ['smlib 9',
       'tess-kerne 1, with 2 faces by smlib 9', 'tess-kerne with faces from smlib', undefined, 'smlib 9']).tessellation,
     (e) => { both.push(e); }, () => false);
-    assert.deepEqual((both.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing?.meshedBy, { primary: 'tess-kerne',
-      fallback: 'smlib', parts: { primary: 1, fallback: 2, mixed: 2 } });
+    const bothDone = (both.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing;
+    assert.deepEqual(bothDone?.meshedBy, { primary: 'tess-kerne', fallback: 'smlib',
+      parts: { primary: 1, fallback: 2, mixed: 2 } });
+    // (The fallback's faces: each whole part's one, and the 2 its name gives; `with faces from` says no count.)
+    assert.deepEqual([bothDone?.faces, bothDone?.fallbackFaces], [5, 4]);
     // The model's sphere: estimated in the scene event, made again from the meshes in the end's.
     assert.equal(scene.bounds?.from, 'estimated');
     assert.equal(done.bounds?.from, 'meshes');
@@ -673,4 +679,64 @@ test('the default settings heal as cad-heal\'s HEAL_BY_DEFAULT says, its fixes a
   assert.equal(DEFAULT_SETTINGS.heal, HEAL_BY_DEFAULT);
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS.healFixes), [...HEAL_FIXES]);
   for (const f of HEAL_FIXES) assert.equal(DEFAULT_SETTINGS.healFixes[f], !FIXES_OFF_BY_DEFAULT.includes(f));
+});
+
+test('facesOf: a result\'s faces each once (withheld ones too, null ranges not); the fallback\'s by meshedBy, else by '
+  + 'the per-face fallback\'s name, else all where the fallback meshed the part whole', () => {
+  const faces = [{ entityId: 3, start: 0, count: 3 }, { entityId: 3, start: 3, count: 3 },
+    { entityId: 7, start: 6, count: 0 }, { entityId: null, start: 6, count: 3 }, { entityId: 9, start: 9, count: 3 }];
+  assert.deepEqual(facesOf({ faces }), { faces: 3, fallback: 0 });
+  assert.deepEqual(facesOf({ faces, meshedBy: { primary: 'a', fallback: 'b', faces: [7, 9] } }, 'b'),
+    { faces: 3, fallback: 2 });
+  assert.deepEqual(facesOf({ faces, meshedBy: { primary: 'a', fallback: 'b', faces: [] }, backend: 'b 2' }, 'b'),
+    { faces: 3, fallback: 0 });
+  assert.deepEqual(facesOf({ faces, backend: 'a 1, with 1 face by b 2' }, 'b'), { faces: 3, fallback: 1 });
+  assert.deepEqual(facesOf({ faces, backend: 'a 1, with 12 faces by b 2' }, 'b'), { faces: 3, fallback: 12 });
+  assert.deepEqual(facesOf({ faces, backend: 'b 2' }, 'b'), { faces: 3, fallback: 3 });
+  assert.deepEqual(facesOf({ faces, backend: 'b' }, 'b'), { faces: 3, fallback: 3 });
+  // (Another backend's name that starts as the fallback's; or no fallback at all.)
+  assert.deepEqual(facesOf({ faces, backend: 'bb 2' }, 'b'), { faces: 3, fallback: 0 });
+  assert.deepEqual(facesOf({ faces, backend: 'b 2' }), { faces: 3, fallback: 0 });
+});
+
+test('countingFaces: the results passed on as they are and summed; the rest of the tessellator its own, this kept',
+  async () => {
+  class T {
+    readonly info = { name: 'a+b', version: '1', license: 'MIT', formats: ['cad-brep'], supportsFaceIds: true,
+      supportsEdges: true, supportsCurves: false };
+    #calls = 0;
+    async init() {}
+    dispose() {}
+    calls() { return this.#calls; }
+    async tessellate(): Promise<TessellationResult> {
+      this.#calls++;
+      return { origin: [0, 0, 0], positions: new Float32Array(), indices: new Uint32Array(), diagnostics: [],
+        faces: [{ entityId: 1, start: 0, count: 0 }, { entityId: 2, start: 0, count: 0 }],
+        backend: this.#calls === 1 ? 'b 1' : 'a 1, with 1 face by b 1' };
+    }
+  }
+  const t = new T(), { tess, tally } = countingFaces(t as unknown as Tessellator);
+  const r = await tess.tessellate({} as TessellationRequest);
+  await tess.tessellate({} as TessellationRequest);
+  assert.equal(r.backend, 'b 1');
+  assert.deepEqual(tally, { faces: 4, fallback: 3 });
+  assert.equal(tess.info.name, 'a+b');
+  assert.equal((tess as unknown as T).calls(), 2);
+});
+
+test('meshModelIn: healing\'s time and meshing\'s apart (healing made slow: meshing\'s none of it)', { skip },
+  async () => {
+  const { tessellation } = fake();
+  const slow = { ...tessellation, get: async () => {
+    const g = await tessellation.get();
+    return { ...g, pool: { run: async <T>(job: { export: string }, input: unknown, o?: object): Promise<T> => {
+      await new Promise((r) => setTimeout(r, 1000));
+      return g.pool.run<T>(job, input, o);
+    } } };
+  } };
+  const events: ModelEvent[] = [];
+  await loadModelIn({ input: stepInput() }, { ...DEFAULT_SETTINGS, heal: true }, 3, slow, (e) => { events.push(e); },
+    () => false);
+  const { healMs, meshMs } = (events.at(-1) as Extract<ModelEvent, { type: 'done' }>).meshing!;
+  assert.ok(healMs! >= 1000 && meshMs! < healMs!, `${healMs} ${meshMs}`);
 });

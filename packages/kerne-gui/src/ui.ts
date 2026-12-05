@@ -14,7 +14,9 @@ import { applyCustomBackground, applyTheme, customBackground, hexColour, onSyste
   VIEW_BACKGROUNDS } from './theme.ts';
 import { askUrl, showBusy, showDialog } from './dialog.ts';
 import { formatIds, modelIds, nodesWithIds, parseIds, partsWithFaces, stepIdsOf } from './step-ids.ts';
-import { count, faceCausesOf, itemDiagnostics, problemCounts, showProblems, targetWarning } from './problems.ts';
+import { count, faceCausesOf, itemDiagnostics, ofKind, problemCounts, showProblems, targetWarning }
+  from './problems.ts';
+import { loadSummary } from './load-summary.ts';
 import { AXES, DEFAULT_SECTIONS, type SectionSettings } from './section.ts';
 import { highlightForNode, highlightForPick, Highlighter, instancesOf, nodeForPick, nodesAlong, piecesOf, sphereOf,
   type PickLevel } from './selection.ts';
@@ -431,7 +433,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     return showAbout(m && s ? { rows: [['File', m.name + author],
       ['Objects', `${s.objects.toLocaleString()} (${s.meshes.toLocaleString()} meshes)`],
       ['Triangles', s.triangles.toLocaleString()]], properties: m.properties, stretched: m.stretched,
-    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing) } : undefined,
+    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing, m.summary) } : undefined,
     updates, () => void loadDemo(), () => ui.reload ? ui.reload() : location.reload(),
     () => void showClientInfo(clientInfo(viewer.renderer, viewer.device)));
   };
@@ -555,10 +557,16 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       fitPlanes();
       const s = viewer.stats()!;
       const m = viewer.model!;
-      // (Nothing said of meshing for a model with nothing to mesh: a glTF's, a STEP file's tessellated geometry.)
-      const parts = m.parts?.total ? `; ${m.parts.done - m.parts.failed} of ${m.parts.total} parts meshed` +
-        (m.parts.failed ? `, ${m.parts.failed} failed` : '') : '';
-      const problems = problemCounts(m.diagnostics ?? []);
+      // The summary (load-summary.ts; nothing of meshing for a model with nothing to mesh: a glTF's, a STEP file's
+      // tessellated geometry), kept for the problems dialog.
+      const diagnostics = m.diagnostics ?? [];
+      const problems = problemCounts(diagnostics);
+      const w = m.meshedWith;
+      m.summary = loadSummary({ ms: performance.now() - t, triangles: s.triangles,
+        ...(m.parts ? { parts: { total: m.parts.total, failed: m.parts.failed } } : {}),
+        ...(m.meshing ? { meshing: m.meshing } : {}), ...(w ? { profile: w.profile } : {}),
+        ...(w?.target ? { target: w.target } : {}),
+        errors: ofKind(diagnostics, 'error').length, warnings: ofKind(diagnostics, 'warning').length });
       const errors = (m.diagnostics ?? []).some((d) => d.severity === 'error');
       const counts = [];
       if (lost.overrides.length) {
@@ -566,13 +574,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       }
       if (lost.selected.length) counts.push(`${lost.selected.length} selected`);
       const notRestored = counts.length ? `; ${counts.join(' and ')} not found again` : '';
-      say(`${src.name}: ${((performance.now() - t) / 1000).toFixed(1)} s${parts}` +
-        (problems ? `; ${problems} (details from the About box)` : '') + notRestored + changed, !!changed);
+      say(`${src.name}: ${m.summary}` + (problems ? ' (details from the About box)' : '') + notRestored + changed,
+        !!changed);
       // Then the modals, one after another: the problems dialog by itself for errors only (warnings are only counted
       // here, and listed from About), what Mesh again didn't find again, and why it loaded the file again.
       const modals: (() => Promise<void>)[] = [];
       if (errors && problemsDialog) {
-        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing));
+        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing, m.summary));
       }
       if (notRestored) modals.push(() => notice(`${src.name}: not found again`, 'Meshed again, these weren\'t found '
         + 'in the new meshes (such as the faces of a part that failed this time), so they were let go:',
