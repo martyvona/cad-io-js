@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <stdexcept>
 
 namespace tesskerne {
 
@@ -292,8 +293,9 @@ int foldedEdges(const std::vector<int32_t>& T, const std::vector<int32_t>& weld,
   return folded;
 }
 
-bool collapseVertex(const UvOf& uv, std::vector<int32_t>& T, int32_t C, int32_t E,
-  const std::set<std::pair<int32_t, int32_t>>& fixed, std::vector<size_t>& gone) {
+bool collapseVertex(const UvOf& uv, std::vector<int32_t>& T, int32_t C, int32_t E, const SortedPairs& fixed,
+  std::vector<size_t>& gone) {
+  if (!std::is_sorted(fixed.begin(), fixed.end())) throw std::invalid_argument("collapseVertex: fixed not sorted");
   gone.clear();
   for (auto [a, b] : fixed)
     if (a == C || b == C) return false;
@@ -380,9 +382,10 @@ bool isNeedle(const cadgeom::Vec3 p[3], const cadgeom::Vec3 n[3], double floor) 
 }
 
 int collapseNeedles(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& triangles, size_t count,
-  std::vector<char>& dead, const std::set<std::pair<int32_t, int32_t>>& fixed, const PointPredicate& movable,
+  std::vector<char>& dead, const SortedPairs& fixed, const PointPredicate& movable,
   const std::function<double(int32_t, int32_t)>& length, const TrianglePredicate& needle,
   const TrianglePredicate& turned, const TrianglePredicate& refused, const TrianglePredicate& holds, int sweeps) {
+  if (!std::is_sorted(fixed.begin(), fixed.end())) throw std::invalid_argument("collapseNeedles: fixed not sorted");
   const size_t np = uv.size();
   dead.resize(count, 0);
   std::vector<std::vector<size_t>> at(np);
@@ -451,7 +454,7 @@ int collapseNeedles(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& 
         [&](int i, int j) { return length(v[i], v[(i + 1) % 3]) < length(v[j], v[(j + 1) % 3]); });
       for (int i : order) {
         const int32_t a = v[i], b = v[(i + 1) % 3];
-        if (fixed.count(key(a, b))) continue;
+        if (std::binary_search(fixed.begin(), fixed.end(), key(a, b))) continue;
         if ((movable(a) && collapse(a, b)) || (movable(b) && collapse(b, a))) {
           done++;
           break;

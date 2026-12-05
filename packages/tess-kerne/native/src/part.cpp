@@ -336,7 +336,7 @@ struct PartMesher::Impl {
   struct CollapseInfo {
     std::vector<Vec2> uv;
     std::vector<std::pair<int32_t, int32_t>> sample;
-    std::set<std::pair<int32_t, int32_t>> fixed;
+    SortedPairs fixed;
     bool usable = false;
   };
   std::vector<CollapseInfo> collapseInfo;
@@ -1859,7 +1859,7 @@ struct PartMesher::Impl {
         const double sAB = dot(pc - pa, pb - pa) / dot(pb - pa, pb - pa);
         if (!(sAB > 0 && sAB < 1)) continue;
         // (An interior long edge: snapping C onto it is in docs/dev-notes.md's backlog, never needed on the corpus.)
-        if (!si.fixed.count(key(A, B))) continue;
+        if (!std::binary_search(si.fixed.begin(), si.fixed.end(), key(A, B))) continue;
         // A boundary span of a model edge: its curve's point nearest C's projection. A split there would fall under
         // the floor: C, interior, collapsed onto the nearer end of AB. (Splitting a longer span there, every face's
         // triangle on it split too, is in docs/dev-notes.md's backlog.)
@@ -3015,7 +3015,9 @@ struct PartMesher::Impl {
       last[f] = {};
       last[f].meshings = meshings;
     }
-    if (o.keepSteiner && (mesh.status == Status::ok || mesh.status == Status::noConvergence)) {
+    // (Kept only where the next meshing seeds from it, a part holding every face's.)
+    if (o.keepSteiner && last[f].meshings >= kKeepSteinerFrom &&
+      (mesh.status == Status::ok || mesh.status == Status::noConvergence)) {
       last[f].boundary.assign(d.points.begin(), d.points.begin() + nb);
       last[f].steiner.assign(mesh.points.begin() + nb, mesh.points.end());
       last[f].segments = std::move(segsUv);
@@ -3353,8 +3355,12 @@ struct PartMesher::Impl {
       for (size_t i = 0; i < bp.size() && i < n; i++)
         si.sample[i] = bp[i].kind == BoundaryPoint::edgeSample
           ? std::pair<int32_t, int32_t>{bp[i].edgeIndex, bp[i].sample} : std::pair<int32_t, int32_t>{-2, -1};
-      for (auto [a, b] : segs) si.fixed.insert({std::min(a, b), std::max(a, b)});
-      si.fixed.insert(ringSegments.begin(), ringSegments.end());
+      SortedPairs fixed;
+      for (auto [a, b] : segs) fixed.push_back({std::min(a, b), std::max(a, b)});
+      fixed.insert(fixed.end(), ringSegments.begin(), ringSegments.end());
+      std::sort(fixed.begin(), fixed.end());
+      // (Copied at its size: shrink_to_fit would swallow a bad_alloc.)
+      si.fixed = SortedPairs(fixed.begin(), std::unique(fixed.begin(), fixed.end()));
       si.usable = true;
     }
     // The fans: each ring's chain to its pole, a point of its own (the run's edge sample there, else the surface's).

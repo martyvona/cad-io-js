@@ -1178,6 +1178,48 @@ TEST_CASE("a point ships (shippedAt) as float32 minus the output's origin, a bou
   CHECK((f[0] == g[0] && f[1] == g[1] && f[2] == g[2]));
 }
 
+TEST_CASE("setBoundaryPoints: each (u, v) ships as its own point, of a (u, v) given twice the later; others as the "
+  "surface's; points set again replace them") {
+  cadgeom::Model m = load("pcurveNear");
+  REQUIRE(m.ok());
+  cadgeom::Status st;
+  auto s = cadgeom::makeSurface(m, m.faceSurface(0), st);
+  auto c = makeCriteria(m, 0, *s, cadgeom::Box2{{-3, 3}, {-3, 3}}, Deflections{0.1, 0.26}, st);
+  REQUIRE(c);
+  // (A grid of (u, v)s sharing their u's and v's, given out of order, every third given again later.)
+  const int n = 12;
+  auto uvAt = [](int i, int j) { return Vec2{-2 + 0.25 * i, -2 + 0.125 * j}; };
+  auto own = [](int i, int j, int pass) { return Vec3{100.0 + i, 200.0 + j, 1.0 + pass}; };
+  std::vector<std::pair<Vec2, Vec3>> points;
+  for (int k = 0; k < n * n; k++) {
+    const int i = (k * 7) % n, j = (k * 5 + k / n) % n;
+    points.push_back({uvAt(i, j), own(i, j, 0)});
+  }
+  for (int k = 0; k < n * n; k += 3)
+    points.push_back({points[k].first, Vec3{points[k].second.x, points[k].second.y, 2}});
+  c->setBoundaryPoints(points);
+  std::map<std::pair<double, double>, Vec3> expect;
+  for (const auto& [uv, p] : points) expect[{uv.x, uv.y}] = p;
+  CHECK(expect.size() > 100);
+  int twice = 0;
+  for (const auto& [uv, p] : expect) {
+    float f[3];
+    REQUIRE(c->shippedAt({uv.first, uv.second}, f));
+    CHECK((f[0] == float(p.x) && f[1] == float(p.y) && f[2] == float(p.z)));
+    twice += p.z == 2;
+  }
+  CHECK(twice > 30);
+  // (Off the grid: the plane's own point.)
+  float f[3];
+  REQUIRE(c->shippedAt({-2 + 0.125, -2 + 0.0625}, f));
+  CHECK((f[0] == float(-2 + 0.125) && f[1] == float(-2 + 0.0625) && f[2] == 0));
+  c->setBoundaryPoints({{uvAt(1, 1), Vec3{7, 7, 7}}});
+  REQUIRE(c->shippedAt(uvAt(1, 1), f));
+  CHECK((f[0] == 7 && f[1] == 7 && f[2] == 7));
+  REQUIRE(c->shippedAt(uvAt(2, 3), f));
+  CHECK((f[0] == float(uvAt(2, 3).x) && f[1] == float(uvAt(2, 3).y) && f[2] == 0));
+}
+
 TEST_CASE("a boundary fold repaired: a corner convex in (u, v), concave in 3D, its (u, v) turned as its 3D point") {
   // cornerFold's corner point (0.994, 0.994) has its (u, v) at (1, 1) from its edges' p-curves: an ear there faced
   // against the plane. Repaired: its (u, v) onto the chord of (1, 0.99) and (0.99, 1), then a step to the point's

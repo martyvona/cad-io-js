@@ -147,7 +147,9 @@ struct Hexagon {
     out = uv[v];
     return true;
   };
-  bool run(int32_t C = 0, int32_t E = 1) { return collapseVertex(uvOf, T, C, E, fixed, gone); }
+  bool run(int32_t C = 0, int32_t E = 1) {
+    return collapseVertex(uvOf, T, C, E, SortedPairs(fixed.begin(), fixed.end()), gone);
+  }
 };
 
 }  // namespace
@@ -166,6 +168,30 @@ TEST_CASE("a point collapsed onto a neighbour: its triangles take it, the two th
   std::vector<int32_t> kept;
   for (size_t t = 1; t < 5; t++) kept.insert(kept.end(), h.T.begin() + 3 * t, h.T.begin() + 3 * t + 3);
   CHECK(counterclockwise(h.uv, kept));
+}
+
+TEST_CASE("collapseVertex and collapseNeedles: fixed segments not sorted a caller's bug (std::invalid_argument), "
+  "the triangles unchanged") {
+  Hexagon h;
+  const SortedPairs unsorted{{1, 2}, {0, 3}};
+  const std::vector<int32_t> before = h.T;
+  auto thrown = [](auto&& call) {
+    try {
+      call();
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  CHECK(thrown([&] { collapseVertex(h.uvOf, h.T, 0, 1, unsorted, h.gone); }));
+  std::vector<char> dead(h.T.size() / 3, 0);
+  auto yes = [](int32_t, int32_t, int32_t) { return true; };
+  CHECK(thrown([&] {
+    collapseNeedles(h.uv, h.T, h.T.size() / 3, dead, unsorted, [](int32_t) { return true; },
+      [](int32_t, int32_t) { return 1.0; }, yes, yes, yes, yes, 1);
+  }));
+  CHECK(h.T == before);
+  CHECK(!thrown([&] { collapseVertex(h.uvOf, h.T, 0, 1, SortedPairs{{0, 3}, {1, 2}}, h.gone); }));
 }
 
 TEST_CASE("no collapse where the point is on a fixed segment, its link with the neighbour isn't two points, a "
@@ -484,8 +510,8 @@ struct Needles {
     for (int32_t i = 1; i <= 6; i++) fixed.insert({std::min(i, i % 6 + 1), std::max(i, i % 6 + 1)});
   }
   int run(int sweeps = 4) {
-    return collapseNeedles(h.uv, h.T, h.T.size() / 3, dead, fixed, movable, len, needle, turned, refused, holds,
-      sweeps);
+    return collapseNeedles(h.uv, h.T, h.T.size() / 3, dead, SortedPairs(fixed.begin(), fixed.end()), movable, len,
+      needle, turned, refused, holds, sweeps);
   }
   /** The live triangles' corners. */
   std::vector<int32_t> live() const {

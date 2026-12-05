@@ -474,6 +474,40 @@ TEST_CASE("keepSteiner (the default): a face meshed again from its fourth meshin
   CHECK(wa.rounds() <= wb.rounds());
 }
 
+TEST_CASE("keepSteiner seeds from a face's fourth meshing exactly: a face meshed three times or fewer the same "
+  "bytes as with keepSteiner off, one meshed a fourth time not") {
+  int fewer = 0, more = 0;
+  for (const char* name : {"pcurveOnlyWest", "bumpPatch"})
+    for (double d : {0.05, 0.005}) {
+      cadgeom::Model m = load(name);
+      REQUIRE(m.ok());
+      // (A face's meshings: the rounds it's meshed in, by PartOptions::progress, one meshing a round on these.)
+      std::vector<std::set<int>> roundsOf(m.faces());
+      PartOptions on = options(d, 0.26);
+      on.progress = [&](const PartProgress& p) {
+        if (p.phase == PartProgress::meshing && p.row >= 0) roundsOf[p.row].insert(p.round);
+      };
+      PartOptions off = on;
+      off.keepSteiner = false;
+      off.progress = nullptr;
+      PartMesher a(m, on), b(m, off);
+      for (int f = 0; f < m.faces(); f++) {
+        const FaceMesh &x = a.face(f), &y = b.face(f);
+        bool same = x.triangles == y.triangles && x.points.size() == y.points.size();
+        for (size_t i = 0; same && i < x.points.size(); i++)
+          same = std::memcmp(&x.points[i], &y.points[i], sizeof(Vec3)) == 0;
+        if (roundsOf[f].size() <= 3) {
+          CHECK(same);
+          fewer++;
+        } else if (roundsOf[f].size() == 4) {
+          CHECK(!same);
+          more++;
+        }
+      }
+    }
+  CHECK(fewer > 0 && more > 0);
+}
+
 TEST_CASE("the rounds end once no split changes an edge: clampedCornerTight's face still asks a split "
           "EdgeMesh::split drops, the rounds short of the cap") {
   // (Its loop reversing in (u, v), the crossing segments' spans asked split within the floor; the spike's sample 0.02
