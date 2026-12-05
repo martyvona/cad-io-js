@@ -14,8 +14,10 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 #include <unordered_map>
 
@@ -947,6 +949,15 @@ struct PartMesher::Impl {
     std::unordered_map<Key, Hit, Hash> at;
   };
   mutable std::vector<SpanIndex> spanIndex;
+
+  /**
+   * Face f's caches freed (spanOf's index, its criteria's memos), each made again as asked: a part's faces each hold
+   * theirs through the rounds, which on a part of large faces is most of its memory.
+   */
+  void dropCaches(int f) const {
+    if (static_cast<size_t>(f) < spanIndex.size()) spanIndex[f] = SpanIndex{};
+    if (criteria[f]) criteria[f]->dropMemos();
+  }
 
   bool spanOf(int f, const BoundaryPoint& a, const BoundaryPoint& b, int& edge, int& span, bool& forward) const {
     if (spanIndex.size() <= static_cast<size_t>(f)) spanIndex.resize(f + 1);
@@ -2496,14 +2507,51 @@ struct PartMesher::Impl {
    * refused, turned ones among them, so the face is off it from then and meshed again as before.
    */
   void meshFace(int f) {
-    meshOnce(f);
-    // A loop's uses wholly at a pole are kept (FaceBoundary::keptPoleUses), as their edges' other faces have them;
-    // where the face's domain then isn't one (projected, such a use can run the pole line there and back, crossing
-    // the loop), it is meshed again without them, from then on (EdgeMesh::dropPoleUses).
-    if (faces[f].status == Status::invalidModel && em->dropPoleUses(f)) meshOnce(f);
-    if (!lantern[f] || !faces[f].capped) return;
-    lantern[f] = 0;
-    meshOnce(f);
+    if (thrown[f]) return;
+    // A meshing that throws (std::bad_alloc: WebAssembly's 4 GB, or the host's memory, before the face's cap) fails
+    // the face alone, its state dropped: the part's other faces are meshed as they would be.
+    try {
+      meshOnce(f);
+      // A loop's uses wholly at a pole are kept (FaceBoundary::keptPoleUses), as their edges' other faces have them;
+      // where the face's domain then isn't one (projected, such a use can run the pole line there and back, crossing
+      // the loop), it is meshed again without them, from then on (EdgeMesh::dropPoleUses).
+      if (faces[f].status == Status::invalidModel && em->dropPoleUses(f)) meshOnce(f);
+      if (!lantern[f] || !faces[f].capped) return;
+      lantern[f] = 0;
+      meshOnce(f);
+    } catch (const std::exception& e) {
+      failThrown(f, e);
+    }
+  }
+
+  /** Per face, whether its meshing threw (meshFace): failed, and not meshed again. */
+  std::vector<char> thrown;
+
+  void failThrown(int f, const std::exception& e) {
+    const double cap = faces[f].cap, expected = faces[f].capExpected;
+    faces[f] = {};
+    memos[f].reset();
+    dropCaches(f);
+    refused[f].clear(), wanted[f].clear(), collapseInfo[f] = {}, last[f] = {};
+    if (f < static_cast<int>(creaseSplits.size())) creaseSplits[f].clear();
+    thrown[f] = 1;
+    char why[300];
+    if (dynamic_cast<const std::bad_alloc*>(&e)) {
+#ifdef __EMSCRIPTEN__
+      const double gib = static_cast<double>(__builtin_wasm_memory_size(0)) * 65536 / (1 << 30);
+      std::snprintf(why, sizeof why, "out of memory meshing it (%.2f GiB of WebAssembly's 4 in use; its cap %.0f "
+        "triangles, its metric expecting %.0f): defeature it, or mesh it at a lower stretch cap", gib, cap, expected);
+#else
+      std::snprintf(why, sizeof why, "out of memory meshing it (its cap %.0f triangles, its metric expecting %.0f): "
+        "defeature it, or mesh it at a lower stretch cap", cap, expected);
+#endif
+    } else {
+      std::snprintf(why, sizeof why, "its meshing stopped by an exception (%s; its cap %.0f triangles)", e.what(),
+        cap);
+    }
+    faces[f].status = Status::noConvergence;
+    faces[f].cause = why;
+    faces[f].cap = cap, faces[f].capExpected = expected;
   }
 
   /** Per model edge, the faces whose loops use it (shippedBeside's neighbours). */
@@ -2553,6 +2601,8 @@ struct PartMesher::Impl {
   void meshOnce(int f) {
     at.row = f;
     if (o.progress) o.progress(at);
+    for (int g = 0; g < static_cast<int>(faces.size()); g++)
+      if (g != f) dropCaches(g);
     FaceMesh& out = faces[f];
     out = {};
     out.splitsDropped = splitsDropped[f];
@@ -3397,6 +3447,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.criteriaStatus.assign(nf, Status::unsupported);
   I.criteriaWhy.assign(nf, "");
   I.faces.resize(nf);
+  I.thrown.assign(nf, 0);
   I.edgesOf.resize(nf);
   I.facesOfEdge.assign(m.edges(), {});
   for (int g = 0; g < nf; g++)
@@ -3618,6 +3669,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   }
   I.meshFrozenAgain();
   I.memos.clear();
+  for (int f = 0; f < nf; f++) I.dropCaches(f);
   if (I.o.collapseTurned) I.collapseTurned();
   // (Once, on the meshes as the rounds, areaBalance, thinTiltLimit and collapseTurned leave them: inside every
   // meshing, collapsing changes the refused triangles and so the rounds' splits, and the meshes after can hold needles
