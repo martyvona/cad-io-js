@@ -36,7 +36,7 @@ import { settleEnds } from './fix/settle.ts';
 import { type SplitResult, splitVertices } from './fix/split.ts';
 import { looseAgainstSense, looseFaces, looseSides, type SideResult } from './fix/side.ts';
 import { type JoinResult, joinSegments } from './fix/join.ts';
-import { type SenseResult, senseLoops } from './fix/sense.ts';
+import { type BoundsOptions, type BoundsResult, faceBounds, type SenseResult, senseLoops } from './fix/sense.ts';
 import { mendTouches, type RowsFrom, rowsFrom, type Touched, type TouchResult } from './fix/touch.ts';
 import { type CloseResult, closeAtPoles } from './fix/close.ts';
 import { collapseShortEdges, type CollapseResult } from './fix/collapse.ts';
@@ -228,6 +228,28 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
       healed = s.model;
     }
   }
+  // Faces whose loops run against their sense settled by their neighbours (loopSense's face bounds), before the
+  // shells: their turns and volumes take the faces as settled. With orientShells, after its faces step, gated by the
+  // oracle measures it made (BoundsOptions).
+  // Two passes, each gated by what's cheap where it runs (loopSense on every face costs a tenth of healing): the
+  // faces with an edge a neighbour uses the same way before orientShells' loopTurns (which would turn such a face
+  // whole, sense and loops, where its loops alone ran backwards), and after its faces step, those the oracle measures
+  // it made flag. Without orientShells, one pass over every face.
+  const bounds: BoundsResult[] = [];
+  let lateBounds: BoundsResult | undefined;  // (the pass after the faces step: its coedge map after loopTurns')
+  const boundsOm = fixes.has('loopSense') ? await initOracle() : undefined;
+  const faceBoundsStep = (step: string, opts?: BoundsOptions) => {
+    progress(`loopSense: face bounds${step}`);
+    const r = faceBounds(geom, boundsOm!, healed, opts);
+    if (r) boundsSaid(healed, r, diagnostics);
+    if (!r || (!r.turned.length && !r.reversed.length)) return undefined;
+    bounds.push(r), healed = r.model;
+    return r;
+  };
+  // (Again while it acts: a face whose loops it reversed may now clash with a neighbour that ran against its sense
+  // too, ec_turbine-A #11034's cap beside #10986. Each face acts at most once: after, its loops agree with its sense.)
+  if (boundsOm && fixes.has('orientShells')) while (faceBoundsStep('', { gate: (_, clash) => clash }));
+  else if (boundsOm) faceBoundsStep('');
   // Shells facing into their material turned, last: the curves' fixes made on the faces as the source oriented them.
   let shells: { verdicts: ShellVerdict[]; perm?: Int32Array; flipped: number[]; turnedFaces: number[] } | undefined;
   if (fixes.has('orientShells')) {
@@ -306,6 +328,12 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
       healed = flipSenses(healed, flipped);
       for (const f of flipped) measured.delete(f), fluxes.delete(f);
     }
+    if (boundsOm) {
+      const b = faceBoundsStep(' (the faces flagged)', { measure: (f) => measured.get(f),
+        gate: (f) => measured.get(f)?.flags.includes('orientation') ?? false });
+      if (b) lateBounds = b;
+      for (const f of [...b?.turned ?? [], ...b?.reversed ?? []]) measured.delete(f), fluxes.delete(f);
+    }
     if (fs.alone.length) diagnostics.push({ severity: 'info', message: `orientShells: ${fs.alone.length} `
       + `${fs.alone.length === 1 ? 'face' : 'faces'} whose loops run against their sense left as built (no neighbour `
       + `to tell which is right): ${list(fs.alone)}` });
@@ -368,12 +396,13 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
   progress('the healed model and its analysis');
   const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!collapse
     || !!join || !!slivers || !!sense || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length
-    || !!shells?.turnedFaces.length || !!loose?.reversed.length;
+    || !!shells?.turnedFaces.length || !!loose?.reversed.length || bounds.length > 0;
   const rows = rowsFrom(join, rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(slivers,
     rowsFrom(sense, rowsFrom(merge, touch)))))));
   const out = await analysisOf(healed, givenRows(given, rows), curves,
     { fixes: fixesMask(fixes), fit, sourceCurves, strayPoles: kept + moved }, judged, shells,
-    join || split || close || collapse || slivers || sense || merge || trim || touch ? given : undefined, loose);
+    join || split || close || collapse || slivers || sense || merge || trim || touch ? given : undefined, loose,
+    bounds, lateBounds);
   if (source) for (const x of diagnostics) x.source = source;
   return { model: changed ? healed : model, changed, analysis: out, diagnostics };
 }
@@ -497,11 +526,14 @@ function movePoles(model: BrepData, edit: ModelEdit, diagnostics: Diagnostic[]):
 async function analysisOf(healed: BrepData, source: GivenRows, curves: CurvesRecord,
   how: { fixes: number; fit: number; sourceCurves: number; strayPoles: number }, judged: JudgedRows,
   shells?: { verdicts: ShellVerdict[]; perm?: Int32Array; flipped: number[]; turnedFaces: number[] },
-  sourceModel?: BrepData, loose?: SideResult): Promise<BrepAnalysis> {
+  sourceModel?: BrepData, loose?: SideResult, bounds: BoundsResult[] = [], late?: BoundsResult): Promise<BrepAnalysis> {
   const nv = rowCount(healed, 'vertex'), ne = rowCount(healed, 'edge'), nc = rowCount(healed, 'coedge');
-  // What's indexed by coedge, in the healed model's rows: turned shells' loops' rows are reversed, and looseSide's
-  // faces' (perm, new to old, its own inverse: the two reverse loops of different faces).
-  const sp = shells?.perm, perm = loose ? sp ? loose.perm.map((r) => sp[r]!) : loose.perm : sp;
+  // What's indexed by coedge, in the healed model's rows: loopSense's reversed faces' loops' rows are reversed, then
+  // turned shells', then looseSide's faces' (each perm new to old, its own inverse: each reverses loops in place).
+  // (New to old, latest first: looseSide's, the late face bounds', loopTurns', the early face bounds' from the last.)
+  const early = bounds.filter((b) => b !== late).reverse();
+  const maps = [loose?.perm, late?.perm, shells?.perm, ...early.map((b) => b.perm)].filter((x) => x !== undefined);
+  const perm = maps.length ? maps.reduce((x, y) => x.map((r) => y[r]!)) : undefined;
   const byRow = <T extends Float64Array | Int32Array | Uint8Array>(x: T, width = 1): T => {
     if (!perm) return x;
     const y = x.slice() as T;
@@ -552,8 +584,9 @@ async function analysisOf(healed: BrepData, source: GivenRows, curves: CurvesRec
     // (perm is its own inverse: loops reversed in place, a loop reversed twice back as it was.)
     trace: traceRows(perm ? curves.traces.map((t) => ({ ...t, coedge: perm[t.coedge]! })) : curves.traces),
     ...(shells ? { shell: shellRows(healed, shells.verdicts) } : {}),
-    face: { ...faceRows(healed, shells?.flipped ?? [], shells?.turnedFaces ?? [], loose?.reversed ?? [],
-      loose?.kept ?? []), ...judged },
+    face: { ...faceRows(healed, [...bounds.flatMap((b) => b.turned), ...shells?.flipped ?? []],
+      shells?.turnedFaces ?? [], [...bounds.flatMap((b) => b.reversed), ...loose?.reversed ?? []], loose?.kept ?? []),
+    ...judged },
     healing: { fixes: [how.fixes], pcurveFitTolerance: [how.fit], version: [HEAL_VERSION],
       sourceCurves: [how.sourceCurves], strayPoles: [how.strayPoles] },
     ...(sourceModel ? { source: { model: new Uint8Array(sourceModel.buffer) } } : {}),
@@ -715,6 +748,27 @@ function collapseSaid(r: CollapseResult, diagnostics: Diagnostic[]): void {
     + `${longest.toPrecision(2)} mm: ${list}${n > 10 ? `; ${n - 10} more` : ''}${faces}` });
 }
 
+/**
+ * loopSense's face bounds: a warning naming the faces turned and those whose loops were reversed, an info the faces
+ * left (ids, rows of `d`, the model they were settled on).
+ */
+function boundsSaid(d: BrepData, r: BoundsResult, diagnostics: Diagnostic[]): void {
+  const fid = (f: number) => d.face.id[f] ? `#${d.face.id[f]}` : `row ${f}`;
+  const list = (xs: number[]) => `${xs.slice(0, 10).map(fid).join(', ')}${xs.length > 10 ? ', ...' : ''}`;
+  const n = r.turned.length + r.reversed.length;
+  if (n) {
+    diagnostics.push({ severity: 'warning', message: `loopSense: ${n} ${n === 1 ? 'face' : 'faces'} whose loops ran `
+      + `against ${n === 1 ? 'its' : 'their'} sense (a seam use's side or a jump along a pole line, cad-geom's `
+      + `loopSense) settled by ${n === 1 ? 'its' : 'their'} neighbours`
+      + (r.turned.length ? `; turned, the loops agreeing with the neighbours': ${list(r.turned)}` : '')
+      + (r.reversed.length ? `; loops reversed, the sense kept (the neighbours agreeing with it${r.alone.length
+        ? `, or none to tell: ${list(r.alone)}` : ''}): ${list(r.reversed)}` : '') });
+  }
+  if (r.left.length) diagnostics.push({ severity: 'info', message: `loopSense: ${r.left.length} `
+    + `${r.left.length === 1 ? 'face' : 'faces'} whose loops run against ${r.left.length === 1 ? 'its' : 'their'} `
+    + `sense left as built (the neighbours disagree): ${list(r.left)}` });
+}
+
 /** sliverCollapse's diagnostics: a warning per face removed, and an info per sliver left, with why. */
 function senseSaid(r: SenseResult, diagnostics: Diagnostic[]): void {
   const id = (x: number) => x ? `#${x}` : 'one without an id';
@@ -847,9 +901,10 @@ async function judgingMeasures(model: BrepData, progress: (what: string) => void
 function faceRows(model: BrepData, flipped: number[], turnedFaces: number[], reversed: number[], kept: number[]) {
   const n = rowCount(model, 'face'), turned = new Uint8Array(n);
   for (const f of kept) turned[f]! |= 8;
-  for (const f of flipped) turned[f]! |= 1;
+  // (Toggled: a face flipped or reversed twice, by two steps, is as it was.)
+  for (const f of flipped) turned[f]! ^= 1;
   for (const f of turnedFaces) turned[f]! |= 2;
-  for (const f of reversed) turned[f]! |= 4;
+  for (const f of reversed) turned[f]! ^= 4;
   return { outerLoop: new Int32Array(n).fill(-1), outerFrom: new Uint8Array(n),
     uv: new Float64Array(4 * n).fill(NaN), area: new Float64Array(2 * n).fill(NaN), areaFrom: new Uint8Array(n),
     turned };

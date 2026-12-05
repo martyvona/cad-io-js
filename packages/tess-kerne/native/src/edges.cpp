@@ -1965,7 +1965,7 @@ struct EdgeMesh::Impl {
     int winding[2] = {0, 0};
     Status status = Status::ok;
     std::vector<int> owner;  // per point: the coedge (-1: a pole fill)
-    bool againstSense = false;  // loopSense says the loop runs against the face's sense (sense.h)
+    SenseLoop sense;  // the loop as sense.h's faceLoopSense reads it (its uses and joints)
   };
 
   /** The coedge's points as BoundaryPoints, shifted. */
@@ -2327,7 +2327,7 @@ struct EdgeMesh::Impl {
         ch.winding[d] = static_cast<int>(std::lround(w));
       }
     const std::vector<SensePole> poles = sensePoles(f);
-    ch.againstSense = loopSense(senseUses(f, cs, poles), senseJoints(f, cs, poles), F.period, poles, sense) > 0;
+    ch.sense = {senseUses(f, cs, poles), senseJoints(f, cs, poles)};
     return ch;
   }
 
@@ -2738,6 +2738,8 @@ struct EdgeMesh::Impl {
     }
     std::vector<Chain> chains;
     std::vector<int> loopOf;
+    // (Every loop chained, read for faceLoopSense together: a loop's role, outer or hole, is the face's to say.)
+    std::vector<SenseLoop> senseLoops;
     int poleLoops = 0, poleSing = -1;
     for (int i = 0; i < m.faceLoopCount(f); i++) {
       int l = m.faceFirstLoop(f) + i;
@@ -2753,7 +2755,7 @@ struct EdgeMesh::Impl {
         continue;
       }
       Chain ch = chain(f, cs, &all);
-      F.againstSense = F.againstSense || ch.againstSense;
+      senseLoops.push_back(ch.sense);
       if (ch.pts.size() < 2) continue;  // (face() reports it)
       // A loop wholly at a pole (an unflagged degenerate edge there): the pole, as a vertex loop at it is.
       if (int p = chainPole(f, ch); p >= 0) {
@@ -2763,6 +2765,8 @@ struct EdgeMesh::Impl {
       chains.push_back(std::move(ch));
       loopOf.push_back(l);
     }
+    for (int v : faceLoopSense(senseLoops, F.period, sensePoles(f), m.faceSameSense(f)))
+      F.againstSense = F.againstSense || v > 0;
     int windDirs = 0, d = -1;
     for (int k = 0; k < 2; k++) {
       bool any = false;

@@ -1140,11 +1140,10 @@ int32_t cg_face_closure(int32_t h, int32_t face, double* out) {
 }
 
 /**
- * Whether each of the face's edge loops runs against the face's sense, by sense.h's loopSense on the face API's own
- * reading of the loop (faceLoops: pieces as given or projected, a projected seam use's copy by seamUseTakesTwin; one
- * use per coedge, its pieces joined as loopSense joins uses, on a seam by seamOf; seams and poles by the part's
- * tolerance in 3D, as the mesher's). Into out[1 + loop] per
- * loop of the face: loopSense's verdict (kSenseUndecided, 0, or its against bits), vertex loops 0; out[0] 1 where the
+ * Whether each of the face's edge loops runs against the face's sense, by sense.h's faceLoopSense on the face API's
+ * own reading of its loops (faceLoops: pieces as given or projected, a projected seam use's copy by seamUseTakesTwin;
+ * one use per coedge, its pieces joined as loopSense joins uses, on a seam by seamOf; seams and poles by the part's
+ * tolerance in 3D, as the mesher's). Into out[1 + loop] per loop of the face: loopSense's verdict (kSenseUndecided, 0, or its against bits), vertex loops 0; out[0] 1 where the
  * surface is periodic either way, else 0 (and every loop 0). Returns 0, or the face's status (cg_face_info's).
  */
 int32_t cg_face_sense(int32_t h, int32_t face, int32_t* out) {
@@ -1176,6 +1175,7 @@ int32_t cg_face_sense(int32_t h, int32_t face, int32_t* out) {
   };
   constexpr int kSamples = 16;
   size_t gi = 0;  // the next non-bridge piece's index into pieceCoedge
+  std::vector<SenseLoop> loops(f.loops.size());
   for (size_t l = 0; l < f.loops.size(); l++) {
     const Loop2& loop = f.loops[l];
     std::vector<SenseUse> uses;
@@ -1218,8 +1218,10 @@ int32_t cg_face_sense(int32_t h, int32_t face, int32_t* out) {
       joints[k].pole = poleOf(a);
       if (joints[k].pole >= 0) joints[k].exact = onLine(a, joints[k].pole) && onLine(b, joints[k].pole);
     }
-    out[1 + f.loopIndex[l]] = loopSense(uses, joints, period, poles, true);
+    loops[l] = {std::move(uses), std::move(joints)};
   }
+  const std::vector<int> v = faceLoopSense(loops, period, poles, true);
+  for (size_t l = 0; l < f.loops.size(); l++) out[1 + f.loopIndex[l]] = v[l];
   return 0;
 }
 

@@ -26,35 +26,99 @@ int seamOf(const Surface& s, const SurfaceDomain& dom, const std::vector<Vec2>& 
   return -1;
 }
 
-int loopSense(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints, const double period[2],
+namespace {
+
+double co(Vec2 q, int d) { return d ? q.y : q.x; }
+
+/**
+ * The shift of use j to follow use i's end, use i shifted by shI: whole periods each periodic way, none along a pole
+ * line across a joint at that pole.
+ */
+Vec2 follow(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints, const double period[2],
+  const std::vector<SensePole>& poles, size_t i, size_t j, Vec2 shI) {
+  const Vec2 e = uses[i].pts.back() + shI, s = uses[j].pts.front();
+  Vec2 sh = shI;
+  const int p = joints[i].pole;
+  for (int d = 0; d < 2; d++) {
+    const double P = period[d];
+    if (!(P > 0) || (p >= 0 && (poles[static_cast<size_t>(p)].isoU ? 1 : 0) == d)) continue;
+    (d ? sh.y : sh.x) = P * std::round((co(e, d) - co(s, d)) / P);
+  }
+  return sh;
+}
+
+/** Each use's shift, unrolled from the first, and the closing joint's (the first use's shift to follow the last). */
+Vec2 unroll(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints, const double period[2],
+  const std::vector<SensePole>& poles, std::vector<Vec2>& shift) {
+  const size_t n = uses.size();
+  shift.assign(n, Vec2{0, 0});
+  for (size_t k = 1; k < n; k++) shift[k] = follow(uses, joints, period, poles, k - 1, k, shift[k - 1]);
+  return follow(uses, joints, period, poles, n - 1, 0, shift[n - 1]);
+}
+
+/** Whether the uses are well formed for loopSense: some, each with points, a joint after each. */
+bool readable(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints) {
+  if (uses.empty() || joints.size() != uses.size()) return false;
+  for (const SenseUse& u : uses)
+    if (u.pts.empty()) return false;
+  return true;
+}
+
+} // namespace
+
+bool loopWinds(const SenseLoop& loop, const double period[2], const std::vector<SensePole>& poles) {
+  if (!readable(loop.uses, loop.joints)) return false;
+  bool off = false;
+  for (const SenseUse& u : loop.uses)
+    for (Vec2 q : u.pts) off = off || !onPoles(q, poles);
+  if (!off) return false;
+  // (Nearest period at every joint, at a pole too: along a pole line a loop goes nowhere, so a cap's loop down its
+  // seam to the pole and back up winds by its circle, however its reader placed the uses either side of the pole.)
+  std::vector<Vec2> shift;
+  const Vec2 closing = unroll(loop.uses, std::vector<SenseJoint>(loop.uses.size()), period, poles, shift);
+  for (int d = 0; d < 2; d++)
+    if (period[d] > 0 && std::lround(co(closing, d) / period[d]) != 0) return true;
+  return false;
+}
+
+std::vector<int> faceLoopSense(const std::vector<SenseLoop>& loops, const double period[2],
   const std::vector<SensePole>& poles, bool sense) {
+  std::vector<int> out(loops.size(), 0);
+  std::vector<size_t> live;
+  bool winds = false;
+  std::vector<char> wound(loops.size(), 0);
+  for (size_t k = 0; k < loops.size(); k++) {
+    bool off = false;
+    for (const SenseUse& u : loops[k].uses)
+      for (Vec2 q : u.pts) off = off || !onPoles(q, poles);
+    if (!off) continue;
+    live.push_back(k);
+    wound[k] = loopWinds(loops[k], period, poles);
+    winds = winds || wound[k];
+  }
+  for (size_t k : live) {
+    const int role = winds ? (wound[k] ? kSenseOuter : kSenseHole) : live.size() == 1 ? kSenseOuter : kSenseUnknown;
+    out[k] = loopSense(loops[k].uses, loops[k].joints, period, poles, sense, role);
+  }
+  return out;
+}
+
+int loopSense(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints, const double period[2],
+  const std::vector<SensePole>& poles, bool sense, int role) {
   const size_t n = uses.size();
   if (!n || joints.size() != n) return 0;
-  for (const SenseUse& u : uses)
-    if (u.pts.empty()) return kSenseUndecided;
+  if (!readable(uses, joints)) return kSenseUndecided;
   for (const SenseJoint& j : joints)
     if (j.pole >= 0 && !j.exact) return kSenseUndecided;
-  auto co = [](Vec2 q, int d) { return d ? q.y : q.x; };
-  // The shift of use j to follow use i's end, use i shifted by shI: whole periods each periodic way, none along a
-  // pole line across a joint at that pole.
-  auto follow = [&](size_t i, size_t j, Vec2 shI) {
-    const Vec2 e = uses[i].pts.back() + shI, s = uses[j].pts.front();
-    Vec2 sh = shI;
-    const int p = joints[i].pole;
-    for (int d = 0; d < 2; d++) {
-      const double P = period[d];
-      if (!(P > 0) || (p >= 0 && (poles[static_cast<size_t>(p)].isoU ? 1 : 0) == d)) continue;
-      (d ? sh.y : sh.x) = P * std::round((co(e, d) - co(s, d)) / P);
-    }
-    return sh;
-  };
-  std::vector<Vec2> shift(n, Vec2{0, 0});
-  for (size_t k = 1; k < n; k++) shift[k] = follow(k - 1, k, shift[k - 1]);
+  // (A hole's tests: the face on its right, as an outer loop's of the other sense.)
+  if (role == kSenseHole) sense = !sense;
+  auto follow = [&](size_t i, size_t j, Vec2 shI) { return cadgeom::follow(uses, joints, period, poles, i, j, shI); };
+  std::vector<Vec2> shift;
   // Winding: the closing joint's shift, in whole periods. Where one joint is at a pole whose line runs that way (a
   // cap's seam down to the pole and back up, a cone's from its apex), its jump along the line is whole periods either
   // way as given: it takes the ones that close the loop (the uses after it moved back by them). Else a loop that
   // doesn't close winds: a band, whose side isn't one seam use's.
-  const Vec2 closing = follow(n - 1, 0, shift[n - 1]);
+  const Vec2 closing = unroll(uses, joints, period, poles, shift);
   for (int d = 0; d < 2; d++) {
     if (!(period[d] > 0) || std::lround(co(closing, d) / period[d]) == 0) continue;
     size_t at = n, count = 0;
@@ -124,6 +188,7 @@ int loopSense(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& 
       against |= kSensePole;
     else agree++;
   }
+  if (role == kSenseUnknown && (against || agree)) return kSenseUndecided;
   if (against) return agree ? kSenseUndecided : against;
   return agree ? 0 : unsure ? kSenseUndecided : 0;
 }

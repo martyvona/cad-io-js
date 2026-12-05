@@ -87,6 +87,17 @@ int seamOf(const Surface& s, const SurfaceDomain& dom, const std::vector<Vec2>& 
 constexpr int kSenseUndecided = -1;
 /** loopSense's bits: a seam use's side says against; a jump along a pole line between two uses of one edge does. */
 constexpr int kSenseSeam = 1, kSensePole = 2;
+/**
+ * A loop's role in its face, for loopSense: the outer one (the face on its left about the face's normal), a hole (on
+ * its right), or not known (several loops none winding: any test that fires is undecided).
+ */
+constexpr int kSenseOuter = 0, kSenseHole = 1, kSenseUnknown = 2;
+
+/** One loop as loopSense reads it: its uses and the joint after each. */
+struct SenseLoop {
+  std::vector<SenseUse> uses;
+  std::vector<SenseJoint> joints;
+};
 
 /**
  * A coordinate on a pole line's (at `at`, the domain's span `span` in that coordinate, infinite or 0 where it has
@@ -110,9 +121,26 @@ inline bool onPoleLine(double x, double at, double span) {
  * that seam, not of its edge: none, or both sides, that use undecided), seamUseSide's verdict, and per joint at a pole
  * between two uses of one edge a whole period apart, poleTurnAgainst's. Returns kSenseUndecided where verdicts
  * disagree, the against bits (kSenseSeam, kSensePole) where some say against, else 0 where some agree or none could
- * say anything, kSenseUndecided where every seam use was undecided.
+ * say anything, kSenseUndecided where every seam use was undecided. `role`: a hole's tests expect the face on its
+ * right (each test's verdict by the sense turned); one not known is kSenseUndecided where any test fires.
  */
 int loopSense(const std::vector<SenseUse>& uses, const std::vector<SenseJoint>& joints, const double period[2],
+  const std::vector<SensePole>& poles, bool sense, int role = kSenseOuter);
+
+/**
+ * Whether the loop winds: unrolled to the nearest period at every joint (at a pole too, unlike loopSense: along a
+ * pole line it goes nowhere), its closing joint a whole number of periods other than none some periodic way (a band's
+ * side, a cap's loop through its pole). A loop with no point off the pole lines: false.
+ */
+bool loopWinds(const SenseLoop& loop, const double period[2], const std::vector<SensePole>& poles);
+
+/**
+ * loopSense on each of a face's loops, with its role (the scope rules): loops with no point off the pole lines are
+ * none (0); on a face with a loop that winds, every loop that doesn't is a hole (a region bounded by a loop round
+ * the period goes round it, so anything else in it is a hole: the bicycle's #24405, a band with a window on its
+ * seam); with no loop winding, one loop is the outer one, several are each not known.
+ */
+std::vector<int> faceLoopSense(const std::vector<SenseLoop>& loops, const double period[2],
   const std::vector<SensePole>& poles, bool sense);
 
 } // namespace cadgeom
