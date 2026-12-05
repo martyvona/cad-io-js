@@ -3943,12 +3943,18 @@ await check('picks unfold the tree', async () => {
   expect(r.after.selected.length === 2 && r.after.unfolded, `both picks shown, their branches unfolded: ${j}`);
   return undefined;
 });
+// Selection's buttons that act on the selection, so greyed while nothing is selected (Reveal selected's name, Exit
+// reveal while anything is revealed, not then).
+const SELECTION_ONLY = ['Select parent', 'Select children', 'Select none', 'Invert selection', 'Hide selected',
+  'Show selected', 'Reveal selected', 'Hide others', 'Show others', 'Make transparent', 'Restore opacity'];
 // Selection's buttons in the tree: with every branch folded, Select all, Invert selection, Select parent, Select
 // children and Select none each leave every selected node shown, its branches unfolded, and the drawn rows highlighted
 // exactly as the selection is (none stale), the tree scrolled to show a selected row. Select children: the assemblies'
 // children; a part's nothing while the tree's detail is off (the selection kept, the detail left off), its groups
 // (faces, edges, vertices) once it's on, and theirs the faces, edges and vertices. The tree's menu: Select parent and
-// Select children on the row right-clicked (not the selection), the rest as the buttons.
+// Select children on the row right-clicked (not the selection), the rest as the buttons. With nothing selected, the
+// buttons that act on the selection greyed (Exit reveal not), and the tree's menu's Selection items alike (its Select
+// parent, Select children, Hide others and Show others act on the row, so not).
 await check('selection buttons in the tree', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready; await cadViewer.idle();
@@ -3992,6 +3998,30 @@ await check('selection buttons in the tree', async () => {
     press('Select children');
     out.items = [...new Set(ui.selected().map((id) => m.nodes[id].kind))].sort();
     press('Select none'); out.none = await look();
+    const greyed = () => SELECTION_ONLY.filter((n) => ui.gui.controllersRecursive().find((c) => c._name === n)
+      ._disabled);
+    const menuGreyed = async (id) => {
+      ui.panel().scrollToRow(id, 0);
+      for (let i = 0; i < 2; i++) await new Promise((res) => requestAnimationFrame(res));
+      const row = [...document.querySelectorAll('#tree .tree-row')].find((x) => +x.dataset.id === id);
+      const b = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20,
+        clientY: b.top + 5 }));
+      const off = [...document.querySelectorAll('.cv-menu button')].filter((x) => x.disabled).map((x) => x.textContent);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return off;
+    };
+    out.greyed = greyed();
+    out.menuGreyed = await menuGreyed(m.roots[0]);
+    ui.select([m.roots[0]]);
+    out.ungreyed = greyed();
+    out.menuUngreyed = await menuGreyed(m.roots[0]);
+    ui.select([]);
+    // (Revealing: Exit reveal, Reveal selected's name then, works with nothing selected.)
+    ui.setOverride(part, { reveal: true });
+    out.exitReveal = ui.gui.controllersRecursive().find((c) => c._name === 'Exit reveal')?._disabled;
+    out.menuExitReveal = (await menuGreyed(m.roots[0])).includes('Exit reveal');
+    ui.setOverride(part, {});
     // The menu: on a row not selected, Select parent selects that row's parent; Select children, its children.
     const menu = async (id, choose) => {
       // (Its row in view: a selection of every edge and vertex scrolls far down.)
@@ -4018,7 +4048,8 @@ await check('selection buttons in the tree', async () => {
     out.menuAll = (await menu(part, 'Select all')).selected.length > 1;
     out.menuNone = (await menu(part, 'Select none')).selected.length === 0;
     return out;
-  })()`) as { after: Record<string, { selected: number; unfolded: boolean; stale: number; shown: number }> };
+  })()`.replace('SELECTION_ONLY', JSON.stringify(SELECTION_ONLY))) as
+    { after: Record<string, { selected: number; unfolded: boolean; stale: number; shown: number }> };
   const a = r.after, j = JSON.stringify(a);
   const o = r.after as unknown as Record<string, unknown>;
   for (const k of ['all', 'invert', 'parent', 'children', 'detail']) {
@@ -4032,6 +4063,12 @@ await check('selection buttons in the tree', async () => {
     (o.items as string[]).join() === 'edge,face,vertex', `with it on, its detail's groups, then theirs: ${j}`);
   expect(o.menuParent === true && o.menuChildren === true && o.menuAll === true && o.menuNone === true,
     `the tree's menu: ${j}`);
+  expect(JSON.stringify(o.greyed) === JSON.stringify(SELECTION_ONLY) && JSON.stringify(o.ungreyed) === '[]' &&
+    o.exitReveal === false, `nothing selected, Selection's buttons greyed but Exit reveal: ${j}`);
+  // (Hide or Show greyed where they'd change nothing: the root is shown.)
+  expect(JSON.stringify(o.menuGreyed) === JSON.stringify(['Show', 'Select none', 'Invert selection', 'Hide selected',
+    'Show selected', 'Reveal selected']) && JSON.stringify(o.menuUngreyed) === '["Show"]' && o.menuExitReveal === false,
+  `nothing selected, the tree's menu's items on the selection greyed: ${j}`);
   return undefined;
 });
 // Faces that fail to mesh: every part of as1 timed out (a millisecond, the cache emptied; a part OCCT meshes within it

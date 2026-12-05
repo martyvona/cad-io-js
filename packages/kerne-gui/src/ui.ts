@@ -1032,8 +1032,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   let hoveredNode: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
-  // Reveal selected's name as the reveals now are (set once the Selection folder is made).
-  let nameReveal = () => {};
+  // Reveal selected's name as the reveals now are, and the controls that act on the selection enabled only while
+  // something is selected (set once the Selection folder is made).
+  let selectionControls = () => {};
   // (Fat edges made again when its overlays change: a selected edge's are drawn fat too.)
   const highlighter = new Highlighter(() => viewer.fatEdges.invalidate());
   // (The caps of a part tinted as its faces are.)
@@ -1095,6 +1096,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     // (Pick...'s list, if open, drawing the selection as the tree does.)
     pickListShown?.redraw();
     zoomSelected.enable(selected.length > 0);
+    selectionControls();
     highlight();
     describe();
   };
@@ -1170,13 +1172,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       ...(pick ? [{ label: 'Pick...', divider: true, action: pick }] : []),
       { label: 'Select parent', divider: !pick, action: () => ui.selectParent(targets) },
       { label: 'Select children', action: () => ui.selectChildren(targets) },
-      { label: 'Select none', action: selectNone },
+      // (Those acting on the selection greyed while nothing is selected, as their buttons are; Exit reveal not.)
+      { label: 'Select none', disabled: !selected.length, action: selectNone },
       { label: 'Select all', action: () => ui.selectAll() },
-      { label: 'Invert selection', action: () => ui.invertSelection() },
+      { label: 'Invert selection', disabled: !selected.length, action: () => ui.invertSelection() },
       { label: 'Select by ID...', action: () => void selectById() },
-      { label: 'Hide selected', action: () => press(hideControl) },
-      { label: 'Show selected', action: () => press(showControl) },
-      { label: revealName(), action: () => press(revealControl) },
+      { label: 'Hide selected', disabled: !selected.length, action: () => press(hideControl) },
+      { label: 'Show selected', disabled: !selected.length, action: () => press(showControl) },
+      { label: revealName(), disabled: !selected.length && !nodes.revealing, action: () => press(revealControl) },
       ...(errors + warnings ? [{ label: `${count(errors, 'Error')}, ${count(warnings, 'Warning')}...`,
         divider: true, action: () => void showProblems(name, mine, nodes.nodes[id]!.face ? name
           : `${name} and everything in it`) }] : []),
@@ -1221,7 +1224,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       anchorTree();
     } else resetPlanes();
     if (!narrow && !tree.closedByHand && !tree.open) instant(() => openControl?.setValue(true));
-    nameReveal();
+    selectionControls();
     describe();
   };
   let detailControl: { updateDisplay(): unknown; setValue(v: boolean): unknown } | undefined;
@@ -1398,7 +1401,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     highlighter.clear();
     change(panel.model);
     viewer.appearanceChanged();
-    nameReveal();
+    selectionControls();
     panel.redraw();
     highlight();
     describe();
@@ -1607,32 +1610,44 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   selFolder.add(selection, 'multi').name('Multi-select');
   selFolder.add(selection, 'instances').name('All instances').onChange(highlight);
   selFolder.add(selection, 'details').name('Selected details').onChange(describe);
-  selFolder.add({ parent: () => ui.selectParent() }, 'parent').name('Select parent');
-  selFolder.add({ children: () => ui.selectChildren() }, 'children').name('Select children');
+  const parentControl = selFolder.add({ parent: () => ui.selectParent() }, 'parent').name('Select parent');
+  const childrenControl = selFolder.add({ children: () => ui.selectChildren() }, 'children').name('Select children');
   const noneControl = selFolder.add({ none: selectNone }, 'none').name('Select none');
   selFolder.add(ui, 'selectAll').name('Select all');
-  selFolder.add(ui, 'invertSelection').name('Invert selection');
+  const invertControl = selFolder.add(ui, 'invertSelection').name('Invert selection');
   selFolder.add({ byId: selectById }, 'byId').name('Select by ID...');
   const hideControl = selFolder.add(ui, 'hideSelected').name('Hide selected');
   const showControl = selFolder.add(ui, 'showSelected').name('Show selected');
   const revealControl = selFolder.add(ui, 'revealSelected').name('Reveal selected');
   // Reveal selected, or Exit reveal while anything is revealed (the name recorded as pressed); its key's hint kept.
   const revealName = () => viewer.nodes?.revealing ? 'Exit reveal' : 'Reveal selected';
-  nameReveal = () => {
+  const nameReveal = () => {
     const name = revealName();
     if (revealControl._name === name) return;
     const key = revealControl.$name.querySelector('.cv-key');
     revealControl.name(name);
     if (key) revealControl.$name.append(key);
   };
-  selFolder.add(ui, 'hideOthers').name('Hide others');
-  selFolder.add(ui, 'showOthers').name('Show others');
+  const hideOthersControl = selFolder.add(ui, 'hideOthers').name('Hide others');
+  const showOthersControl = selFolder.add(ui, 'showOthers').name('Show others');
   const showAllControl = selFolder.add(ui, 'showAll').name('Show all');
   // Transparency: the selection at this opacity, or back to the file's (folded, as every folder starts).
   const transparent = selFolder.addFolder('Transparency');
   transparent.add(transparency, 'opacity', 0.05, 1, 0.05).name('Opacity');
-  transparent.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make').name('Make transparent');
-  transparent.add({ restore: () => ui.setOpacity(undefined) }, 'restore').name('Restore opacity');
+  const makeControl = transparent.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make')
+    .name('Make transparent');
+  const restoreControl = transparent.add({ restore: () => ui.setOpacity(undefined) }, 'restore')
+    .name('Restore opacity');
+  // Greyed while nothing is selected: each would do nothing (Invert selection would select all, as Select all does).
+  // Exit reveal, Reveal selected's name while anything is revealed, stays enabled.
+  selectionControls = () => {
+    nameReveal();
+    const any = selected.length > 0;
+    for (const c of [parentControl, childrenControl, noneControl, invertControl, hideControl, showControl,
+      hideOthersControl, showOthersControl, makeControl, restoreControl]) c.enable(any);
+    revealControl.enable(any || !!viewer.nodes?.revealing);
+  };
+  selectionControls();
   openControl = treeFolder.add(tree, 'open').name('Show the tree').onChange((open: boolean) => {
     setOpen(open);
     if (!open && viewer.nodes) tree.closedByHand = true;
