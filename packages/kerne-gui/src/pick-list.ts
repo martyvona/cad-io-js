@@ -1,6 +1,6 @@
 // Pick... (the 3D view's context menu: ui.ts): everything along the line of sight through the point clicked, nearest
 // first, as a flat list of the tree's rows (tree-panel.ts's drawRow) in a panel that floats over the page without
-// blocking it (the view can be turned meanwhile), dragged by its title, closed by its x or Escape; one at a time,
+// blocking it (the view can be turned meanwhile), dragged by its title, closed by its x (not Escape: dialog.ts); one at a time,
 // asked for again while it's open, the same panel shows the new list (where it was moved to). The list draws only the
 // rows in view (a fixed row height, rows absolutely placed over a spacer, as headless-tree-view.ts does), so it holds
 // any number. Clicks, shift-clicks, ctrl/cmd-clicks and multi-select select as the tree's rows do (listClick); the row
@@ -81,8 +81,6 @@ function panel(): NonNullable<typeof shown> {
   if (shown) return shown;
   const dialog = document.createElement('dialog');
   dialog.className = 'cv-dialog floating pick';
-  // (Focusable itself, as Override Appearance's: Escape there closes it.)
-  dialog.tabIndex = -1;
   const h = document.createElement('h2');
   h.className = 'drag';
   const title = document.createElement('span');
@@ -104,11 +102,6 @@ function panel(): NonNullable<typeof shown> {
   };
   x.addEventListener('click', close);
   dialog.addEventListener('close', close);
-  dialog.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    close();
-  });
   document.body.append(dialog);
   dialog.show();
   shown = { dialog, title, body, close };

@@ -1,5 +1,7 @@
-// Modal dialogs (docs/dev-notes.md): the native <dialog> shown with showModal(), so the page behind is inert and
-// Escape closes it, one at a time, removed when closed. A message with buttons, and a URL to type or paste, and About
+// Modal dialogs (docs/dev-notes.md): the native <dialog> shown with showModal(), so the page behind is inert, one at a
+// time, removed when closed: by a button or its x, never Escape (desktop browsers leave fullscreen on Escape, so a habit
+// of pressing it to close dialogs would throw users out of fullscreen: `closedby="none"`, and the cancel event
+// refused where that isn't known). A message with buttons, and a URL to type or paste, and About
 // (about.ts), or controls of the caller's own. Dragged by the title (to see what's under it), kept with its title in
 // the window. Styled in index.html (.cv-dialog).
 
@@ -22,7 +24,7 @@ export interface DialogOptions {
    * click, the dialog left open), or elements of the caller's own.
    */
   body: (string | HTMLElement | string[][] | { text: string; href?: string; action?: () => void }[])[];
-  /** None: no row of buttons (closed by `closeButton` or Escape). */
+  /** None: no row of buttons (then give it `closeButton`: Escape doesn't close it). */
   buttons: DialogButton[];
   /** An x at the title's right that closes it (resolving with the button `close`). */
   closeButton?: boolean;
@@ -37,7 +39,7 @@ export interface DialogOptions {
 }
 
 export interface DialogResult {
-  /** The button pressed, or undefined when closed otherwise (Escape). */
+  /** The button pressed (`close` for the x), or undefined when closed otherwise (by the page). */
   button?: string;
   input?: string;
 }
@@ -46,6 +48,8 @@ export interface DialogResult {
 export function showDialog(o: DialogOptions): Promise<DialogResult> {
   const dialog = document.createElement('dialog');
   dialog.className = `cv-dialog${o.error ? ' error' : ''}`;
+  dialog.setAttribute('closedby', 'none');
+  dialog.addEventListener('cancel', (e) => e.preventDefault());
   const form = document.createElement('form');
   form.method = 'dialog';
   const title = document.createElement('h2');
@@ -204,12 +208,13 @@ export function draggable(dialog: HTMLElement, handle: HTMLElement): void {
 }
 
 /**
- * A modal that blocks the page until it's closed by the caller (Escape doesn't): a title and a line, as while
+ * A modal that blocks the page until it's closed by the caller: a title and a line, as while
  * exporting (the page's meshes lent to the model worker meanwhile: viewer.ts). Returns its close.
  */
 export function showBusy(title: string, text: string): () => void {
   const dialog = document.createElement('dialog');
   dialog.className = 'cv-dialog';
+  dialog.setAttribute('closedby', 'none');
   const h = document.createElement('h2');
   h.textContent = title;
   const p = document.createElement('p');

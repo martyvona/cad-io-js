@@ -1,6 +1,7 @@
 // A context menu (right-clicking a tree node for actions on it): a list of buttons at a point of the page, closed by
-// choosing one, Escape, a press elsewhere, scrolling or the window losing focus. One at a time; styled in index.html
-// (.cv-menu).
+// choosing one, a press elsewhere, scrolling or the window losing focus; not by Escape, which desktop browsers take to
+// leave fullscreen (a habit of pressing it here would throw users out of fullscreen). One at a time; styled in
+// index.html (.cv-menu).
 
 export interface MenuItem {
   label: string;
@@ -28,7 +29,6 @@ export function showMenu(x: number, y: number, items: readonly MenuItem[], heade
   const close = () => {
     menu.remove();
     removeEventListener('pointerdown', outside, true);
-    removeEventListener('keydown', key, true);
     removeEventListener('blur', close);
     removeEventListener('wheel', close, true);
     removeEventListener('resize', close);
@@ -36,11 +36,6 @@ export function showMenu(x: number, y: number, items: readonly MenuItem[], heade
   };
   const handle = { close };
   const outside = (e: Event) => { if (!menu.contains(e.target as Node)) close(); };
-  const key = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    close();
-  };
   if (header) {
     header.classList.add('cv-menu-header');
     header.setAttribute('role', 'presentation');
@@ -64,7 +59,6 @@ export function showMenu(x: number, y: number, items: readonly MenuItem[], heade
   menu.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width))}px`;
   menu.style.top = `${Math.max(0, Math.min(y, innerHeight - r.height))}px`;
   addEventListener('pointerdown', outside, true);
-  addEventListener('keydown', key, true);
   addEventListener('blur', close);
   addEventListener('wheel', close, true);
   addEventListener('resize', close);
