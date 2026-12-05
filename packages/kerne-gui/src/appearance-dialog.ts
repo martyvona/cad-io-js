@@ -1,6 +1,6 @@
 // Override Appearance... (the tree's context menu, tree-panel.ts): one node's appearance override, in a panel that
 // floats over the page without blocking it (the 3D view and the tree still work), dragged by its title, closed by its x
-// or Escape. Visibility (Inherit, Hide, Show), Opacity (Inherit, Transparent, Default: the file's own) with a slider
+// (not Escape: dialog.ts). Visibility (Inherit, Hide, Show), Opacity (Inherit, Transparent, Default: the file's own) with a slider
 // and a box for the alpha, Triangle edges (Inherit, On, Off; Rendering's Triangle edges deciding where nothing sets
 // them), and Reveal (Inherit, Reveal, None: model.ts's Reveal). The alpha takes input only while Opacity is
 // Transparent; otherwise it shows the alpha the node draws with (inherited, or the file's), and switching to
@@ -181,11 +181,6 @@ function makePanel(): NonNullable<typeof panel> {
     set(false);
   });
   number.addEventListener('change', () => set(true));
-  dialog.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    end();
-  });
   dialog.show();
   return {
     close: end,
@@ -193,7 +188,7 @@ function makePanel(): NonNullable<typeof panel> {
       binding = b;
       read();
       if (!focus) return;
-      // On a touch screen the panel itself takes the focus (for Escape): iOS opens a <select>'s picker whenever it's
+      // On a touch screen the panel itself takes the focus (the keyboard's, where there is one): iOS opens a <select>'s picker whenever it's
       // focused, so focusing Visibility popped its list open. Elsewhere Visibility does, so the keyboard can change it
       // at once.
       if (matchMedia('(pointer: coarse)').matches) dialog.focus({ preventScroll: true });

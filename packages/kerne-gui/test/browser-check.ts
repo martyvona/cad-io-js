@@ -1044,7 +1044,8 @@ await check('hide others and transparency', async () => {
 // effect at once (no OK or Cancel), the eye on the row; asked for a child while it's open, the same panel showing the
 // child (what it inherits), not a second; changed elsewhere (Hide selected), shown again; following a selection of one
 // node, not of several or none, a right-click winning over the selection; triangle edges on through it; not modal, so
-// the page stays usable; closed by its x and by Escape; a long press on a touch screen opening the menu too; recorded
+// the page stays usable; closed by its x, not by Escape (nor the menu, which a press elsewhere closes: desktop
+// browsers leave fullscreen on Escape); a long press on a touch screen opening the menu too; recorded
 // and replayed in a fresh page with the same overrides.
 // The tree's context menu ends with Selection's actions: what's before them (else the whole menu, so it doesn't match).
 const SELECT_ITEMS = ['Select parent', 'Select children', 'Select none', 'Select all', 'Invert selection',
@@ -1091,6 +1092,8 @@ await check('override appearance', async () => {
     };
     const items = await menuFor(asm);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const escKept = !!document.querySelector('.cv-menu');
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     const closed = !document.querySelector('.cv-menu');
     let c = await panel(asm);
     const first = c.read();
@@ -1162,24 +1165,23 @@ await check('override appearance', async () => {
       .click();
     await frame();
     follows.push(titled(), ui.selected().join() === String(other) ? 'other selected' : 'selection changed');
-    // Closed by its x; opened again, by Escape.
+    // Not closed by Escape; closed by its x.
+    c.d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const escKeptPanel = !!document.querySelector('dialog.cv-dialog');
     c.d.querySelector('button.close').click();
     const xClosed = !document.querySelector('dialog.cv-dialog');
-    c = await panel(child);
-    c.d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    const escClosed = !document.querySelector('dialog.cv-dialog');
     // A long press with a finger.
     const row = await rowOf(child), b = row.getBoundingClientRect();
     row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: b.left + 20,
       clientY: b.top + 5 }));
     await new Promise((res) => setTimeout(res, 700));
     const pressed = [...document.querySelectorAll('.cv-menu button')].map((x) => x.textContent);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     // (The rows were selected here through the interface, which replay doesn't repeat: none at the end.)
     ui.select([]);
     const st = cadViewer.state();
     return { items, closed, first, modal, focused, follows, switched, live, own, eye, childHidden, panels, inChild,
-      childSwitched, childDefault, childOwn, childLook, wires, childMeshes, refreshed, reshown, xClosed, escClosed,
+      childSwitched, childDefault, childOwn, childLook, wires, childMeshes, refreshed, reshown, xClosed, escKeptPanel, escKept,
       pressed,
       overrides: { hidden: st.hidden, shown: st.shown, opacity: st.opacity, triangleEdges: st.triangleEdges },
       rec: cadViewer.record(false) };
@@ -1214,7 +1216,7 @@ await check('override appearance', async () => {
   expect(JSON.stringify(a.follows) === '["other","focus kept","other","other","child","other selected"]', `the panel following `
     + `the selection: ${JSON.stringify(a.follows)}`);
   expect((a.childMeshes as number) > 0 && a.wires === a.childMeshes, `the child's triangle edges: ${j}`);
-  expect(!!a.xClosed && !!a.escClosed, `closed: ${j}`);
+  expect(!!a.xClosed && !!a.escKeptPanel && !!a.escKept, `closed by its x and a press elsewhere, not Escape: ${j}`);
   // (The child has an override of its own by then.)
   expect(JSON.stringify(ownItems(a.pressed as string[])) ===
     '["Hide","Show","Reveal","Hide others",' +
@@ -1363,7 +1365,7 @@ await check('reveal', async () => {
       const items = [...document.querySelectorAll('.cv-menu button')].map((b) => (b.disabled ? '-' : '') +
         b.textContent);
       if (choose) [...document.querySelectorAll('.cv-menu button')].find((b) => b.textContent === choose).click();
-      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      else document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       await frame();
       await cadViewer.idle();
       return items.slice(0, 4);
@@ -1488,7 +1490,7 @@ await check('reveal', async () => {
     const names = () => {
       ui.panel().onContextMenu(rod, 100, 100);
       const items = [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       const c = ui.gui.controllersRecursive().find((x) => x.object === ui && x.property === 'revealSelected');
       return [items.find((x) => /^(Reveal selected|Exit reveal)$/.test(x)) ?? null, c._name, c.$name.textContent];
     };
@@ -1642,7 +1644,7 @@ await check('tree menu hide and show', async () => {
     const hidden = { ...await menu(part, 'Hide'), panel: visibility() };
     const removed = { ...await menu(part, 'Remove Appearance Override'), panel: visibility() };
     const after = await menu(part);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     // Several selected, one of them right-clicked: Hide, Show and Remove on each (Remove offered as one has an
     // override); Override Appearance... on the one clicked. Right-clicked outside the selection: that one alone.
     const [p1, p2, p3] = m.nodes.filter((n) => n.kind === 'part').map((n) => n.id);
@@ -1658,7 +1660,7 @@ await check('tree menu hide and show', async () => {
       outside: await several(p3, 'Hide'), p: [p1, p2, p3] };
     // (The menu only opened, then closed: the focus still moved, though nothing else is drawn again.)
     multi.opened = await several(p1);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     document.querySelector('dialog.cv-dialog.floating button.close')?.click();
     ui.select([]);
     const st = cadViewer.state();
@@ -1748,7 +1750,7 @@ await check('view context menu', async () => {
       return { menu, focused: f ? +f.dataset.id : null, selected: [...ui.selected()],
         lit: h.outline.length + h.marks.length };
     };
-    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const elsewhere = () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     // A point over a part (as a click picks it), and one over nothing.
     let spot;
     for (let i = 1; i < 10 && !spot; i++) for (let j = 1; j < 10 && !spot; j++) {
@@ -1785,7 +1787,7 @@ await check('view context menu', async () => {
     out.liftedAfter = Math.round(performance.now() - t0);
     out.press = await look();
     out.lifted = await look();
-    escape();
+    elsewhere();
     leftClick(spot.x, spot.y);
     out.left = await look();
     leftClick(empty.x, empty.y);
@@ -1795,7 +1797,7 @@ await check('view context menu', async () => {
     rightClick(spot.x, spot.y);
     out.detail = await look();
     out.detailKind = out.detail.focused === null ? null : m.nodes[out.detail.focused].kind;
-    escape();
+    elsewhere();
     // Last, as they move the view, each just past its threshold (so what's under the point stays the part): a finger
     // that moves 12 px (turning the view), no menu; a right-drag of 8 px (a pan), no menu.
     send('pointerdown', spot.x, spot.y, { pointerType: 'touch', pointerId: 3, button: 0, buttons: 1 });
@@ -1803,12 +1805,12 @@ await check('view context menu', async () => {
     await new Promise((res) => setTimeout(res, 700));
     out.turned = await look();
     send('pointerup', spot.x + 12, spot.y, { pointerType: 'touch', pointerId: 3, button: 0, buttons: 0 });
-    escape();
+    elsewhere();
     send('pointerdown', spot.x, spot.y, { button: 2, buttons: 2 });
     send('pointermove', spot.x + 8, spot.y, { button: -1, buttons: 2 });
     send('pointerup', spot.x + 8, spot.y, { button: 2, buttons: 0 });
     out.drag = await look();
-    escape();
+    elsewhere();
     return out;
   })()`) as { after: Record<string, unknown> & Record<'right' | 'rightEmpty' | 'beforeEmpty' | 'drag' | 'press' |
     'lifted' | 'turned' |
@@ -1841,8 +1843,8 @@ await check('view context menu', async () => {
 // (drawn as the alerts are, over everything) in the highlight's colour too, the failed faces' alerts unchanged; the
 // arrows move it (clamped at the ends), a click moves it there. The mouse over a row marks it hovered and highlights
 // its node as the tree's row does. Clicks, shift-clicks and Enter select as the tree's rows do (Space not), the rows
-// drawn selected, the tree following; recorded and replayed as those selections. Closed by its x: no alert, no
-// highlight. Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
+// drawn selected, the tree following; recorded and replayed as those selections. Closed by its x (not Escape): no
+// alert, no highlight. Long lists: only the rows in view drawn (200,000, through the module, on the dev server).
 // Alerts in the alert colour from the start: a page whose address sets no rendering settings (as it is: not even the
 // thin edges check pages ask for), nothing changed since,
 // a failed face's outline drawn red over the model (the alerts' material, white until a setting is applied, the
@@ -1905,7 +1907,7 @@ await check('pick list', async () => {
     // The tree's menu: no Pick....
     ui.panel().onContextMenu(spot.ids[0], 100, 100);
     out.treeMenu = items().map((i) => i.text);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     // The colours the list's rows take: Rendering's (not the page's defaults).
     ui.setRender({ highlightColor: '#1f3fff', alertColor: '#20a040' });
     await frame();
@@ -2078,6 +2080,10 @@ await check('pick list', async () => {
     // Closed with the mouse over a row: its highlight gone.
     await over(1);
     out.hoverBeforeClose = state().outline;
+    // (Escape, on the list or the panel, closes nothing: browsers leave fullscreen on it.)
+    for (const on of [scroller, dialog]) on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true,
+      cancelable: true }));
+    out.escKept = dialog.open && dialog.isConnected;
     dialog.querySelector('button.close').click();
     await frame();
     out.closed = { open: !!document.querySelector('dialog.cv-dialog[open]'), alerted: [...viewer.alerted],
@@ -2159,8 +2165,8 @@ await check('pick list', async () => {
     `a click in the view: the list's row drawn selected: ${j}`);
   expect(a.again.panels === 1 && a.again.same && a.again.connected && a.again.moved === '30px 40px' &&
     s(a.again, 0), `Pick... again: the same panel, where it was, the cursor on the first row: ${j}`);
-  expect(!a.closed.open && a.closed.alerted.length === 0 && a.hoverBeforeClose > 0 && a.closed.outline === 0,
-    `closed: ${j}`);
+  expect(!a.closed.open && a.closed.alerted.length === 0 && a.hoverBeforeClose > 0 && a.closed.outline === 0 &&
+    a.escKept === true, `closed by its x, not Escape: ${j}`);
   if (!process.env.BUILD) {
     expect(a.big.rows < 80 && a.big.last === 199999 && a.big.drawn < 80 && a.big.height >= 199999 * 18 &&
       a.big.ms < 1000, `a long list: ${JSON.stringify(a.big)}`);
@@ -3649,7 +3655,7 @@ await check('item errors and warnings', async () => {
       return hs.some((h) => !h.face && under(h.id, n.id)) || n.parent < 0 && hs.filter((h) => !h.face).length === 0;
     });
     const items = () => [...document.querySelectorAll('.cv-menu button')].map((b) => b.textContent);
-    const close = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const close = () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     const label = (e, w) => e + ' Error' + (e === 1 ? '' : 's') + ', ' + w + ' Warning' + (w === 1 ? '' : 's') + '...';
     const out = { nodes: [], counts: { errors: diagnostics.filter((d) => d.severity === 'error').length,
       warnings: diagnostics.filter((d) => d.severity === 'warning' && !target(d)).length },
@@ -4045,7 +4051,7 @@ await check('selection buttons in the tree', async () => {
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20,
         clientY: b.top + 5 }));
       const off = [...document.querySelectorAll('.cv-menu button')].filter((x) => x.disabled).map((x) => x.textContent);
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       return off;
     };
     out.greyed = greyed();
@@ -5807,7 +5813,7 @@ await check('triangle edges on a selected face', async () => {
 // The keyboard shortcuts (shortcuts.ts), each pressing its control: f zooms to the selection, or all with none; 1 to 7
 // look along the axes in Look Along an Axis's order; h and s hide and show the selection; t shows the tree or not; g
 // cycles triangle edges (selected or all to off; off to selected with a selection, else all); Space selects none
-// (Escape is left to dialogs and menus). None in a text field,
+// (Escape does nothing: browsers leave fullscreen on it). None in a text field,
 // with a modifier, or repeated; recorded as the controls they press. Each control shows its key, greyed, after its
 // name, whole (the names themselves, which recordings use, unchanged).
 // Multi-select (on by default, its control so named): in the tree a click adds a row and a click on a selected row
@@ -5930,7 +5936,7 @@ await check('multi-select', async () => {
 // B-rep edges (kept), the tree's "detected mesh edges" right after the edges group; unchecked, every part; a smaller
 // angle (5 degrees, remembered in the browser as it's changed) more segments (as1's cylinders' facets meet at under
 // 10); a later GLB without edges detected with the remembered values (more segments than with the defaults);
-// Defaults back to them; Escape closes it.
+// Defaults back to them; Escape doesn't close it, its x does.
 await check('mesh edge detection', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     localStorage.removeItem('kerne-gui.edgeDetection');
@@ -6010,15 +6016,18 @@ await check('mesh edge detection', async () => {
       const v = [d.querySelector('input[name=angle]').value, d.querySelector('input[name=grid]').value];
       d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 50));
+      const kept = !!document.querySelector('dialog.edge-detection');
+      d.querySelector('button.close').click();
+      await new Promise((r) => setTimeout(r, 50));
       localStorage.removeItem('kerne-gui.edgeDetection');
-      return { values: v, gone: !document.querySelector('dialog.edge-detection') };
+      return { values: v, kept, gone: !document.querySelector('dialog.edge-detection') };
     })()`);
     return { remembered, reset, closed };
   } }) as { after: Record<string, unknown> & { one: { text: string; objects: number; placements: number;
     brep: number }; all: { text: string; n: number; segs: number; brep: number }; wide: { text: string; n: number;
     segs: number }; bad: { said: string; stored: string | null } }; then: { remembered: { segments: number;
     stored: string | null }; reset: { segments: number; stored: string | null }; closed: { values: string[];
-    gone: boolean } } };
+    kept: boolean; gone: boolean } } };
   const a = r.after, t = r.then, j = JSON.stringify({ a, t });
   expect(a.folder === 'Rendering' && a.open === true && a.modal === false && a.angle === '10' && a.grid === '0.001',
     `the panel, not modal, from the defaults: ${j}`);
@@ -6039,7 +6048,8 @@ await check('mesh edge detection', async () => {
     `a bad value said, not remembered: ${j}`);
   expect(t.reset.segments > 0 && t.remembered.segments > t.reset.segments
     && JSON.parse(String(t.reset.stored)).angle === 10, `a later load detects with the remembered values: ${j}`);
-  expect(t.closed.values.join() === '10,0.001' && t.closed.gone, `Defaults, then Escape: ${j}`);
+  expect(t.closed.values.join() === '10,0.001' && t.closed.kept && t.closed.gone,
+    `Defaults; Escape leaving it open, its x closing it: ${j}`);
   // A new page: the values read back from the browser at start, its load detecting with them.
   const segmentsWith = async (stored?: string) => ((await page(`?url=${encodeURIComponent('/content/as1-noedges.glb')}`
     + '&check', `cadViewer.idle().then(() => ({ s: viewer.stats().segments, d: viewer.edgeDetection }))`,
@@ -6480,7 +6490,7 @@ await check('keyboard shortcuts', async () => {
     out.shiftedCalls = take();
     out.h = [key('h'), hidden()];
     out.s = [key('s'), hidden()];
-    // (Escape is a dialog's: the selection kept.)
+    // (Escape does nothing: the selection kept.)
     ui.select([part.id]);
     out.escape = [key('Escape'), ui.selected().length];
     out.space = [key(' '), ui.selected().length];
@@ -7240,7 +7250,8 @@ await check('client details', async () => {
 });
 // Model Details (About's details link): the author after the file's name (a placeholder not), the file's metadata
 // over About as rows, read-only (no fields, nothing editable, no button but its x), its text selected by dragging the
-// mouse (the dialog not moved); closed by its x or Escape, About still open; nothing but the format said so.
+// mouse (the dialog not moved); closed by its x, About still open, and not by Escape (a real key press: desktop
+// browsers leave fullscreen on Escape, so it closes nothing); nothing but the format said so.
 await check('model details', async () => {
   const evaluate = async (sessionId: string, expression: string) => ((await send('Runtime.evaluate', { expression,
     returnByValue: true, awaitPromise: true }, sessionId)) as { result: { value: unknown } }).result.value;
@@ -7282,8 +7293,8 @@ await check('model details', async () => {
   type Shown = { title: string; rows: string[][]; texts: string[]; controls: number; buttons: string[];
     buttonRow: boolean; address: boolean;
     cell: { x0: number; x1: number; y: number; text: string; onTop: boolean } | null };
-  // Then: the link clicked, what it shows, a drag across a value and what it selected, and the dialog closed (its x,
-  // or Escape).
+  // Then: the link clicked, what it shows, a drag across a value and what it selected, and the dialog closed by its x
+  // (with `escape`, after Escape pressed, which leaves both open).
   const then = (how: 'x' | 'escape') => async (sessionId: string, after: unknown) => {
     const mouse = (type: string, x: number, y: number, buttons: number) => send('Input.dispatchMouseEvent', { type,
       x, y, button: 'left', buttons, clickCount: 1 }, sessionId);
@@ -7300,16 +7311,20 @@ await check('model details', async () => {
       selected = await evaluate(sessionId, 'getSelection().toString()') as string;
     }
     const moved = await evaluate(sessionId, 'details.d.getBoundingClientRect().top !== details.top');
-    if (how === 'x') await evaluate(sessionId, `details.d.querySelector('button.close').click()`);
-    else {
+    let escKept: boolean | undefined;
+    if (how === 'escape') {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape',
         code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
+      escKept = await evaluate(sessionId, `(async () => { await new Promise((res) => setTimeout(res, 200));
+        return details.d.isConnected && details.d.open && details.about.open; })()`) as boolean;
     }
+    await evaluate(sessionId, `details.d.querySelector('button.close').click()`);
     const closed = await evaluate(sessionId, `(async () => { await new Promise((res) => setTimeout(res, 200));
       return { details: !details.d.isConnected, about: details.about.isConnected && details.about.open }; })()`);
-    return { ...s, selected, moved, closed };
+    return { ...s, selected, moved, closed, escKept };
   };
-  type Then = Shown & { selected?: string; moved: boolean; closed: { details: boolean; about: boolean } };
+  type Then = Shown & { selected?: string; moved: boolean; closed: { details: boolean; about: boolean };
+    escKept?: boolean };
   const run = async (file: string, how: 'x' | 'escape') => {
     const r = await page(`?url=${encodeURIComponent(`/content/${file}`)}&check`, open, { then: then(how) }) as
       { after: Opened; then: Then };
@@ -7335,6 +7350,7 @@ await check('model details', async () => {
   expect(a.address && b.address, `the address kept: ${j}`);
   expect(!!a.cell?.onTop && a.selected === a.cell.text && !a.moved, `its text selected by a drag: ${j}`);
   expect(a.closed.details && a.closed.about && p.closed.details && p.closed.about, `closed, About still open: ${j}`);
+  expect(p.escKept === true && b.escKept === true, `Escape closes neither: ${j}`);
   expect(JSON.stringify(b.rows) === '[["Format","threejs"]]' &&
     JSON.stringify(b.texts) === '["No additional details available."]', `nothing but the format: ${j}`);
   return undefined;
@@ -9614,7 +9630,7 @@ await check('gnomon menu', async () => {
     const menu = () => [...document.querySelectorAll('.cv-menu button')].map((b) => ({ text: b.textContent,
       disabled: b.disabled, divider: b.classList.contains('divider') }));
     const header = () => !!document.querySelector('.cv-menu .cv-menu-header');
-    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const elsewhere = () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     const rightClick = async (p) => {
       send('pointerdown', p, { button: 2, buttons: 2 });
       send('pointerup', p, { button: 2, buttons: 0 });
@@ -9648,24 +9664,24 @@ await check('gnomon menu', async () => {
     await cadViewer.idle();
     viewer.draw();
     out.onZ = await rightClick(z);
-    escape();
+    elsewhere();
     // Something selected: Zoom selected offered.
     ui.select([viewer.nodes.roots[0]]);
     out.selected = await rightClick(face);
-    escape();
+    elsewhere();
     // A finger held on the cube.
     send('pointerdown', face, { pointerType: 'touch', pointerId: 2, button: 0, buttons: 1 });
     await new Promise((res) => setTimeout(res, 800));
     out.press = { items: menu(), header: header() };
     send('pointerup', face, { pointerType: 'touch', pointerId: 2, button: 0, buttons: 0 });
-    escape();
+    elsewhere();
     // The model elsewhere: its own menu.
     let spot;
     for (let i = 3; i < 8 && !spot; i++) for (let k = 3; k < 8 && !spot; k++) {
       if (cadViewer.pickAt(i / 10, k / 10)) spot = { x: c.left + i / 10 * c.width, y: c.top + k / 10 * c.height };
     }
     out.model = spot ? await rightClick(spot) : null;
-    escape();
+    elsewhere();
     return out;
   })()`) as { after: Record<string, any> };
   const a = r.after, j = JSON.stringify(a);

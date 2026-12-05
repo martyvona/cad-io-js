@@ -1,6 +1,6 @@
 // Mesh edge detection... (Rendering): edges detected again from the meshes' triangles (edges.ts), in a panel that
 // floats over the page without blocking it (the 3D view, the tree and the selection still work), dragged by its title,
-// closed by its x or Escape. The angle past which an edge is kept and the weld tolerance (both remembered in the
+// closed by its x (not Escape: dialog.ts). The angle past which an edge is kept and the weld tolerance (both remembered in the
 // browser and used by every later load's own detection: ui.ts), Selection only (the selection's parts, else every
 // part with triangles), Detect, and Defaults; what a run did said below. One at a time: asked for again while open,
 // it's brought forward as it is. Values set and runs made elsewhere (a replay: ui.ts) show in it too, while it's open.
@@ -144,11 +144,6 @@ function makePanel(b: EdgeDetectionBinding): NonNullable<typeof panel> {
       if (k === runs) detect.disabled = false;
     }
   };
-  dialog.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    end();
-  });
   show(b.values());
   dialog.show();
   return {

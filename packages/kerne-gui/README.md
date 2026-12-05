@@ -54,7 +54,6 @@ The dev server serves a **content root**, by default the repository's `test_corp
 | **Enter**, **shift** + **Enter** | Pick... | click, shift-click the cursor's row |
 | **Enter** | a dialog's one-line field (Load URL...) | its main button |
 | **ctrl**/**cmd** + **Enter** | Select by ID...'s box | Select |
-| **Escape** | a dialog, panel or menu | close it |
 
 The page's keys act anywhere but in a form field (text, checkbox, pulldown), a dialog or a panel, and not with a modifier held (but shift with a digit); each does what its control does and is recorded as it (**c**, which has no control, is recorded as the camera it leaves). Each control shows its key, greyed, after its name: where there's a mouse or trackpad, and on a touch screen once a key has been pressed outside a text field (a keyboard attached; remembered in the browser).
 
