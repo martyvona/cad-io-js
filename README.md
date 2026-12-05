@@ -149,7 +149,7 @@ node corpus_checks/make_subsets.ts $G/Median_cx-fs01_bicycle.stp test_corpus/sub
 
 Then run any check, for example `node corpus_checks/writer_corpus.ts`; [`corpus_checks/README.md`](corpus_checks/README.md) describes each one.
 
-**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its Mermaid and MathJax options on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are Mermaid (` ```mermaid ` blocks), math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
+**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its MathJax option on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are SVG images made from Mermaid source kept in the Markdown beside them (`scripts/diagrams.ts`, which says how they're written; `npm run diagrams` renders what's changed, `npm run diagrams -- --watch` as you edit, and the pre-commit hook before each commit), so every viewer shows the same drawing; math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
 
 Details: [`third_party/README.md`](third_party/README.md) (the pinned dependencies), [`test_corpus/README.md`](test_corpus/README.md), [`corpus_checks/README.md`](corpus_checks/README.md).
 
@@ -192,33 +192,79 @@ Running, the keyboard shortcuts, driving it from links and scripts, recording an
 
 ### Package Dependencies
 
-An npm workspace of 25 packages. Arrows point from a package to what it uses. Left out: `cad-heal`, `cad-oracle` and `cad-geom` (healing, exact measures and shape interrogation, beneath `step-import` and the backends) and `@ncotb/vite` (the Vite preset browser apps build with).
+An npm workspace of 25 packages, in seven groups. Arrows point from a group to the groups it uses; the two diagrams after it open the larger groups, package by package.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
-  cli["kerne-cli: step2json, stepconv"]
-  gui["kerne-gui: three.js, Vite,<br/>cad-kinematics"]
-  imp["step-import, threejs-import,<br/>gltf-import, 3mf-import"]
-  sexp["step-export"]
-  exp["threejs-export, gltf-export, 3mf-export:<br/>glTF-Transform, fflate"]
-  tess["tess-cache, tess-workers, and the backends<br/>tess-kerne, kerne-smlib, kerne-occt"]
-  scene["cad-scene"]
-  brep["cad-brep"]
+  apps["Applications: kerne-cli (step2json, stepconv),<br/>kerne-gui (the viewer), vite (@ncotb/vite)"]
+  kin["cad-kinematics"]
+  formats["Formats: step-import, step-export,<br/>gltf-import, gltf-export, threejs-import,<br/>threejs-export, 3mf-import, 3mf-export"]
+  step["STEP reading: step-parser,<br/>step-schemas, lexical-json"]
+  tess["Tessellation: tess-workers, tess-cache,<br/>tess-kerne, kerne-smlib, kerne-occt"]
+  geom["Geometry: cad-heal, cad-oracle, cad-geom"]
+  model["The data model: cad-scene, cad-brep"]
+  apps --> kin & formats & tess & geom
+  formats --> step & geom & model
+  tess --> geom & model
+  geom --> model
+</script>
+
+![The packages in seven groups](docs/diagrams/packages.svg)
+
+**The formats and STEP reading.** Every importer makes a scene and every exporter writes one; STEP's read and write the parts' B-rep models too, and `step-import` heals them at the end of an import.
+
+<script type="text/x-mermaid">
+flowchart TD
+  si["step-import"]
+  se["step-export"]
+  mesh["gltf-import, gltf-export,<br/>threejs-import, threejs-export,<br/>3mf-import, 3mf-export:<br/>glTF-Transform, fflate"]
   parser["step-parser"]
   schemas["step-schemas"]
   ljson["lexical-json"]
-  cli & gui --> imp & sexp & exp & tess
-  cli --> parser
-  imp & sexp --> parser & brep
-  imp & sexp & exp & tess --> scene
-  scene --> brep
+  heal["cad-heal"]
+  cgeom["cad-geom"]
+  scene["cad-scene"]
+  brep["cad-brep"]
+  si & se --> parser
   parser --> schemas & ljson
-```
+  si --> heal & cgeom
+  si & se & mesh --> scene
+  si & se --> brep
+  scene --> brep
+</script>
+
+![The formats and STEP reading](docs/diagrams/formats-and-step-reading.svg)
+
+**Tessellation and geometry.** The applications mesh through a cache and a worker pool, whose workers load the backends' modules and cad-oracle's (tess-workers itself depends on tess-kerne alone); dashed arrows are C++ compiled into a module (cad-geom's library in tess-kerne's and cad-oracle's).
+
+<script type="text/x-mermaid">
+flowchart TD
+  apps["kerne-cli, kerne-gui"]
+  cache["tess-cache"]
+  workers["tess-workers"]
+  backends["the backends: tess-kerne,<br/>kerne-smlib, kerne-occt"]
+  heal["cad-heal"]
+  oracle["cad-oracle"]
+  cgeom["cad-geom"]
+  scene["cad-scene"]
+  brep["cad-brep"]
+  apps --> cache & workers & backends & heal
+  workers --> backends & oracle
+  cache & backends --> scene
+  heal --> oracle & cgeom & scene & brep
+  workers & oracle --> brep
+  backends -. "tess-kerne's" .-> cgeom
+  oracle -.-> cgeom
+  scene --> brep
+</script>
+
+![Tessellation and geometry](docs/diagrams/tessellation-and-geometry.svg)
 
 - **`step-parser`:** Layers 1 to 3 of STEP reading, the Part 21 writer and raw JSON. **`step-schemas`:** the EXPRESS dictionaries, generated from stepcode's EXPRESS schemas. **`lexical-json`:** JSON that keeps integers and reals apart.
 - **`cad-brep`:** a part's B-rep (curves, surfaces, topology) as one typed buffer, with its builder, views, validation, geometry and JSON, and a C header for backends and kernels ([its README](packages/cad-brep/README.md)); `step-import` builds it. **`step-export`:** a part's B-rep model written as STEP, what OCCT is to mesh from the model.
 - **`cad-scene`:** the scene model, the tessellator interface, `tessellateScene`, `exportView`, the mesh helpers, and `sceneFromTree`, the core of the importers of glTF and three.js JSON (and of 3MF files with our extras). **`threejs-import`:** three.js JSON to a scene. **`gltf-import`:** glTF and GLB to a scene. **`3mf-import`:** 3MF to a scene.
-- **`kerne-gui`:** the interactive viewer (see [Viewer](#viewer)), on the importers, the tessellation packages and three.js. **`cad-kinematics`:** rigid motions (the exponential and logarithm maps of SO(3) and SE(3), screw interpolation), which the viewer's camera moves along.
+- **`kerne-cli`:** `step2json` and `stepconv` (see [Command-Line Tools](#command-line-tools)). **`kerne-gui`:** the interactive viewer (see [Viewer](#viewer)), on the importers, the tessellation packages and three.js. **`vite`** (`@ncotb/vite`): the Vite preset browser apps build with. **`cad-kinematics`:** rigid motions (the exponential and logarithm maps of SO(3) and SE(3), screw interpolation), which the viewer's camera moves along.
+- **The tessellation packages:** `tess-workers` runs any backend in a pool of workers with a time limit, `tess-cache` keeps a backend's results (memory, a directory or IndexedDB), and cad-scene's `FallbackTessellator` combines two backends.
 - **The backends:** `tess-kerne` is our own tessellator, in C++ as WebAssembly; `kerne-occt` is our build of OCCT 8.1 (`third_party/OCCT`) as WebAssembly; `kerne-smlib` is our C++ wrapper over SMLib (NVIDIA's usd-brep, `third_party/usd-brep`), likewise, building each part's model into SMLib's B-rep.
 - **`cad-geom`, `cad-oracle`, `cad-heal`:** shape interrogation in C++ (compiled into `tess-kerne`'s and `cad-oracle`'s modules too, and a module of its own), exact measures, and healing of B-rep models, which `step-import` runs at the end of an import.
 
@@ -226,49 +272,6 @@ flowchart TD
 - **The EXPRESS dictionaries** are generated by `step-schemas`' own EXPRESS parser from the AP203, AP214 and AP242 schemas in stepcode (`third_party/stepcode`, fetched by `third_party/pull.sh`), and committed as JSON (`packages/step-schemas/dict/`). Generating them is a development step (`npm run gen -w @ncotb/step-schemas`, needed only to change them); stepcode is needed neither to build nor to run. The dictionaries themselves are needed at run time, and ship in the `step-schemas` package: Layer 2 (`openModel`) loads the one a file's `FILE_SCHEMA` names, plus AP242 as the fallback for unknown entities, by dynamic JSON imports, so only those are fetched (in a browser, a bundler makes them separate chunks). Everything that binds names needs them: the semantic layer, the importer, `step2json -m semantic` and `stepconv`; Layer 1 (scanning, decoding, the writer, raw JSON) doesn't.
 - **`cad-scene` is the hub:** the scene model, the tessellator interface, the tessellation driver and the export view. Importers produce scenes, backends implement its interface, exporters consume scenes; none of them knows the others.
 - **Licenses:** everything is AGPL-3.0-only (versions and commits prior to 0.2.0 were Apache-2.0 except where noted) except `kerne-occt`, which keeps OCCT's LGPL-2.1 (with the Open CASCADE exception) isolated in one package (`kerne-smlib` includes Apache-2.0 code, SMLib, which AGPL allows), and the demo models in `test_corpus/demo/` (CC BY-SA 4.0).
-
-### From a STEP File to a Mesh File
-
-```mermaid
-flowchart TD
-  file["file.stp or .stpZ"] --> parser["step-parser: Layers 1-3"]
-  parser -.-> json["Part 21, raw JSON,<br/>semantic JSON"]
-  parser --> scene["step-import: the scene"]
-  scene --> tess["tessellateScene:<br/>cache, workers, backend"]
-  tess --> meshes["meshes, repaired in memory"]
-  meshes --> view["exportView"]
-  view --> out["three.js, glTF, 3MF exporters"]
-```
-
-1. **Layer 1** (`step-parser`) scans the bytes once into an `InstanceIndex` (ids, byte ranges, types, references, in typed arrays) and decodes an instance only when asked for it. The writer and raw JSON work at this level.
-2. **Layer 2** (`openModel`) adds the `FILE_SCHEMA`'s dictionary (and AP242's as the fallback): names, types, reverse references, value checks.
-3. **Layer 3** (`extractSemantics`) reads products, occurrences and their placements, units, styles, layers and validation properties; `step2json -m semantic` writes them.
-4. **`step-import`** builds the scene: components placed by occurrences, parts (one per shape representation, each with its B-rep model, the geometry and topology parsed into one buffer, and an origin), materials resolved from styles, layers, overrides, names and properties; then it heals the parts' models (`cad-heal`, on by default).
-5. **`tessellateScene`** sends one request per brep part, carrying its model (millimetres, as the deflection is), through the cache, the worker pool and a backend (`CachedTessellator`, `WorkerTessellator`, and `KerneTessellator`, `SmlibTessellator` or `OcctTessellator`, each building the model itself; OCCT's STEP route reads it written as STEP by `StepTessellator`), with a fallback backend for the parts the first fails, and gets back meshes: `Float32` positions minus the part's origin, face ranges with STEP face ids, edges, curves and points. It repairs them in memory: degenerate triangles dropped, inside-out shells turned over. It also asks for each face's measures on the exact geometry (its area: the area oracle's where it has one, else the backend's), keeps them on the part, and judges each face's triangles by them (`faceFailures`). With `outlines: true` (the viewer's choice), faces that fail to mesh (no triangles, too little or too much area, no sound area to judge by) get outlines drawn from the model (`cad-brep`'s `faceOutlines`: their edges along their curves), and a part that fails altogether (an error, a timeout) a mesh of its faces with only their outlines, whatever the backend.
-6. **`exportView`** computes the looks (a part and its materials), the triangle groups by material and the instance tree with transforms; the exporters write `.json`, `.glb` or `.gltf` and `.bin`, or `.3mf` (all of it is what `stepconv` runs).
-
-### From glTF, three.js JSON or 3MF to the Scene
-
-```mermaid
-flowchart TD
-  gltf["file.glb, .gltf and .bin"] --> gi["gltf-import: glTF-Transform,<br/>Draco, meshopt decoded"]
-  json["file.json (three.js)"] --> ti["threejs-import"]
-  gi --> tree["a neutral tree:<br/>TreeNode, TreeMesh"]
-  ti --> tree
-  tmf["file.3mf"] --> mi["3mf-import: zip and XML<br/>read in pieces"]
-  mi -- "our extras" --> tree
-  mi -- "other files" --> scene
-  tree --> sft["sceneFromTree (cad-scene)"]
-  sft --> scene["the scene: parts with a level<br/>from the file"]
-```
-
-Each importer reads its format into a neutral tree of nodes, meshes and materials, and `cad-scene`'s `sceneFromTree` makes the scene from it. With our extras (`--extras`), the scene is the one the file was written from: components, parts, materials, faces by STEP id, edges, hidden placements and per-placement colours, GPU instances put back in the tree. Without them, a node holding meshes and nothing else (but its own `edges`, `curves` and `points`, as our exporters write a placed part) is a placed part, a part reference in its parent's component, its meshes merged into one part (shared where the file reuses them), and every other node is a component, its own meshes parts; a mesh's primitives or groups are its part's faces. glTF's scene and a three.js `Scene` object hold the roots, and our exporters write no root node of their own (the turn to metres and Y up in each top node; with extras, the glTF scene's extras and the three.js `Scene`'s `userData` say what's below it), so a file read, written and read again keeps its tree, and its top nodes their frames, however many times it goes round (an export's root frame is the input's, as far as the format allows: glTF and three.js keep metres and Y up, 3MF the source's unit, `Scene.sourceUnit`). Parts get their meshes as a level of detail from the file (`from: 'source'`, with the deflections it was made at where our extras say) and no B-rep, so there is nothing to tessellate, and our extras also bring back each part's unit and its faces' measures (so its faces are judged as they were) and the model's bounding sphere; the viewer, `exportView` and the exporters treat them as they treat a STEP part once it is meshed. 3MF already separates definitions (mesh and components objects) from uses (components and build items), so `3mf-import` builds the scene from them directly, a mesh object a part and a components object a component; only our own files with extras go through `sceneFromTree`, which rebuilds the tree they were written from. `corpus_checks/roundtrip_corpus.ts` takes every corpus file from STEP through each exported form and back, and finds every one drawn the same.
-
-The mesh repairs fix what imperfect files give the backends (shells written inside out, faces that mesh to slivers), so they belong to the scene's meshes rather than to any one exporter: every consumer of `tessellateScene`'s meshes, a viewer included, gets them, each with a diagnostic, and each can be turned off.
-
-### step-parser
-
-The parser's layers and files, and what it does with real files: [`packages/step-parser/README.md`](packages/step-parser/README.md#how-it-works).
 
 ### The Data Model: Scenes and B-rep Models
 
@@ -279,34 +282,7 @@ What kerne loads a file into, and what everything else works on, is two data str
 
 The two meet in a part's `brep`, and in the ids: faces' and edges' ids in the B-rep model are what meshes, colours, measures, picking and diagnostics name them by. Kernels connect through cad-scene's `Tessellator` interface, one request per part carrying its model's bytes; tessellation is the one kernel operation today.
 
-### Tessellation
-
-```mermaid
-flowchart TD
-  ts["tessellateScene"] -->|"a request per brep part"| fb["FallbackTessellator<br/>(cad-scene, optional)"]
-  fb -->|"the primary, then the fallback<br/>if the primary's result fails"| cache["CachedTessellator<br/>(tess-cache), one per backend"]
-  cache -->|miss| pool["WorkerTessellator<br/>(tess-workers)"]
-  pool --> backend["KerneTessellator, SmlibTessellator<br/>or OcctTessellator, in each worker"]
-  backend --> result["TessellationResult"]
-```
-
-- **The request** (`TessellationRequest`): the payload's format and data (a part's B-rep model as `cad-brep`; OCCT's STEP route gets it written as STEP by `step-export`'s `StepTessellator`, between the cache and the pool), a root id for STEP, the origin, and the deflections, in millimetres as the model is; `tessellateScene` takes the deflections, whether to return edges, and how many requests to keep in flight.
-- **The cache** keys each result by a SHA-256 of the backend's name and version (with its module's hash and the STEP writer's version), the request and the payload (the model); its stores are memory, a directory (Node) or IndexedDB (browsers), within a maximum size by GreedyDual-Size-Frequency (0 turns it off), compressed; failures are cached, timeouts not.
-- **The worker pool** runs one request per worker (`worker_threads` or Web Workers), terminates a worker whose request runs over the time limit, and replaces a worker after a trap or above 256 MiB; results' buffers are transferred, not copied.
-- **The result:** positions, normals, indices, faces (index ranges with STEP face ids), edges (polylines with ids, their kinds (shared, seam, free, degenerate) and dihedral angles), and wireframe curves and points with their ids. Every backend says when its mesh is open along a model edge (an error: the faces' meshes don't meet there), OCCT's by `cad-scene`'s `openEdges` on the result (in `kerne-occt`'s adapter, and in `StepTessellator` for backends reading STEP), SMLib's by its own joining; and, in `tessellateScene`, when its mesh isn't a closed, oriented manifold over the model's closed shells (an error naming the edges and faces: `cad-scene`'s `shellDefects`).
-- **The fallback** (`FallbackTessellator`, `stepconv --fallback`, the viewer's Fallback; by default SMLib, for tess-kerne in `stepconv`): a part whose result from the first backend, joined (`joinResult`), fails (`judgeResult`: the request threw or timed out, no triangles, an error diagnostic, a face of the model without triangles, or short or over its area) is meshed by the other, and keeps the better result (`compareVerdicts`, kind by kind: a request that threw, a part without triangles, faces without triangles, faces short of or over their area, open edges, other errors), the primary's on a tie; before that, the faces the first backend meshes wrongly (or a face it leaves an edge open for) are taken from the other where it meshes them right, the rest kept, and that mix joined and kept where better than the first's and as good as the other's whole mesh (`perFace: false` turns it off); the result names its backend (`TessellationResult.backend`), which the part's level and measures record. Results are tidied (zipped, joined, filled, oriented) on the calling thread, or in a pool's workers with a `tidier` (`poolTidier`; `stepconv` tidies in the primary's pool). A face's area is the area oracle's where it trusts one (planes, cylinders, cones, spheres, tori: `TessellationResult.oracle`, which the backends' adapters add to results with measures), else the backend's own measure, since a backend can mesh a face wrongly and measure it as wrongly (OCCT's sphere faces meshed as their complements).
-
-Each layer is itself a `Tessellator`, so they compose, and each can be used alone (a backend on the main thread, a pool without a cache).
-
-How each backend works: [`kerne-occt`](packages/kerne-occt/README.md#how-it-works), [`kerne-smlib`](packages/kerne-smlib/README.md#how-it-works); the fallback, the repairs and the judging of faces: [`cad-scene`](packages/cad-scene/README.md#tessellating-tessellatescene).
-
-tess-kerne's architecture and API: [packages/tess-kerne/README.md](packages/tess-kerne/README.md); how meshes are judged and chosen by target: [cad-scene's README](packages/cad-scene/README.md#targets-judging-meshes-and-the-fallback-triage).
-
-### Exporters
-
-`exportView(scene, {edges, curves, linearDeflection, angularDeflection})` computes what every format needs once: **looks** (a part plus the material of each of its faces, so instances that look alike share one mesh), each look's triangles **grouped** by material, and the **instance tree**. Each exporter then only writes its format, in chunks, so a model's output never has to fit in one string.
-
-A placed part's transform in the tree is the one exporters write as the mesh's node or item transform: the part reference's transform (from the part's coordinates to its component's, both millimetres) times a translation by the mesh's origin. The translation is there because a mesh's positions aren't stored in the part's coordinates as they are, but minus a point near the part (`Mesh.origin`), so that `Float32` keeps its precision for parts modelled far from their coordinate system's origin; adding the origin back in the transform, in double precision, puts the vertices where the part's coordinates have them.
+How each format is read into the scene, how its parts are tessellated (the stack of fallback, cache, worker pool and backend, and the meshes' repairs and judging) and how scenes are written: [`packages/cad-scene/README.md`](packages/cad-scene/README.md#files-importing-and-exporting).
 
 ## Package APIs
 

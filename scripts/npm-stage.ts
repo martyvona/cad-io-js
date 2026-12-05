@@ -19,6 +19,16 @@ const out = path.join(repo, '.npm');
 const NODE = '>=24.6.0';
 
 /** What a package directory may publish beside src/: kept where present. */
+/**
+ * A package README's relative images (`![...](diagrams/x.svg)`) as their raw GitHub URLs at the release's tag
+ * (`V<version>`, which publish-npm.ts publishes from, pushed), the rest as it is.
+ */
+export function rawImages(readme: string, dir: string, version: string): string {
+  return readme.replace(/(!\[[^\]]*\]\()(?![a-z]+:|\/|#)([^)\s]+)\)/g, (_, head: string, rel: string) =>
+    `${head}https://raw.githubusercontent.com/ncotb/kerne/V${version}/${path.posix.normalize(
+      `packages/${dir}/${rel}`)})`);
+}
+
 const KEEP = ['src', 'bin', 'server', 'dict', 'public', 'index.html', 'vite.config.ts', 'README.md'];
 /** kerne-occt's LGPL: the source a user needs to rebuild and relink its module ships with it. */
 const LGPL_SOURCE = ['native', 'occt_patches', 'occt_overlay', 'build-occt.sh', 'build.sh'];
@@ -69,6 +79,10 @@ export function stage(): string[] {
       copy(path.join(repo, 'LICENSE.txt'), path.join(to, 'LICENSE.txt'));
     }
     if (!fs.existsSync(path.join(to, 'README.md'))) throw new Error(`${pkg.name}: no README.md`);
+    // Its images (scripts/diagrams.ts's diagrams) from the release's tag on GitHub: npmjs.com shows a README's images
+    // only from absolute URLs, and they aren't in the package.
+    const readme = path.join(to, 'README.md');
+    fs.writeFileSync(readme, rawImages(fs.readFileSync(readme, 'utf8'), dir, pkg.version));
     // The WebAssembly modules, not the probes (checks only) or the build records.
     if (fs.existsSync(path.join(src, 'dist')) && dir !== 'kerne-gui') {
       fs.mkdirSync(path.join(to, 'dist'));

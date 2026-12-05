@@ -12,7 +12,7 @@ The rules cad-heal is built on, each with its main alternatives and why they wer
 
 ## Healing again
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   M["model and analysis given"] --> H{"analysis has a healing row?"}
   H -->|"no"| RUN["run the fixes on the model as given"]
@@ -24,7 +24,9 @@ flowchart TD
   SRC --> RUN
   PUT --> RUN
   RUN --> OUT["healed model, its analysis: the source's values carried over, the new healing row"]
-```
+</script>
+
+![Healing again](diagrams/healing-again.svg)
 
 - **Configurable per consumer, and idempotent (decided).** What healing makes depends on who consumes it (a mesher at some deflection, possibly finer than the fine profile; B-rep operations wanting every p-curve), so its choices are options, not constants: each fix, and `pcurveFitTolerance`. Healing again starts from the model in memory and the provenance in its analysis: with the same fixes, fit tolerance and `HEAL_VERSION` the model and analysis are given back, nothing said; otherwise the source's p-curves, ranges and tolerances go back (or the `source` model is taken whole), turned faces and shells are turned back, and the new options' fixes run as on the source, so heal(heal(m, A), B) = heal(m, B) byte for byte, model, analysis and diagnostics (`test/reheal.test.ts`; `corpus_checks/heal_again.ts` over the corpus). Healing off on a healed model puts its source back and keeps an analysis of the healing row alone. Alternatives: a copy of each healed part's model as imported (a second buffer per part); undo records per fix.
 - **Stray poles stay moved (decided).** strayPole's old pole positions aren't kept (the healing row counts them, `strayPoles`), so they stay moved whatever later options say, and healing again says so in strayPole's place: a warning, "strayPole: N stray poles moved by an earlier healing kept". Where the `source` table is kept, healing again starts from it, poles and all.
@@ -65,7 +67,7 @@ Each rule here is measured against the part's own tolerance (its stated uncertai
 
 ## Orientation
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   L["loops: a shell using an edge twice the same way: the fewer faces turned whole"] --> F["faces: loops against the sense (the oracle's flag), neighbours agreeing"]
   F --> W{"loops' 3D winding confirms?"}
@@ -81,7 +83,9 @@ flowchart TD
   R -->|"disagree"| LEFT["left as built, a warning"]
   N -->|"faces the wrong way"| TURN["shell turned: senses flipped, loops reversed"]
   N -->|"right, or nesting unknown"| KEEP["left"]
-```
+</script>
+
+![Orientation](diagrams/orientation.svg)
 
 - **Inside-out shells corrected in the model (decided).** `orientShells` (`src/fix/shells.ts`) turns a solid's closed shell that faces into its material in the scene's model (each face's sense flipped, its loops reversed, the analysis's rows to match), so every consumer sees one consistent model. It runs last of the fixes on shells, in three steps. (1) In a shell using an edge twice the same way, the fewer faces turned whole so each edge is used once each way; a shell whose faces another shell uses (AP209's shared faces) is left. (2) A face whose loops run against its sense (cad-oracle's `orientation` flag, its only flag but for a projected boundary, its area ok and more than 4 x its error and than its perimeter times the part's tolerance, since a sliver's signed sum is rounding) has its sense flipped to its loops' where its neighbours agree with the loops and the loops' winding in 3D about its normal (`loopWinding`) confirms it, in closed shells and sheets; the winding only confirms, never acts alone (it can't tell on closed surfaces such as spheres and tori, or edge-on, and is fooled by a self-crossing projection), and the flag alone has been false (tori whose loops were integrated a period off); a face with no neighbour to tell, or that the winding refuses or can't confirm, is left with a note. (3) The way a shell faces is decided by its exact signed volume (cad-oracle's `shellVolumes`) and point classification (`RayShellSide`, with its second ray): agreeing, by them; one unsure, by the other with a warning; disagreeing, left as built with a warning. The way it must face is by its nesting (cad-oracle's `nesting`): out where an even number of shells hold it, in where an odd number do (a void); unknown nesting leaves it. Each turn is recorded (`face.turned` bits 1 and 2, `shell.turned`), so healing again turns it back first. Not by turning meshes from the model's sign: OCCT turns inside-out shells itself while meshing, so its mesh turned by the model's sign comes out inside out. `orientResult`'s mesh rule (cad-scene) stays for unhealed models and as a safety net, a turn of a healed model's mesh said as a warning naming the backend. Alternatives: the model turned only in each backend's copy (exports keeping the source's orientation); meshes turned by their own sign checked against the exact volume; turning by the model's sign only for backends that follow its normals.
 - **A loose face's side (the user's decision).** `looseSide` (`src/fix/side.ts`): a loose face (no shell uses it; a geometric set's curve-bounded surface) with one loop on a sphere or torus has two bounded sides, and Part 42 says which by the loop alone (to its left seen from the normal), but files write it either way. The face is taken as the side across its loop from its neighbours' regions: neighbours found geometrically (curve-bounded faces share no edges) at `SAMPLES` (24) points of the loop, within the larger of `NEAR` (1e-3) x the loop's size and `MIN_NEAR` (1e-3 mm); only neighbours whose region is unambiguous vote (one contractible loop on a plane, cylinder, cone or extrusion, or on a B-spline patch open both ways), each the cosine between the face's Part 42 inward direction and its region's; a mean past `TIE` (0.25) against puts the face on the other side, its loop reversed in place (its sense and normal kept; `face.turned` bit 4), within `TIE` of 0 leaves it. Every consumer then follows Part 42 for loose faces. After orientShells. Alternatives: Part 42 always (the standard, and every backend unhealed, but wrong on about half the corpus's such faces); the smaller side (OCCT's; right on the corpus's, but not the standard, and wrong for a genuinely large side).
