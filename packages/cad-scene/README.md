@@ -379,7 +379,7 @@ A kernel backend works on one part at a time: the interface is per part, the par
 
 - **The payload:** `format` (`'cad-brep'`: the model's bytes, `BrepData.buffer`, which cad-brep's `openBrep(data)` reads; copy them to keep them), `data`, `rootId` (the root entity, for a STEP payload), `origin` (subtracted from every position in double precision before the conversion to `Float32`; default 0, 0, 0), and `analysis` (the part's analysis buffer, of `data`'s model, present only for a healed part and possibly absent even then: a backend that reads it takes what it says of the model, healed p-curves' provenance and tolerances, and must mesh the model as given without it).
 - **The deflections**, in the payload's units (millimetres for a model) and radians: `linearDeflection` (the maximum distance between mesh and surface), `angularDeflection` (between adjacent normals), `edgeAngularDeflection` (the turn of an edge's tangent across a chord; absent, half `angularDeflection`, `edgeAngle`). A backend with one angle takes the one its wrapper says.
-- **Shape limits**, which a backend that can't aim at them ignores (it's only judged by them): `minAngle` (the smallest triangle angle aimed for), `maxEdge` (the longest edge, a fraction of the part's size), `elementaryStretchCap` (elementary faces' size metric's stretch capped from their first meshing), `flipShape` (interior sides flipped for the facets' shape). tess-kerne aims at all four.
+- **Shape limits**, which a backend that can't aim at them ignores (it's only judged by them): `minAngle` (the smallest triangle angle aimed for), `maxEdge` (the longest edge, a fraction of the part's size), `elementaryStretchCap` (elementary faces' size metric's stretch capped from their first meshing), `elementaryWidthSize` (elementary faces' size, a triangle's target edge length, at most this times the face's width, the median distance across it), `flipShape` (interior sides flipped for the facets' shape). tess-kerne aims at all five.
 - **What to return besides the triangles:** `edges` (the B-rep's edges as polylines), `measures` (each face's area, perimeter and soundness, and the area oracle's areas), `records` (each face's triage record, measured where the request runs), `recordExpected` (a foreign backend's faces' expected triangle counts by tess-kerne's first meshing).
 - **`target`:** the target a tessellator choosing among backends chooses each face's mesh by (`FallbackTessellator`); backends ignore it, and it isn't in a cache's key (its meshing limits, the fields above, are).
 
@@ -473,7 +473,7 @@ What follows is backend-neutral: cad-scene judges and chooses among meshes whoev
 ### The rules
 
 - **Triage only selects:** it picks among the meshes the backends deliver and never asks for another meshing; what a backend can do about its own failures (tess-kerne's retries, its point-cap freeze, its repairs of turned triangles) it does inside itself before it reports.
-- **Backends are told the true limits:** the profile's deflections, and where a target sets them the smallest angle, the longest edge, elementary faces' stretch cap and shape flips, in each request; a backend that can't aim at a limit (OCCT and SMLib have no longest edge) is only judged by it.
+- **Backends are told the true limits:** the profile's deflections, and where a target sets them the smallest angle, the longest edge, elementary faces' stretch cap and width, and shape flips, in each request; a backend that can't aim at a limit (OCCT and SMLib have no longest edge) is only judged by it.
 - **A backend reports, it doesn't refuse:** tess-kerne delivers its best manifold mesh of every face it can mesh manifold, with its record; triage decides whether it's used. A face no backend meshes manifold is a hole.
 - **A fallback mesh that meets every true limit is used.** The rest of the rules matter only where neither mesh does.
 
@@ -516,7 +516,8 @@ Each face's mesh is measured by these, in this order (the tie-break's order too)
 | h, triangles | error past 1 x | error past 1 x | error past 1 x |
 | l, degenerate | warn | warn | warn |
 | i, self-intersection | not checked | not checked | not checked |
-| meshing asked | minAngle 10 degrees | and elementary faces' stretch capped at 16 | and the longest edge 5%, shape flips |
+| meshing asked | minAngle 10 degrees | and elementary faces' stretch capped at 16 | elementary faces' stretch capped at 1 (1.5 past 200,000 expected triangles) and their size at their width, free-form faces' stretch capped at 1 (their point cap 8 x their expected count), the longest edge 5%, shape flips |
+| time per part (in a worker) | the pool's (tess-workers' 120 s) | the pool's | 15 minutes (`limits.timeoutMs`; a host's lower limit wins: `targetTimeoutMs`) |
 | fallback asked | where a face is in error | where a face is in error | where a face misses any true limit |
 
 Rendering is for interactive viewing (the viewer's default), collision meshes and offline rendering; manufacturing for slicers (3MF) and mesh booleans (such as Manifold); analysis for simulation (CFD, FEA), where the smallest angle and the longest edge matter. The targets are data, cad-scene's `TARGETS`; `stepconv --describe-target <name>` prints one's levels, each true limit's formula, its meshing limits and when it asks the fallback.

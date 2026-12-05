@@ -2450,6 +2450,39 @@ function seamTurn(eps: number, closing: boolean): BrepBuilder {
     loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges }] }));
   return b;
 }
+/**
+ * A plane strip 40 x 2 on z = 0 whose bottom side is one edge and whose top side is four: its bottom one long segment
+ * beside the top's shorter ones, the strip far narrower than either (PartOptions::elementaryWidthSize).
+ */
+export const widthStrip = (): BrepBuilder =>
+  planePolygon([[0, 0, 0], [40, 0, 0], [40, 2, 0], [30, 2, 0], [20, 2, 0], [10, 2, 0], [0, 2, 0]]);
+
+/**
+ * A cylinder of radius 1 and height 40 about z, its seam at u = 0 and 2 pi: around it along the bottom, up the seam,
+ * back along the top, down the seam. Its seam is most of its loop, so across from a seam use lies the other, the same
+ * curve in 3D (its width along the surface the way round, 2 pi, not 0).
+ */
+export function widthCylinder(height = 40): BrepBuilder {
+  const b = new BrepBuilder({ uncertainty: 0.01 });
+  const bottom = b.addCurve({ kind: 'circle', position: AXIS, radius: 1 });
+  const top = b.addCurve({ kind: 'circle', position: { ...AXIS, origin: [0, 0, height] }, radius: 1 });
+  const seam = b.addCurve({ kind: 'line', point: [1, 0, 0], direction: [0, 0, 1], magnitude: 1 });
+  const v0 = b.addVertex({ point: [1, 0, 0] }), v1 = b.addVertex({ point: [1, 0, height] });
+  const eBottom = b.addEdge({ curve: bottom, start: v0, end: v0, sameSense: true, range: [0, 2 * Math.PI] });
+  const eTop = b.addEdge({ curve: top, start: v1, end: v1, sameSense: true, range: [0, 2 * Math.PI] });
+  const eSeam = b.addEdge({ curve: seam, start: v0, end: v1, sameSense: true, range: [0, height] });
+  const face = b.addFace({ surface: b.addSurface({ kind: 'cylinder', position: AXIS, radius: 1 }), sameSense: true,
+    loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
+      { edge: eBottom, orientation: 'forward', pcurve: b.addCurve(line2([0, 0], [1, 0])), range: [0, 2 * Math.PI] },
+      { edge: eSeam, orientation: 'forward', pcurve: b.addCurve(line2([2 * Math.PI, 0], [0, 1])), range: [0, height] },
+      { edge: eTop, orientation: 'reversed', pcurve: b.addCurve(line2([0, height], [1, 0])),
+        range: [0, 2 * Math.PI] },
+      { edge: eSeam, orientation: 'reversed', pcurve: b.addCurve(line2([0, 0], [0, 1])), range: [0, height] },
+    ] }] });
+  sheet(b, face);
+  return b;
+}
+
 export const seamTurnOver = (): BrepBuilder => seamTurn(4e-15, false);
 export const seamTurnUnder = (): BrepBuilder => seamTurn(-4e-15, false);
 export const seamTurnClosingOver = (): BrepBuilder => seamTurn(4e-15, true);
@@ -3954,7 +3987,7 @@ export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTo
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
   curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, seamEdgePairCut, junctionCuspCut, junctionCuspReversed,
   junctionCuspFaceTolerance, looseFaceCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut,
-  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, seamTurnOver,
+  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, widthStrip, widthCylinder, seamTurnOver,
   seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),

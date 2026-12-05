@@ -3717,3 +3717,67 @@ TEST_CASE("a narrow face retried far over its patch is sized by its width (PartO
     CHECK_EQ(pf.face(0).triangles.size() / 3, std::string(name) == "curvedNarrow" ? 8u : 2u);
   }
 }
+
+// The least 3D angle of a face's triangles, in degrees.
+static double leastAngle(const FaceMesh& fm) {
+  double least = 180;
+  for (size_t t = 0; t + 2 < fm.triangles.size(); t += 3)
+    for (int k = 0; k < 3; k++) {
+      const Vec3 p = fm.points[fm.triangles[t + k]], a = fm.points[fm.triangles[t + (k + 1) % 3]] - p,
+        b = fm.points[fm.triangles[t + (k + 2) % 3]] - p;
+      least = std::fmin(least, std::atan2(norm(cadgeom::cross(a, b)), cadgeom::dot(a, b)) * 180 / M_PI);
+    }
+  return least;
+}
+
+TEST_CASE("elementaryWidthSize: a plane strip 2 wide beside a 40-long boundary segment, isotropic, is split across "
+  "(widthStrip: its least angle over 20 degrees at 1 and 2 x its width, under 10 without), the default holds nothing "
+  "and a seam cylinder's width is the way round (widthCylinder: about as many triangles as without the cap)") {
+  auto run = [](const char* name, double cap, double k) {
+    cadgeom::Model m = load(name);
+    REQUIRE(m.ok());
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180, o.elementaryStretchCap = cap, o.elementaryWidthSize = k;
+    PartMesher pm(m, o);
+    const FaceMesh& fm = pm.face(0);
+    REQUIRE(fm.status == cadgeom::Status::ok);
+    return std::pair<double, size_t>{leastAngle(fm), fm.triangles.size() / 3};
+  };
+  CHECK(PartOptions{}.elementaryWidthSize == 0);
+  CHECK(run("widthStrip", 1, 0).first < 10);
+  CHECK(run("widthStrip", 0, 0).first < 10);
+  for (double k : {1.0, 2.0}) {
+    const auto [least, n] = run("widthStrip", 1, k);
+    if (!(least > 20)) std::printf("  widthStrip at %g: least %.3g degrees, %zu triangles\n", k, least, n);
+    CHECK(least > 20);
+  }
+  const size_t without = run("widthCylinder", 1, 0).second, with = run("widthCylinder", 1, 1).second;
+  if (!(with < 1.5 * without)) std::printf("  widthCylinder: %zu triangles, %zu without the width\n", with, without);
+  CHECK(with < 1.5 * without);
+}
+
+TEST_CASE("elementaryStretchBudget: an elementary face expecting more than the budget at its stretch cap has the cap "
+  "doubled until it expects no more, to at most kMaxGradedStretch (gradedStretch); none at a cap past it, without a "
+  "cap, or with the budget 0") {
+  cadgeom::Model m = load("widthCylinder");
+  REQUIRE(m.ok());
+  auto run = [&](double cap, double budget) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180, o.elementaryStretchCap = cap, o.elementaryStretchBudget = budget;
+    PartMesher pm(m, o);
+    REQUIRE(pm.face(0).status == cadgeom::Status::ok);
+    return std::pair<double, double>{pm.face(0).gradedStretch, pm.face(0).capExpected};
+  };
+  CHECK(PartOptions{}.elementaryStretchBudget == 200000);
+  const auto [none, expected] = run(1, 0);
+  CHECK(none == 0);
+  REQUIRE(expected > 4000);
+  // (A budget a third of its isotropic count: graded once or more, to the first cap within it or the most allowed.)
+  const auto [graded, at] = run(1, expected / 3);
+  CHECK(graded > 1);
+  CHECK(graded <= PartOptions::kMaxGradedStretch);
+  CHECK((at <= expected / 3 * 1.1 || graded == PartOptions::kMaxGradedStretch));
+  CHECK(run(1, expected * 2).first == 0);
+  CHECK(run(16, 1).first == 0);
+  CHECK(run(0, 1).first == 0);
+}

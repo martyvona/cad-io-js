@@ -121,6 +121,8 @@ interface KerneExports {
   _tc_set_min_angle: Fn;
   _tc_set_max_edge: Fn;
   _tc_set_elementary_stretch_cap: Fn;
+  _tc_set_elementary_width_size: Fn;
+  _tc_set_free_form_stretch_cap: Fn;
   _tc_set_flip_shape: Fn;
   _tc_set_edge_angle: Fn;
   _tc_part_size: Fn;
@@ -286,6 +288,17 @@ export interface KerneInitOptions {
    */
   elementaryStretchCap?: number;
   /**
+   * Elementary faces' size held to this times their width (part.h's PartOptions::elementaryWidthSize); 0 or absent:
+   * none. A request's elementaryWidthSize takes its place for that request.
+   */
+  elementaryWidthSize?: number;
+  /**
+   * Free-form faces' size metric's stretch capped at this from their first meshing, their point cap then 8 x their
+   * expected triangles (part.h's PartOptions::freeFormStretchCap); 0 or absent: none. A request's freeFormStretchCap
+   * takes its place for that request.
+   */
+  freeFormStretchCap?: number;
+  /**
    * Each face's interior sides flipped where that lowers its facets' tilt off the surface, then raises their least
    * angle (part.h's PartOptions::flipShape); default false. A request's flipShape takes its place for that request.
    */
@@ -331,6 +344,8 @@ export class KerneTessellator implements Tessellator {
   private minAngle = -1;
   private maxEdge = 0;
   private elementaryStretchCap = 0;
+  private elementaryWidthSize = 0;
+  private freeFormStretchCap = 0;
   private flipShape = false;
   readonly info: TessellatorInfo = {
     name: 'tess-kerne', version: VERSION, license: 'AGPL-3.0-only', formats: ['cad-brep'], supportsFaceIds: true,
@@ -363,6 +378,8 @@ export class KerneTessellator implements Tessellator {
     this.minAngle = opts.minAngle ?? -1;
     this.maxEdge = opts.maxEdge ?? 0;
     this.elementaryStretchCap = opts.elementaryStretchCap ?? 0;
+    this.elementaryWidthSize = opts.elementaryWidthSize ?? 0;
+    this.freeFormStretchCap = opts.freeFormStretchCap ?? 0;
     this.flipShape = opts.flipShape ?? false;
     if (wasm instanceof WebAssembly.Module && version === undefined) throw new TypeError(
       'tess-kerne: init({wasm}) with a compiled WebAssembly.Module needs a version, since it has no bytes to hash');
@@ -554,6 +571,12 @@ export class KerneTessellator implements Tessellator {
         + `ring segment: ${blocked.map((id, i) => `#${id} (${blockedRounds[i]} rounds)`).join(', ')}` });
     }
     // (Faces whose refinement asked for a split no edge, crease or ring segment takes: a bug, said.)
+    const graded = list('graded'), gradedStretch = list('gradedStretch');
+    if (graded.length) {
+      diagnostics.push({ severity: 'info', message: `${graded.length} elementary faces whose size metric expected `
+        + 'more triangles than the budget meshed at a larger stretch cap (elementaryStretchBudget): '
+        + graded.map((id, i) => `#${id} (${gradedStretch[i]})`).join(', ') });
+    }
     const dropped = list('splitsDropped'), droppedCount = list('splitsDroppedCount');
     if (dropped.length) {
       diagnostics.push({ severity: 'warning', message: `${dropped.length} faces with split requests dropped (no `
@@ -641,11 +664,12 @@ export class KerneTessellator implements Tessellator {
 
   /**
    * The module set to mesh as `req` asks (this tessellator's options, the request's minAngle, maxEdge,
-   * elementaryStretchCap and analysis), for tc_tessellate and tc_expected_counts alike: the analysis's copy in the
-   * module's memory (0: none), to free.
+   * elementaryStretchCap, elementaryWidthSize, freeFormStretchCap and analysis), for tc_tessellate and
+   * tc_expected_counts alike: the analysis's copy in the module's memory (0: none), to free.
    */
   private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'flipShape' | 'analysis' | 'measures'>):
+    | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize' | 'freeFormStretchCap' | 'flipShape' | 'analysis'
+    | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -678,6 +702,8 @@ export class KerneTessellator implements Tessellator {
     m._tc_set_min_angle(req.minAngle ?? this.minAngle);
     m._tc_set_max_edge(req.maxEdge ?? this.maxEdge);
     m._tc_set_elementary_stretch_cap(req.elementaryStretchCap ?? this.elementaryStretchCap);
+    m._tc_set_elementary_width_size(req.elementaryWidthSize ?? this.elementaryWidthSize);
+    m._tc_set_free_form_stretch_cap(req.freeFormStretchCap ?? this.freeFormStretchCap);
     m._tc_set_flip_shape((req.flipShape ?? this.flipShape) ? 1 : 0);
     m._tc_set_edge_angle(edgeAngle(req));
     return an;
@@ -689,7 +715,8 @@ export class KerneTessellator implements Tessellator {
    * Faces that fail before the count (their boundary) are left out: no count, not 0.
    */
   expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
-    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'analysis'>): Map<number, number> {
+    | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize'
+    | 'freeFormStretchCap' | 'analysis'>): Map<number, number> {
     const m = this.m;
     if (!m) throw new Error('KerneTessellator: call init() first');
     const ptr = m._malloc(req.data.length) >>> 0;

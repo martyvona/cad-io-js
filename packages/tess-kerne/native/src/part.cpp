@@ -245,6 +245,8 @@ struct PartMesher::Impl {
    */
   std::vector<std::vector<SurfaceCriteria::Crease>> creaseLines;
   std::vector<Box2> critBox;
+  std::vector<double> graded;  // per face: FaceMesh::gradedStretch
+  std::vector<double> firstStretch;  // per face: its first criteria's Deflections::stretchCap (0: none)
   std::vector<char> retried, retriedKept, sliver;
   std::vector<char> loosened;  // per face: its uses fitted again loosely (EdgeMesh::loosen) after the rounds
   /** Per face, whether it is meshed on its LanternField (retryFace). */
@@ -2449,8 +2451,11 @@ struct PartMesher::Impl {
    */
   void retryFace(int f) {
     Deflections d = o.d;
-    d.stretchCap = o.retryStretch;
+    // (Never past its first meshing's cap: an isotropic face's retry isn't stretched to retryStretch.)
+    d.stretchCap = firstStretch[f] > 0 ? std::min(o.retryStretch, firstStretch[f]) : o.retryStretch;
     d.narrowSize = o.retryNarrowSize;
+    if (const int kind = m.surfaceKind(m.faceSurface(f)); kind >= CBR_SURFACE_PLANE && kind <= CBR_SURFACE_TORUS)
+      d.widthSize = o.elementaryWidthSize;
     Status st;
     std::unique_ptr<SurfaceCriteria> c = makeCriteria(m, f, *surfaces[f], critBox[f], d, st);
     if (!c) return;
@@ -2714,10 +2719,15 @@ struct PartMesher::Impl {
     for (size_t k = 0; k < fans.size(); k++)
       for (int j : fans[k].chain) ring[k].push_back(boundaryLoops[fans[k].loop][j]);
     MeshOptions mo;
-    // Its cap: max(floor, k x its expected triangles), at most the ceiling (PartOptions::capFloor), in Steiner points
+    // Its cap: max(floor, k x its expected triangles), at most the ceiling (PartOptions::capFloor; k
+    // freeFormCapMultiple on a free-form face under freeFormStretchCap), in Steiner points
     // half as many; maxPointsPerFace, given, instead.
     out.capExpected = domainExpected(d, *criteria[f]);
-    out.cap = std::min(o.capCeiling, std::max(o.capFloor, o.capMultiple * out.capExpected));
+    out.gradedStretch = graded[f];
+    const int surfaceKind = m.faceSurface(f) >= 0 ? m.surfaceKind(m.faceSurface(f)) : 0;
+    const double multiple = o.freeFormStretchCap > 0 && !(surfaceKind >= CBR_SURFACE_PLANE &&
+      surfaceKind <= CBR_SURFACE_TORUS) ? o.freeFormCapMultiple : o.capMultiple;
+    out.cap = std::min(o.capCeiling, std::max(o.capFloor, multiple * out.capExpected));
     if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps the cap it had)
     if (o.expectedOnly) {
       out.cause = "expected count only (PartOptions::expectedOnly)";
@@ -3375,6 +3385,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.surfaces.resize(nf);
   I.criteria.resize(nf);
   I.creaseLines.assign(nf, {}), I.critBox.assign(nf, {}), I.retried.assign(nf, 0), I.retriedKept.assign(nf, 0);
+  I.graded.assign(nf, 0), I.firstStretch.assign(nf, 0);
   I.loosened.assign(nf, 0);
   I.lantern.assign(nf, 0), I.sliver.assign(nf, 0), I.crossingsBefore.assign(nf, SIZE_MAX), I.crossingRuns.assign(nf, 0);
   I.curls.assign(nf, {});
@@ -3440,10 +3451,32 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
       // (PartOptions::elementaryStretchCap: the first criteria of planes, cylinders, cones, spheres and tori.)
       Deflections d = I.o.d;
       int kind = m.surfaceKind(m.faceSurface(f));
-      if (I.o.elementaryStretchCap > 0 && kind >= CBR_SURFACE_PLANE && kind <= CBR_SURFACE_TORUS)
-        d.stretchCap = I.o.elementaryStretchCap;
+      const bool elementary = kind >= CBR_SURFACE_PLANE && kind <= CBR_SURFACE_TORUS;
+      if (I.o.elementaryStretchCap > 0 && elementary) d.stretchCap = I.o.elementaryStretchCap;
+      // (PartOptions::freeFormStretchCap: the other kinds'.)
+      if (I.o.freeFormStretchCap > 0 && !elementary) d.stretchCap = I.o.freeFormStretchCap;
+      if (elementary) d.widthSize = I.o.elementaryWidthSize;
       I.criteria[f] = makeCriteria(m, f, *I.surfaces[f], box, d, I.criteriaStatus[f]);
+      // (PartOptions::elementaryStretchBudget: the cap raised while the metric expects more over the first boundary.)
+      if (I.o.elementaryStretchBudget > 0 && d.stretchCap > 0 && d.stretchCap < PartOptions::kMaxGradedStretch &&
+        elementary && I.criteria[f]) {
+        Domain2 dom;
+        for (const auto& l : fb.loops) {
+          dom.loops.emplace_back();
+          for (const BoundaryPoint& p : l)
+            dom.loops.back().push_back(int32_t(dom.points.size())), dom.points.push_back(p.uv);
+        }
+        while (d.stretchCap < PartOptions::kMaxGradedStretch &&
+          I.domainExpected(dom, *I.criteria[f]) > I.o.elementaryStretchBudget) {
+          d.stretchCap = std::min(2 * d.stretchCap, PartOptions::kMaxGradedStretch);
+          Status st;
+          std::unique_ptr<SurfaceCriteria> c = makeCriteria(m, f, *I.surfaces[f], box, d, st);
+          if (!c) break;
+          I.criteria[f] = std::move(c), I.criteriaStatus[f] = st, I.graded[f] = d.stretchCap;
+        }
+      }
       I.critBox[f] = box;
+      I.firstStretch[f] = d.stretchCap;
       if (I.criteria[f]) I.criteria[f]->setOutputOrigin(I.o.outputOrigin);
       if (!I.criteria[f]) I.criteriaWhy[f] = "no criteria for it (its (u, v) box not finite)";
       if (I.criteria[f]) spacing[f] = I.criteria[f]->edgeSpacing() * I.o.edgeSpacingScale;

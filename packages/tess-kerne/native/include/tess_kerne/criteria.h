@@ -37,6 +37,13 @@ struct Deflections {
    * retryNarrowSize, for a face retried far over its patch.
    */
   double narrowSize = 0;
+  /**
+   * The size metric's size in 3D, every way, at most this times the face's width (SurfaceCriteria::setBoundaryLoops;
+   * not below the refinement floor), measured along the surface rather than straight across (across a seam, from
+   * one use to the other, the width is the way round); on any face, a plane too; 0: not held.
+   * PartOptions::elementaryWidthSize.
+   */
+  double widthSize = 0;
 };
 
 /**

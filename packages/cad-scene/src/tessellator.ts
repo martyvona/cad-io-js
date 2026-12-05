@@ -60,6 +60,16 @@ export interface TessellationRequest {
    */
   elementaryStretchCap?: number;
   /**
+   * Elementary faces' size held to this times their width (the median distance across the face, along it), for a
+   * backend with a size metric (tess-kerne); others ignore it. Absent: none.
+   */
+  elementaryWidthSize?: number;
+  /**
+   * Free-form faces' (every other kind's) size metric's stretch capped at this from their first meshing, for a backend
+   * with a size metric (tess-kerne); others ignore it. Absent: none.
+   */
+  freeFormStretchCap?: number;
+  /**
    * Each face's interior sides flipped for its facets' shape after meshing (their tilt off the surface, then their
    * least angle), for a backend that can (tess-kerne's flipShape); others ignore it. Absent: the backend's default.
    */
