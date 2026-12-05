@@ -22,6 +22,12 @@ export interface TessellatorInfo {
    * false: it ignores it.
    */
   readsAnalysis?: boolean;
+  /**
+   * The memory budget (bytes) the backend meshes a request without one under, where its init set one
+   * (TessellationRequest's memoryBudget): its meshes depend on it, so a cache keys on it. Absent: the backend's own
+   * default, or none.
+   */
+  memoryBudget?: number;
 }
 
 export interface TessellationRequest {

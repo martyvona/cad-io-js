@@ -431,6 +431,9 @@ export class KerneTessellator implements Tessellator {
     this.freeFormStretchBudget = opts.freeFormStretchBudget ?? STRETCH_BUDGET;
     this.flipShape = opts.flipShape ?? false;
     this.memoryBudget = opts.memoryBudget;
+    // (In its info, for a cache's key: a mesh made under one budget isn't another's.)
+    if (opts.memoryBudget !== undefined) this.info.memoryBudget = opts.memoryBudget;
+    else delete this.info.memoryBudget;
     if (wasm instanceof WebAssembly.Module && version === undefined) throw new TypeError(
       'tess-kerne: init({wasm}) with a compiled WebAssembly.Module needs a version, since it has no bytes to hash');
     const glueUrl = glue === undefined ? new URL('../dist/tess_kerne.mjs', import.meta.url).href : String(glue);
