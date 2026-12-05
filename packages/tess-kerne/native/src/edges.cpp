@@ -875,13 +875,40 @@ struct EdgeMesh::Impl {
   }
 
   /**
-   * Face f's loops' touches uncrossed, counted: where two segments of two model edges' uses cross in (u, v) while
-   * the curves there stay within the tolerance of each other in 3D (the larger of the face's and the two edges': a
-   * moved point is its edge's; their chords' points at the crossing X within it, apart, and each on the face's side
-   * of the other: not crossing in 3D), a chord's crossing where the curves only touch (LMP1 #172719's #1057813: two
-   * edges leaving a vertex tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no
-   * split mends a crossing closer than the chords' sag). One of the four ends, p, is moved along its own segment to
-   * just past X towards that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one
+   * Whether the face is wider than `within` at X (sx the surface there, p the 3D point at X): no segment of its loops
+   * (index) of an edge but ea and eb, nor a cut's, within `within` of p in 3D. The segments looked for are those whose
+   * (u, v) boxes meet X's square of half-width twice `within` over the surface's least stretch at X (the smaller
+   * singular value of S_u, S_v; every segment where that's 0), so one nearer in 3D whose (u, v) lies farther, past the
+   * surface's linear part, is missed.
+   */
+  static bool wider(const SurfacePoint& sx, Vec2 X, Vec3 p, double within, const LoopIndex& index,
+    const std::vector<std::vector<BoundaryPoint>>& loops, int ea, int eb) {
+    const double a = dot(sx.du, sx.du), b = dot(sx.du, sx.dv), c = dot(sx.dv, sx.dv);
+    const double least = (a + c) / 2 - std::sqrt((a - c) * (a - c) / 4 + b * b);
+    const double r = 2 * within / std::sqrt(std::max(least, 0.0));
+    return !index.any({X.x - r, X.x + r, X.y - r, X.y + r}, [&](int l, size_t j) {
+      const std::vector<BoundaryPoint>& L = loops[l];
+      const BoundaryPoint &s0 = L[j], &s1 = L[(j + 1) % L.size()];
+      if (s1.edgeIndex == ea || s1.edgeIndex == eb || s0.kind == BoundaryPoint::pseudoSample ||
+        s1.kind == BoundaryPoint::pseudoSample)
+        return false;
+      const Vec3 d = s1.point - s0.point;
+      const double l2 = dot(d, d), t = l2 > 0 ? std::clamp(dot(p - s0.point, d) / l2, 0.0, 1.0) : 0;
+      return norm(p - (s0.point + t * d)) <= within;
+    });
+  }
+
+  /**
+   * Face f's loops' touches uncrossed, counted: where two segments of two model edges' uses cross in (u, v) while the
+   * curves there stay within the tolerance of each other in 3D (the larger of the face's and the two edges': a moved
+   * point is its edge's; their chords' points at the crossing X within it, apart, and each on the face's side of the
+   * other: not crossing in 3D), a chord's crossing where the curves only touch (LMP1 #172719's #1057813: two edges
+   * leaving a vertex tangent, 3.8e-4 mm apart at their nearest, their chords across each other beside it; no split
+   * mends a crossing closer than the chords' sag); and where they cross in 3D too but are one curve by the tolerance
+   * where the face is wider than it (LMP1 #172719's #1057813 at the analysis target's samples: the same two edges
+   * crossing in 3D 3.5e-4 mm apart, 0.55 mm from their vertex, under a tolerance of 0.137 mm, the face 0.77 mm wide
+   * there). One of the four ends, p, is moved along its own segment
+   * to just past X towards that segment's other end (1e-3 of its distance from X past it), its 3D point kept: the one
    * nearest X of those where the surface at the new (u, v) is within that tolerance of p's point (as repairFolds) and
    * neither of p's new segments crosses or touches any of the loops' (a crossing where the curves cross, a curl, moves
    * to p's other segment, so stays); where no end will do, a run of one use moved beside the other's (moveRun). Up to
@@ -936,13 +963,31 @@ struct EdgeMesh::Impl {
           // (A touch, not a crossing: in 3D the chords at X apart past rounding (kTouchApart), each on the other's
           // side of the face (n x t, n the surface's S_u x S_v, t the chord's direction in its loop's order), as in
           // (u, v) the loops have it; where the curves cross in 3D, or meet at X, it's a crossing, the splits' or a
-          // curl's.)
+          // curl's. But not where the two are one curve by the tolerance (`one`): each chord's ends, either side of
+          // X, within it of the other chord, so which side either lies on is the tolerance's blur; and only where the
+          // face is wider than the tolerance at X: no segment of its boundary but the two edges' (nor a cut's) within
+          // it of the chords' point there. Where the tolerance is past the face's width, every crossing on it is one
+          // curve by it, and a move it allows turns the face's triangles (trj7 #10's #11657, a sliver 0.06 mm wide
+          // under 1 mm, its crossings the splits'). A point then moved only within its own edge's (and the face's)
+          // tolerance, not the other's.)
+          auto gap = [](const Vec3& p, const Vec3& a, const Vec3& b) {
+            const Vec3 ab = b - a;
+            const double l2 = dot(ab, ab), t = l2 > 0 ? std::clamp(dot(p - a, ab) / l2, 0.0, 1.0) : 0;
+            return norm(p - (a + t * ab));
+          };
           SurfacePoint sx;
           if (F.s->eval(X.x, X.y, 1, sx) != Status::ok) continue;
           const Vec3 nx = cross(sx.du, sx.dv), sideA = cross(nx, LA[a1].point - LA[S->i].point);
           const Vec3 sideB = cross(nx, LB[b1].point - LB[T->i].point);
           const double past = kTouchApart * (1 + norm(pa)), la = norm(sideA), lb = norm(sideB);
-          if (!(la > 0 && lb > 0 && dot(pb - pa, sideA) > past * la && dot(pa - pb, sideB) > past * lb)) continue;
+          const bool touch = la > 0 && lb > 0 && dot(pb - pa, sideA) > past * la && dot(pa - pb, sideB) > past * lb;
+          const bool one = !touch && gap(LA[S->i].point, LB[T->i].point, LB[b1].point) <= near &&
+            gap(LA[a1].point, LB[T->i].point, LB[b1].point) <= near &&
+            gap(LB[T->i].point, LA[S->i].point, LA[a1].point) <= near &&
+            gap(LB[b1].point, LA[S->i].point, LA[a1].point) <= near && wider(sx, X, pa, near, index, loops,
+              LA[a1].edgeIndex, LB[b1].edgeIndex);
+          if (!touch && !one) continue;
+          auto reach = [&](int e) { return touch ? near : touchTolerance(f, e, e); };
           // (The ends: loop, index, the other end of its segment; none at the other segment's ends in 3D.)
           struct End {
             std::vector<BoundaryPoint>* L;
@@ -964,7 +1009,7 @@ struct EdgeMesh::Impl {
             if (!(dp > 0 && dq > 0) || !(dp < bestD)) continue;
             const Vec2 to = X + (1e-3 * dp / dq) * (q.uv - X);
             SurfacePoint sp;
-            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= near)) continue;
+            if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= reach(p.edgeIndex))) continue;
             const size_t k = L.size(), ip = ends[e].at;
             const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
             const bool clear = !index.any(LoopIndex::box(before, to, after), [&](int m, size_t j) {
@@ -977,8 +1022,8 @@ struct EdgeMesh::Impl {
           }
           if (best < 0) {
             // (No one end: B's run, else A's, moved.)
-            if (moveRun(f, loops, index, S->loop, S->i, T->loop, T->i, near) ||
-              moveRun(f, loops, index, T->loop, T->i, S->loop, S->i, near))
+            if (moveRun(f, loops, index, S->loop, S->i, T->loop, T->i, reach(LB[b1].edgeIndex)) ||
+              moveRun(f, loops, index, T->loop, T->i, S->loop, S->i, reach(LA[a1].edgeIndex)))
               n++, moved++;
             continue;
           }
@@ -2912,26 +2957,70 @@ struct EdgeMesh::Impl {
           if (ta >= g.lo && ta <= g.hi && tb >= g.lo && tb <= g.hi) return true;
         return false;
       };
+      // (Each hole's values along the cut's direction, a to b, where they span less than a period.)
+      std::vector<std::pair<double, double>> holeSpans;
+      for (size_t k = 0; k < chains.size(); k++) {
+        if (chains[k].winding[d] != 0) continue;
+        double a = INFINITY, b = -INFINITY;
+        for (const BoundaryPoint& q : chains[k].pts) {
+          const double x = X(q.uv);
+          a = std::min(a, x), b = std::max(b, x);
+        }
+        if (b - a < P) holeSpans.push_back({a, b});
+      }
       auto missesHoles = [&](double c0) {
-        for (size_t k = 0; k < chains.size(); k++) {
-          if (chains[k].winding[d] != 0) continue;
-          double a = INFINITY, b = -INFINITY;
-          for (const BoundaryPoint& q : chains[k].pts) {
-            const double x = X(q.uv);
-            a = std::min(a, x), b = std::max(b, x);
-          }
-          if (!(b - a < P)) continue;
+        for (const auto& [a, b] : holeSpans) {
           const double first = c0 + std::ceil((a - c0) / P) * P;
           if (first <= b) return false;
         }
         return true;
       };
+      // The winding loops' segments by their boxes in (X, the other coordinate) (LoopIndex), so a candidate's
+      // crossings are found by the line's copies a period apart, not a scan of every segment: each copy, c0 + k P (the
+      // same doubles nearest gives) within the loop's values, is a line the segments crossing it meet, their boxes
+      // too (inclusive): a segment crosses only the copy nearest its middle, between its ends. Where the copies are
+      // too many to ask for, or a loop's values aren't finite, a scan.
+      constexpr double kMostCopies = 64;
+      std::vector<std::vector<BoundaryPoint>> wound(W.size());
+      std::vector<LoopIndex::Box> extent(W.size());
+      for (size_t w = 0; w < W.size(); w++) {
+        LoopIndex::Box& e = extent[w];
+        e = {INFINITY, -INFINITY, INFINITY, -INFINITY};
+        for (const BoundaryPoint& q : chains[W[w]].pts) {
+          BoundaryPoint t = q;
+          t.uv = {X(q.uv), d ? q.uv.x : q.uv.y};
+          e = {std::min(e.u0, t.uv.x), std::max(e.u1, t.uv.x), std::min(e.v0, t.uv.y), std::max(e.v1, t.uv.y)};
+          wound[w].push_back(t);
+        }
+      }
+      LoopIndex index(wound);
+      std::vector<size_t> found;
+      auto crossing = [&](size_t w, double c0) -> const std::vector<size_t>& {
+        found.clear();
+        const size_t n = wound[w].size();
+        const LoopIndex::Box& e = extent[w];
+        const double k0 = std::ceil((e.u0 - c0) / P), k1 = std::floor((e.u1 - c0) / P);
+        if (!(std::isfinite(e.u0) && std::isfinite(e.u1) && std::isfinite(e.v0) && std::isfinite(e.v1) &&
+          std::isfinite(k0) && std::isfinite(k1) && k1 - k0 <= kMostCopies)) {
+          for (size_t i = 0; i + 1 < n; i++) found.push_back(i);
+          return found;
+        }
+        for (double k = k0; k <= k1; k++) {
+          const double c = c0 + k * P;
+          index.forEach({c, c, e.v0, e.v1}, [&](int l, size_t j) {
+            if (l == static_cast<int>(w) && j + 1 < n) found.push_back(j);
+          });
+        }
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        return found;
+      };
       auto once = [&](double c0) {
         if (!missesHoles(c0)) return false;
-        for (int w : W) {
+        for (size_t w = 0; w < W.size(); w++) {
           int crossings = 0;
-          const Chain& ch = chains[w];
-          for (size_t i = 0; i + 1 < ch.pts.size(); i++) {
+          const Chain& ch = chains[W[w]];
+          for (size_t i : crossing(w, c0)) {
             double xa = X(ch.pts[i].uv), xb = X(ch.pts[i + 1].uv);
             double c = nearest(c0, 0.5 * (xa + xb), P);
             if (!((xa - c) * (xb - c) < 0 || xa == c)) continue;
