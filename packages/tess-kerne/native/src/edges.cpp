@@ -8,6 +8,7 @@
 #include "tess_kerne/edges.h"
 
 #include "tess_kerne/criteria.h"
+#include "loop_index.h"
 #include "cad_analysis.h"
 
 #include <algorithm>
@@ -709,8 +710,8 @@ struct EdgeMesh::Impl {
    * kept. All or nothing: every moved point of B within `within` of A in 3D, the surface at each new (u, v) within
    * it of its point, and B's new segments meeting none of the loops'.
    */
-  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, int la, size_t ia, int lb, size_t ib,
-    double within) const {
+  bool moveRun(int f, std::vector<std::vector<BoundaryPoint>>& loops, LoopIndex& index, int la, size_t ia,
+    int lb, size_t ib, double within) const {
     const Face& F = faces[f];
     std::vector<BoundaryPoint>&LA = loops[la], &LB = loops[lb];
     const size_t ka = LA.size(), kb = LB.size();
@@ -860,15 +861,16 @@ struct EdgeMesh::Impl {
     std::vector<bool> mine(kb, false);
     for (size_t j : run) mine[j] = true;
     for (size_t p = 0; p + 1 < path.size(); p++)
-      for (const auto& M : loops)
-        for (size_t j = 0; j < M.size(); j++) {
-          const size_t j1 = (j + 1) % M.size();
-          if (&M == &LB && (mine[j] || mine[j1] || (j == e0.at && j1 == (e0.at + 1) % kb) ||
-            (j1 == e1.at && j == (e1.at + kb - 1) % kb)))
-            continue;
-          if (segmentsMeet(path[p], path[p + 1], M[j].uv, M[j1].uv)) return false;
-        }
-    for (size_t r = 0; r < run.size(); r++) LB[run[r]].uv = to[r];
+      if (index.any(LoopIndex::box(path[p], path[p + 1]), [&](int l, size_t j) {
+        const std::vector<BoundaryPoint>& M = loops[l];
+        const size_t j1 = (j + 1) % M.size();
+        if (&M == &LB && (mine[j] || mine[j1] || (j == e0.at && j1 == (e0.at + 1) % kb) ||
+          (j1 == e1.at && j == (e1.at + kb - 1) % kb)))
+          return false;
+        return segmentsMeet(path[p], path[p + 1], M[j].uv, M[j1].uv);
+      }))
+        return false;
+    for (size_t r = 0; r < run.size(); r++) index.move(LB, run[r], to[r]);
     return true;
   }
 
@@ -912,8 +914,10 @@ struct EdgeMesh::Impl {
       std::sort(segs.begin(), segs.end(), [](const Seg& x, const Seg& y) { return x.lo < y.lo; });
       // (A move leaves the extents stale for the rest of the pass: what they hide, the next pass sees.)
       int moved = 0;
+      LoopIndex index(loops);
+      TouchPairs pairs(index, loops, segs);
       for (size_t s = 0; s < segs.size(); s++)
-        for (size_t t = s + 1; t < segs.size() && segs[t].lo <= segs[s].hi; t++) {
+        for (size_t t = pairs.first(s); t < segs.size(); t = pairs.next(s, t)) {
           const Seg *S = &segs[s], *T = &segs[t];
           std::vector<BoundaryPoint>&LA = loops[S->loop], &LB = loops[T->loop];
           const size_t a1 = (S->i + 1) % LA.size(), b1 = (T->i + 1) % LB.size();
@@ -963,23 +967,22 @@ struct EdgeMesh::Impl {
             if (F.s->eval(to.x, to.y, 0, sp) != Status::ok || !(norm(sp.p - p.point) <= near)) continue;
             const size_t k = L.size(), ip = ends[e].at;
             const Vec2 before = L[(ip + k - 1) % k].uv, after = L[(ip + 1) % k].uv;
-            bool clear = true;
-            for (const auto& M : loops)
-              for (size_t j = 0; j < M.size() && clear; j++) {
-                if (&M == &L && (j == ip || (j + 1) % k == ip)) continue;
-                const Vec2 c = M[j].uv, d = M[(j + 1) % M.size()].uv;
-                clear = !segmentsMeet(before, to, c, d) && !segmentsMeet(to, after, c, d);
-              }
+            const bool clear = !index.any(LoopIndex::box(before, to, after), [&](int m, size_t j) {
+              const std::vector<BoundaryPoint>& M = loops[m];
+              if (&M == &L && (j == ip || (j + 1) % k == ip)) return false;
+              const Vec2 c = M[j].uv, d = M[(j + 1) % M.size()].uv;
+              return segmentsMeet(before, to, c, d) || segmentsMeet(to, after, c, d);
+            });
             if (clear) best = e, bestD = dp, bestTo = to;
           }
           if (best < 0) {
             // (No one end: B's run, else A's, moved.)
-            if (moveRun(f, loops, S->loop, S->i, T->loop, T->i, near) ||
-              moveRun(f, loops, T->loop, T->i, S->loop, S->i, near))
+            if (moveRun(f, loops, index, S->loop, S->i, T->loop, T->i, near) ||
+              moveRun(f, loops, index, T->loop, T->i, S->loop, S->i, near))
               n++, moved++;
             continue;
           }
-          (*ends[best].L)[ends[best].at].uv = bestTo;
+          index.move(*ends[best].L, ends[best].at, bestTo);
           n++, moved++;
         }
       if (!moved) break;
