@@ -38,6 +38,35 @@ type Vec = [number, number, number];
 const ORIENT_SAMPLES = 16;
 const apart = (a: Vec, b: Vec) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+/**
+ * Starts (`i` their use's index, `rank` the order a scan meets them, `p` the point), by x: `nearest(end, taken)` the
+ * start nearest `end` of a use not taken, the least distance then the least rank, as a scan in rank order taking each
+ * strictly nearer one finds it; by a sweep outward from end's x. Points finite.
+ */
+export function startIndex<S extends { i: number; rank: number; p: Vec }>(starts: S[]):
+  (end: Vec, taken: boolean[]) => S | undefined {
+  const byX = [...starts].sort((x, y) => x.p[0] - y.p[0] || x.rank - y.rank), xs = byX.map((x) => x.p[0]);
+  return (end, taken) => {
+    let lo = 0, hi = xs.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (xs[m]! < end[0]) lo = m + 1;
+      else hi = m;
+    }
+    let next: S | undefined, nd = Infinity;
+    // (Within the distance found, with a margin for hypot's rounding against the x difference alone.)
+    const reach = (x: number) => !next || Math.abs(x - end[0]) <= nd * (1 + 1e-9);
+    const visit = (s: S) => {
+      if (taken[s.i]) return;
+      const dd = apart(end, s.p);
+      if (!next || dd < nd || dd === nd && s.rank < next.rank) next = s, nd = dd;
+    };
+    for (let k = lo; k < byX.length && reach(xs[k]!); k++) visit(byX[k]!);
+    for (let k = lo - 1; k >= 0 && reach(xs[k]!); k--) visit(byX[k]!);
+    return next;
+  };
+}
+
 /** segmentJoin on a model: every curve-bounded face whose segments meet in another order or sense joined, or
  * undefined where none is. */
 export function joinSegments(module: GeomModule, d: BrepData): JoinResult | undefined {
@@ -157,18 +186,30 @@ export function joinSegments(module: GeomModule, d: BrepData): JoinResult | unde
       const better = (a: number[], b: number[]) => a[0]! !== b[0]! ? a[0]! < b[0]! : a[1]! !== b[1]! ? a[1]! < b[1]!
         : a[2]! < b[2]!;
       let best: (typeof plans)[number] | undefined;
+      // Each use's start either way, ranked as the scan below meets them (the loop's order, unturned first).
+      const starts = l.coedges.flatMap((c, i) => [false, true].map((turned) => ({ c, i, turned,
+        rank: 2 * i + (turned ? 1 : 0), p: run(c, turned)[0] })));
+      // (Where a point isn't finite the distances can be NaN, which the scan's order decides: it's kept for that loop.)
+      const finite = l.coedges.every((c) => [false, true].every((x) => run(c, x)
+        .every((q) => q.every(Number.isFinite))));
+      const nearest = startIndex(starts);
       for (const [k, start] of l.coedges.entries()) for (const first of [false, true]) {
         const order = [{ c: start, turned: first }], left = new Set(l.coedges.filter((_, i) => i !== k));
+        const taken = l.coedges.map((_, i) => i === k);
         while (left.size) {
           const end = run(order.at(-1)!.c, order.at(-1)!.turned)[1];
-          let next: { c: number; turned: boolean; d: number } | undefined;
-          for (const c of left) {
-            for (const turned of [false, true]) {
-              const dd = apart(end, run(c, turned)[0]);
-              if (!next || dd < next.d) next = { c, turned, d: dd };
+          let next: { c: number; turned: boolean; d: number; i?: number } | undefined;
+          if (finite) next = { ...nearest(end, taken)!, d: 0 };
+          else {
+            for (const c of left) {
+              for (const turned of [false, true]) {
+                const dd = apart(end, run(c, turned)[0]);
+                if (!next || dd < next.d) next = { c, turned, d: dd };
+              }
             }
           }
-          order.push(next!), left.delete(next!.c);
+          order.push({ c: next!.c, turned: next!.turned }), left.delete(next!.c);
+          if (finite) taken[next!.i!] = true;
         }
         // (Rotated to start at the loop's first use, so a chain that keeps the given order moves none.)
         const at0 = order.findIndex((o) => o.c === l.coedges[0]), p = { order: [...order.slice(at0),

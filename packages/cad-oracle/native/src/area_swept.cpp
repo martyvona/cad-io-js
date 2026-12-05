@@ -31,15 +31,22 @@ LoopPieces loopPieces(Oracle::Impl& I, int f, double Pu, double Pv) {
   };
   const int32_t np = cg_face_pieces(I.h, f);
   if (np < 0) return fail(Status::invalidModel, faceStatusWhy(-np));
-  std::vector<int> loopOf(model.coedges(), -1);
-  for (int l = model.faceFirstLoop(f); l < model.faceFirstLoop(f) + model.faceLoopCount(f); l++)
+  // Each coedge's edge loop, over the span of the face's own coedges (the part's whole would be a pass over every
+  // coedge per face measured).
+  const int l0 = model.faceFirstLoop(f), l1 = l0 + model.faceLoopCount(f);
+  int lo = model.coedges(), hi = 0;
+  for (int l = l0; l < l1; l++)
+    if (model.loopCount(l) > 0)
+      lo = std::min(lo, model.loopFirst(l)), hi = std::max(hi, model.loopFirst(l) + model.loopCount(l));
+  std::vector<int> loopOf(std::max(0, hi - lo), -1);
+  for (int l = l0; l < l1; l++)
     for (int k = model.loopFirst(l); k < model.loopFirst(l) + model.loopCount(l); k++)
-      if (model.loopKind(l) == CBR_LOOP_EDGE) loopOf[k] = l;
+      if (model.loopKind(l) == CBR_LOOP_EDGE) loopOf[k - lo] = l;
   {
     const double* sc = cg_scratch();
     for (int i = 0; i < np; i++) {
       const int c = static_cast<int>(sc[3 * i]);
-      L.pieces.push_back({c, c >= 0 && c < model.coedges() ? loopOf[c] : -1, sc[3 * i + 1], sc[3 * i + 2]});
+      L.pieces.push_back({c, c >= lo && c < hi ? loopOf[c - lo] : -1, sc[3 * i + 1], sc[3 * i + 2]});
     }
   }
   // Each loop's pieces unwrapped: a piece's start brought within half a period of the previous piece's end; the

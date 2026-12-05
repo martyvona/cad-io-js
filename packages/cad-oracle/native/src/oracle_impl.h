@@ -118,6 +118,9 @@ private:
   /** faceBox's: per face 0 not yet made, 1 boxed, 2 none. */
   std::vector<cadgeom::Box3> faceBoxes_;
   std::vector<uint8_t> faceBoxMade_;
+  /** shellBox's: per shell 0 not yet made, 1 boxed, 2 none; classify asks for it on every point. */
+  std::vector<std::pair<Vec3, Vec3>> shellBoxes_;
+  std::vector<uint8_t> shellBoxMade_;
   std::vector<std::unique_ptr<Curve>> curves_;
   std::vector<uint8_t> made_;
   std::vector<Estimate> lengths_;

@@ -63,13 +63,20 @@ export function chained(d: BrepData, l: number): number[] | undefined {
     const e = d.coedge.edge[c]!, fwd = d.coedge.orientation[c] === ORIENTATION.forward;
     return fwd ? [d.edge.start[e]!, d.edge.end[e]!] : [d.edge.end[e]!, d.edge.start[e]!];
   };
-  const left = new Set(Array.from({ length: n }, (_, i) => first + i)), out = [first];
-  left.delete(first);
-  while (left.size) {
-    const at = ends(out[out.length - 1]!)[1]!;
-    const next = [...left].find((c) => ends(c)[0] === at);
-    if (next === undefined) return undefined;
-    out.push(next), left.delete(next);
+  // Each vertex's coedges starting there, lowest row first: the next is the lowest left starting where the last ends.
+  const from = new Map<number, number[]>(), taken = new Set([first]), out = [first];
+  for (let c = first; c < first + n; c++) {
+    const v = ends(c)[0]!;
+    (from.get(v) ?? from.set(v, []).get(v)!).push(c);
+  }
+  const at = new Map<number, number>();
+  while (out.length < n) {
+    const v = ends(out[out.length - 1]!)[1]!, cs = from.get(v) ?? [];
+    let k = at.get(v) ?? 0;
+    while (k < cs.length && taken.has(cs[k]!)) k++;
+    at.set(v, k);
+    if (k === cs.length) return undefined;
+    out.push(cs[k]!), taken.add(cs[k]!);
   }
   return ends(out[out.length - 1]!)[1] === ends(first)[0] ? out : undefined;
 }

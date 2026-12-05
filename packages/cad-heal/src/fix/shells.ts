@@ -77,7 +77,16 @@ export function faceSenses(model: BrepData, against: (face: number) => boolean,
       if (seen.has(f) || !against(f)) continue;
       seen.add(f);
       let shared = 0, agree = true;
-      for (const u of uses.values()) {
+      // (The face's own edges, each once: not every edge of the shell per face flagged.)
+      const own = new Set<number>();
+      for (let l = model.face.firstLoop[f]!; l < model.face.firstLoop[f]! + model.face.loopCount[f]!; l++) {
+        if (model.loop.kind[l] !== LOOP_KIND.edge) continue;
+        for (let c = model.loop.first[l]!; c < model.loop.first[l]! + model.loop.count[l]!; c++) {
+          own.add(model.coedge.edge[c]!);
+        }
+      }
+      for (const e of own) {
+        const u = uses.get(e)!;
         const mine = u.filter((x) => x.face === f), others = u.filter((x) => x.face !== f);
         if (!mine.length || !others.length) continue;
         shared++;
