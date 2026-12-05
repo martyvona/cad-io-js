@@ -79,7 +79,7 @@ On top of the contracts, `native/src/cad_geom_api.cpp` makes each face's loops i
 
 ### Building and testing
 
-`./build.sh` builds the library (`T=wasm`, `T=wasm-lto` for modules linked with `-flto`, or `T=native`), `./build.sh module` the WebAssembly module, `./build.sh test` the C++ tests in `native/test/` (our own harness, `check.h`; `fixtures.ts` embeds cad-brep's test models and reference shapes as a header) natively under AddressSanitizer and UBSan and again as WebAssembly. Every build is reproducible with the pinned Emscripten, passes `-ffp-contract=off`, and refuses Eigen headers outside an allow-list of MPL-2.0 modules. `test/*.test.ts` test the TypeScript layer and run the native tests.
+`./build.sh` builds the library (`T=wasm`, `T=wasm-lto` for modules linked with `-flto`, or `T=native`), `./build.sh module` the WebAssembly module, `./build.sh test` the C++ tests in `native/test/` (our own harness, `check.h`; `fixtures.ts` embeds cad-brep's test models and reference shapes as a header) natively under AddressSanitizer and UBSan and again as WebAssembly (`./build.sh test-build` builds them without running them, as `npm test` does first). Each mode does nothing when what it builds is fresh, its inputs' contents unchanged (kerne's `scripts/check-dist.ts`; `FORCE=1` rebuilds). Every build is reproducible with the pinned Emscripten, passes `-ffp-contract=off`, and refuses Eigen headers outside an allow-list of MPL-2.0 modules. `test/*.test.ts` test the TypeScript layer and run the native tests.
 
 ## License
 

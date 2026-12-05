@@ -4,7 +4,9 @@
 #   T=wasm (default; Emscripten, -Os, WebAssembly exceptions as build.sh links) or T=native (the host's compiler, -O2,
 #     for the probe and checks)
 #   J=<parallel jobs> (default 4)
-# Objects are rebuilt only when older than their source. Reproducible: the project's Emscripten, the objects archived
+# Nothing is done when the library is fresh: built from the working tree's inputs (this script, native/tbb/, the pinned
+# SMLib and Emscripten), by the record scripts/check-dist.ts keeps (scripts/fresh.sh; FORCE=1 rebuilds); else every
+# object is compiled. Reproducible: the project's Emscripten, the objects archived
 # in C collation (a glob's order by locale is the link's order, which changes the module), no absolute paths compiled
 # in (-ffile-prefix-map), as OCCT's build.
 set -euo pipefail
@@ -23,6 +25,9 @@ case $T in
   *) echo "T must be wasm or native" >&2; exit 1 ;;
 esac
 B=build/smlib-$T
+. ../../scripts/fresh.sh
+if fresh "kerne-smlib smlib-$T" INPUTS; then exit 0; fi
+rm -rf "$B/obj"
 mkdir -p "$B/obj"
 # -w: SMLib's sources warn heavily under clang; its own build silences most of them too.
 # Each library's own inc/ first: both have a StdAfx.h, and SM_API's declares more.
@@ -32,10 +37,10 @@ export CXX B S
 export FLAGS_STR="${FLAGS[*]}"
 ls "$S"/SMLib/src/*.cpp "$S"/SM_API/src/*.cpp | grep -v '/StdAfx\.cpp$' | xargs -P "$J" -n 1 sh -c '
   src=$1; o=$B/obj/$(basename $(dirname $(dirname $src)))_$(basename $src .cpp).o
-  if [ ! -f "$o" ] || [ "$src" -nt "$o" ]; then
-    lib=$(basename $(dirname $(dirname $src)))
-    if [ $lib = SM_API ]; then inc="-I$S/SM_API/inc -I$S/SMLib/inc"; else inc="-I$S/SMLib/inc -I$S/SM_API/inc"; fi
-    $CXX $FLAGS_STR $inc -c "$src" -o "$o" || { echo "FAILED $src" >&2; exit 255; }; fi' _
+  lib=$(basename $(dirname $(dirname $src)))
+  if [ $lib = SM_API ]; then inc="-I$S/SM_API/inc -I$S/SMLib/inc"; else inc="-I$S/SMLib/inc -I$S/SM_API/inc"; fi
+  $CXX $FLAGS_STR $inc -c "$src" -o "$o" || { echo "FAILED $src" >&2; exit 255; }' _
 rm -f "$B/libsmlib.a"
 $AR rcs "$B/libsmlib.a" "$B"/obj/*.o
+record "kerne-smlib smlib-$T" "$INPUTS"
 ls -la "$B/libsmlib.a"
