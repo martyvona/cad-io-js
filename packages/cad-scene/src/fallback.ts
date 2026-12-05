@@ -214,6 +214,7 @@ export class FallbackTessellator implements Tessellator {
       formats: p.formats.filter((x) => f.formats.includes(x)),
       supportsFaceIds: p.supportsFaceIds && f.supportsFaceIds, supportsEdges: p.supportsEdges && f.supportsEdges,
       supportsCurves: p.supportsCurves && f.supportsCurves,
+      ...(p.memoryBudget ?? f.memoryBudget) !== undefined ? { memoryBudget: (p.memoryBudget ?? f.memoryBudget)! } : {},
     };
   }
 

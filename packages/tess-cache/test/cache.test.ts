@@ -134,6 +134,11 @@ test('the key changes with the backend, every request option and the payload, an
   assert.equal(await cacheKey(info, { ...req, maxEdge: undefined, elementaryStretchCap: undefined,
     flipShape: undefined, memoryBudget: undefined }), k);
   assert.equal(await cacheKey(info, { ...req, target: TARGETS.analysis }), k);
+  // A memory budget the backend's init gave (TessellatorInfo.memoryBudget) keys as a request's; a request's wins.
+  const budgeted = await cacheKey(info, { ...req, memoryBudget: 2 ** 31 });
+  assert.equal(await cacheKey({ ...info, memoryBudget: 2 ** 31 }, req), budgeted);
+  assert.equal(await cacheKey({ ...info, memoryBudget: 2 ** 30 }, { ...req, memoryBudget: 2 ** 31 }), budgeted);
+  assert.notEqual(await cacheKey({ ...info, memoryBudget: 2 ** 30 }, req), budgeted);
   // A request without an edges' angle keys as one naming its default, half the faces' (edgeAngle).
   assert.equal(await cacheKey(info, { ...req, edgeAngularDeflection: req.angularDeflection / 2 }), k);
   // An analysis only for a backend that reads it (TessellatorInfo.readsAnalysis): ignored by another's, and a

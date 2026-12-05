@@ -1432,6 +1432,11 @@ test('memoryBudget: sphereGrid under a budget it passes has later faces\' caps l
   await u.init({ memoryBudget: budget });
   const fromInit = await u.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26 });
   assert.deepEqual(fromInit.indices, tight.indices);
+  // (In its info for a cache's key, init's; absent without one, the module's default.)
+  assert.equal(u.info.memoryBudget, budget);
+  assert.equal(t.info.memoryBudget, 0);
+  await u.init();
+  assert.equal('memoryBudget' in u.info, false);
   assert.equal(memoryCappedMessage([3, 9], [200_000, 200_000], [1_500, 0], 2 ** 31), '2 faces whose point cap was '
     + 'lowered to fit the part\'s memory budget (2.00 GiB, memoryBudget), refined only to it: #3 (1,500 triangles, '
     + 'not 200,000), #9 (0 triangles, not 200,000). Defeature them, mesh at a lower stretch cap, or raise the budget '
