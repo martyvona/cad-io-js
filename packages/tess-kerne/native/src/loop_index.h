@@ -67,14 +67,16 @@ public:
       stack.assign(1, 0);
       while (!stack.empty()) {
         const Node& N = nodes[stack.back()];
-        stack.pop_back();
+        stack.pop_back(), examined++;
         if (!meets(N.box, b)) continue;
         if (N.count) {
+          examined += N.count;
           for (uint32_t q = N.first; q < N.first + N.count; q++)
             if (meets(items[q].box, b) && at(items[q].p)) return true;
         } else stack.push_back(N.first), stack.push_back(N.first + 1);
       }
     }
+    examined += apart.size() + added.size();
     for (size_t p : apart)
       if (at(p)) return true;
     for (const Item& x : added)
@@ -109,6 +111,9 @@ public:
 
   /** The moves made so far. */
   uint64_t version() const { return moves; }
+
+  /** The tree's nodes and the segments' boxes the queries have looked at so far: what the index's pruning saves. */
+  uint64_t cost() const { return examined; }
 
 private:
   struct Item {
@@ -181,6 +186,7 @@ private:
   mutable std::vector<uint32_t> work;  // any's stack
   mutable std::vector<uint32_t> stamp;  // forEach's: a segment's last query
   mutable uint32_t epoch = 0;
+  mutable uint64_t examined = 0;
   uint64_t moves = 0;
 };
 
