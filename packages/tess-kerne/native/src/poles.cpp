@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <set>
+#include <unordered_map>
 
 namespace tesskerne {
 
@@ -430,19 +432,71 @@ std::vector<RingCut> ringCuts(const EdgeMesh& em, const PoleRing& ring) {
   return cuts;
 }
 
-void shareRings(const std::vector<const Surface*>& surfaces, std::vector<std::vector<PoleRing>>& rings, double tol) {
-  // Each pole's rings (face, index), by its point.
+std::vector<std::vector<std::pair<int, int>>> poleGroups(const std::vector<std::vector<PoleRing>>& rings, double tol) {
+  // Each group's first pole in a grid of cells 2 tol wide, so a pole within tol of it is in its cell or one beside,
+  // whatever the rounding of the quotients (tol, one cell wide, splits tol and -denorm_min two cells apart). A group
+  // the grid can't hold (a quotient not finite or past 2^52, which a cell index would overflow on) is loose, checked
+  // by every ring, as is every group by a ring the grid can't place: the first group within tol, whatever its place,
+  // as a scan of the groups in order finds it (a pole not a number joins the first).
   std::vector<std::vector<std::pair<int, int>>> groups;
   std::vector<Vec3> points;
+  struct Cell {
+    int64_t i, j, k;
+    bool operator==(const Cell&) const = default;
+  };
+  struct CellHash {
+    size_t operator()(const Cell& c) const {
+      uint64_t h = uint64_t(c.i) * 0x9E3779B97F4A7C15ull;
+      h ^= uint64_t(c.j) + 0x7F4A7C159E3779B9ull + (h << 6) + (h >> 2);
+      h ^= uint64_t(c.k) + 0x94D049BB133111EBull + (h << 6) + (h >> 2);
+      return size_t(h);
+    }
+  };
+  std::unordered_map<Cell, std::vector<int>, CellHash> grid;
+  std::vector<int> loose;
+  const double width = 2 * tol;
+    auto cellOf = [&](Vec3 p, Cell& c) {
+    const double q[3] = {p.x / width, p.y / width, p.z / width};
+    for (double v : q)
+      if (!(std::fabs(v) < 0x1p52)) return false;
+    c = {int64_t(std::floor(q[0])), int64_t(std::floor(q[1])), int64_t(std::floor(q[2]))};
+    return true;
+  };
   for (int f = 0; f < static_cast<int>(rings.size()); f++)
     for (int k = 0; k < static_cast<int>(rings[f].size()); k++) {
       const PoleRing& r = rings[f][k];
       if (r.kase == PoleRing::Case::outside) continue;
-      size_t g = 0;
-      while (g < points.size() && norm(points[g] - r.pole) > tol) g++;
-      if (g == points.size()) points.push_back(r.pole), groups.emplace_back();
+      const int none = static_cast<int>(points.size());
+      int g = none;
+      auto consider = [&](int c) {
+        if (c < g && !(norm(points[c] - r.pole) > tol)) g = c;
+      };
+      Cell c;
+      const bool placed = cellOf(r.pole, c);
+      if (placed) {
+        for (int64_t di = -1; di <= 1; di++)
+          for (int64_t dj = -1; dj <= 1; dj++)
+            for (int64_t dk = -1; dk <= 1; dk++) {
+              const auto it = grid.find({c.i + di, c.j + dj, c.k + dk});
+              if (it != grid.end())
+                for (int h : it->second) consider(h);
+            }
+        for (int h : loose) consider(h);
+      } else {
+        for (int h = 0; h < none && g == none; h++) consider(h);
+      }
+      if (g == none) {
+        points.push_back(r.pole), groups.emplace_back();
+        if (placed) grid[c].push_back(g);
+        else loose.push_back(g);
+      }
       groups[g].push_back({f, k});
     }
+  return groups;
+}
+
+void shareRings(const std::vector<const Surface*>& surfaces, std::vector<std::vector<PoleRing>>& rings, double tol) {
+  const std::vector<std::vector<std::pair<int, int>>> groups = poleGroups(rings, tol);
   for (const auto& group : groups) {
     double least = kInf;
     for (auto [f, k] : group) least = std::min(least, rings[f][k].wanted);

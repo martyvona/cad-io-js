@@ -3,12 +3,17 @@
 // leaving rejected; the triangles' indices kept. A hexagon's fan about its centre collapsed onto a corner, and not
 // where the centre is fixed, the link isn't two, a triangle would fold or a point has no (u, v). flipShape on the
 // same square and on a strip of them: flipped where `better` holds and nothing forbids it, the passes and the tail
-// ending it; its later passes against passes over every triangle on random grids.
+// ending it; its later passes against passes over every triangle on random grids. flipTurned, flipShape and
+// windingFaults against the same rules over a map of each side's triangles, on random soups of triangles (sides
+// with one, two and many) and on random grids.
 #include "../src/flip.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <numeric>
+#include <random>
 #include <set>
 #include <vector>
 
@@ -607,4 +612,291 @@ TEST_CASE("isNeedle: thinner than the floor, the normals agreeing, the facet aga
   CHECK(!isNeedle(p, one, 0.02));
   const Vec3 point[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
   CHECK(!isNeedle(point, n, 0.02));
+}
+
+namespace {
+
+// The rules as flip.h states them, each side's triangles in a std::map of lists: the reference for flip.cpp's
+// table of sides.
+int mapFlipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std::vector<int32_t>& rejected,
+  const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& turned,
+  const TrianglePredicate& accepted, const TrianglePredicate& barred) {
+  const size_t nt = T.size() / 3;
+  std::vector<size_t> candidates;
+  for (size_t t = 0; t < nt; t++)
+    if (turned(T[3 * t], T[3 * t + 1], T[3 * t + 2])) candidates.push_back(t);
+  if (candidates.empty()) return 0;
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  std::set<size_t> refused(rejected.begin(), rejected.end());
+  // Each edge's triangles.
+  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  for (size_t t = 0; t < nt; t++)
+    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+  auto usable = [&](size_t t) { return !barred(T[3 * t], T[3 * t + 1], T[3 * t + 2]); };
+  auto area2 = [&](int32_t a, int32_t b, int32_t c) {
+    const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  };
+  int flips = 0;
+  for (size_t t : candidates) {
+    const int32_t v[3] = {T[3 * t], T[3 * t + 1], T[3 * t + 2]};
+    // (Still turned: a flip before may have rewritten it.)
+    if (!usable(t) || !turned(v[0], v[1], v[2])) continue;
+    for (int k = 0; k < 3; k++) {
+      // The edge (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
+      const int32_t a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+      const auto e = key(a, b);
+      if (fixed.count(e)) continue;
+      auto it = by.find(e);
+      if (it == by.end() || it->second.size() != 2) continue;
+      const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+      if (!usable(u)) continue;
+      int32_t d = -1;
+      for (int j = 0; j < 3; j++)
+        if (T[3 * u + j] != a && T[3 * u + j] != b) d = T[3 * u + j];
+      if (d < 0 || by.count(key(c, d))) continue;
+      if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0)) continue;
+      if (turned(c, a, d) || turned(c, d, b) || !accepted(c, a, d) || !accepted(c, d, b)) continue;
+      for (const auto& old : {key(b, c), key(c, a)}) {
+        auto& w = by[old];
+        w.erase(std::remove(w.begin(), w.end(), t), w.end());
+      }
+      for (const auto& old : {key(b, d), key(d, a)}) {
+        auto& w = by[old];
+        w.erase(std::remove(w.begin(), w.end(), u), w.end());
+      }
+      by.erase(e);
+      T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
+      T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
+      for (const auto& now : {key(c, a), key(a, d), key(d, c)}) by[now].push_back(t);
+      for (const auto& now : {key(d, b), key(b, c)}) by[now].push_back(u);
+      by[key(c, d)].push_back(u);
+      if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
+      flips++;
+      break;
+    }
+  }
+  return flips;
+}
+
+int mapFlipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std::vector<int32_t>& rejected,
+  const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& barred, const FlipBetter& better,
+  int maxPasses, double tail, std::vector<int32_t>* flipped) {
+  const size_t nt = T.size() / 3;
+  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
+  std::set<size_t> refused(rejected.begin(), rejected.end());
+  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  for (size_t t = 0; t < nt; t++)
+    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+  auto area2 = [&](int32_t a, int32_t b, int32_t c) {
+    const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  };
+  std::vector<char> touched(nt, 0);
+  std::vector<size_t> visit(nt), changed;
+  for (size_t t = 0; t < nt; t++) visit[t] = t;
+  int flips = 0;
+  for (int pass = 0; pass < maxPasses; pass++) {
+    std::vector<char> done(nt, 0);
+    changed.clear();
+    int now = 0;
+    for (size_t t : visit) {
+      if (done[t]) continue;
+      for (int k = 0; k < 3; k++) {
+        // The side (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
+        const int32_t a = T[3 * t + k], b = T[3 * t + (k + 1) % 3], c = T[3 * t + (k + 2) % 3];
+        const auto e = key(a, b);
+        if (fixed.count(e)) continue;
+        auto it = by.find(e);
+        if (it == by.end() || it->second.size() != 2) continue;
+        const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+        if (done[u]) continue;
+        int32_t d = -1;
+        for (int j = 0; j < 3; j++)
+          if (T[3 * u + j] != a && T[3 * u + j] != b) d = T[3 * u + j];
+        // (The neighbour runs b -> a: the two wound alike.)
+        bool alike = false;
+        for (int j = 0; j < 3; j++) alike = alike || (T[3 * u + j] == b && T[3 * u + (j + 1) % 3] == a);
+        if (d < 0 || !alike || by.count(key(c, d))) continue;
+        if (barred(a, b, c) || barred(T[3 * u], T[3 * u + 1], T[3 * u + 2])) continue;
+        if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0) || !better(a, b, c, d)) continue;
+        for (const auto& old : {key(b, c), key(c, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), t), w.end());
+        }
+        for (const auto& old : {key(b, d), key(d, a)}) {
+          auto& w = by[old];
+          w.erase(std::remove(w.begin(), w.end(), u), w.end());
+        }
+        by.erase(e);
+        T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
+        T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
+        for (const auto& w : {key(c, a), key(a, d), key(d, c)}) by[w].push_back(t);
+        for (const auto& w : {key(d, b), key(b, c)}) by[w].push_back(u);
+        by[key(c, d)].push_back(u);
+        if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
+        done[t] = done[u] = touched[t] = touched[u] = 1;
+        changed.push_back(t), changed.push_back(u);
+        now++;
+        break;
+      }
+    }
+    flips += now;
+    if (now == 0 || now < tail * static_cast<double>(nt)) break;
+    // (The next pass: the triangles rewritten and their neighbours across each side, as the mesh now stands.)
+    std::vector<char> next(nt, 0);
+    for (size_t t : changed) {
+      next[t] = 1;
+      for (int k = 0; k < 3; k++) {
+        auto it = by.find(key(T[3 * t + k], T[3 * t + (k + 1) % 3]));
+        if (it != by.end())
+          for (size_t w : it->second) next[w] = 1;
+      }
+    }
+    visit.clear();
+    for (size_t t = 0; t < nt; t++)
+      if (next[t]) visit.push_back(t);
+  }
+  if (flipped)
+    for (size_t t = 0; t < nt; t++)
+      if (touched[t]) flipped->push_back(static_cast<int32_t>(t));
+  return flips;
+}
+
+int mapWindingFaults(const std::vector<int32_t>& T, const std::vector<int32_t>& weld) {
+  std::map<std::pair<int32_t, int32_t>, int> uses;
+  for (size_t t = 0; t + 2 < T.size(); t += 3) {
+    const int32_t a = weld[T[t]], b = weld[T[t + 1]], c = weld[T[t + 2]];
+    if (a == b || b == c || c == a) continue;
+    uses[{a, b}]++, uses[{b, c}]++, uses[{c, a}]++;
+  }
+  int faults = 0;
+  for (const auto& [e, n] : uses) {
+    if (e.first > e.second) continue;
+    auto back = uses.find({e.second, e.first});
+    const int m = back == uses.end() ? 0 : back->second;
+    faults += n >= 2 || m >= 2;
+  }
+  for (const auto& [e, n] : uses)
+    if (e.first > e.second && !uses.count({e.second, e.first})) faults += n >= 2;
+  return faults;
+}
+
+/**
+ * n triangles on p random points, counterclockwise, some sides shared by many (a soup; for a quarter of p, half its
+ * points' indices past 2^16), or a jittered grid's.
+ */
+std::vector<int32_t> soup(std::mt19937& rng, std::vector<Vec2>& uv, int p, int n, bool grid) {
+  std::uniform_real_distribution<double> unit(0, 1);
+  std::vector<int32_t> T;
+  uv.clear();
+  if (grid) {
+    for (int i = 0; i < p; i++)
+      for (int j = 0; j < p; j++) uv.push_back({i + 0.3 * unit(rng), j + 0.3 * unit(rng)});
+    for (int32_t i = 0; i + 1 < p; i++)
+      for (int32_t j = 0; j + 1 < p; j++) {
+        const int32_t a = i * p + j, b = a + p, c = b + 1, d = a + 1;
+        T.insert(T.end(), {a, b, c, a, c, d});
+      }
+    return T;
+  }
+  for (int i = 0; i < p; i++) uv.push_back({unit(rng), unit(rng)});
+  std::uniform_int_distribution<int32_t> pick(0, p - 1);
+  while (static_cast<int>(T.size()) < 3 * n) {
+    int32_t a = pick(rng), b = pick(rng), c = pick(rng);
+    const double s = (uv[b].x - uv[a].x) * (uv[c].y - uv[a].y) - (uv[b].y - uv[a].y) * (uv[c].x - uv[a].x);
+    if (a == b || b == c || c == a || s == 0) continue;
+    if (s < 0) std::swap(b, c);
+    T.insert(T.end(), {a, b, c});
+  }
+  if (p % 4 == 1) {
+    // (Half the points past 2^16, as a part's large faces have: sides' keys must tell (a, 2^16 + b) from (a + 1, b).)
+    std::vector<Vec2> wide(65536 + p, Vec2{0, 0});
+    auto at = [p](int32_t v) { return v < p / 2 ? v : 65536 + v - p / 2; };
+    for (int32_t v = 0; v < p; v++) wide[at(v)] = uv[v];
+    for (int32_t& v : T) v = at(v);
+    uv.swap(wide);
+  }
+  return T;
+}
+
+uint32_t mix(uint32_t h) {
+  h ^= h >> 16, h *= 0x7feb352d, h ^= h >> 15, h *= 0x846ca68b;
+  return h ^ (h >> 16);
+}
+
+}  // namespace
+
+TEST_CASE("flipTurned, flipShape and windingFaults: the triangles, flips, refusals and faults of the rules over a "
+  "map of each side's triangles, on random soups (sides with many triangles) and random grids") {
+  std::mt19937 rng(20261205);
+  int flips = 0, faults = 0, spilled = 0;
+  for (int trial = 0; trial < 3000; trial++) {
+    const bool grid = trial % 3 == 0;
+    std::vector<Vec2> uv;
+    const int p = grid ? 3 + trial % 17 : 4 + trial % 40, n = 1 + trial % 150;
+    const std::vector<int32_t> T0 = soup(rng, uv, p, n, grid);
+    const size_t nt = T0.size() / 3;
+    const uint32_t salt = rng();
+    auto h3 = [salt](int32_t a, int32_t b, int32_t c) {
+      return mix(salt ^ mix(uint32_t(a) * 73856093u ^ uint32_t(b) * 19349663u ^ uint32_t(c)));
+    };
+    // (Predicates by the corners as a set, as part.cpp's are; `better` by the four points, as flip.h asks.)
+    auto sorted3 = [h3](int32_t a, int32_t b, int32_t c) {
+      int32_t s[3] = {a, b, c};
+      std::sort(s, s + 3);
+      return h3(s[0], s[1], s[2]);
+    };
+    TrianglePredicate turned = [&](int32_t a, int32_t b, int32_t c) { return sorted3(a, b, c) % 3 == 0; };
+    TrianglePredicate accepted = [&](int32_t a, int32_t b, int32_t c) { return sorted3(a, b, c) % 5 != 0; };
+    TrianglePredicate barred = [&](int32_t a, int32_t b, int32_t c) { return sorted3(a, b, c) % 11 == 0; };
+    FlipBetter better = [&](int32_t a, int32_t b, int32_t c, int32_t d) {
+      return mix(h3(std::min(a, b), std::max(a, b), std::min(c, d)) ^ std::max(c, d)) % 4 != 0;
+    };
+    std::set<std::pair<int32_t, int32_t>> fixed;
+    std::vector<int32_t> rejected;
+    for (size_t t = 0; t < nt; t++) {
+      const int32_t a = T0[3 * t], b = T0[3 * t + 1];
+      if (h3(int32_t(t), 1, 2) % 7 == 0) fixed.insert({std::min(a, b), std::max(a, b)});
+      if (h3(int32_t(t), 3, 4) % 6 == 0) rejected.push_back(int32_t(t));
+    }
+    std::map<std::pair<int32_t, int32_t>, int> sides;
+    for (size_t t = 0; t < nt; t++)
+      for (int k = 0; k < 3; k++)
+        sides[{std::min(T0[3 * t + k], T0[3 * t + (k + 1) % 3]), std::max(T0[3 * t + k], T0[3 * t + (k + 1) % 3])}]++;
+    for (const auto& [e, m] : sides) spilled += m > 2;
+    {
+      std::vector<int32_t> A = T0, B = T0, ra = rejected, rb = rejected;
+      const int fa = flipTurned(uv, A, ra, fixed, turned, accepted, barred);
+      const int fb = mapFlipTurned(uv, B, rb, fixed, turned, accepted, barred);
+      CHECK_EQ(fa, fb);
+      CHECK(A == B);
+      CHECK(ra == rb);
+      flips += fa;
+    }
+    {
+      std::vector<int32_t> A = T0, B = T0, ra = rejected, rb = rejected, la, lb;
+      const int passes = 1 + trial % 8;
+      const double tail = trial % 4 == 0 ? 0.05 : 0;
+      const int fa = flipShape(uv, A, ra, fixed, barred, better, passes, tail, &la);
+      const int fb = mapFlipShape(uv, B, rb, fixed, barred, better, passes, tail, &lb);
+      CHECK_EQ(fa, fb);
+      CHECK(A == B);
+      CHECK(ra == rb);
+      CHECK(la == lb);
+      flips += fa;
+      std::vector<int32_t> weld(uv.size());
+      for (size_t i = 0; i < weld.size(); i++) weld[i] = int32_t(h3(int32_t(i), 5, 6) % (uv.size() / 2 + 1));
+      if (trial % 2) std::iota(weld.begin(), weld.end(), 0);
+      for (const std::vector<int32_t>* m : {&T0, static_cast<const std::vector<int32_t>*>(&A)}) {
+        const int w = windingFaults(*m, weld);
+        CHECK_EQ(w, mapWindingFaults(*m, weld));
+        faults += w;
+      }
+    }
+  }
+  // (The cases exercised: flips made, sides of more than two triangles, faults found.)
+  CHECK(flips > 10000);
+  CHECK(spilled > 1000);
+  CHECK(faults > 1000);
 }

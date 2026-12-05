@@ -379,7 +379,9 @@ constexpr int kInsertionKinds = 11;
 struct FaceMesh {
   /**
    * ok; or why the face has no mesh: unsupported (a surface kind cad-geom lacks, a face with no loops),
-   * invalidModel (a boundary that isn't a domain), or the boundary's or the mesher's own status.
+   * invalidModel (a boundary that isn't a domain), the boundary's or the mesher's own status, or noConvergence where
+   * its meshing threw (std::bad_alloc, out of memory, or another std::exception; the face not meshed again, the
+   * part's other faces meshed on).
    */
   Status status = Status::unsupported;
   /**

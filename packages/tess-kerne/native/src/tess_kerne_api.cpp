@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -357,12 +359,9 @@ void tc_set_analysis(const uint8_t* data, int size) {
   analysisSize = size > 0 ? static_cast<size_t>(size) : 0;
 }
 
-/**
- * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
- * `wantEdges`, its model edges as polylines too. 0, or -1 where the bytes aren't a model.
- */
-int tc_tessellate(const uint8_t* data, int size, double linear, double angular, double ox, double oy, double oz,
-  int wantEdges) {
+/** tc_tessellate's meshing, which may throw (std::bad_alloc). */
+static int tessellatePart(const uint8_t* data, int size, double linear, double angular, double ox, double oy,
+  double oz, int wantEdges) {
   result = {};
   // (The model's views need 8-byte alignment: a copy that has it.)
   std::vector<uint64_t> buf((static_cast<size_t>(size) + 7) / 8);
@@ -426,6 +425,16 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
       expected += b;
     }
   expected += "]";
+  // (The output's buffers at their sizes at once: grown by doubling they'd briefly need half again what they hold,
+  // beside every face's mesh.)
+  {
+    size_t points = 0, indices = 0;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& fm = pm.face(f);
+      if (fm.status == Status::ok && !fm.triangles.empty()) points += fm.points.size(), indices += fm.triangles.size();
+    }
+    result.positions.reserve(3 * points), result.normals.reserve(3 * points), result.indices.reserve(indices);
+  }
   const double tol = tols.part();
   for (int f = 0; f < m.faces(); f++) {
     const FaceMesh& fm = pm.face(f);
@@ -673,6 +682,39 @@ int tc_tessellate(const uint8_t* data, int size, double linear, double angular, 
     (countExpected ? ",\"expected\":" + expected : std::string()) +
     (opts.d.maxEdge > 0 ? ",\"maxEdge\":[" + num(opts.d.maxEdge) + "," + num(partLength) + "]" : std::string()) + "}";
   return 0;
+}
+
+/**
+ * Meshes the part in `data` (cad-brep's buffer, `size` bytes) at the deflections, positions minus (ox, oy, oz); with
+ * `wantEdges`, its model edges as polylines too. 0; or -1 with the diagnostics' "error": where the bytes aren't a
+ * model, or where the meshing threw past its faces' own catch (part.cpp's meshFace: out of memory in the rounds, the
+ * checks after them or this output's assembly), the part failed whole rather than the module left unusable.
+ */
+int tc_tessellate(const uint8_t* data, int size, double linear, double angular, double ox, double oy, double oz,
+  int wantEdges) {
+  try {
+    return tessellatePart(data, size, linear, angular, ox, oy, oz, wantEdges);
+  } catch (const std::exception& e) {
+    result = {};
+    char why[300];
+    if (dynamic_cast<const std::bad_alloc*>(&e)) {
+#ifdef __EMSCRIPTEN__
+      const double gib = static_cast<double>(__builtin_wasm_memory_size(0)) * 65536 / (1 << 30);
+      std::snprintf(why, sizeof why, "out of memory meshing the part (%.2f GiB of WebAssembly's 4 in use): mesh it "
+        "at a lower stretch cap, or defeature it", gib);
+#else
+      std::snprintf(why, sizeof why, "out of memory meshing the part: mesh it at a lower stretch cap, or defeature it");
+#endif
+    } else {
+      std::string what = e.what();
+      for (char& c : what)
+        if (c == '"' || c == '\\' || static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7e)
+          c = ' ';
+      std::snprintf(why, sizeof why, "the part's meshing stopped by an exception (%.200s)", what.c_str());
+    }
+    result.diag = std::string("{\"error\":\"") + why + "\"}";
+    return -1;
+  }
 }
 
 /**

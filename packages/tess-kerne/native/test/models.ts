@@ -903,9 +903,9 @@ export function bumpPatch(half = false): BrepBuilder {
  * poles raised by `rise`), and over [10, 20] x [0, 10] a sharp one (the poles of row i = 1, next to the shared edge,
  * raised by 3), curved up to that edge but not on it (a clamped cubic's second pole has no weight at its end), so
  * refinement splits the shared edge for the sharp face far past what the gentle one asks. Both on z = 0 along their
- * edges, faces up.
+ * edges, faces up. With `sharpFirst`, the sharp face is face 0.
  */
-export function bumpPair(rise = 0.1): BrepBuilder {
+export function bumpPair(rise = 0.1, sharpFirst = false): BrepBuilder {
   const b = new BrepBuilder();
   const patch = (x0: number, raised: (i: number, j: number) => number) => b.addSurface({ kind: 'bspline',
     uDegree: 3, vDegree: 3, uKnots: [0, 1, 2, 3, 4], vKnots: [0, 1, 2, 3, 4], uMultiplicities: [4, 1, 1, 1, 4],
@@ -925,17 +925,20 @@ export function bumpPair(rise = 0.1): BrepBuilder {
     direction: [(c[0]! - a[0]!) / 4, (c[1]! - a[1]!) / 4], magnitude: 0.4 });
   const e01 = edge(0, 1), e12 = edge(1, 2), e23 = edge(2, 3), e30 = edge(3, 0);
   const e14 = edge(1, 4), e45 = edge(4, 5), e52 = edge(5, 2);
-  const fa = b.addFace({ surface: sa, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
-    { edge: e01, orientation: 'forward', pcurve: pc([0, 0], [4, 0]) },
-    { edge: e12, orientation: 'forward', pcurve: pc([4, 0], [4, 4]) },
-    { edge: e23, orientation: 'forward', pcurve: pc([4, 4], [0, 4]) },
-    { edge: e30, orientation: 'forward', pcurve: pc([0, 4], [0, 0]) }] }] });
-  const fb = b.addFace({ surface: sb, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true, coedges: [
-    { edge: e14, orientation: 'forward', pcurve: pc([0, 0], [4, 0]) },
-    { edge: e45, orientation: 'forward', pcurve: pc([4, 0], [4, 4]) },
-    { edge: e52, orientation: 'forward', pcurve: pc([4, 4], [0, 4]) },
-    { edge: e12, orientation: 'reversed', pcurve: pc([0, 4], [0, 0]) }] }] });
-  const shell = b.addShell({ kind: 'open', faces: [{ face: fa, sense: true }, { face: fb, sense: true }] });
+  const gentle = () => b.addFace({ surface: sa, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [
+      { edge: e01, orientation: 'forward', pcurve: pc([0, 0], [4, 0]) },
+      { edge: e12, orientation: 'forward', pcurve: pc([4, 0], [4, 4]) },
+      { edge: e23, orientation: 'forward', pcurve: pc([4, 4], [0, 4]) },
+      { edge: e30, orientation: 'forward', pcurve: pc([0, 4], [0, 0]) }] }] });
+  const sharp = () => b.addFace({ surface: sb, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [
+      { edge: e14, orientation: 'forward', pcurve: pc([0, 0], [4, 0]) },
+      { edge: e45, orientation: 'forward', pcurve: pc([4, 0], [4, 4]) },
+      { edge: e52, orientation: 'forward', pcurve: pc([4, 4], [0, 4]) },
+      { edge: e12, orientation: 'reversed', pcurve: pc([0, 4], [0, 0]) }] }] });
+  const [f0, f1] = sharpFirst ? [sharp(), gentle()] : [gentle(), sharp()];
+  const shell = b.addShell({ kind: 'open', faces: [{ face: f0, sense: true }, { face: f1, sense: true }] });
   b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: shell, sense: true }] }) });
   return b;
 }
@@ -1754,6 +1757,19 @@ export function wholeTorus(): BrepBuilder {
   const v = b.addVertex({ point: [4, 0, 0] });
   sheet(b, b.addFace({ surface: b.addSurface({ kind: 'torus', position: AXIS, majorRadius: 3, minorRadius: 1 }),
     sameSense: true, loops: [{ kind: 'vertex', bound: 'outer', sense: true, vertex: v }] }));
+  return b;
+}
+
+/**
+ * n by n whole unit spheres with no loops (their natural extents), 3 apart on z = 0, each with its two poles: many
+ * poles on one part, none shared.
+ */
+export function sphereGrid(n = 12): BrepBuilder {
+  const b = new BrepBuilder();
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++)
+      sheet(b, b.addFace({ surface: b.addSurface({ kind: 'sphere', position: { ...AXIS, origin: [3 * i, 3 * j, 0] },
+        radius: 1 }), sameSense: true, loops: [] }));
   return b;
 }
 
@@ -3961,7 +3977,8 @@ export function underToleranceTriangles(): BrepBuilder {
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
-export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
+export const MODELS = { bsplineTrough: () => bsplineTrough(), sphereGrid: () => sphereGrid(),
+  curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
   lmp1FewerTurned, lmp1FewerLeft,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),
@@ -3998,7 +4015,7 @@ export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curv
   bsplineBallNoisyV: () => bsplineBall(3e-6, true), wholeTorus, wholeSphereVertex,
   bsplineApex: () => bsplineApex(), poleHole, smallHole, sBend, cuspEdge: () => cuspEdge(), nearCusp6,
   bumpPatch: () => bumpPatch(), halfBump: () => bumpPatch(true),
-  bumpPair: () => bumpPair(),
+  bumpPair: () => bumpPair(), bumpPairSharpFirst: () => bumpPair(0.1, true),
   sineSheet40: () => sineSheet(40), thinBand, tubeGapFaceTolerance, tubeGapUncertainty,
   tubeGapBySize, tubeGapOpen, torusOuterHalf, lanternBand: () => lanternBand(),
   lanternSliver: () => lanternBand(0.3), meridianHemisphereLoose, offPoleRest: () => offPoleRest(),
@@ -4013,7 +4030,8 @@ export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curv
   quarterDiscStraight: () => quarterDiscPatch(false), vanishingCornerPatch, seamPairPoleEdge, underToleranceCut,
   curlCut, pinchCut, looseEdgesCut, oneLooseEdgeCut, seamEdgePairCut, junctionCuspCut, junctionCuspReversed,
   junctionCuspFaceTolerance, looseFaceCut, crossingMendedLmp1, crossingMendedVw, lmp1Slivers, slitCut, poleLoopsCut,
-  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, widthStrip, widthCylinder, seamTurnOver,
+  spikeCut, ringCut, ringCutB, threadSteep, junctionCut, poleSeam, poleSeamB, poleVertex, widthStrip, widthCylinder,
+  seamTurnOver,
   seamTurnUnder, seamTurnClosingOver, seamTurnClosingUnder,
   spikePlane: () => spikePlane(), spikePlaneFar: () => spikePlane(0.02),
   spikePlaneLifted: () => spikePlane(0.005, 0.02), spikePlaneBlocked: () => spikePlane(0.005, 0, true),

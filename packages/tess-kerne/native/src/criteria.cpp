@@ -446,6 +446,11 @@ private:
     return it->second.st;
   }
   Status scaleNormal(Vec2 uv, Vec3& n, bool& folded) const override { return foldNormalAt(uv.x, uv.y, n, folded); }
+  void dropMemos() const override {
+    decltype(points_)().swap(points_);
+    decltype(normals_)().swap(normals_);
+    decltype(folded_)().swap(folded_);
+  }
 
   /** The boundary's own points by (u, v)'s bits (setBoundaryPoints). */
   std::unordered_map<std::pair<uint64_t, uint64_t>, Vec3, PairHash> boundary_;

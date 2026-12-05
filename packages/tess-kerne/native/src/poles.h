@@ -82,8 +82,14 @@ std::vector<PoleRing> facePoles(const cadgeom::Model& m, int f, const cadgeom::S
   const EdgeMesh& em, const SurfaceCriteria& criteria, double tol, double deflection, double angle, double maxEdge);
 
 /**
- * One reach per pole across the part's faces (poles within `tol` of one another are one): the least any face asks,
- * each face's radius again for it.
+ * The part's poles (rings not outside) as groups of (face, index), in face then ring order: each ring joins the first
+ * group made whose first pole is within `tol` of its own, else makes one. Found through a grid, not ring by group.
+ */
+std::vector<std::vector<std::pair<int, int>>> poleGroups(const std::vector<std::vector<PoleRing>>& rings, double tol);
+
+/**
+ * One reach per pole across the part's faces (poleGroups' groups): the least any face asks, each face's radius again
+ * for it.
  */
 void shareRings(const std::vector<const cadgeom::Surface*>& surfaces, std::vector<std::vector<PoleRing>>& rings,
   double tol);

@@ -9,6 +9,118 @@
 
 namespace tesskerne {
 
+namespace {
+
+/** A side's key: its two vertices, the smaller first, in either order. */
+uint64_t sideKey(int32_t a, int32_t b) {
+  return static_cast<uint64_t>(static_cast<uint32_t>(std::min(a, b))) << 32 | static_cast<uint32_t>(std::max(a, b));
+}
+
+/**
+ * Each side's triangles, in the order added: a map of lists by side, whose entries stay when emptied until erased, so
+ * a side once looked up or added counts as present. An open-addressing table of 16-byte slots (linear probing,
+ * deletion by backward shift): a face of millions of triangles would otherwise spend a tree node and a heap list on
+ * each side, which in WebAssembly's 4 GB is a part's meshing. A slot's list: n 0 as {-1, -1}, n 1 as {t, -1}, n 2 as
+ * {t, u}, more in `spill` (its index i as {-2 - i, 0}).
+ */
+class SideTriangles {
+ public:
+  explicit SideTriangles(size_t sides) { rehash(sides + sides / 2 + 16); }
+  /** Side k's slot, -1 where it has no entry. */
+  int64_t find(uint64_t k) const {
+    for (size_t i = home(k);; i = i + 1 == slots.size() ? 0 : i + 1) {
+      if (slots[i].key == k) return static_cast<int64_t>(i);
+      if (slots[i].key == kEmpty) return -1;
+    }
+  }
+  bool has(uint64_t k) const { return find(k) >= 0; }
+  size_t size(int64_t s) const {
+    const Slot& x = slots[s];
+    return x.a <= -2 ? spill[-2 - x.a].size() : x.a < 0 ? 0 : x.b < 0 ? 1 : 2;
+  }
+  size_t at(int64_t s, size_t j) const {
+    const Slot& x = slots[s];
+    return static_cast<size_t>(x.a <= -2 ? spill[-2 - x.a][j] : j ? x.b : x.a);
+  }
+  /** t appended to side k's list (an entry made where it has none). */
+  void push(uint64_t k, size_t t) {
+    Slot& x = slots[entry(k)];
+    const int32_t v = static_cast<int32_t>(t);
+    if (x.a <= -2) spill[-2 - x.a].push_back(v);
+    else if (x.a < 0) x.a = v;
+    else if (x.b < 0) x.b = v;
+    else {
+      spill.push_back({x.a, x.b, v});
+      x.a = -2 - static_cast<int32_t>(spill.size() - 1), x.b = 0;
+    }
+  }
+  /** Every t taken from side k's list (an entry made where it has none). */
+  void remove(uint64_t k, size_t t) {
+    Slot& x = slots[entry(k)];
+    const int32_t v = static_cast<int32_t>(t);
+    if (x.a <= -2) {
+      auto& w = spill[-2 - x.a];
+      w.erase(std::remove(w.begin(), w.end(), v), w.end());
+      return;
+    }
+    if (x.b == v) x.b = -1;
+    if (x.a == v) x.a = x.b, x.b = -1;
+  }
+  /** Side k's entry gone. */
+  void erase(uint64_t k) {
+    int64_t s = find(k);
+    if (s < 0) return;
+    if (slots[s].a <= -2) std::vector<int32_t>().swap(spill[-2 - slots[s].a]);
+    size_t i = static_cast<size_t>(s);
+    // (Backward shift: each later slot of the run moved into the hole unless its home lies cyclically in (i, j].)
+    for (size_t j = i;;) {
+      j = j + 1 == slots.size() ? 0 : j + 1;
+      if (slots[j].key == kEmpty) break;
+      const size_t h = home(slots[j].key);
+      if (i <= j ? (i < h && h <= j) : (i < h || h <= j)) continue;
+      slots[i] = slots[j], i = j;
+    }
+    slots[i] = Slot{};
+    used--;
+  }
+
+ private:
+  static constexpr uint64_t kEmpty = ~uint64_t{0};
+  struct Slot {
+    uint64_t key = kEmpty;
+    int32_t a = -1, b = -1;
+  };
+  std::vector<Slot> slots;
+  std::vector<std::vector<int32_t>> spill;
+  size_t used = 0;
+  size_t home(uint64_t k) const {
+    const uint64_t h = (k * 0x9E3779B97F4A7C15ull) >> 32;
+    return static_cast<size_t>((h * static_cast<uint64_t>(slots.size())) >> 32);
+  }
+  void rehash(size_t n) {
+    std::vector<Slot> old(std::max<size_t>(n, 16));
+    old.swap(slots);
+    for (const Slot& x : old)
+      if (x.key != kEmpty) {
+        size_t i = home(x.key);
+        while (slots[i].key != kEmpty) i = i + 1 == slots.size() ? 0 : i + 1;
+        slots[i] = x;
+      }
+  }
+  size_t entry(uint64_t k) {
+    int64_t s = find(k);
+    if (s >= 0) return static_cast<size_t>(s);
+    if (4 * (used + 1) > 3 * slots.size()) rehash(2 * slots.size());
+    size_t i = home(k);
+    while (slots[i].key != kEmpty) i = i + 1 == slots.size() ? 0 : i + 1;
+    slots[i].key = k;
+    used++;
+    return i;
+  }
+};
+
+}  // namespace
+
 int flipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std::vector<int32_t>& rejected,
   const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& turned,
   const TrianglePredicate& accepted, const TrianglePredicate& barred) {
@@ -17,12 +129,10 @@ int flipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, st
   for (size_t t = 0; t < nt; t++)
     if (turned(T[3 * t], T[3 * t + 1], T[3 * t + 2])) candidates.push_back(t);
   if (candidates.empty()) return 0;
-  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
   std::set<size_t> refused(rejected.begin(), rejected.end());
-  // Each edge's triangles.
-  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  SideTriangles by(3 * nt / 2);
   for (size_t t = 0; t < nt; t++)
-    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+    for (int k = 0; k < 3; k++) by.push(sideKey(T[3 * t + k], T[3 * t + (k + 1) % 3]), t);
   auto usable = [&](size_t t) { return !barred(T[3 * t], T[3 * t + 1], T[3 * t + 2]); };
   auto area2 = [&](int32_t a, int32_t b, int32_t c) {
     const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
@@ -36,32 +146,26 @@ int flipTurned(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, st
     for (int k = 0; k < 3; k++) {
       // The edge (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
       const int32_t a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
-      const auto e = key(a, b);
-      if (fixed.count(e)) continue;
-      auto it = by.find(e);
-      if (it == by.end() || it->second.size() != 2) continue;
-      const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+      const uint64_t e = sideKey(a, b);
+      if (fixed.count({std::min(a, b), std::max(a, b)})) continue;
+      const int64_t s = by.find(e);
+      if (s < 0 || by.size(s) != 2) continue;
+      const size_t u = by.at(s, 0) == t ? by.at(s, 1) : by.at(s, 0);
       if (!usable(u)) continue;
       int32_t d = -1;
       for (int j = 0; j < 3; j++)
         if (T[3 * u + j] != a && T[3 * u + j] != b) d = T[3 * u + j];
-      if (d < 0 || by.count(key(c, d))) continue;
+      if (d < 0 || by.has(sideKey(c, d))) continue;
       if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0)) continue;
       if (turned(c, a, d) || turned(c, d, b) || !accepted(c, a, d) || !accepted(c, d, b)) continue;
-      for (const auto& old : {key(b, c), key(c, a)}) {
-        auto& w = by[old];
-        w.erase(std::remove(w.begin(), w.end(), t), w.end());
-      }
-      for (const auto& old : {key(b, d), key(d, a)}) {
-        auto& w = by[old];
-        w.erase(std::remove(w.begin(), w.end(), u), w.end());
-      }
+      for (const uint64_t old : {sideKey(b, c), sideKey(c, a)}) by.remove(old, t);
+      for (const uint64_t old : {sideKey(b, d), sideKey(d, a)}) by.remove(old, u);
       by.erase(e);
       T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
       T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
-      for (const auto& now : {key(c, a), key(a, d), key(d, c)}) by[now].push_back(t);
-      for (const auto& now : {key(d, b), key(b, c)}) by[now].push_back(u);
-      by[key(c, d)].push_back(u);
+      for (const uint64_t now : {sideKey(c, a), sideKey(a, d), sideKey(d, c)}) by.push(now, t);
+      for (const uint64_t now : {sideKey(d, b), sideKey(b, c)}) by.push(now, u);
+      by.push(sideKey(c, d), u);
       if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
       flips++;
       break;
@@ -74,11 +178,10 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
   const std::set<std::pair<int32_t, int32_t>>& fixed, const TrianglePredicate& barred, const FlipBetter& better,
   int maxPasses, double tail, std::vector<int32_t>* flipped) {
   const size_t nt = T.size() / 3;
-  auto key = [](int32_t a, int32_t b) { return std::pair<int32_t, int32_t>{std::min(a, b), std::max(a, b)}; };
   std::set<size_t> refused(rejected.begin(), rejected.end());
-  std::map<std::pair<int32_t, int32_t>, std::vector<size_t>> by;
+  SideTriangles by(3 * nt / 2);
   for (size_t t = 0; t < nt; t++)
-    for (int k = 0; k < 3; k++) by[key(T[3 * t + k], T[3 * t + (k + 1) % 3])].push_back(t);
+    for (int k = 0; k < 3; k++) by.push(sideKey(T[3 * t + k], T[3 * t + (k + 1) % 3]), t);
   auto area2 = [&](int32_t a, int32_t b, int32_t c) {
     const cadgeom::Vec2 p = uv[a], q = uv[b], r = uv[c];
     return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
@@ -96,11 +199,11 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
       for (int k = 0; k < 3; k++) {
         // The side (a, b), c opposite; the neighbour (b, a, d) across it: (a, b) becomes (c, d).
         const int32_t a = T[3 * t + k], b = T[3 * t + (k + 1) % 3], c = T[3 * t + (k + 2) % 3];
-        const auto e = key(a, b);
-        if (fixed.count(e)) continue;
-        auto it = by.find(e);
-        if (it == by.end() || it->second.size() != 2) continue;
-        const size_t u = it->second[0] == t ? it->second[1] : it->second[0];
+        const uint64_t e = sideKey(a, b);
+        if (fixed.count({std::min(a, b), std::max(a, b)})) continue;
+        const int64_t s = by.find(e);
+        if (s < 0 || by.size(s) != 2) continue;
+        const size_t u = by.at(s, 0) == t ? by.at(s, 1) : by.at(s, 0);
         if (done[u]) continue;
         int32_t d = -1;
         for (int j = 0; j < 3; j++)
@@ -108,23 +211,17 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
         // (The neighbour runs b -> a: the two wound alike.)
         bool alike = false;
         for (int j = 0; j < 3; j++) alike = alike || (T[3 * u + j] == b && T[3 * u + (j + 1) % 3] == a);
-        if (d < 0 || !alike || by.count(key(c, d))) continue;
+        if (d < 0 || !alike || by.has(sideKey(c, d))) continue;
         if (barred(a, b, c) || barred(T[3 * u], T[3 * u + 1], T[3 * u + 2])) continue;
         if (!(area2(c, a, d) > 0) || !(area2(c, d, b) > 0) || !better(a, b, c, d)) continue;
-        for (const auto& old : {key(b, c), key(c, a)}) {
-          auto& w = by[old];
-          w.erase(std::remove(w.begin(), w.end(), t), w.end());
-        }
-        for (const auto& old : {key(b, d), key(d, a)}) {
-          auto& w = by[old];
-          w.erase(std::remove(w.begin(), w.end(), u), w.end());
-        }
+        for (const uint64_t old : {sideKey(b, c), sideKey(c, a)}) by.remove(old, t);
+        for (const uint64_t old : {sideKey(b, d), sideKey(d, a)}) by.remove(old, u);
         by.erase(e);
         T[3 * t] = c, T[3 * t + 1] = a, T[3 * t + 2] = d;
         T[3 * u] = c, T[3 * u + 1] = d, T[3 * u + 2] = b;
-        for (const auto& w : {key(c, a), key(a, d), key(d, c)}) by[w].push_back(t);
-        for (const auto& w : {key(d, b), key(b, c)}) by[w].push_back(u);
-        by[key(c, d)].push_back(u);
+        for (const uint64_t w : {sideKey(c, a), sideKey(a, d), sideKey(d, c)}) by.push(w, t);
+        for (const uint64_t w : {sideKey(d, b), sideKey(b, c)}) by.push(w, u);
+        by.push(sideKey(c, d), u);
         if (refused.erase(t) + refused.erase(u)) rejected.assign(refused.begin(), refused.end());
         done[t] = done[u] = touched[t] = touched[u] = 1;
         changed.push_back(t), changed.push_back(u);
@@ -139,9 +236,9 @@ int flipShape(const std::vector<cadgeom::Vec2>& uv, std::vector<int32_t>& T, std
     for (size_t t : changed) {
       next[t] = 1;
       for (int k = 0; k < 3; k++) {
-        auto it = by.find(key(T[3 * t + k], T[3 * t + (k + 1) % 3]));
-        if (it != by.end())
-          for (size_t w : it->second) next[w] = 1;
+        const int64_t s = by.find(sideKey(T[3 * t + k], T[3 * t + (k + 1) % 3]));
+        if (s >= 0)
+          for (size_t j = 0; j < by.size(s); j++) next[by.at(s, j)] = 1;
       }
     }
     visit.clear();
@@ -246,21 +343,32 @@ bool collapseVertex(const UvOf& uv, std::vector<int32_t>& T, int32_t C, int32_t 
 }
 
 int windingFaults(const std::vector<int32_t>& T, const std::vector<int32_t>& weld) {
-  std::map<std::pair<int32_t, int32_t>, int> uses;
+  // (Each directed side's uses as runs of a sorted list: a face of millions of triangles in a few bytes each.)
+  auto side = [](int32_t a, int32_t b) {
+    const uint32_t x = static_cast<uint32_t>(a) ^ 0x80000000u, y = static_cast<uint32_t>(b) ^ 0x80000000u;
+    return static_cast<uint64_t>(x) << 32 | y;
+  };
+  std::vector<uint64_t> uses;
+  uses.reserve(T.size());
   for (size_t t = 0; t + 2 < T.size(); t += 3) {
     const int32_t a = weld[T[t]], b = weld[T[t + 1]], c = weld[T[t + 2]];
     if (a == b || b == c || c == a) continue;
-    uses[{a, b}]++, uses[{b, c}]++, uses[{c, a}]++;
+    uses.push_back(side(a, b)), uses.push_back(side(b, c)), uses.push_back(side(c, a));
   }
+  std::sort(uses.begin(), uses.end());
+  auto count = [&](uint64_t k) {
+    auto r = std::equal_range(uses.begin(), uses.end(), k);
+    return static_cast<int>(r.second - r.first);
+  };
   int faults = 0;
-  for (const auto& [e, n] : uses) {
-    if (e.first > e.second) continue;
-    auto back = uses.find({e.second, e.first});
-    const int m = back == uses.end() ? 0 : back->second;
-    faults += n >= 2 || m >= 2;
+  for (size_t i = 0, j; i < uses.size(); i = j) {
+    for (j = i; j < uses.size() && uses[j] == uses[i]; j++) {}
+    const int n = static_cast<int>(j - i);
+    const uint64_t back = uses[i] << 32 | uses[i] >> 32;
+    // (A side a < b counted with its reverse's uses; a > b only where its reverse is never used.)
+    if (uses[i] >> 32 <= (uses[i] & 0xffffffffu)) faults += n >= 2 || count(back) >= 2;
+    else if (!count(back)) faults += n >= 2;
   }
-  for (const auto& [e, n] : uses)
-    if (e.first > e.second && !uses.count({e.second, e.first})) faults += n >= 2;
   return faults;
 }
 
