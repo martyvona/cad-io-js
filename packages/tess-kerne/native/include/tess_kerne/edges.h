@@ -302,6 +302,16 @@ struct RingCut {
 };
 
 /**
+ * Where EdgeMesh::split puts an edge's new samples, as (span, parameter) in the order of t (its samples' parameters,
+ * at least 2, increasing or decreasing; span i from t[i] to t[i + 1], a parameter at a sample in the span after it,
+ * the last span's end in the last span). `add`, the parameters asked for: one within a tenth of its span of the
+ * last kept in the same span dropped. `exact`: each kept, but one at another's parameter; with any, an added one is
+ * also dropped within a tenth of its span of an exact one in the same span. Exposed for its tests.
+ */
+std::vector<std::pair<size_t, double>> splitPlaces(const std::vector<double>& t, std::vector<double> add,
+  std::vector<double> exact);
+
+/**
  * A model's edges sampled (all at construction), and its faces' boundaries from them. The model must outlive it.
  * Problems are statuses per edge, coedge and face, never throws: an edge with no curve (p-curves only) is sampled
  * through its first use's p-curve on that face's surface, the bound then that of the composition; an edge with no
