@@ -22,7 +22,7 @@ tess-kerne meshes one part at a time. A request (cad-scene's `TessellationReques
 
 ### Its place among kerne's packages
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   imp["an importer (step-import, ...)<br/>a cad-brep model per part"] --> heal["cad-heal (optional)<br/>the healed model and its analysis"]
   imp --> ts
@@ -38,13 +38,15 @@ flowchart TD
   oracle --> res
   fb -->|"faces in error, parts failed"| smlib["the fallback: kerne-smlib<br/>(or kerne-occt)"]
   res --> fb
-```
+</script>
+
+![Its place among kerne's packages](diagrams/its-place-among-kerne-s-packages.svg)
 
 How the layers around it compose (the cache's key, the pool's limits, the fallback's judge) is in cad-scene's README (`tessellateScene`, the fallback) and tess-workers' and tess-cache's; how meshes are judged and chosen is cad-scene's ("Its part in triage", below).
 
 ### How a part is meshed
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   m["the part's model (and analysis)"] --> s["surfaces as they close in fact;<br/>poles and their rings, one reach per pole"]
   s --> e["edges sampled once in 3D, by derivative bounds;<br/>each use placed in its face's (u, v)"]
@@ -58,7 +60,9 @@ flowchart TD
   ab --> rep["repairs: turned triangles flipped or collapsed;<br/>needles collapsed"]
   rep --> j["checks: point cap, deviation, edges off the surface,<br/>facing, folded fans -> ok, kept with a defect, or failed"]
   j --> out["output: float32 minus the origin, surface normals,<br/>edges, loose curves and points, diagnostics"]
-```
+</script>
+
+![How a part is meshed](diagrams/how-a-part-is-meshed.svg)
 
 1. **Surfaces and poles.** Each face's surface is taken as it closes in fact (a direction whose opposite sides meet within the tolerance is periodic, a side collapsed within it a pole line). Each pole (a sphere's pole, a cone's apex, a B-spline's collapsed row) gets a ring at one reach shared by every face that reaches it (`native/src/poles.cpp`). Inside the ring the face is fans to the pole, made outside the 2D mesher; the ring is a fixed boundary for the mesher.
 2. **Edges, once.** Every model edge is sampled once in 3D (`edges.h`) and every face using it gets the same samples in its (u, v), so faces meshed apart meet exactly. The spacing is guaranteed rather than sampled: over each span the curve's derivative bounds hold the chord within the linear deflection, its tangent's turn within the edges' angle (by default half the faces': cad-scene's `profiles.ts`) and its length within what the face's triangles beside it need. A use's (u, v) comes from the source's p-curve, else from a projection of the edge's curve onto the surface, else from inversion of each sample. A face whose loops wind round a period gets a cut (a pseudo-edge); a face with no loops is its surface's natural extent where that closes (a whole sphere or torus); a face whose loops are all holes is its surface's natural extent less them.

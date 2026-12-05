@@ -78,7 +78,7 @@ Each name below is exported by the package; the sections after say what each doe
 
 The types are in `src/scene.ts`. A scene is a tree of **components** (product and assembly definitions), each stored once and placed by any number of **occurrences**; the leaves are **part references**, each placing a **part**, which holds geometry. Materials, layers and overrides are tables the rest refer to by index.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   scene["Scene (millimetres)"] --> roots["roots: Occurrence[]"]
   scene --> rootParts["rootParts: PartRef[]"]
@@ -94,7 +94,9 @@ flowchart TD
   parts --> brep["brep: Brep<br/>model (cad-brep), analysis"]
   parts --> lods["lods: Lod[]<br/>a Mesh each, finest first"]
   parts --> measures["measures: by face id"]
-```
+</script>
+
+![The scene model](diagrams/the-scene-model.svg)
 
 ### Units and frames
 
@@ -326,6 +328,27 @@ STEP's parts get their B-rep models (and source levels where the file has AP242 
 
 ### Reading
 
+<script type="text/x-mermaid">
+flowchart TD
+  step["file.stp or .stpZ"] --> si["step-import, through step-parser:<br/>scanned, bound to its schema,<br/>products and placements read"]
+  si --> heal["healed (cad-heal)"]
+  heal --> scene
+  gltf["file.glb, .gltf and .bin"] --> gi["gltf-import: glTF-Transform,<br/>Draco, meshopt decoded"]
+  json["file.json (three.js)"] --> ti["threejs-import"]
+  gi & ti --> tree["a neutral tree:<br/>TreeNode, TreeMesh"]
+  tmf["file.3mf"] --> mi["3mf-import: zip and XML<br/>read in pieces"]
+  mi -- "our extras" --> tree
+  mi -- "other files" --> scene
+  tree --> sft["sceneFromTree"]
+  sft --> scene["the scene"]
+</script>
+
+![Reading](diagrams/reading.svg)
+
+- **STEP** (`step-import`, through `step-parser`'s layers: the bytes scanned once into an index, bound to the `FILE_SCHEMA`'s dictionary, then products, occurrences and placements, units, styles, layers and properties read) builds the scene directly: components placed by occurrences, parts (one per shape representation, each with its B-rep model, the geometry and topology parsed into one buffer, and an origin), materials resolved from styles, layers, overrides, names and properties; then it heals the parts' models (cad-heal, on by default). Its parts have no meshes until they're tessellated, but where the file has AP242 tessellated geometry, a level from it.
+- **glTF and three.js JSON** are read into a neutral tree of nodes, meshes and materials, which `sceneFromTree` makes the scene from (below). **3MF** already separates definitions (mesh and components objects) from uses (components and build items), so `3mf-import` builds the scene from them directly, a mesh object a part and a components object a component; only our own files with extras go through `sceneFromTree`, which rebuilds the tree they were written from.
+- **The mesh formats' parts** get their meshes as a level from the file (`from: 'source'`, with the deflections it was made at where our extras say) and no B-rep, so there is nothing to tessellate; our extras also bring back each part's unit, its faces' measures (so its faces are judged as they were) and the model's bounding sphere. Consumers treat them as they treat a STEP part once it's meshed. A file read, written and read again keeps its tree, and its top nodes their frames, however many times it goes round ([Placements and transforms](#placements-and-transforms)); `corpus_checks/roundtrip_corpus.ts` takes every corpus file from STEP through each exported form and back, and finds every one drawn the same.
+
 Every importer builds its scene, then runs the same passes in this order, so every file reads alike: `leafParts` (leaf products as placed parts, also in our files written before them), `rigidPlacements` (with `keepMeasures` for the mesh formats: our extras' measures are of the parts as placed already), `dropEmptyAssemblies`, `dropSourceDegenerate` (unless `dropDegenerate: false`) and `boundScene`. Textures aren't supported: warned of and ignored. Fixes for imperfect input are made here and in `tessellateScene`, each with a diagnostic and an opt-out, never in an exporter, so every consumer of the scene gets them.
 
 **Importing a tree (`sceneFromTree`).** glTF and three.js JSON (and our 3MF files with extras, through their `kerne:tree`) are read into a neutral tree (`TreeNode`, `TreeMesh`, `TreeMaterial`), and `sceneFromTree(tree, { frame })` makes the scene from it, `frame` taking the root's frame to millimetres and Z up (default `MM_Z_UP`: metres and Y up).
@@ -342,7 +365,10 @@ Every importer builds its scene, then runs the same passes in this order, so eve
 
 ### Writing (`exportView`)
 
+`exportView` computes once what every format needs, and each exporter then only writes its format, in chunks, so a model's output never has to fit in one string.
+
 - **The export view:** `exportView(scene, opts)` is what the glTF, three.js and 3MF writers take beside the scene (`exportStep` takes the scene alone). It chooses each part's level with `chooseLod` at `opts`' deflections (and `target`), resolves each placed part's materials into looks (instances whose resolved materials are equal share one, their triangles grouped by material), and keeps the tree with local transforms; `edges` and `curves` keep B-rep edges, curves and points (default false). `pruneView` (called by each exporter) leaves out nodes with nothing to draw (hidden parts left out count as nothing); the writers' `keepEmpty` keeps them (refused for 3MF).
+- **A placed part's transform** as exporters write it (the mesh's node or item transform): the part reference's transform (from the part's coordinates to its component's, both millimetres) times a translation by the mesh's origin. A mesh's positions are stored minus a point near the part (`Mesh.origin`), so that `Float32` keeps its precision for parts modelled far from their coordinate system's origin; adding the origin back in the transform, in double precision, puts the vertices where the part's coordinates have them.
 - **The unit written** (`unit` in every exporter's options, millimetres per unit; `LENGTH_UNITS`): STEP and 3MF default to `Scene.sourceUnit`, else millimetres (STEP snaps one within 1e-9 of a unit it names, so a file's 25.400000000000002 is written as INCH; 3MF takes only its six units: micron, millimetre, centimetre, inch, foot, metre); glTF and three.js to metres, their convention, any other written by scaling the top nodes' turn, which other readers take for metres all the same (our extras say it as `fileUnit`, so ours read it back as written).
 - **File metadata:** `sceneJson` never writes the file's own as `container`, so a chain of conversions keeps the original. Exporters write the standard fields (`standardMetadata`) with or without extras, the rest only with them. Our own `kerne:` metadata isn't kept as the file's.
 - **Extras** are off by default in every exporter (`extras`): glTF `extras`, three.js `userData`, 3MF `kerne:` metadata. They carry source ids, properties, component indices, `closed`, measures, the level's settings, placements, bounds, the source's unit, and the unit written where it isn't the format's (`fileUnit`); `measures.ts` writes and reads the parts' (`partExtras`, `measuresJson`, `levelJson`, `placementJson`, `boundsJson`, `sceneJson`).
@@ -362,6 +388,27 @@ Lost in every mesh format: the B-rep model (the chosen level's mesh is written, 
 ## Backends: the Tessellator interface
 
 A kernel backend works on one part at a time: the interface is per part, the part's B-rep model its payload. Tessellation is the only kernel operation today (`src/tessellator.ts`); the interface is to grow with the others (healing runs through cad-heal's own jobs for now). tess-kerne (`@ncotb/tess-kerne`), kerne-smlib and kerne-occt implement it; tess-workers runs any of them in a pool of workers with a timeout, tess-cache in front of one keeps its results, and `FallbackTessellator` combines two.
+
+### The stack: fallback, cache, pool and backend
+
+<script type="text/x-mermaid">
+flowchart TD
+  ts["tessellateScene"] -->|"a request per brep part"| fb["FallbackTessellator<br/>(optional)"]
+  fb -->|"the primary, then the fallback<br/>if the primary's result fails"| cache["CachedTessellator<br/>(tess-cache), one per backend"]
+  cache -->|miss| pool["WorkerTessellator<br/>(tess-workers)"]
+  pool --> backend["KerneTessellator, SmlibTessellator<br/>or OcctTessellator, in each worker"]
+  backend --> result["TessellationResult"]
+</script>
+
+![The stack: fallback, cache, pool and backend](diagrams/the-stack-fallback-cache-pool-and-backend.svg)
+
+Each layer is itself a `Tessellator`, so they compose, and each can be used alone (a backend on the main thread, a pool without a cache). A backend that reads STEP (OCCT's STEP route) goes behind step-export's `StepTessellator`, between the cache and the pool, which writes the model as STEP.
+
+- **The cache** (tess-cache's `CachedTessellator`) keys each result by a SHA-256 of the backend's name and version (with its module's hash and the STEP writer's version), the request and the payload (the model); its stores are memory, a directory (Node) or IndexedDB (browsers), within a maximum size by GreedyDual-Size-Frequency (0 turns it off), compressed; failures are cached, timeouts not.
+- **The worker pool** (tess-workers' `WorkerTessellator`) runs one request per worker (`worker_threads` or Web Workers), terminates a worker whose request runs over the time limit, and replaces a worker after a trap or above 256 MiB; results' buffers are transferred, not copied.
+- **The fallback** ([below](#the-fallback-fallbacktessellator)) judges the primary's result, joined, and asks the fallback for the part, or for its faces the primary meshes wrongly, where it fails.
+
+How each backend works: [tess-kerne](https://github.com/ncotb/kerne/blob/main/packages/tess-kerne/README.md), [kerne-occt](https://github.com/ncotb/kerne/blob/main/packages/kerne-occt/README.md#how-it-works), [kerne-smlib](https://github.com/ncotb/kerne/blob/main/packages/kerne-smlib/README.md#how-it-works).
 
 ### `Tessellator` and `TessellatorInfo`
 
@@ -524,7 +571,7 @@ Rendering is for interactive viewing (the viewer's default), collision meshes an
 
 ### Choosing a mesh
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   p["the primary's result (tess-kerne by default):<br/>joined, filled, oriented, its records classed under the target"] --> fail{"the part failed<br/>(an error, no triangles)?"}
   fail -->|"yes"| whole["the fallback's whole result,<br/>where it has triangles"]
@@ -536,7 +583,9 @@ flowchart TD
   compose --> wh["tessellateScene: a face in error under the target withheld<br/>(no triangles), each bad face a diagnostic"]
   keep --> wh
   whole --> wh
-```
+</script>
+
+![Choosing a mesh](diagrams/choosing-a-mesh.svg)
 
 Only the faces the trigger names choose between the two meshes; a face merely warned of under rendering or manufacturing keeps the primary's. The fallback's whole mesh is never taken where the primary has one. Without a target, `FallbackTessellator` uses the rules before targets (`judgeResult`, `compareVerdicts`: [The fallback](#the-fallback-fallbacktessellator)), which the corpus checks still use.
 

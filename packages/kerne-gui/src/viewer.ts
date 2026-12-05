@@ -89,6 +89,8 @@ export interface ModelInfo {
   meshing?: Meshing;
   /** The meshing settings it was meshed with (the controls' may have changed since, until Mesh again). */
   meshedWith?: MeshedWith;
+  /** Its load's (or last Mesh again's) summary, once it's done (ui.ts: load-summary.ts). */
+  summary?: string;
 }
 
 /** The meshing settings that decide a model's meshes. */
@@ -294,6 +296,8 @@ export class Viewer {
   private alertsStale = true;
   /** Where the mouse is over the view, no button down (client pixels); undefined elsewhere. */
   private hoverAt?: { x: number; y: number };
+  /** Where a mouse (or pen) last was over the view, pressed or not (client pixels); undefined once it leaves. */
+  private mouseAt?: { x: number; y: number };
   /** What the pointer was last found over (a key: hoverKey), so onHover is told of changes only. */
   private hovered = '';
   private hoverQueued = false;
@@ -551,6 +555,13 @@ export class Viewer {
     });
     canvas.addEventListener('pointerdown', () => this.leaveHover());
     canvas.addEventListener('pointerleave', () => this.leaveHover());
+    // Where the mouse is, for centreUnderMouse (c): not touch, whose finger isn't over anything once lifted.
+    for (const type of ['pointermove', 'pointerdown'] as const) {
+      canvas.addEventListener(type, (e) => {
+        this.mouseAt = e.pointerType === 'touch' ? undefined : { x: e.clientX, y: e.clientY };
+      });
+    }
+    canvas.addEventListener('pointerleave', () => { this.mouseAt = undefined; });
     // Where each zoom gesture begins (zoomAt): a run of wheel (or touchpad) events, a middle-button drag, two fingers
     // down (their midpoint).
     canvas.addEventListener('wheel', (e) => {
@@ -618,12 +629,19 @@ export class Viewer {
   }
 
   /**
-   * The width zoom all and zoom selected fit in: the view less what the controls cover at its right (setCovered),
-   * unless that would leave less than half of it (phones, where they cover most of it).
+   * The width zoom all and zoom selected fit in: the view less what the tree panel covers at its left (setCovered: on
+   * narrow screens it lies over the view; elsewhere the view starts beside it), unless that would leave less than half
+   * of it. The controls at the right aren't left out: fits use the width up to the window's edge.
    */
   private freeWidth(): number {
     const w = Math.max(1, this.container.clientWidth);
     return w - this.covered >= w / 2 ? w - this.covered : w;
+  }
+
+  /** The free width's centre, in CSS pixels from the view's left. */
+  private freeCentre(): number {
+    const w = Math.max(1, this.container.clientWidth), free = this.freeWidth();
+    return w - free + free / 2;
   }
 
   /** The aspect ratio fits use: the free width's (freeWidth). */
@@ -631,7 +649,7 @@ export class Viewer {
     return this.freeWidth() / Math.max(1, this.container.clientHeight);
   }
 
-  /** The CSS pixels at the view's right that the controls cover, however folded: fits leave them out. */
+  /** The CSS pixels at the view's left that the tree panel covers: fits leave them out. */
   setCovered(px: number): void {
     if (px === this.covered) return;
     this.covered = px;
@@ -639,15 +657,15 @@ export class Viewer {
   }
 
   /**
-   * The projection shifted: by half what the controls cover, so the camera's axis (where the orbit centre is drawn) is
-   * at the free width's centre and a fitted model sits centred beside them; and by the pan, in the view's plane
+   * The projection shifted: by half what the tree panel covers, so the camera's axis (where the orbit centre is drawn)
+   * is at the free width's centre and a fitted model sits centred beside it; and by the pan, in the view's plane
    * (panning slides the view, the orbit centre staying where it is on the model). Again before each frame and pick, as
    * the pan is in millimetres and the zoom changes how many pixels that is.
    */
   private shift(): void {
     const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     const mmPerPixel = (this.camera.top - this.camera.bottom) / this.camera.zoom / h;
-    const x = (w - this.freeWidth()) / 2 - this.pan.x / mmPerPixel, y = this.pan.y / mmPerPixel;
+    const x = w / 2 - this.freeCentre() - this.pan.x / mmPerPixel, y = this.pan.y / mmPerPixel;
     const v = this.camera.view;
     if (x === 0 && y === 0) {
       if (v?.enabled) this.camera.clearViewOffset();
@@ -687,7 +705,7 @@ export class Viewer {
     // centre, in pixels: right and up) with them, about the anchor.
     const k = c.zoom / before, panPx = this.pan.clone().divideScalar(mmBefore);
     const r = this.renderer.domElement.getBoundingClientRect();
-    const anchor = a ? new THREE.Vector2(a.x - (r.left + this.freeWidth() / 2), -(a.y - (r.top + r.height / 2)))
+    const anchor = a ? new THREE.Vector2(a.x - (r.left + this.freeCentre()), -(a.y - (r.top + r.height / 2)))
       : panPx.clone();
     this.pan.copy(anchor.addScaledVector(panPx.sub(anchor), k)).multiplyScalar(mmBefore / k);
     c.updateProjectionMatrix();
@@ -700,7 +718,7 @@ export class Viewer {
    * is: the nearest of what's drawn along it (hitsAlong; first midway between the nearest and the farthest), or with
    * nothing there, the orbit centre left where it is.
    */
-  centreAt(clientX: number, clientY: number): void {
+  centreAt(clientX: number, clientY: number): boolean {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height * 2 - 1));
     this.display.updateWorldMatrix(true, true);
@@ -709,6 +727,20 @@ export class Viewer {
     const { hits } = hitsAlong(this.camera, this.display, ndc, this.pixelSize(), this.clipped,
       (q) => this.sections.capHits(q));
     if (hits.length) this.orbitAbout(hits[0]!.point);
+    return hits.length > 0;
+  }
+
+  /**
+   * The orbit centre onto the nearest of what's drawn under the mouse (centreAt), the view as it is, nothing selected
+   * or zoomed (the c key: a click selects, a right-click or a trackpad's long press opens the menu, and a middle
+   * button may be missing). Told to the controls' `end` listeners (the recorder's camera event), as a drag's end is.
+   * False with the mouse elsewhere, over the gnomon, or nothing drawn there.
+   */
+  centreUnderMouse(): boolean {
+    const at = this.mouseAt;
+    if (!at || this.gnomonTarget(at.x, at.y) || !this.centreAt(at.x, at.y)) return false;
+    this.controls.dispatchEvent({ type: 'end' });
+    return true;
   }
 
   /**
@@ -725,7 +757,7 @@ export class Viewer {
     this.controls.target.copy(point);
     this.camera.position.copy(point).add(back);
     const mmPerPixel = this.pixelSize();
-    this.pan.set((x - (r.left + this.freeWidth() / 2)) * mmPerPixel, -(y - (r.top + r.height / 2)) * mmPerPixel);
+    this.pan.set((x - (r.left + this.freeCentre())) * mmPerPixel, -(y - (r.top + r.height / 2)) * mmPerPixel);
     this.shift();
     this.redraw();
   }

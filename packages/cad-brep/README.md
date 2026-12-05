@@ -16,7 +16,7 @@ ES modules only; Node 24.6 or later, or a browser through a bundler (Vite with [
 
 Every part of a kerne scene ([`@ncotb/cad-scene`](https://github.com/ncotb/kerne/blob/main/packages/cad-scene/README.md)) that has exact geometry holds it as a **B-rep model**: one `ArrayBuffer` of typed-array tables, parsed from the source file at import (STEP today, by [`step-import`](https://github.com/ncotb/kerne/tree/main/packages/step-import)), format-neutral, and the one thing every consumer reads: the tessellation backends ([tess-kerne](https://github.com/ncotb/kerne/tree/main/packages/tess-kerne), [kerne-occt](https://github.com/ncotb/kerne/tree/main/packages/kerne-occt), [kerne-smlib](https://github.com/ncotb/kerne/tree/main/packages/kerne-smlib)), healing ([cad-heal](https://github.com/ncotb/kerne/tree/main/packages/cad-heal)), exact measures ([cad-oracle](https://github.com/ncotb/kerne/tree/main/packages/cad-oracle)), interrogation ([cad-geom](https://github.com/ncotb/kerne/tree/main/packages/cad-geom)) and the STEP writer ([step-export](https://github.com/ncotb/kerne/tree/main/packages/step-export)). Nothing in it refers to the file it came from.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   item["item: the part's roots"] --> body["body: solid, sheet or wire"]
   item --> loose["loose curve, surface, face or point"]
@@ -31,7 +31,9 @@ flowchart TD
   face --> surface["surface"]
   edge --> curve["curve (3D)"]
   coedge --> pcurve["curve (2D, in the surface's u, v)"]
-```
+</script>
+
+![The model in brief](diagrams/the-model-in-brief.svg)
 
 - **Topology:** a body (solid, sheet or wire) has shells (or a wire's edges); a shell uses faces; a face lies on a surface, bounded by loops; a loop is a ring of coedges (or a single vertex); a coedge is one face's use of an edge, carrying the edge's curve in the face's (u, v) (its p-curve); an edge is a piece of a 3D curve between two vertices. Faces, edges and vertices are shared: two faces meeting along an edge use the same edge row, once each way.
 - **Geometry** is ISO 10303-42's (STEP's geometry): lines, conics, B-splines, polylines, trimmed, composite and offset curves; planes, cylinders, cones, spheres, tori, B-splines, extrusions, revolutions, offset and rectangular trimmed surfaces, and the two swept surfaces. Each is parameterized exactly as Part 42 defines it, angles in radians, lengths in millimetres.

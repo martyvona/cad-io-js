@@ -20,7 +20,7 @@ This README is the package's documentation for its users: what healing is for, e
 
 Files carry defects their CAD systems tolerate: p-curves off their edges or missing, tolerances smaller than the gaps they cover, stray B-spline poles, edges running within their tolerance of each other, vertices standing for two points, loops left open at a pole, shells facing into their material. Healing is a pass on each part's B-rep model (cad-brep's format) that makes a healed model and puts it in the scene in place of the imported one, so every consumer (the tessellators, cad-oracle's measures, the exporters, later B-rep operations) sees the same repairs. Each fix has its diagnostic and its opt-out; healing off leaves every model exactly as imported. What healing derived, and the source's values it replaced, go in the model's analysis buffer, so a healed model can be healed again with other options as if from its source.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   CLI["kerne-cli: stepconv"] --> SI["step-import: importStep"]
   GUI["kerne-gui: load, heal again"] --> SI
@@ -35,7 +35,9 @@ flowchart TD
   BR --> SC["cad-scene: Part.brep.model, .analysis"]
   SC --> TS["tessellateScene: tess-kerne, kerne-smlib, kerne-occt; judging reads the analysis"]
   SC --> EX["exporters: STEP, glTF, three.js, 3MF"]
-```
+</script>
+
+![What healing is for](diagrams/what-healing-is-for.svg)
 
 ## When it runs
 
@@ -48,7 +50,7 @@ flowchart TD
 
 `healPart` runs the fixes turned on in this order (`HEAL_FIXES` lists them in the analysis's bit order, which isn't the run order):
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   IN["model, options, its analysis if healed before"] --> BACK{"healed before?"}
   BACK -->|"same fixes, fit, HEAL_VERSION"| SAME["given back as it is, nothing said"]
@@ -65,7 +67,9 @@ flowchart TD
   OS --> LS["looseSide"]
   LS --> JM["every face measured as judging measures it"]
   JM --> AN["the analysis written; healed model, analysis, diagnostics returned"]
-```
+</script>
+
+![The pass](diagrams/the-pass.svg)
 
 Steps whose fix is off are skipped; the analysis and the judging measures are written whenever any fix runs.
 

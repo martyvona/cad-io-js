@@ -19,7 +19,7 @@ The rules cad-oracle is built by, each with its main alternative and why it lost
 
 All three integrate by Green's theorem in the surface's (u, v): the integral of F du dv over the face is $\oint H\,du$ with $\partial H/\partial v = -F$, F the area element $\lVert S_u \times S_v \rVert$ or an integrand of the point and the area vector. They differ in H and in where the boundary comes from; areas (`area_*.cpp`, `free.cpp`) and other integrands (`integral.cpp`) differ only in F.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   L["the face's loops"] --> P["each loop piece in (u, v), unwrapped by whole periods, gaps along pole rows run straight"]
   P --> CUT["cut at the p-curve's breaks, a projection's pieces, the edge curve's breaks, the surface's outer knot rows"]
@@ -32,7 +32,9 @@ flowchart TD
   HS --> SUM
   HF --> SUM
   SUM --> MOD["reduced modulo the whole surface where the result is known so"]
-```
+</script>
+
+![The engines](diagrams/the-engines.svg)
 
 - **Closed forms** (`closed.h`, `area_closed.cpp`: planes, cylinders, cones, spheres, tori). Each edge's 3D curve between its vertices' parameters (the face API's `cg_edge_params`), each point mapped to (u, v) by the surface's closed-form inverse, du/dt by the chain rule, so u is never unwrapped and a loop winding the axis needs nothing. Each point is taken to its nearest point on the surface: on a cone, the nearer of the two generators in its half-plane, not the point at its height, which moves an off-surface point by up to tan of the semi-angle times its distance, which no bound counts (one corpus face was 3 % under OCCT's and SMLib's measure until this). H is zero at a cone's apex and at the sphere's pole each edge comes nearer (near a pole u' is rounding over the squared distance from the axis, which only H zero there keeps integrable); the jump at the other pole is ambiguous by 2 pi, so a sphere's result is reduced modulo the whole sphere by the area's. A torus's v is unwrapped along each loop on its own, so a loop winding u can sit a turn of v off the others, and the result is reduced modulo the whole torus likewise, never flagged `orientation` for it (a face was flagged on the wrong half, and healing then turned it, making its shell cross itself). A plane's frame is moved to the face's first edge point, so a small face far from its plane's origin doesn't cancel in H.
 - **Extrusions and revolutions** (`swept.h`, `area_swept.cpp`): H closed in the profile (an extrusion's area element is independent of v, a revolution's of u); the boundary the face API's loops. v0, where H is zero, is on a pole where there is one, so a run along that pole row (ambiguous by a turn) adds nothing; with a second pole the ambiguity is a multiple of the whole surface, reduced by the area's. A revolution's pole where a line profile crosses its axis is found here in closed form, since cad-geom lists none there.

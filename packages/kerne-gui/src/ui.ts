@@ -14,7 +14,9 @@ import { applyCustomBackground, applyTheme, customBackground, hexColour, onSyste
   VIEW_BACKGROUNDS } from './theme.ts';
 import { askUrl, showBusy, showDialog } from './dialog.ts';
 import { formatIds, modelIds, nodesWithIds, parseIds, partsWithFaces, stepIdsOf } from './step-ids.ts';
-import { count, faceCausesOf, itemDiagnostics, problemCounts, showProblems, targetWarning } from './problems.ts';
+import { count, faceCausesOf, itemDiagnostics, ofKind, problemCounts, showProblems, targetWarning }
+  from './problems.ts';
+import { loadSummary } from './load-summary.ts';
 import { AXES, DEFAULT_SECTIONS, type SectionSettings } from './section.ts';
 import { highlightForNode, highlightForPick, Highlighter, instancesOf, nodeForPick, nodesAlong, piecesOf, sphereOf,
   type PickLevel } from './selection.ts';
@@ -190,17 +192,23 @@ export type UiEvent =
 
 /** How long the status line, and the details while nothing is selected, stay after they last changed. */
 const HIDE_AFTER = 5000;
+/** A status line longer than this many characters stays twice as long (a load's summary takes a while to read). */
+const LONG_STATUS = 80;
 
 /**
  * Shows an element again (fading it out after HIDE_AFTER with no change, by its `faded` class, unless `stay`): call it
- * whenever its content changes.
+ * whenever its content changes. `long`: a text longer than that, as it is when the time is up (the call may come
+ * before the text is set), stays HIDE_AFTER more.
  */
-function autoHide(el: HTMLElement): (stay?: boolean) => void {
+function autoHide(el: HTMLElement, long = Infinity): (stay?: boolean) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return (stay = false) => {
     clearTimeout(timer);
     el.classList.remove('faded');
-    timer = stay ? undefined : setTimeout(() => el.classList.add('faded'), HIDE_AFTER);
+    timer = stay ? undefined : setTimeout(() => {
+      if ((el.textContent ?? '').length > long) timer = setTimeout(() => el.classList.add('faded'), HIDE_AFTER);
+      else el.classList.add('faded');
+    }, HIDE_AFTER);
   };
 }
 
@@ -259,17 +267,20 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     badge.classList.toggle('ready', s.ready);
   });
   onReactivated(documentActivity(), () => void updates.check());
-  // What the controls cover of the view's right, however folded (the panel's width is the same): zoom all and zoom
-  // selected fit beside them (Viewer.setCovered).
+  // What the tree panel covers of the view's left (on narrow screens it lies over the view; elsewhere the view starts
+  // at its edge, past its 1-pixel border): zoom all and zoom selected fit between it and the window's right edge, the
+  // controls not left out (Viewer.setCovered).
+  const side = document.getElementById('side');
   const covered = () => {
-    const v = viewer.renderer.domElement.getBoundingClientRect(), g = gui.domElement.getBoundingClientRect();
-    viewer.setCovered(g.width > 0 && g.left < v.right ? v.right - Math.max(g.left, v.left) : 0);
+    const v = viewer.renderer.domElement.getBoundingClientRect(), t = side?.getBoundingClientRect();
+    const over = t && !document.body.classList.contains('tree-closed') ? Math.min(t.right, v.right) - v.left : 0;
+    viewer.setCovered(over > 1 ? Math.round(over) : 0);
   };
-  new ResizeObserver(covered).observe(gui.domElement);
+  if (side) new ResizeObserver(covered).observe(side);
   new ResizeObserver(covered).observe(viewer.renderer.domElement);
   // Where events go (ui.onEvent), usable before `ui` exists (say is called while the controls are being built).
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
-  const statusShown = autoHide(status);
+  const statusShown = autoHide(status, LONG_STATUS);
   // Opens under way (a load, Mesh again): the status line stays while there are any (meshing can go quiet for longer
   // than HIDE_AFTER on one slow part), with a spinner (its `busy` class), fading only after the last ends: a plain one
   // while the file is read, healing's while healing is under way, meshing's while meshing is (its `healing` and
@@ -428,7 +439,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     return showAbout(m && s ? { rows: [['File', m.name + author],
       ['Objects', `${s.objects.toLocaleString()} (${s.meshes.toLocaleString()} meshes)`],
       ['Triangles', s.triangles.toLocaleString()]], properties: m.properties, stretched: m.stretched,
-    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing) } : undefined,
+    problems: () => void showProblems(m.name, m.diagnostics ?? [], undefined, m.meshing, m.summary) } : undefined,
     updates, () => void loadDemo(), () => ui.reload ? ui.reload() : location.reload(),
     () => void showClientInfo(clientInfo(viewer.renderer, viewer.device)));
   };
@@ -552,10 +563,16 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       fitPlanes();
       const s = viewer.stats()!;
       const m = viewer.model!;
-      // (Nothing said of meshing for a model with nothing to mesh: a glTF's, a STEP file's tessellated geometry.)
-      const parts = m.parts?.total ? `; ${m.parts.done - m.parts.failed} of ${m.parts.total} parts meshed` +
-        (m.parts.failed ? `, ${m.parts.failed} failed` : '') : '';
-      const problems = problemCounts(m.diagnostics ?? []);
+      // The summary (load-summary.ts; nothing of meshing for a model with nothing to mesh: a glTF's, a STEP file's
+      // tessellated geometry), kept for the problems dialog.
+      const diagnostics = m.diagnostics ?? [];
+      const problems = problemCounts(diagnostics);
+      const w = m.meshedWith;
+      m.summary = loadSummary({ ms: performance.now() - t, triangles: s.triangles,
+        ...(m.parts ? { parts: { total: m.parts.total, failed: m.parts.failed } } : {}),
+        ...(m.meshing ? { meshing: m.meshing } : {}), ...(w ? { profile: w.profile } : {}),
+        ...(w?.target ? { target: w.target } : {}),
+        errors: ofKind(diagnostics, 'error').length, warnings: ofKind(diagnostics, 'warning').length });
       const errors = (m.diagnostics ?? []).some((d) => d.severity === 'error');
       const counts = [];
       if (lost.overrides.length) {
@@ -563,13 +580,13 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       }
       if (lost.selected.length) counts.push(`${lost.selected.length} selected`);
       const notRestored = counts.length ? `; ${counts.join(' and ')} not found again` : '';
-      say(`${src.name}: ${((performance.now() - t) / 1000).toFixed(1)} s${parts}` +
-        (problems ? `; ${problems} (details from the About box)` : '') + notRestored + changed, !!changed);
+      say(`${src.name}: ${m.summary}` + (problems ? ' (details from the About box)' : '') + notRestored + changed,
+        !!changed);
       // Then the modals, one after another: the problems dialog by itself for errors only (warnings are only counted
       // here, and listed from About), what Mesh again didn't find again, and why it loaded the file again.
       const modals: (() => Promise<void>)[] = [];
       if (errors && problemsDialog) {
-        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing));
+        modals.push(() => showProblems(src.name, m.diagnostics ?? [], undefined, m.meshing, m.summary));
       }
       if (notRestored) modals.push(() => notice(`${src.name}: not found again`, 'Meshed again, these weren\'t found '
         + 'in the new meshes (such as the faces of a part that failed this time), so they were let go:',
@@ -820,15 +837,10 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const look = viewer.render;
   // (The selection's colour is the Highlighter's, made below.)
   let recolour = () => {};
-  // A row under the mouse (the tree's, Pick...'s list's) and the list's cursor's row in the highlight's colour (its
-  // node alerted in it too: Viewer.nodeAlerts), their text dark or light to stand out on it.
+  // A row under the mouse (the tree's, Pick...'s list's) and the list's cursor's row outlined in the highlight's
+  // colour (the cursor's node alerted in it too: Viewer.nodeAlerts).
   const rowColours = (el: HTMLElement) => {
-    for (const [name, colour] of [['hovered', look.highlightColor], ['alert', look.highlightColor]] as const) {
-      const c = parseInt(colour.slice(1), 16);
-      const luma = 0.299 * (c >> 16) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
-      el.style.setProperty(`--row-${name}`, colour);
-      el.style.setProperty(`--row-${name}-fg`, luma > 140 ? '#111' : '#fff');
-    }
+    for (const name of ['hovered', 'alert']) el.style.setProperty(`--row-${name}`, look.highlightColor);
   };
   const hoverColours = () => rowColours(treeElement);
   hoverColours();
@@ -1037,8 +1049,9 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   let hoveredNode: number | undefined;
   /** Pick...'s list, while it's open (pick-list.ts). */
   let pickListShown: { redraw(): void } | undefined;
-  // Reveal selected's name as the reveals now are (set once the Selection folder is made).
-  let nameReveal = () => {};
+  // Reveal selected's name as the reveals now are, and the controls that act on the selection enabled only while
+  // something is selected (set once the Selection folder is made).
+  let selectionControls = () => {};
   // (Fat edges made again when its overlays change: a selected edge's are drawn fat too.)
   const highlighter = new Highlighter(() => viewer.fatEdges.invalidate());
   // (The caps of a part tinted as its faces are.)
@@ -1100,6 +1113,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     // (Pick...'s list, if open, drawing the selection as the tree does.)
     pickListShown?.redraw();
     zoomSelected.enable(selected.length > 0);
+    selectionControls();
     highlight();
     describe();
   };
@@ -1175,13 +1189,14 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       ...(pick ? [{ label: 'Pick...', divider: true, action: pick }] : []),
       { label: 'Select parent', divider: !pick, action: () => ui.selectParent(targets) },
       { label: 'Select children', action: () => ui.selectChildren(targets) },
-      { label: 'Select none', action: selectNone },
+      // (Those acting on the selection greyed while nothing is selected, as their buttons are; Exit reveal not.)
+      { label: 'Select none', disabled: !selected.length, action: selectNone },
       { label: 'Select all', action: () => ui.selectAll() },
-      { label: 'Invert selection', action: () => ui.invertSelection() },
+      { label: 'Invert selection', disabled: !selected.length, action: () => ui.invertSelection() },
       { label: 'Select by ID...', action: () => void selectById() },
-      { label: 'Hide selected', action: () => press(hideControl) },
-      { label: 'Show selected', action: () => press(showControl) },
-      { label: revealName(), action: () => press(revealControl) },
+      { label: 'Hide selected', disabled: !selected.length, action: () => press(hideControl) },
+      { label: 'Show selected', disabled: !selected.length, action: () => press(showControl) },
+      { label: revealName(), disabled: !selected.length && !nodes.revealing, action: () => press(revealControl) },
       ...(errors + warnings ? [{ label: `${count(errors, 'Error')}, ${count(warnings, 'Warning')}...`,
         divider: true, action: () => void showProblems(name, mine, nodes.nodes[id]!.face ? name
           : `${name} and everything in it`) }] : []),
@@ -1226,7 +1241,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
       anchorTree();
     } else resetPlanes();
     if (!narrow && !tree.closedByHand && !tree.open) instant(() => openControl?.setValue(true));
-    nameReveal();
+    selectionControls();
     describe();
   };
   let detailControl: { updateDisplay(): unknown; setValue(v: boolean): unknown } | undefined;
@@ -1296,6 +1311,8 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
         buttons: [{ label: 'OK', value: 'ok', primary: true }] });
       return;
     }
+    // (The highlight the menu's press left on its node, in the view and the tree, goes: the list's rows highlight.)
+    cursorOff();
     pickListShown = showPickList({ model: nodes, ids, selected: () => selected, multi: () => selection.multi,
       style: rowColours,
       onSelect: (s) => {
@@ -1401,7 +1418,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     highlighter.clear();
     change(panel.model);
     viewer.appearanceChanged();
-    nameReveal();
+    selectionControls();
     panel.redraw();
     highlight();
     describe();
@@ -1610,32 +1627,44 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   selFolder.add(selection, 'multi').name('Multi-select');
   selFolder.add(selection, 'instances').name('All instances').onChange(highlight);
   selFolder.add(selection, 'details').name('Selected details').onChange(describe);
-  selFolder.add({ parent: () => ui.selectParent() }, 'parent').name('Select parent');
-  selFolder.add({ children: () => ui.selectChildren() }, 'children').name('Select children');
+  const parentControl = selFolder.add({ parent: () => ui.selectParent() }, 'parent').name('Select parent');
+  const childrenControl = selFolder.add({ children: () => ui.selectChildren() }, 'children').name('Select children');
   const noneControl = selFolder.add({ none: selectNone }, 'none').name('Select none');
   selFolder.add(ui, 'selectAll').name('Select all');
-  selFolder.add(ui, 'invertSelection').name('Invert selection');
+  const invertControl = selFolder.add(ui, 'invertSelection').name('Invert selection');
   selFolder.add({ byId: selectById }, 'byId').name('Select by ID...');
   const hideControl = selFolder.add(ui, 'hideSelected').name('Hide selected');
   const showControl = selFolder.add(ui, 'showSelected').name('Show selected');
   const revealControl = selFolder.add(ui, 'revealSelected').name('Reveal selected');
   // Reveal selected, or Exit reveal while anything is revealed (the name recorded as pressed); its key's hint kept.
   const revealName = () => viewer.nodes?.revealing ? 'Exit reveal' : 'Reveal selected';
-  nameReveal = () => {
+  const nameReveal = () => {
     const name = revealName();
     if (revealControl._name === name) return;
     const key = revealControl.$name.querySelector('.cv-key');
     revealControl.name(name);
     if (key) revealControl.$name.append(key);
   };
-  selFolder.add(ui, 'hideOthers').name('Hide others');
-  selFolder.add(ui, 'showOthers').name('Show others');
+  const hideOthersControl = selFolder.add(ui, 'hideOthers').name('Hide others');
+  const showOthersControl = selFolder.add(ui, 'showOthers').name('Show others');
   const showAllControl = selFolder.add(ui, 'showAll').name('Show all');
   // Transparency: the selection at this opacity, or back to the file's (folded, as every folder starts).
   const transparent = selFolder.addFolder('Transparency');
   transparent.add(transparency, 'opacity', 0.05, 1, 0.05).name('Opacity');
-  transparent.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make').name('Make transparent');
-  transparent.add({ restore: () => ui.setOpacity(undefined) }, 'restore').name('Restore opacity');
+  const makeControl = transparent.add({ make: () => ui.setOpacity(transparency.opacity) }, 'make')
+    .name('Make transparent');
+  const restoreControl = transparent.add({ restore: () => ui.setOpacity(undefined) }, 'restore')
+    .name('Restore opacity');
+  // Greyed while nothing is selected: each would do nothing (Invert selection would select all, as Select all does).
+  // Exit reveal, Reveal selected's name while anything is revealed, stays enabled.
+  selectionControls = () => {
+    nameReveal();
+    const any = selected.length > 0;
+    for (const c of [parentControl, childrenControl, noneControl, invertControl, hideControl, showControl,
+      hideOthersControl, showOthersControl, makeControl, restoreControl]) c.enable(any);
+    revealControl.enable(any || !!viewer.nodes?.revealing);
+  };
+  selectionControls();
   openControl = treeFolder.add(tree, 'open').name('Show the tree').onChange((open: boolean) => {
     setOpen(open);
     if (!open && viewer.nodes) tree.closedByHand = true;
@@ -1701,6 +1730,7 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     else if (s.type === 'tree') set(openControl!, !tree.open);
     else if (s.type === 'selectNone') press(noneControl);
     else if (s.type === 'reveal') press(revealControl);
+    else if (s.type === 'centre') viewer.centreUnderMouse();
     else if (s.type === 'detail') {
       // Faces, edges, curves and vertices picked, shown in the tree and drawn; or parts, and neither.
       const on = selection.level !== 'detail';

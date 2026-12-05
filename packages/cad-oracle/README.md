@@ -26,7 +26,7 @@ cad-oracle measures a part's B-rep model (cad-brep's buffer, millimetres) by int
 
 It is C++ on cad-geom's interrogation core (compiled in, not called across modules), with a TypeScript layer over its WebAssembly module. It shares cad-geom with tess-kerne but never tess-kerne's code: a check that shares the code under test is blind to its bugs.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   brep["cad-brep: the part's model buffer (and its analysis buffer)"] --> oracle
   geom["cad-geom: evaluation, inversion, projection, the face API (libcadgeom.a, compiled in)"] --> oracle
@@ -37,7 +37,9 @@ flowchart TD
   oracle --> heal["cad-heal: measures kept in the analysis, shellVolumes, RayShellSide, nesting (orientShells)"]
   oracle --> checks["corpus checks: oracle_corpus, classify_corpus, heal_effect"]
   tk["tess-kerne: its projections of bare coedges"] -.->|"OracleOptions.projections"| oracle
-```
+</script>
+
+![What it is](diagrams/what-it-is.svg)
 
 ## Usage
 
@@ -140,7 +142,7 @@ Every measure is an **`Estimate`** `{ value, error, status }`: `error` an a post
 
 ## How a face's area is computed
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   F["face(f)"] --> K{"surface kind"}
   K -->|"plane, cylinder, cone, sphere, torus"| C["closed engine (closed.h, area_closed.cpp): Green's theorem, H closed form, edges' 3D curves mapped by the closed-form inverse"]
@@ -156,7 +158,9 @@ flowchart TD
   M --> FL["floor: error at least 1e-7 of the value (kFaceRelFloor)"]
   FL --> B["boundary: p-curve deviations and vertex gaps x edge lengths, added to the error"]
   B --> T["trusted(m, relative)"]
-```
+</script>
+
+![How a face's area is computed](diagrams/how-a-face-s-area-is-computed.svg)
 
 All three engines integrate the area element over the face by Green's theorem in the surface's (u, v): the area is the loop integral $\oint H\,du$ with $\partial H / \partial v = -\lVert S_u \times S_v \rVert$, so a face integral becomes one integral along its boundary.
 
