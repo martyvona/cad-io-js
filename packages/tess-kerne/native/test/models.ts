@@ -504,6 +504,32 @@ export function doubledStrip(): BrepBuilder {
 }
 
 /**
+ * A quadratic B-spline arc (poles (1, 0), (1, 1), (0, 1) in x and z) swept `length` along y: a free-form sheet curved
+ * across (radius about 1) and straight along, which a size metric stretches along y; bounded by the two arcs and the
+ * two lines joining their ends. Its face's id 7.
+ */
+export function bsplineTrough(length = 40): BrepBuilder {
+  const b = new BrepBuilder();
+  const arc = [[1, 0], [1, 1], [0, 1]];
+  const s = b.addSurface({ kind: 'bspline', uDegree: 2, vDegree: 1, uKnots: [0, 1], vKnots: [0, 1],
+    uMultiplicities: [3, 3], vMultiplicities: [2, 2], poles: arc.map(([x, z]) => [[x!, 0, z!], [x!, length, z!]]),
+    uClosed: false, vClosed: false, selfIntersect: false, form: 'unspecified' });
+  const at = (y: number) => b.addCurve({ kind: 'bspline', degree: 2, knots: [0, 1], multiplicities: [3, 3],
+    poles: arc.map(([x, z]) => [x!, y, z!]), closed: false, selfIntersect: false, form: 'unspecified' });
+  const c = [[1, 0, 0], [0, 0, 1], [0, length, 1], [1, length, 0]];
+  const v = c.map((point) => b.addVertex({ point }));
+  const line = (k: number, l: number) => b.addEdge({ curve: b.addCurve({ kind: 'line', point: c[k]!,
+    direction: [0, 1, 2].map((x) => c[l]![x]! - c[k]![x]!), magnitude: 1 }), start: v[k]!, end: v[l]!,
+  sameSense: true, range: [0, 1] });
+  const e0 = b.addEdge({ curve: at(0), start: v[0]!, end: v[1]!, sameSense: true, range: [0, 1] });
+  const e2 = b.addEdge({ curve: at(length), start: v[3]!, end: v[2]!, sameSense: true, range: [0, 1] });
+  sheet(b, b.addFace({ id: 7, surface: s, sameSense: true, loops: [{ kind: 'edge', bound: 'outer', sense: true,
+    coedges: [{ edge: e0, orientation: 'forward' }, { edge: line(1, 2), orientation: 'forward' },
+      { edge: e2, orientation: 'reversed' }, { edge: line(3, 0), orientation: 'forward' }] }] }));
+  return b;
+}
+
+/**
  * A flat bilinear B-spline patch over [0, 1]^2 on z = 0 under an uncertainty of 0.01, a square loop from u = 0.2 to
  * 0.8 whose top edge, a polyline 0.001 past v = 1 (its feet clamped onto that side), steps back along it: 0.8, 0.52,
  * 0.53 (0.0005 further out), 0.54, 0.5, 0.2 in u (LMP1 #1054461's edge #543108, its curve wandering along it).
@@ -3935,7 +3961,7 @@ export function underToleranceTriangles(): BrepBuilder {
 /** distortedStrip 0.013 wide, #125217's widest. */
 export const distortedNarrow = (): BrepBuilder => distortedStrip(0.013);
 
-export const MODELS = { curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
+export const MODELS = { bsplineTrough: () => bsplineTrough(), curvedNarrow, curvedNarrowFlat, distortedNarrow, smallTorusPatch, lmp1NeedleOrder,
   lmp1FewerTurned, lmp1FewerLeft,
   longBand, longSweep, torusOuterBand, longPlate, luneAcrossSeam: () => luneAcrossSeam(),
   luneHoleAcrossSeam: () => luneAcrossSeam(true), halfDisc, quarterDisc, capPcurve: () => cap(true), capRest: () => cap(false, true),

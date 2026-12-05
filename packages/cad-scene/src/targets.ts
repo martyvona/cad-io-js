@@ -31,12 +31,14 @@ export interface Target {
    * What the target asks of the backends' meshing (the package's README.md: backends are told the true limits):
    * the smallest angle (f's true limit too), the longest edge as a fraction of the part's size (g's; absent: none),
    * elementary faces' size metric's stretch capped from the start and their size held to a multiple of their width,
-   * free-form faces' stretch capped from the start, shape flips after meshing; sent in each request
-   * (TessellationRequest's minAngle, maxEdge, elementaryStretchCap, elementaryWidthSize, freeFormStretchCap,
-   * flipShape), which backends that can't aim at one ignore.
+   * free-form faces' stretch capped from the start, the budgets past which those caps give way, shape flips after
+   * meshing; sent in each request (TessellationRequest's minAngle, maxEdge, elementaryStretchCap,
+   * elementaryWidthSize, freeFormStretchCap, elementaryStretchBudget, freeFormStretchBudget, flipShape), which
+   * backends that can't aim at one ignore.
    */
   meshing: { minAngle: number; maxEdge?: number; elementaryStretchCap?: number; elementaryWidthSize?: number;
-    freeFormStretchCap?: number; flipShape?: boolean };
+    freeFormStretchCap?: number; elementaryStretchBudget?: number; freeFormStretchBudget?: number;
+    flipShape?: boolean };
   /**
    * Where FallbackTessellator asks the fallback for a part: wherever a primary face is in error under the target
    * (`error`), or wherever one misses any true limit, warned of or in error (`warn`); and wherever the part failed.
@@ -70,7 +72,7 @@ export const TARGETS: Readonly<Record<TargetName, Target>> = {
       m: { warn: 1, errorFraction: 0.01 }, f: { warn: 1 }, g: { warn: 1 } } },
   analysis: { name: 'analysis', ceiling: DESKTOP_CEILING, fallbackOn: 'warn', limits: { timeoutMs: 900_000 },
     meshing: { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 1, elementaryWidthSize: 1, freeFormStretchCap: 1,
-      flipShape: true },
+      elementaryStretchBudget: 200_000, freeFormStretchBudget: 200_000, flipShape: true },
     levels: { ...common, a: { error: 1 },
       b: { error: 1 }, c: { warn: 1, error: 2 }, d: { warn: 1, error: 2 }, m: { warn: 1, errorFraction: 0.001 },
       f: { warn: 1, error: 1.5 },
@@ -261,6 +263,8 @@ export function describeTarget(t: Target): string {
     + `${m.elementaryStretchCap !== undefined ? `, elementary faces' stretch capped at ${m.elementaryStretchCap}`
       : ''}${m.elementaryWidthSize !== undefined ? `, their size at most ${m.elementaryWidthSize} x their width` : ''}`
     + `${m.freeFormStretchCap !== undefined ? `, free-form faces' stretch capped at ${m.freeFormStretchCap}` : ''}`
+    + `${m.freeFormStretchBudget ? ` (their own where an even mesh would take over ${m.freeFormStretchBudget} `
+      + 'triangles)' : ''}`
     + `${m.flipShape ? ', shape flips' : ''}`);
   lines.push(`  fallback: asked where a face ${t.fallbackOn === 'error' ? 'is in error'
     : 'misses a true limit (warned of or in error)'}, or the part failed`);

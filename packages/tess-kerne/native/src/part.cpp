@@ -247,6 +247,7 @@ struct PartMesher::Impl {
   std::vector<Box2> critBox;
   std::vector<double> graded;  // per face: FaceMesh::gradedStretch
   std::vector<double> firstStretch;  // per face: its first criteria's Deflections::stretchCap (0: none)
+  std::vector<double> overBudget;  // per face: FaceMesh::overBudget
   std::vector<char> retried, retriedKept, sliver;
   std::vector<char> loosened;  // per face: its uses fitted again loosely (EdgeMesh::loosen) after the rounds
   /** Per face, whether it is meshed on its LanternField (retryFace). */
@@ -2724,8 +2725,9 @@ struct PartMesher::Impl {
     // half as many; maxPointsPerFace, given, instead.
     out.capExpected = domainExpected(d, *criteria[f]);
     out.gradedStretch = graded[f];
+    out.overBudget = overBudget[f];
     const int surfaceKind = m.faceSurface(f) >= 0 ? m.surfaceKind(m.faceSurface(f)) : 0;
-    const double multiple = o.freeFormStretchCap > 0 && !(surfaceKind >= CBR_SURFACE_PLANE &&
+    const double multiple = o.freeFormStretchCap > 0 && !(overBudget[f] > 0) && !(surfaceKind >= CBR_SURFACE_PLANE &&
       surfaceKind <= CBR_SURFACE_TORUS) ? o.freeFormCapMultiple : o.capMultiple;
     out.cap = std::min(o.capCeiling, std::max(o.capFloor, multiple * out.capExpected));
     if (capKeep[f] > 0) out.cap = std::min(out.cap, capKeep[f]);  // (a retry keeps the cap it had)
@@ -3385,7 +3387,7 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
   I.surfaces.resize(nf);
   I.criteria.resize(nf);
   I.creaseLines.assign(nf, {}), I.critBox.assign(nf, {}), I.retried.assign(nf, 0), I.retriedKept.assign(nf, 0);
-  I.graded.assign(nf, 0), I.firstStretch.assign(nf, 0);
+  I.graded.assign(nf, 0), I.firstStretch.assign(nf, 0), I.overBudget.assign(nf, 0);
   I.loosened.assign(nf, 0);
   I.lantern.assign(nf, 0), I.sliver.assign(nf, 0), I.crossingsBefore.assign(nf, SIZE_MAX), I.crossingRuns.assign(nf, 0);
   I.curls.assign(nf, {});
@@ -3457,15 +3459,27 @@ PartMesher::PartMesher(const Model& model, const PartOptions& options) : impl_(n
       if (I.o.freeFormStretchCap > 0 && !elementary) d.stretchCap = I.o.freeFormStretchCap;
       if (elementary) d.widthSize = I.o.elementaryWidthSize;
       I.criteria[f] = makeCriteria(m, f, *I.surfaces[f], box, d, I.criteriaStatus[f]);
+      // (The budgets' expected counts: over the first boundary, before the edges are spaced by the metric.)
+      Domain2 dom;
+      for (const auto& l : fb.loops) {
+        dom.loops.emplace_back();
+        for (const BoundaryPoint& p : l)
+          dom.loops.back().push_back(int32_t(dom.points.size())), dom.points.push_back(p.uv);
+      }
+      // (PartOptions::freeFormStretchBudget: a free-form face expecting more at the cap keeps its own stretch.)
+      if (I.o.freeFormStretchBudget > 0 && I.o.freeFormStretchCap > 0 && !elementary && I.criteria[f]) {
+        const double expected = I.domainExpected(dom, *I.criteria[f]);
+        if (expected > I.o.freeFormStretchBudget) {
+          d.stretchCap = I.o.d.stretchCap;
+          Status st;
+          std::unique_ptr<SurfaceCriteria> c = makeCriteria(m, f, *I.surfaces[f], box, d, st);
+          if (c) I.criteria[f] = std::move(c), I.criteriaStatus[f] = st, I.overBudget[f] = expected;
+          else d.stretchCap = I.o.freeFormStretchCap;
+        }
+      }
       // (PartOptions::elementaryStretchBudget: the cap raised while the metric expects more over the first boundary.)
       if (I.o.elementaryStretchBudget > 0 && d.stretchCap > 0 && d.stretchCap < PartOptions::kMaxGradedStretch &&
         elementary && I.criteria[f]) {
-        Domain2 dom;
-        for (const auto& l : fb.loops) {
-          dom.loops.emplace_back();
-          for (const BoundaryPoint& p : l)
-            dom.loops.back().push_back(int32_t(dom.points.size())), dom.points.push_back(p.uv);
-        }
         while (d.stretchCap < PartOptions::kMaxGradedStretch &&
           I.domainExpected(dom, *I.criteria[f]) > I.o.elementaryStretchBudget) {
           d.stretchCap = std::min(2 * d.stretchCap, PartOptions::kMaxGradedStretch);

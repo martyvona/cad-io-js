@@ -11,7 +11,7 @@ import { edgeAngle, openEdgesDiagnostic, oracleMeasures, sha256 } from '@ncotb/c
 import { CAUSES_HEAD, KEPT_HEAD } from './causes.ts';
 
 /** The module's C API version this layer speaks (tc_api_version). */
-const API_VERSION = 24;
+const API_VERSION = 25;
 
 /**
  * With countInsertions, an info diagnostic of this head then `<kind> <n>` for each of INSERTED_KINDS inserted, joined
@@ -42,6 +42,20 @@ export const POLES_HEAD = 'poles (face id, kind, x, y, z): ';
 export const EXPECTED_HEAD = 'expected triangles (face id, expected, meshed): ';
 /** The workspace's version (package.json's; a test checks they agree). */
 export const VERSION = '0.4.1';
+/** PartOptions::elementaryStretchBudget's and freeFormStretchBudget's default, expected triangles. */
+export const STRETCH_BUDGET = 200_000;
+
+/**
+ * The warning for free-form face `id`, which PartOptions::freeFormStretchBudget left its own stretch: its capped
+ * metric expected `expected` triangles, past `budget`. Written for the user, who chooses: defeature it, or raise the
+ * budget for a slow, heavy tessellation.
+ */
+export function overBudgetMessage(id: number, expected: number, budget: number): string {
+  const n = (x: number) => Math.round(x).toLocaleString('en-US');
+  return `face #${id}: meshed with long, thin triangles, as an even mesh of it would take about ${n(expected)} `
+    + `triangles, past the free-form budget of ${n(budget)} (freeFormStretchBudget); it will likely miss the smallest `
+    + 'angle. A screw thread, say: defeature it, or raise the budget for a slow, heavy tessellation';
+}
 /** result.h's Status, by code. */
 const STATUS = ['ok', 'unsupported', 'outOfDomain', 'singular', 'noConvergence', 'invalidModel'];
 /** tess_kerne_api.cpp's edge kinds, by code. */
@@ -123,6 +137,7 @@ interface KerneExports {
   _tc_set_elementary_stretch_cap: Fn;
   _tc_set_elementary_width_size: Fn;
   _tc_set_free_form_stretch_cap: Fn;
+  _tc_set_stretch_budgets: Fn;
   _tc_set_flip_shape: Fn;
   _tc_set_edge_angle: Fn;
   _tc_part_size: Fn;
@@ -299,6 +314,13 @@ export interface KerneInitOptions {
    */
   freeFormStretchCap?: number;
   /**
+   * Expected triangles past which an elementary face's stretch cap is raised (to at most 1.5) and a free-form face
+   * keeps its own stretch, with a warning naming it (part.h's PartOptions::elementaryStretchBudget,
+   * freeFormStretchBudget); absent: 200,000 each; 0: none. A request's take their place for that request.
+   */
+  elementaryStretchBudget?: number;
+  freeFormStretchBudget?: number;
+  /**
    * Each face's interior sides flipped where that lowers its facets' tilt off the surface, then raises their least
    * angle (part.h's PartOptions::flipShape); default false. A request's flipShape takes its place for that request.
    */
@@ -346,6 +368,10 @@ export class KerneTessellator implements Tessellator {
   private elementaryStretchCap = 0;
   private elementaryWidthSize = 0;
   private freeFormStretchCap = 0;
+  private elementaryStretchBudget = STRETCH_BUDGET;
+  private freeFormStretchBudget = STRETCH_BUDGET;
+  /** The last configure's free-form budget, for its warnings. */
+  private lastFreeFormBudget = STRETCH_BUDGET;
   private flipShape = false;
   readonly info: TessellatorInfo = {
     name: 'tess-kerne', version: VERSION, license: 'AGPL-3.0-only', formats: ['cad-brep'], supportsFaceIds: true,
@@ -380,6 +406,8 @@ export class KerneTessellator implements Tessellator {
     this.elementaryStretchCap = opts.elementaryStretchCap ?? 0;
     this.elementaryWidthSize = opts.elementaryWidthSize ?? 0;
     this.freeFormStretchCap = opts.freeFormStretchCap ?? 0;
+    this.elementaryStretchBudget = opts.elementaryStretchBudget ?? STRETCH_BUDGET;
+    this.freeFormStretchBudget = opts.freeFormStretchBudget ?? STRETCH_BUDGET;
     this.flipShape = opts.flipShape ?? false;
     if (wasm instanceof WebAssembly.Module && version === undefined) throw new TypeError(
       'tess-kerne: init({wasm}) with a compiled WebAssembly.Module needs a version, since it has no bytes to hash');
@@ -571,6 +599,10 @@ export class KerneTessellator implements Tessellator {
         + `ring segment: ${blocked.map((id, i) => `#${id} (${blockedRounds[i]} rounds)`).join(', ')}` });
     }
     // (Faces whose refinement asked for a split no edge, crease or ring segment takes: a bug, said.)
+    // (PartOptions::freeFormStretchBudget: each face its own warning, for the user, who must choose.)
+    const overBudget = list('overBudget'), overBudgetExpected = list('overBudgetExpected');
+    overBudget.forEach((id, i) => diagnostics.push({ severity: 'warning', message: overBudgetMessage(id,
+      overBudgetExpected[i]!, this.lastFreeFormBudget) }));
     const graded = list('graded'), gradedStretch = list('gradedStretch');
     if (graded.length) {
       diagnostics.push({ severity: 'info', message: `${graded.length} elementary faces whose size metric expected `
@@ -664,12 +696,12 @@ export class KerneTessellator implements Tessellator {
 
   /**
    * The module set to mesh as `req` asks (this tessellator's options, the request's minAngle, maxEdge,
-   * elementaryStretchCap, elementaryWidthSize, freeFormStretchCap and analysis), for tc_tessellate and
+   * elementaryStretchCap, elementaryWidthSize, freeFormStretchCap, the budgets and analysis), for tc_tessellate and
    * tc_expected_counts alike: the analysis's copy in the module's memory (0: none), to free.
    */
   private configure(req: Pick<TessellationRequest, 'angularDeflection' | 'edgeAngularDeflection' | 'minAngle'
-    | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize' | 'freeFormStretchCap' | 'flipShape' | 'analysis'
-    | 'measures'>):
+    | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize' | 'freeFormStretchCap' | 'elementaryStretchBudget'
+    | 'freeFormStretchBudget' | 'flipShape' | 'analysis' | 'measures'>):
     number {
     const m = this.m!;
     // (The part's analysis where healing gave one: its healed p-curves placed as projected, edges and vertices grown
@@ -704,6 +736,8 @@ export class KerneTessellator implements Tessellator {
     m._tc_set_elementary_stretch_cap(req.elementaryStretchCap ?? this.elementaryStretchCap);
     m._tc_set_elementary_width_size(req.elementaryWidthSize ?? this.elementaryWidthSize);
     m._tc_set_free_form_stretch_cap(req.freeFormStretchCap ?? this.freeFormStretchCap);
+    this.lastFreeFormBudget = req.freeFormStretchBudget ?? this.freeFormStretchBudget;
+    m._tc_set_stretch_budgets(req.elementaryStretchBudget ?? this.elementaryStretchBudget, this.lastFreeFormBudget);
     m._tc_set_flip_shape((req.flipShape ?? this.flipShape) ? 1 : 0);
     m._tc_set_edge_angle(edgeAngle(req));
     return an;
@@ -716,7 +750,7 @@ export class KerneTessellator implements Tessellator {
    */
   expectedCounts(req: Pick<TessellationRequest, 'data' | 'linearDeflection' | 'angularDeflection'
     | 'edgeAngularDeflection' | 'minAngle' | 'maxEdge' | 'elementaryStretchCap' | 'elementaryWidthSize'
-    | 'freeFormStretchCap' | 'analysis'>): Map<number, number> {
+    | 'freeFormStretchCap' | 'elementaryStretchBudget' | 'freeFormStretchBudget' | 'analysis'>): Map<number, number> {
     const m = this.m;
     if (!m) throw new Error('KerneTessellator: call init() first');
     const ptr = m._malloc(req.data.length) >>> 0;

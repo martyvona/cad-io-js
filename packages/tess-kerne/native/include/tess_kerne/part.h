@@ -177,6 +177,12 @@ struct PartOptions {
   double freeFormStretchCap = 0;
   double freeFormCapMultiple = 8;
   /**
+   * Where freeFormStretchCap is set: a free-form face whose capped size metric expects more triangles than this over
+   * its first boundary keeps its own stretch (FaceMesh::overBudget, a warning: a screw thread isotropic asks millions
+   * of points along its helix, and its edges' samples alone take minutes). 0: none.
+   */
+  double freeFormStretchBudget = 200000;
+  /**
    * Elementary faces' MeshOptions::lensAngle, in radians: a point encroaches a fixed segment only where it sees it at
    * this angle or more in the metric, so a triangle under minAngle beside a segment within the size (a capped stretch's
    * needles along a cylinder's circles) is mended by a point nearer it. Free-form faces keep the diametral circle:
@@ -483,6 +489,8 @@ struct FaceMesh {
   double cap = 0, capExpected = 0;
   /** The stretch cap PartOptions::elementaryStretchBudget raised its first criteria's to, else 0. */
   double gradedStretch = 0;
+  /** Where PartOptions::freeFormStretchBudget left it its own stretch: its capped metric's expected count; else 0. */
+  double overBudget = 0;
   /** Whether refinement stopped at the point cap (maxPointsPerFace): the face failed, or kept (failCapped false). */
   bool capped = false;
   /** Its boundary's FaceBoundary::againstSense: a loop against the face's sense, meshed as the sense has it. */

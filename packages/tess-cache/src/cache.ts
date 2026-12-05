@@ -55,13 +55,13 @@ export async function keyPrefix(info: TessellatorInfo): Promise<{ backend: strin
 }
 
 /**
- * The key for a request to a backend: the backend's prefix (`keyPrefix`), then SHA-256 (hex) over the cache format,
- * the backend's name and version, the request's deflections (both angles: the edges' as edgeAngle resolves it, so a
- * request without one keys as one naming its default), its options (its minAngle, maxEdge, elementaryStretchCap,
- * elementaryWidthSize, freeFormStretchCap and flipShape where given; not its target, which no backend reads), its payload, and its analysis
- * where given to a backend that reads it (TessellatorInfo.readsAnalysis; another's meshes don't change). Not whether it
- * asks for edges or measures: a backend's triangles don't depend on them (`Tessellator`), so one entry serves requests
- * with and without.
+ * The key for a request to a backend: the backend's prefix (`keyPrefix`), then SHA-256 (hex) over the cache format, the
+ * backend's name and version, the request's deflections (both angles: the edges' as edgeAngle resolves it, so a request
+ * without one keys as one naming its default), its options (its minAngle, maxEdge, elementaryStretchCap,
+ * elementaryWidthSize, freeFormStretchCap, the stretch budgets and flipShape where given; not its target, which no
+ * backend reads), its payload, and its analysis where given to a backend that reads it (TessellatorInfo.readsAnalysis;
+ * another's meshes don't change). Not whether it asks for edges or measures: a backend's triangles don't depend on them
+ * (`Tessellator`), so one entry serves requests with and without.
  */
 export async function cacheKey(info: TessellatorInfo, req: TessellationRequest): Promise<string> {
   const head = new TextEncoder().encode(JSON.stringify([
@@ -74,6 +74,8 @@ export async function cacheKey(info: TessellatorInfo, req: TessellationRequest):
     ...(req.elementaryStretchCap !== undefined ? [['elementaryStretchCap', req.elementaryStretchCap]] : []),
     ...(req.elementaryWidthSize !== undefined ? [['elementaryWidthSize', req.elementaryWidthSize]] : []),
     ...(req.freeFormStretchCap !== undefined ? [['freeFormStretchCap', req.freeFormStretchCap]] : []),
+    ...(req.elementaryStretchBudget !== undefined ? [['elementaryStretchBudget', req.elementaryStretchBudget]] : []),
+    ...(req.freeFormStretchBudget !== undefined ? [['freeFormStretchBudget', req.freeFormStretchBudget]] : []),
     ...(req.flipShape !== undefined ? [['flipShape', req.flipShape]] : []),
   ]));
   // (After the payload, as a key without one ends there: unchanged without it.)

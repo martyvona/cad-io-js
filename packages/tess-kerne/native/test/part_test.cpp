@@ -3781,3 +3781,31 @@ TEST_CASE("elementaryStretchBudget: an elementary face expecting more than the b
   CHECK(run(16, 1).first == 0);
   CHECK(run(0, 1).first == 0);
 }
+
+TEST_CASE("freeFormStretchBudget: bsplineTrough (a B-spline sheet 40 long, curved across) isotropic expects some "
+  "thousands of triangles; past the budget it keeps its own stretch, meshed as with no free-form cap, and says its "
+  "capped expected count (FaceMesh::overBudget); within it, or with no budget or no cap, it doesn't") {
+  cadgeom::Model m = load("bsplineTrough");
+  REQUIRE(m.ok());
+  auto run = [&](double cap, double budget) {
+    PartOptions o = options(0.1, 15 * M_PI / 180);
+    o.minAngle = 10 * M_PI / 180, o.freeFormStretchCap = cap, o.freeFormStretchBudget = budget, o.capFloor = 1;
+    PartMesher pm(m, o);
+    REQUIRE(pm.face(0).status == cadgeom::Status::ok);
+    return std::make_tuple(pm.face(0).overBudget, pm.face(0).triangles, pm.face(0).cap);
+  };
+  const auto own = run(0, 1), capped = run(1, 0);
+  CHECK(std::get<0>(own) == 0);
+  CHECK(std::get<0>(capped) == 0);
+  CHECK(std::get<1>(capped).size() > 20 * std::get<1>(own).size());
+  const auto over = run(1, 1000);
+  if (!(std::get<0>(over) > 1000)) std::printf("  over budget: %g\n", std::get<0>(over));
+  CHECK(std::get<0>(over) > 1000);
+  CHECK(std::get<1>(over) == std::get<1>(own));
+  // (Its point cap capMultiple's, as with no free-form cap, not freeFormCapMultiple's: floored, so a small floor.)
+  CHECK(std::get<2>(over) == std::get<2>(own));
+  const auto within = run(1, 1e6);
+  CHECK(std::get<0>(within) == 0);
+  CHECK(std::get<1>(within) == std::get<1>(capped));
+  CHECK(PartOptions{}.freeFormStretchBudget == 200000);
+}

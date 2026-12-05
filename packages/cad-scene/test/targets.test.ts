@@ -154,7 +154,8 @@ test('the targets as tess-kerne\'s README has them; describeTarget names each cr
   assert.deepEqual(TARGETS.rendering.meshing, { minAngle: deg(10) });
   assert.deepEqual(TARGETS.manufacturing.meshing, { minAngle: deg(10), elementaryStretchCap: 16 });
   assert.deepEqual(TARGETS.analysis.meshing, { minAngle: deg(10), maxEdge: 0.05, elementaryStretchCap: 1,
-    elementaryWidthSize: 1, freeFormStretchCap: 1, flipShape: true });
+    elementaryWidthSize: 1, freeFormStretchCap: 1, elementaryStretchBudget: 200_000, freeFormStretchBudget: 200_000,
+    flipShape: true });
   assert.equal(TARGETS.rendering.ceiling, 10_000_000);
   const text = describeTarget(TARGETS.analysis);
   for (const c of CRITERIA) assert.match(text, new RegExp(`^  ${c}  `, 'm'));
@@ -168,7 +169,8 @@ test('the targets as tess-kerne\'s README has them; describeTarget names each cr
   assert.match(text, /meshing limits: smallest angle 10 deg, longest edge 5 % of the part's size, elementary/);
   assert.match(text,
     new RegExp('meshing limits: .*, elementary faces\' stretch capped at 1, their size at most 1 x their width, '
-      + 'free-form faces\' stretch capped at 1, shape flips$', 'm'));
+      + 'free-form faces\' stretch capped at 1 \\(their own where an even mesh would take over 200000 triangles\\), '
+      + 'shape flips$', 'm'));
   assert.doesNotMatch(describeTarget(TARGETS.manufacturing), /their width/);
   assert.doesNotMatch(describeTarget(TARGETS.manufacturing), /shape flips/);
   assert.deepEqual(TARGET_NAMES.map((t) => TARGETS[t].fallbackOn), ['error', 'error', 'warn']);
