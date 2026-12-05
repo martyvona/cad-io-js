@@ -2746,44 +2746,58 @@ await check('camera flights', async () => {
     `a zoom alone: ${j}`);
   return undefined;
 });
-// Fitting beside the controls: zoom all and zoom selected fit the sphere in the width between the view's left and the
-// controls' left edge, centred there, however folded the controls are; the camera's axis (what it orbits) there too.
-await check('fit beside the controls', async () => {
+// Fitting beside the tree: zoom all and zoom selected fit the sphere in the width between the tree panel's right edge
+// and the window's, centred there, the controls over the view not left out, however folded; the camera's axis (what
+// it orbits) there too. The tree closed: the whole window. On a phone, where the open tree lies over the view, beside
+// it too.
+await check('fit beside the tree', async () => {
   const script = `(async () => {
     const v = globalThis.viewer, cam = v.camera;
     const fitted = (s = v.modelSphere()) => {
       const c = v.renderer.domElement.getBoundingClientRect(), g = ui.gui.domElement.getBoundingClientRect();
+      const t = document.body.classList.contains('tree-closed') ? 0
+        : document.getElementById('side').getBoundingClientRect().right;
       cam.updateMatrixWorld();
       const right = new s.center.constructor().setFromMatrixColumn(cam.matrixWorld, 0);
       const px = (p) => c.left + (p.clone().project(cam).x + 1) / 2 * c.width;
       const target = px(v.controls.target);
-      return { viewLeft: c.left, viewRight: c.right, guiLeft: g.left, centre: px(s.center),
+      return { viewLeft: c.left, viewRight: c.right, guiLeft: g.left, treeRight: t, centre: px(s.center),
         lo: px(s.center.clone().addScaledVector(right, -s.radius)),
         hi: px(s.center.clone().addScaledVector(right, s.radius)), target, height: c.height,
         top: c.top + (1 - s.center.clone().project(cam).y) / 2 * c.height };
+    };
+    const tree = ui.gui.controllersRecursive().find((c) => c._name === 'Show the tree');
+    const showTree = async (on) => {
+      tree.setValue(on);
+      await new Promise((r) => setTimeout(r, 600));
+      await settled();
     };
     // Not squashed: as many pixels a millimetre across as down, after the load's own fit, zoom all and a view.
     const scales = () => { const P = cam.projectionMatrix.elements, c = v.renderer.domElement;
       return P[0] * c.clientWidth / (P[5] * c.clientHeight); };
     await settled();
     const squash = [scales()];
+    if (PHONE) {
+      await showTree(true);
+      v.zoomAll();
+      return { phone: fitted() };
+    }
     v.zoomAll();
     squash.push(scales());
     v.setView('iso');
     squash.push(scales());
     v.zoomAll();
     const open = fitted();
-    // Nothing covered (as when the controls are hidden): the axis back at the view's centre at once.
-    const was = v.covered;
-    v.setCovered(0);
-    const uncovered = fitted().target;
-    v.setCovered(was);
     ui.gui.close();
     await new Promise((r) => setTimeout(r, 300));
     v.setCamera({ ...v.cameraState(), height: 10 });
     v.zoomAll();
     const closed = fitted();
     ui.gui.open();
+    await showTree(false);
+    v.zoomAll();
+    const noTree = fitted();
+    await showTree(true);
     // Zoom selected the same.
     // (A part's sphere as zoom selected makes it: around its mesh's box, placed.)
     const part = ui.panel().model.nodes.find((n) => n.kind === 'part' && partOf(n) === 'plate');
@@ -2793,29 +2807,29 @@ await check('fit beside the controls', async () => {
     mesh.geometry.computeBoundingBox();
     const selected = fitted(mesh.geometry.boundingBox.getBoundingSphere(v.modelSphere())
       .applyMatrix4(mesh.matrixWorld));
-    return { open, closed, selected, uncovered, squash };
+    return { open, closed, noTree, selected, squash };
   })()`;
-  type Fitted = { viewLeft: number; viewRight: number; guiLeft: number; centre: number; lo: number; hi: number;
-    target: number; height: number; top: number };
+  type Fitted = { viewLeft: number; viewRight: number; guiLeft: number; treeRight: number; centre: number; lo: number;
+    hi: number; target: number; height: number; top: number };
   const url = `?url=${encodeURIComponent('/content/as1.stp')}&check`;
-  // In a window 1200 pixels wide; in the check's usual one, where the free width would be under half the view's,
-  // the whole view (as on phones).
-  const { uncovered, squash, ...a } = (await page(url, script, { scale: 1 }) as { after: Record<string, Fitted> &
-    { uncovered: number; squash: number[] } }).after;
+  // In a window 1200 pixels wide; and a phone's.
+  const { squash, ...a } = (await page(url, script.replace('PHONE', 'false'), { scale: 1 }) as {
+    after: Record<string, Fitted> & { squash: number[] } }).after;
   expect(squash.every((x) => Math.abs(x - 1) < 1e-9), `squashed (across / down): ${squash}`);
-  expect(Math.abs(uncovered - (a.open!.viewLeft + a.open!.viewRight) / 2) < 1, `uncovered: ${uncovered}`);
-  const narrow = (await page(url, script) as { after: Record<string, Fitted> }).after.open!;
-  expect(narrow.guiLeft - narrow.viewLeft < (narrow.viewRight - narrow.viewLeft) / 2 &&
-    Math.abs(narrow.target - (narrow.viewLeft + narrow.viewRight) / 2) < 1, `narrow: ${JSON.stringify(narrow)}`);
-  const j = JSON.stringify(a);
-  for (const [k, f] of Object.entries(a)) {
-    const mid = (f.viewLeft + f.guiLeft) / 2;
+  const phone = (await page(url, script.replace('PHONE', 'true'), { phone: true }) as
+    { after: Record<string, Fitted> }).after;
+  const j = JSON.stringify({ ...a, ...phone });
+  // (Wide: the view starts at the tree's edge, past its border; the phone's tree lies over the view.)
+  expect(a.open!.treeRight > a.open!.viewLeft - 2 && a.open!.treeRight > 100 && a.noTree!.treeRight === 0 &&
+    phone.phone!.treeRight > phone.phone!.viewLeft + 100, `the tree's edge: ${j}`);
+  for (const [k, f] of Object.entries({ ...a, ...phone })) {
+    const left = Math.max(f.viewLeft, f.treeRight), mid = (left + f.viewRight) / 2;
     expect(f.guiLeft < f.viewRight - 100, `${k}: the controls aren't over the view: ${j}`);
-    expect(Math.abs(f.target - mid) < 1, `${k}: the axis not centred beside the controls: ${j}`);
-    expect(Math.abs(f.centre - mid) < 1 && f.lo >= f.viewLeft - 1 && f.hi <= f.guiLeft + 1 &&
-      Math.abs(f.top - f.height / 2) < 1, `${k}: not fitted beside the controls: ${j}`);
+    expect(Math.abs(f.target - mid) < 1, `${k}: the axis not centred beside the tree: ${j}`);
+    expect(Math.abs(f.centre - mid) < 1 && f.lo >= left - 1 && f.hi <= f.viewRight + 1 &&
+      Math.abs(f.top - f.height / 2) < 1, `${k}: not fitted beside the tree: ${j}`);
     // The narrower side: the free width here (wider than tall would fit the height instead).
-    const free = f.guiLeft - f.viewLeft;
+    const free = f.viewRight - left;
     if (free < f.height) expect(Math.abs((f.hi - f.lo) - free / 1.1) < 2, `${k}: not filling the width: ${j}`);
   }
   return undefined;
@@ -4459,7 +4473,7 @@ const PICK_ORACLE = `(async () => {
 })()`;
 await check('picks match what is drawn', async () => {
   const out = [];
-  // (And as1 in a window 1200 pixels wide, where the projection is shifted beside the controls.)
+  // (And as1 in a window 1200 pixels wide.)
   for (const [file, wide] of [['as1.stp', false], ['as1.glb', false], ['bicycle.stp', false], ['metres.stp', false],
     ['as1.stp', true]] as const) {
     const oracle = file === 'bicycle.stp' ? `(async () => { await ${WITHOUT_FALLBACK}; return ${PICK_ORACLE}; })()`
@@ -10166,14 +10180,14 @@ if (!staticServer) await check('shot', async () => {
   const bytes = fs.readFileSync(png);
   const [w, h] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
   const report = JSON.parse(fs.readFileSync(json, 'utf8')) as { state: State; link: string; page: string };
-  // The controls hidden (the shot is of the view alone), so nothing covers the view and the model's sphere is drawn
-  // at its centre: shot's page, opened here, fits in the whole width.
+  // The controls hidden (the shot is of the view alone), and nothing covers the view (fits leave out only a tree lying
+  // over it), so the model's sphere is drawn at its centre: shot's page, opened here, fits in the whole width.
   expect(new URL(report.page).searchParams.get('controls') === '0', `controls shown: ${report.page}`);
   const shotPage = await page(new URL(report.page).search + '&check', `(() => ({ hidden: ui.gui._hidden,
     fit: viewer.fitAspect(), aspect: viewer.renderer.domElement.clientWidth / viewer.renderer.domElement.clientHeight
     }))()`) as { after: { hidden: boolean; fit: number; aspect: number } };
   expect(shotPage.after.hidden && Math.abs(shotPage.after.fit - shotPage.after.aspect) < 1e-9,
-    `shot's page fits beside the controls: ${JSON.stringify(shotPage.after)}`);
+    `shot's page fits in the whole width: ${JSON.stringify(shotPage.after)}`);
   // Wider than a phone, where the tree would open with the model unless shot closes it.
   expect(bytes.subarray(1, 4).toString() === 'PNG' && w === 1000 && h === 600, `png ${w}x${h}`);
   expect(report.state.model?.triangles === triangles && /[?&]model=as1\.stp(&|#|$)/.test(report.link),

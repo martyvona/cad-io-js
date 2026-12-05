@@ -618,12 +618,19 @@ export class Viewer {
   }
 
   /**
-   * The width zoom all and zoom selected fit in: the view less what the controls cover at its right (setCovered),
-   * unless that would leave less than half of it (phones, where they cover most of it).
+   * The width zoom all and zoom selected fit in: the view less what the tree panel covers at its left (setCovered: on
+   * narrow screens it lies over the view; elsewhere the view starts beside it), unless that would leave less than half
+   * of it. The controls at the right aren't left out: fits use the width up to the window's edge.
    */
   private freeWidth(): number {
     const w = Math.max(1, this.container.clientWidth);
     return w - this.covered >= w / 2 ? w - this.covered : w;
+  }
+
+  /** The free width's centre, in CSS pixels from the view's left. */
+  private freeCentre(): number {
+    const w = Math.max(1, this.container.clientWidth), free = this.freeWidth();
+    return w - free + free / 2;
   }
 
   /** The aspect ratio fits use: the free width's (freeWidth). */
@@ -631,7 +638,7 @@ export class Viewer {
     return this.freeWidth() / Math.max(1, this.container.clientHeight);
   }
 
-  /** The CSS pixels at the view's right that the controls cover, however folded: fits leave them out. */
+  /** The CSS pixels at the view's left that the tree panel covers: fits leave them out. */
   setCovered(px: number): void {
     if (px === this.covered) return;
     this.covered = px;
@@ -639,15 +646,15 @@ export class Viewer {
   }
 
   /**
-   * The projection shifted: by half what the controls cover, so the camera's axis (where the orbit centre is drawn) is
-   * at the free width's centre and a fitted model sits centred beside them; and by the pan, in the view's plane
+   * The projection shifted: by half what the tree panel covers, so the camera's axis (where the orbit centre is drawn)
+   * is at the free width's centre and a fitted model sits centred beside it; and by the pan, in the view's plane
    * (panning slides the view, the orbit centre staying where it is on the model). Again before each frame and pick, as
    * the pan is in millimetres and the zoom changes how many pixels that is.
    */
   private shift(): void {
     const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     const mmPerPixel = (this.camera.top - this.camera.bottom) / this.camera.zoom / h;
-    const x = (w - this.freeWidth()) / 2 - this.pan.x / mmPerPixel, y = this.pan.y / mmPerPixel;
+    const x = w / 2 - this.freeCentre() - this.pan.x / mmPerPixel, y = this.pan.y / mmPerPixel;
     const v = this.camera.view;
     if (x === 0 && y === 0) {
       if (v?.enabled) this.camera.clearViewOffset();
@@ -687,7 +694,7 @@ export class Viewer {
     // centre, in pixels: right and up) with them, about the anchor.
     const k = c.zoom / before, panPx = this.pan.clone().divideScalar(mmBefore);
     const r = this.renderer.domElement.getBoundingClientRect();
-    const anchor = a ? new THREE.Vector2(a.x - (r.left + this.freeWidth() / 2), -(a.y - (r.top + r.height / 2)))
+    const anchor = a ? new THREE.Vector2(a.x - (r.left + this.freeCentre()), -(a.y - (r.top + r.height / 2)))
       : panPx.clone();
     this.pan.copy(anchor.addScaledVector(panPx.sub(anchor), k)).multiplyScalar(mmBefore / k);
     c.updateProjectionMatrix();
@@ -725,7 +732,7 @@ export class Viewer {
     this.controls.target.copy(point);
     this.camera.position.copy(point).add(back);
     const mmPerPixel = this.pixelSize();
-    this.pan.set((x - (r.left + this.freeWidth() / 2)) * mmPerPixel, -(y - (r.top + r.height / 2)) * mmPerPixel);
+    this.pan.set((x - (r.left + this.freeCentre())) * mmPerPixel, -(y - (r.top + r.height / 2)) * mmPerPixel);
     this.shift();
     this.redraw();
   }

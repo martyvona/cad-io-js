@@ -259,13 +259,16 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
     badge.classList.toggle('ready', s.ready);
   });
   onReactivated(documentActivity(), () => void updates.check());
-  // What the controls cover of the view's right, however folded (the panel's width is the same): zoom all and zoom
-  // selected fit beside them (Viewer.setCovered).
+  // What the tree panel covers of the view's left (on narrow screens it lies over the view; elsewhere the view starts
+  // at its edge, past its 1-pixel border): zoom all and zoom selected fit between it and the window's right edge, the
+  // controls not left out (Viewer.setCovered).
+  const side = document.getElementById('side');
   const covered = () => {
-    const v = viewer.renderer.domElement.getBoundingClientRect(), g = gui.domElement.getBoundingClientRect();
-    viewer.setCovered(g.width > 0 && g.left < v.right ? v.right - Math.max(g.left, v.left) : 0);
+    const v = viewer.renderer.domElement.getBoundingClientRect(), t = side?.getBoundingClientRect();
+    const over = t && !document.body.classList.contains('tree-closed') ? Math.min(t.right, v.right) - v.left : 0;
+    viewer.setCovered(over > 1 ? Math.round(over) : 0);
   };
-  new ResizeObserver(covered).observe(gui.domElement);
+  if (side) new ResizeObserver(covered).observe(side);
   new ResizeObserver(covered).observe(viewer.renderer.domElement);
   // Where events go (ui.onEvent), usable before `ui` exists (say is called while the controls are being built).
   const hooks: { onEvent?: (e: UiEvent) => void } = {};
