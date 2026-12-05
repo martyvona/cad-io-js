@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type BrepData, validateBrep } from '@ncotb/cad-brep';
 import { Geometry, init } from '@ncotb/cad-geom';
-import { init as initOracle, Oracle } from '@ncotb/cad-oracle';
+import { init as initOracle, FLAGS, Oracle, trusted } from '@ncotb/cad-oracle';
+import { analysisFor } from '@ncotb/cad-brep';
 import { healPart } from '../src/index.ts';
 import { looseSides, openPatch } from '../src/fix/side.ts';
 import { type BallOpts, ballWithFlat } from './models.ts';
@@ -96,3 +97,31 @@ test('looseSide in healPart: its diagnostics, its switch, healing again, and hea
       x.message]), [['info', 'looseSide: 1 loose face on spheres or tori with one loop left on the side its loop says '
       + '(no neighbour with a region of its own decides): #1']]);
   });
+
+test('the oracle\'s loose flag: only a loose face on a closed surface whose side looseSide didn\'t settle', async () => {
+  const flags = (d: BrepData, f: number, analysis?: ArrayBuffer) => {
+    using o = new Oracle(oracle, d.buffer, analysis ? { analysis } : {});
+    const m = o.face(f);
+    // (projectedBoundary aside: a bare use's projection, which trusted() allows.)
+    return { flags: m.flags.filter((x) => x !== 'projectedBoundary'), trusted: trusted(m) };
+  };
+  // The flat, a loose plane disk and a loose open B-spline patch: one region, measured and trusted.
+  assert.deepEqual(flags(model(), 1), { flags: [], trusted: true });
+  assert.deepEqual(flags(model({ flat: 'bspline' }), 1).flags, []);
+  // The sphere, unhealed: its loop bounds two regions, flagged.
+  // (The rest of the sphere, past a hemisphere, is flagged sphereSide as well, which looseSide doesn't settle.)
+  assert.deepEqual(flags(model({ cap: true }), 0), { flags: ['loose'], trusted: false });
+  assert.deepEqual(flags(model({ cap: false }), 0).flags, ['sphereSide', 'loose']);
+  // Healed: looseSide reversed its loop (cap) or confirmed it (turned bits 4, 8): settled, with the analysis.
+  for (const [cap, bit] of [[true, 4], [false, 8]] as const) {
+    const r = await healPart(model({ cap }), {}, module), a = await analysisFor(r.model, r.analysis!);
+    assert.equal(a.face.turned[0], bit);
+    assert.equal(a.face.flags[0]! & FLAGS.loose, 0, 'healing\'s own measure says so too');
+    assert.deepEqual(flags(r.model, 0, r.analysis!.buffer).flags, ['sphereSide']);
+    assert.deepEqual(flags(r.model, 0).flags, ['sphereSide', 'loose'], 'without the analysis, not known');
+  }
+  // No neighbour decides: still flagged, with the analysis too.
+  const alone = await healPart(model({ cap: true, flat: 'none' }), {}, module);
+  assert.equal((await analysisFor(alone.model, alone.analysis!)).face.turned[0], 0);
+  assert.deepEqual(flags(alone.model, 0, alone.analysis!.buffer).flags, ['loose']);
+});

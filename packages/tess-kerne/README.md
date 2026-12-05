@@ -14,7 +14,7 @@ ES modules only; Node 24.6 or later, or a browser through a bundler (Vite with [
 
 ## WebAssembly
 
-Its WebAssembly module (`dist/tess_kerne.{mjs,wasm}`) is built from the C++ in kerne's `packages/tess-kerne` and `packages/cad-geom` with Eigen's headers (MPL-2.0). In the repository, `./build.sh module` builds it, `./build.sh test` runs the C++ tests natively (under AddressSanitizer and UBSan) and as WebAssembly, and `./build.sh` alone builds the static library (`T=native` for the host's compiler).
+Its WebAssembly module (`dist/tess_kerne.{mjs,wasm}`) is built from the C++ in kerne's `packages/tess-kerne` and `packages/cad-geom` with Eigen's headers (MPL-2.0). In the repository, `./build.sh module` builds it, `./build.sh test` runs the C++ tests natively (under AddressSanitizer and UBSan) and as WebAssembly, `./build.sh test-build` builds them without running them (as `npm test` does first), and `./build.sh` alone builds the static library (`T=native` for the host's compiler); each does nothing when what it builds is fresh (kerne's `scripts/check-dist.ts`; `FORCE=1` rebuilds).
 
 ## Architecture
 

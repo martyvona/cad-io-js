@@ -95,7 +95,7 @@ Every measure is an **`Estimate`** `{ value, error, status }`: `error` an a post
 |---|---|---|
 | `orientation` | 1 | the loops' signed integral came out negative (loops against the face's sense): the absolute value is reported |
 | `sphereSide` | 2 | past half a sphere, or of a revolution closed by two poles: the area is known modulo the whole surface's, so loops the other way round give the complement; the smaller side is the likelier face |
-| `loose` | 4 | a face in no shell (a face item): nothing fixes which side of the surface its loops bound |
+| `loose` | 4 | a face in no shell (a face item) on a surface closed both ways (by periods, or by pole lines or apexes at both ends: a sphere, a torus), where its loops bound two regions and nothing fixes which is the face, unless healing's looseSide settled it (the analysis's face `turned` bit 4 or 8, read where `OracleOptions.analysis` is given); a loose face on any other surface bounds one region and is measured and trusted as a shelled one |
 | `winds` | 8 | a loop winds a period (round a torus's minor circle, a revolution's closed profile, a band round a tube). Where the surface is closed in the direction wound and the windings cancel, the area takes the seam's term and is a value, known modulo the whole surface's (a face against its sense then gives its complement, unflagged); elsewhere, and for moments and fluxes, unsupported with the reason |
 | `noLoops` | 16 | no edge loops: 0 on an open surface; a whole sphere, torus or closed revolution gets its whole area |
 | `offSurface` | 32 | a loop's point farther from the surface than 1e-2 of the loops' size (an edge not on its face) |
@@ -208,7 +208,7 @@ In C++, `cadoracle::Oracle` (`oracle.h`) is the same over a buffer it views with
 
 ### Building and testing
 
-`./build.sh` builds the library against cad-geom's (`T=wasm` or `T=native`), `./build.sh module` the WebAssembly module `src/index.ts` loads, `./build.sh test` the C++ tests in `native/test/` on cad-geom's harness and fixtures, natively under AddressSanitizer and UBSan and as WebAssembly. `test/*.test.ts` test the TypeScript layer on built faces and cad-brep's reference shapes, and run the native tests. Over the corpus: `corpus_checks/oracle_corpus.ts` (areas against OCCT's and SMLib's measures, classified by their meshes) and `classify_corpus.ts` (point classification, against OCCT's with `OCCT=1`).
+`./build.sh` builds the library against cad-geom's (`T=wasm` or `T=native`), `./build.sh module` the WebAssembly module `src/index.ts` loads, `./build.sh test` the C++ tests in `native/test/` on cad-geom's harness and fixtures, natively under AddressSanitizer and UBSan and as WebAssembly (`./build.sh test-build` builds them without running them, as `npm test` does first); each does nothing when what it builds is fresh (kerne's `scripts/check-dist.ts`; `FORCE=1` rebuilds). `test/*.test.ts` test the TypeScript layer on built faces and cad-brep's reference shapes, and run the native tests. Over the corpus: `corpus_checks/oracle_corpus.ts` (areas against OCCT's and SMLib's measures, classified by their meshes) and `classify_corpus.ts` (point classification, against OCCT's with `OCCT=1`).
 
 ## License
 

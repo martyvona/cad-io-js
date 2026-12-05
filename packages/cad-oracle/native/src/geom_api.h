@@ -15,6 +15,7 @@ void cg_model_free(int32_t h);
 double* cg_scratch();
 int32_t cg_edge_params(int32_t h, int32_t edge, double* out);
 int32_t cg_face_info(int32_t h, int32_t face, double tol3d, double* out);
+int32_t cg_face_closure(int32_t h, int32_t face, double* out);
 int32_t cg_face_pieces(int32_t h, int32_t face);
 int32_t cg_face_classify(int32_t h, int32_t face, const double* uv, int32_t n, double tol3d, uint8_t* sides,
   uint8_t* status, double* tolUv);

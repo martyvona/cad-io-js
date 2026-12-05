@@ -355,18 +355,18 @@ async function healUntimed(model: BrepData, opts: HealOptions, module?: GeomModu
     loose = looseSides(geom, healed);
     if (loose) {
       looseSaid(healed, loose, diagnostics);
+      // (Kept where none was reversed too: the faces it settled go in the analysis.)
       if (loose.reversed.length) healed = loose.model;
-      else loose = undefined;
     }
   }
   // The oracle's measure of every face as judging takes it (its relTol and projection, the model alone), kept in the
   // analysis so a judge of the healed model's meshes reads it rather than measuring again.
   progress('judging measures');
-  const judged = await judgingMeasures(healed, progress);
+  const judged = await judgingMeasures(healed, progress, [...loose?.reversed ?? [], ...loose?.kept ?? []]);
   progress('the healed model and its analysis');
   const changed = before ? !sameBytes(healed, model) : pre.edited || edit.edited || !!split || !!close || !!collapse
     || !!join || !!slivers || !!sense || !!merge || !!trim || !!touch || !!shells?.perm || !!shells?.flipped.length
-    || !!shells?.turnedFaces.length || !!loose;
+    || !!shells?.turnedFaces.length || !!loose?.reversed.length;
   const rows = rowsFrom(join, rowsFrom(split, rowsFrom(close, rowsFrom(collapse, rowsFrom(slivers,
     rowsFrom(sense, rowsFrom(merge, touch)))))));
   const out = await analysisOf(healed, givenRows(given, rows), curves,
@@ -550,7 +550,8 @@ async function analysisOf(healed: BrepData, source: GivenRows, curves: CurvesRec
     // (perm is its own inverse: loops reversed in place, a loop reversed twice back as it was.)
     trace: traceRows(perm ? curves.traces.map((t) => ({ ...t, coedge: perm[t.coedge]! })) : curves.traces),
     ...(shells ? { shell: shellRows(healed, shells.verdicts) } : {}),
-    face: { ...faceRows(healed, shells?.flipped ?? [], shells?.turnedFaces ?? [], loose?.reversed ?? []), ...judged },
+    face: { ...faceRows(healed, shells?.flipped ?? [], shells?.turnedFaces ?? [], loose?.reversed ?? [],
+      loose?.kept ?? []), ...judged },
     healing: { fixes: [how.fixes], pcurveFitTolerance: [how.fit], version: [HEAL_VERSION],
       sourceCurves: [how.sourceCurves], strayPoles: [how.strayPoles] },
     ...(sourceModel ? { source: { model: new Uint8Array(sourceModel.buffer) } } : {}),
@@ -796,7 +797,7 @@ type JudgedRows = Awaited<ReturnType<typeof judgingMeasures>>;
  * its flux about its first solid shell's vertices' box centre where it has one (the shells step's terms), as the
  * analysis's face columns.
  */
-async function judgingMeasures(model: BrepData, progress: (what: string) => void) {
+async function judgingMeasures(model: BrepData, progress: (what: string) => void, settled: number[] = []) {
   const n = rowCount(model, 'face'), om = await initOracle();
   const area = new Float64Array(2 * n).fill(NaN), perimeter = new Float64Array(2 * n).fill(NaN);
   const areaStatus = new Uint8Array(n).fill(255), perimeterStatus = new Uint8Array(n).fill(255);
@@ -811,6 +812,7 @@ async function judgingMeasures(model: BrepData, progress: (what: string) => void
   }
   const tick = ticker(progress);
   using o = new Oracle(om, model.buffer, { relTol: JUDGE_REL_TOL, projectMissing: JUDGE_PROJECT });
+  const settledSet = new Set(settled);
   for (let f = 0; f < n; f++) {
     tick(() => `judging measures: ${f} of ${n} faces`);
     const c = centre.get(f), both = c ? o.faceAndFlux(f, c) : undefined, m = both ? both.measure : o.face(f);
@@ -818,6 +820,8 @@ async function judgingMeasures(model: BrepData, progress: (what: string) => void
     perimeter[2 * f] = m.perimeter.value, perimeter[2 * f + 1] = m.perimeter.error;
     perimeterStatus[f] = STATUS.indexOf(m.perimeter.status), method[f] = METHOD.indexOf(m.method);
     flags[f] = m.flags.reduce((b, x) => b | FLAGS[x], 0), offSurface[f] = m.offSurface, boundary[f] = m.boundary;
+    // (Its side settled by looseSide: as an oracle given this analysis says, which reads the turned bits.)
+    if (settledSet.has(f)) flags[f]! &= ~FLAGS.loose;
     areaFrom[f] = m.area.status === 'ok' ? m.method === 'closedForm' ? MEASURE_TRUST.exact : MEASURE_TRUST.estimate
       : MEASURE_TRUST.none;
     if (!c) continue;
@@ -833,8 +837,9 @@ async function judgingMeasures(model: BrepData, progress: (what: string) => void
     flux, fluxStatus };
 }
 
-function faceRows(model: BrepData, flipped: number[], turnedFaces: number[], reversed: number[]) {
+function faceRows(model: BrepData, flipped: number[], turnedFaces: number[], reversed: number[], kept: number[]) {
   const n = rowCount(model, 'face'), turned = new Uint8Array(n);
+  for (const f of kept) turned[f]! |= 8;
   for (const f of flipped) turned[f]! |= 1;
   for (const f of turnedFaces) turned[f]! |= 2;
   for (const f of reversed) turned[f]! |= 4;
