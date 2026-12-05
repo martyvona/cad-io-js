@@ -1077,6 +1077,37 @@ void quarterTurns(const Curve& c, Range r, std::vector<double>& cuts, std::vecto
   corners.pop_back();
 }
 
+/**
+ * The pairs i < j of boxes that meet within grow (in x and y), sorted as a double loop over i then j visits them: a
+ * sweep along x over the boxes sorted by their low x, so the cost follows the pairs that meet, not all pairs. A box
+ * that isn't finite (a curve's bound that failed) meets every other.
+ */
+std::vector<std::pair<int, int>> meetingPairs(std::vector<Box3> boxes, double grow) {
+  const int n = static_cast<int>(boxes.size());
+  for (Box3& b : boxes)
+    if (!(std::isfinite(b.x.lo) && std::isfinite(b.x.hi) && std::isfinite(b.y.lo) && std::isfinite(b.y.hi)))
+      b = {{-kInf, kInf}, {-kInf, kInf}, {0, 0}};
+  std::vector<int> order(n);
+  for (int i = 0; i < n; i++) order[i] = i;
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return boxes[a].x.lo < boxes[b].x.lo; });
+  std::vector<std::pair<int, int>> out;
+  std::vector<int> active;
+  for (int i : order) {
+    const Box3& B = boxes[i];
+    // Those whose x range ends before this one's starts meet none from here on.
+    active.erase(std::remove_if(active.begin(), active.end(), [&](int a) { return boxes[a].x.hi + grow < B.x.lo; }),
+      active.end());
+    for (int a : active) {
+      const Box3& A = boxes[a];
+      if (A.y.lo - grow > B.y.hi || B.y.lo - grow > A.y.hi) continue;
+      out.push_back({std::min(a, i), std::max(a, i)});
+    }
+    active.push_back(i);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 /** How far c over [a, b] strays from p, by 64 steps (an estimate). */
 double strays(const Curve& c, double a, double b, Vec2 p) {
   double far = 0;
@@ -1106,36 +1137,33 @@ Intersections2 selfIntersectCurve(const Curve& c, Range r, double tol, bool whol
     return strays(c, lo, hi, k.p) > 2 * tol
       && (!whole || std::max(strays(c, hi, r.hi, k.p), strays(c, r.lo, lo, k.p)) > 2 * tol);
   };
-  for (int i = 0; i < m; i++)
-    for (int j = i + 1; j < m; j++) {
-      const bool next = j == i + 1;
-      if (next && !(corners[i] > 0)) continue;
-      const Box3 &A = boxes[i], &B = boxes[j];
-      if (A.x.lo - tol > B.x.hi || B.x.lo - tol > A.x.hi || A.y.lo - tol > B.y.hi || B.y.lo - tol > A.y.hi) continue;
-      Intersections2 x = intersect2(c, {cuts[i], cuts[i + 1]}, c, {cuts[j], cuts[j + 1]}, tol);
-      if (x.status != Status::ok) out.status = x.status;
-      for (Crossing k : x.crossings) {
-        if (!apart(k)) continue;
-        // At a cut inside r (a corner, or a turn between pieces) the contact is found once per piece beside it, each
-        // at a range's end, which intersect2 can't call crossing: judged by the passages' directions (selfIntersect2
-        // keeps one of the copies).
-        bool atCut = false;
-        for (int q = 1; q < m; q++) atCut = atCut || k.ta == cuts[q] || k.tb == cuts[q];
-        if (atCut) {
-          auto passage = [&](double t, Vec2& in, Vec2& on) {
-            in = -at(c, toward(t, r.lo)).d1;
-            on = at(c, toward(t, r.hi)).d1;
-          };
-          Vec2 ai, ao, bi, bo;
-          passage(k.ta, ai, ao);
-          passage(k.tb, bi, bo);
-          k.tangent = touching(ai, ao, bi, bo);
-        }
-        out.crossings.push_back(k);
+  for (auto [i, j] : meetingPairs(boxes, tol)) {
+    const bool next = j == i + 1;
+    if (next && !(corners[i] > 0)) continue;
+    Intersections2 x = intersect2(c, {cuts[i], cuts[i + 1]}, c, {cuts[j], cuts[j + 1]}, tol);
+    if (x.status != Status::ok) out.status = x.status;
+    for (Crossing k : x.crossings) {
+      if (!apart(k)) continue;
+      // At a cut inside r (a corner, or a turn between pieces) the contact is found once per piece beside it, each
+      // at a range's end, which intersect2 can't call crossing: judged by the passages' directions (selfIntersect2
+      // keeps one of the copies).
+      bool atCut = false;
+      for (int q = 1; q < m; q++) atCut = atCut || k.ta == cuts[q] || k.tb == cuts[q];
+      if (atCut) {
+        auto passage = [&](double t, Vec2& in, Vec2& on) {
+          in = -at(c, toward(t, r.lo)).d1;
+          on = at(c, toward(t, r.hi)).d1;
+        };
+        Vec2 ai, ao, bi, bo;
+        passage(k.ta, ai, ao);
+        passage(k.tb, bi, bo);
+        k.tangent = touching(ai, ao, bi, bo);
       }
-      for (const Overlap& o : x.overlaps)
-        if (!next || o.a.hi > o.a.lo) out.overlaps.push_back(o);
+      out.crossings.push_back(k);
     }
+    for (const Overlap& o : x.overlaps)
+      if (!next || o.a.hi > o.a.lo) out.overlaps.push_back(o);
+  }
   // One stretch along itself is found once per pair of cuts it spans: one overlap, as intersect2 gives one, and the
   // crossings where the cuts beside it touch its ends are its ends. (An overlap's ends are where the gap reaches tol,
   // so the same end found from two pairs can be up to about 2 tol apart, or the two overlaps overlap a little.)
@@ -1204,57 +1232,68 @@ Intersections2 selfIntersect2(const Loop2& loop, double tol) {
     if (std::fabs(s - r) * (p.range.hi - p.range.lo) * speed <= tol) s = r >= n ? r - n : r;
     return s;
   };
-  for (int i = 0; i < n; i++)
-    for (int j = i; j < n; j++) {
-      const LoopPiece &A = loop.pieces[i], &B = loop.pieces[j];
-      bool neighbours = j == i + 1 || (i == 0 && j == n - 1);
-      Intersections2 x = i == j ? selfIntersectCurve(*A.curve, A.range, tol, n == 1)
-                                : intersect2(*A.curve, A.range, *B.curve, B.range, tol);
-      if (x.status != Status::ok) out.status = x.status;
-      for (const Crossing& c : x.crossings) {
-        double sa = snap(i, c.ta), sb = snap(j, c.tb);
-        // Neighbours' shared end isn't a self-intersection.
-        if (neighbours && near(sa, sb)) continue;
-        // At a vertex the loop passes twice: crossing or touching by the passages' directions.
-        bool vertexA = sa == std::floor(sa), vertexB = sb == std::floor(sb);
-        Crossing r{sa, sb, c.p, c.tangent};
-        if (vertexA || vertexB) {
-          auto passage = [&](double s, Vec2& in, Vec2& outDir) {
-            int k = static_cast<int>(std::floor(s)) % n;
-            double f = s - std::floor(s);
-            const LoopPiece& here = loop.pieces[k];
-            auto tOf = [&](const LoopPiece& p, double frac) {
-              double ff = p.reversed ? 1 - frac : frac;
-              return p.range.lo + ff * (p.range.hi - p.range.lo);
-            };
-            if (f == 0) {
-              const LoopPiece& prev = loop.pieces[(k + n - 1) % n];
-              in = -travel(prev, tOf(prev, 1));
-              outDir = travel(here, tOf(here, 0));
-            } else {
-              in = -travel(here, tOf(here, f));
-              outDir = travel(here, tOf(here, f));
-            }
+  // Each piece against itself, and the pairs whose boxes meet within tol (a curve is within its bound, so others
+  // can't meet), in the order of a double loop over i <= j. (A piece that can't be bounded, or whose range is
+  // malformed, meets every other, so intersect2 judges it.)
+  std::vector<Box3> boxes(n);
+  for (int i = 0; i < n; i++) {
+    const LoopPiece& p = loop.pieces[i];
+    if (!(p.range.lo <= p.range.hi) || p.curve->bound(p.range, boxes[i]) != Status::ok)
+      boxes[i] = {{-kInf, kInf}, {-kInf, kInf}, {0, 0}};
+  }
+  std::vector<std::pair<int, int>> pairs = meetingPairs(boxes, tol);
+  for (int i = 0; i < n; i++) pairs.push_back({i, i});
+  std::sort(pairs.begin(), pairs.end());
+  for (auto [i, j] : pairs) {
+    const LoopPiece &A = loop.pieces[i], &B = loop.pieces[j];
+    bool neighbours = j == i + 1 || (i == 0 && j == n - 1);
+    Intersections2 x = i == j ? selfIntersectCurve(*A.curve, A.range, tol, n == 1)
+                              : intersect2(*A.curve, A.range, *B.curve, B.range, tol);
+    if (x.status != Status::ok) out.status = x.status;
+    for (const Crossing& c : x.crossings) {
+      double sa = snap(i, c.ta), sb = snap(j, c.tb);
+      // Neighbours' shared end isn't a self-intersection.
+      if (neighbours && near(sa, sb)) continue;
+      // At a vertex the loop passes twice: crossing or touching by the passages' directions.
+      bool vertexA = sa == std::floor(sa), vertexB = sb == std::floor(sb);
+      Crossing r{sa, sb, c.p, c.tangent};
+      if (vertexA || vertexB) {
+        auto passage = [&](double s, Vec2& in, Vec2& outDir) {
+          int k = static_cast<int>(std::floor(s)) % n;
+          double f = s - std::floor(s);
+          const LoopPiece& here = loop.pieces[k];
+          auto tOf = [&](const LoopPiece& p, double frac) {
+            double ff = p.reversed ? 1 - frac : frac;
+            return p.range.lo + ff * (p.range.hi - p.range.lo);
           };
-          Vec2 ai, ao, bi, bo;
-          passage(sa, ai, ao);
-          passage(sb, bi, bo);
-          r.tangent = touching(ai, ao, bi, bo);
-        }
-        add(r);
+          if (f == 0) {
+            const LoopPiece& prev = loop.pieces[(k + n - 1) % n];
+            in = -travel(prev, tOf(prev, 1));
+            outDir = travel(here, tOf(here, 0));
+          } else {
+            in = -travel(here, tOf(here, f));
+            outDir = travel(here, tOf(here, f));
+          }
+        };
+        Vec2 ai, ao, bi, bo;
+        passage(sa, ai, ao);
+        passage(sb, bi, bo);
+        r.tangent = touching(ai, ao, bi, bo);
       }
-      for (const Overlap& o : x.overlaps) {
-        if (neighbours) {
-          // Neighbours overlapping beyond their shared end fold back on themselves: still reported.
-          double l = o.a.hi - o.a.lo;
-          if (!(l > 0)) continue;
-        }
-        Overlap r{{loopT(i, o.a.lo), loopT(i, o.a.hi)}, {loopT(j, o.b.lo), loopT(j, o.b.hi)}, o.sameDirection};
-        if (r.a.lo > r.a.hi) std::swap(r.a.lo, r.a.hi);
-        if (r.b.lo > r.b.hi) std::swap(r.b.lo, r.b.hi);
-        out.overlaps.push_back(r);
-      }
+      add(r);
     }
+    for (const Overlap& o : x.overlaps) {
+      if (neighbours) {
+        // Neighbours overlapping beyond their shared end fold back on themselves: still reported.
+        double l = o.a.hi - o.a.lo;
+        if (!(l > 0)) continue;
+      }
+      Overlap r{{loopT(i, o.a.lo), loopT(i, o.a.hi)}, {loopT(j, o.b.lo), loopT(j, o.b.hi)}, o.sameDirection};
+      if (r.a.lo > r.a.hi) std::swap(r.a.lo, r.a.hi);
+      if (r.b.lo > r.b.hi) std::swap(r.b.lo, r.b.hi);
+      out.overlaps.push_back(r);
+    }
+  }
   std::sort(out.crossings.begin(), out.crossings.end(),
     [](const Crossing& x, const Crossing& y) { return x.ta < y.ta; });
   return out;

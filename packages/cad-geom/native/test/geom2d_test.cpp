@@ -96,10 +96,17 @@ public:
       if (k > r.lo && k < r.hi && k != out.back()) out.push_back(k);
     out.push_back(r.hi);
   }
-  Status bound(Range, Box3& out) const override {
+  // The hull of the poles whose spans r reaches (span k's piece lies in poles k - degree to k's hull).
+  Status bound(Range r, Box3& out) const override {
     Interval x{INFINITY, -INFINITY}, y{INFINITY, -INFINITY};
     int w = 2 + (c_.rational ? 1 : 0);
-    for (int i = 0; i < c_.poleCount(); i++) {
+    const int p = c_.degree, n = c_.poleCount();
+    int k0 = p, k1 = p;
+    for (int k = p; k < n; k++) {
+      if (c_.knots[k] <= r.lo) k0 = k;
+      if (c_.knots[k] < r.hi) k1 = k;
+    }
+    for (int i = k0 - p; i <= k1; i++) {
       x = {std::min(x.lo, c_.poles[i * w]), std::max(x.hi, c_.poles[i * w])};
       y = {std::min(y.lo, c_.poles[i * w + 1]), std::max(y.hi, c_.poles[i * w + 1])};
     }
@@ -114,6 +121,29 @@ private:
 };
 
 std::vector<std::unique_ptr<Curve>> keep;  // curves the loops point at, for the test's run
+/** A curve whose bound over the whole of `whole` fails, as `nan` a box of NaNs or else a status; over less, its own. */
+class BlindBound final : public Curve {
+public:
+  BlindBound(const Curve& c, Range whole, bool nan) : c_(c), whole_(whole), nan_(nan) {}
+  int dim() const override { return c_.dim(); }
+  CurveDomain domain() const override { return c_.domain(); }
+  Status eval(double t, int order, CurvePoint& out) const override { return c_.eval(t, order, out); }
+  void breaks(Range r, std::vector<double>& out) const override { c_.breaks(r, out); }
+  Status bound(Range r, Box3& out) const override {
+    if (r.lo > whole_.lo || r.hi < whole_.hi) return c_.bound(r, out);
+    if (!nan_) return Status::unsupported;
+    out = {{NAN, NAN}, {NAN, NAN}, {0, 0}};
+    return Status::ok;
+  }
+  Status derivBound(Range r, int order, double& out) const override { return c_.derivBound(r, order, out); }
+  void singular(Range r, std::vector<double>& out) const override { c_.singular(r, out); }
+
+private:
+  const Curve& c_;
+  Range whole_;
+  bool nan_;
+};
+
 const Curve* line(Vec2 a, Vec2 b) {
   keep.push_back(std::make_unique<Line2>(a, b - a));
   return keep.back().get();
@@ -940,6 +970,33 @@ TEST_CASE("selfIntersect2: a hairpin, one piece folding back along itself at a c
   CHECK_NEAR(x.overlaps[0].a.hi, 0.5, 0, 1e-4);
   CHECK_NEAR(x.overlaps[0].b.lo, 0.5, 0, 1e-4);
   CHECK_NEAR(x.overlaps[0].b.hi, (1 + std::sqrt(5.0)) / 4, 0, 1e-6);
+}
+
+TEST_CASE("selfIntersect2: pieces whose boxes are apart by less than tol meet; a vertex a few tol away doesn't") {
+  // A notch whose tip, (1 + h, 1), comes within h of the first side, x = 1: the sides' boxes apart by h in x, a side
+  // between them in the loop's order wholly past both (so a sweep that doesn't go by x drops the first side early).
+  // Mirrored too (the side then last along x), turned a quarter (apart in y), as one piece (its cuts' boxes apart),
+  // and with the first side's bound failing as a status or as NaNs (its box then everything).
+  const double tol = 1e-3;
+  for (int form = 0; form < 6; form++)
+    for (double h : {0.5 * tol, 3 * tol}) {
+      std::vector<Vec2> pts = {{1, 0}, {1, 2}, {3, 2}, {3, 1.5}, {1 + h, 1}, {3, 0}, {1, 0}};
+      for (Vec2& q : pts) q = form == 1 ? Vec2{-q.x, q.y} : form == 2 ? Vec2{q.y, q.x} : q;
+      Loop2 l;
+      if (form == 3) {
+        l.pieces = {{polyPiece(pts), {0, 6}, false}};
+      } else {
+        for (int i = 0; i < 6; i++) l.pieces.push_back({line(pts[i], pts[i + 1]), {0, 1}, false});
+        if (form >= 4) {
+          keep.push_back(std::make_unique<BlindBound>(*l.pieces[0].curve, Range{0, 1}, form == 5));
+          l.pieces[0].curve = keep.back().get();
+        }
+      }
+      Intersections2 x = selfIntersect2(l, tol);
+      CHECK(x.status == (form == 4 ? x.status : Status::ok));
+      CHECK(x.crossings.empty() == (h > tol));
+      for (const Crossing& k : x.crossings) CHECK_NEAR(form == 2 ? k.p.x : k.p.y, 1, 0, tol);
+    }
 }
 
 TEST_CASE("intersect2: many crossings close together, each found") {
