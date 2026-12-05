@@ -175,6 +175,12 @@ std::vector<int> Oracle::Impl::shellFaces(int shell) const {
 }
 
 bool Oracle::Impl::shellBox(int shell, Vec3& lo, Vec3& hi) {
+  if (shellBoxMade_.empty())
+    shellBoxes_.resize(model.rows(CBR_SHELL_KIND)), shellBoxMade_.assign(shellBoxes_.size(), 0);
+  if (shellBoxMade_[shell]) {
+    lo = shellBoxes_[shell].first, hi = shellBoxes_[shell].second;
+    return shellBoxMade_[shell] == 1;
+  }
   lo = {INFINITY, INFINITY, INFINITY}, hi = {-INFINITY, -INFINITY, -INFINITY};
   auto add = [&](const cadgeom::Box3& b) {
     lo = {std::fmin(lo.x, b.x.lo), std::fmin(lo.y, b.y.lo), std::fmin(lo.z, b.z.lo)};
@@ -204,8 +210,10 @@ bool Oracle::Impl::shellBox(int shell, Vec3& lo, Vec3& hi) {
         if (C && edgeParams(e, t0, t1) && C->bound({std::fmin(t0, t1), std::fmax(t0, t1)}, b) == Status::ok) add(b);
       }
   }
-  return lo.x <= hi.x && std::isfinite(lo.x) && std::isfinite(hi.x) && std::isfinite(lo.y) && std::isfinite(hi.y) &&
-    std::isfinite(lo.z) && std::isfinite(hi.z);
+  const bool ok = lo.x <= hi.x && std::isfinite(lo.x) && std::isfinite(hi.x) && std::isfinite(lo.y) &&
+    std::isfinite(hi.y) && std::isfinite(lo.z) && std::isfinite(hi.z);
+  shellBoxes_[shell] = {lo, hi}, shellBoxMade_[shell] = ok ? 1 : 2;
+  return ok;
 }
 
 namespace {
@@ -459,6 +467,19 @@ std::vector<int> Oracle::Impl::nesting(int body) {
   // shell some of whose points are inside another and some outside crosses or overlaps it: that can't be told, -2 (one
   // point per shell would give a depth by whichever face came first).
   std::vector<std::vector<bool>> holds(n, std::vector<bool>(n, false));
+  // Each shell's box, and how far past it a point is certainly outside it (4 x its faces' largest tolerance).
+  struct Boxed {
+    bool ok = false;
+    Vec3 lo, hi;
+    double reach = 0;
+  };
+  std::vector<Boxed> boxes(n);
+  for (int b = 0; b < n; b++) {
+    Boxed& x = boxes[b];
+    if (model.u8(CBR_SHELL_KIND)[shells[b]] != CBR_SHELL_CLOSED || !(x.ok = shellBox(shells[b], x.lo, x.hi))) continue;
+    for (int f : shellFaces(shells[b])) x.reach = std::fmax(x.reach, tols.face(f));
+    x.reach = 4 * x.reach + 1e-9 * cadgeom::norm(x.hi - x.lo);
+  }
   for (int a = 0; a < n; a++) {
     if (model.u8(CBR_SHELL_KIND)[shells[a]] != CBR_SHELL_CLOSED) {
       out[a] = -2;
@@ -479,7 +500,17 @@ std::vector<int> Oracle::Impl::nesting(int body) {
     for (int b = 0; b < n && out[a] != -2; b++) {
       if (b == a || model.u8(CBR_SHELL_KIND)[shells[b]] != CBR_SHELL_CLOSED) continue;
       int in = 0, outside = 0;
+      // (A point past b's box by more than its faces' tolerances is outside b, untried: else every pair of a body's
+      // shells casts rays, though most lie apart.)
+      const Vec3 lo = boxes[b].lo, hi = boxes[b].hi;
+      const double reach = boxes[b].reach;
+      const bool boxed = boxes[b].ok;
       for (const Vec3& p : points) {
+        if (boxed && (p.x < lo.x - reach || p.x > hi.x + reach || p.y < lo.y - reach || p.y > hi.y + reach ||
+          p.z < lo.z - reach || p.z > hi.z + reach)) {
+          outside++;
+          continue;
+        }
         const PointClass c = classify(shells[b], p);
         in += c.side == PointClass::inside, outside += c.side == PointClass::outside;
       }
@@ -490,15 +521,14 @@ std::vector<int> Oracle::Impl::nesting(int body) {
     }
   }
   // The smallest holder: the one held by the most of the others that hold it too (nested shells hold in a chain).
+  std::vector<int> heldBy(n, 0);
+  for (int b = 0; b < n; b++)
+    for (int c = 0; c < n; c++) heldBy[b] += holds[b][c];
   for (int a = 0; a < n; a++) {
     if (out[a] == -2) continue;
     int best = -1, depth = -1;
-    for (int b = 0; b < n; b++) {
-      if (!holds[a][b]) continue;
-      int d = 0;
-      for (int c = 0; c < n; c++) d += holds[b][c];
-      if (d > depth) depth = d, best = b;
-    }
+    for (int b = 0; b < n; b++)
+      if (holds[a][b] && heldBy[b] > depth) depth = heldBy[b], best = b;
     out[a] = best;
   }
   return out;

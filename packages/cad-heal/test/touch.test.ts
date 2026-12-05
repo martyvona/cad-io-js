@@ -279,3 +279,50 @@ test('rowsFrom: a second fix\'s rows mapped through the first\'s to the given ro
   assert.deepEqual([...r.coedgeFrom], [0, 0]);
   assert.equal(rowsFrom(undefined, then), then), assert.equal(rowsFrom(first, undefined), first);
 });
+
+/**
+ * The square (0, 0), (10, 0), (10, 10), (0, 10) on z = 0, its edges 11 (bottom) to 14 (left) counter-clockwise,
+ * tolerances 1e-3 (the gate TOUCH x that, 1e-9), and a hole touching it: 'left' a triangle whose vertex 21 is 5e-10
+ * inside the left edge at y 5, 'right' the same at the right edge, 'circle' a circle of one vertex (21) on the bottom
+ * edge at x 5.
+ */
+function holed(hole: 'left' | 'right' | 'circle'): BrepData {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
+  const vx = (p: number[], id = 0) => b.addVertex({ point: [p[0]!, p[1]!, 0], tolerance: 1e-3, ...(id ? { id } : {}) });
+  const edge = (from: number, to: number, p: number[], q: number[], id = 0) => {
+    const l = Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!);
+    return b.addEdge({ curve: b.addCurve({ kind: 'line', point: [p[0]!, p[1]!, 0], direction: [(q[0]! - p[0]!) / l,
+      (q[1]! - p[1]!) / l, 0], magnitude: 1 }), range: [0, l], start: from, end: to, sameSense: true, tolerance: 1e-3,
+    ...(id ? { id } : {}) });
+  };
+  const P = [[0, 0], [10, 0], [10, 10], [0, 10]], V = P.map((p) => vx(p));
+  const outer = P.map((p, i) => edge(V[i]!, V[(i + 1) % 4]!, p, P[(i + 1) % 4]!, 11 + i));
+  let inner: number[];
+  if (hole === 'circle') {
+    const H = vx([5, 0], 21);
+    inner = [b.addEdge({ curve: b.addCurve({ kind: 'circle', position: { origin: [5, 1.5, 0], axis: [0, 0, -1],
+      xDir: [0, -1, 0] }, radius: 1.5 }), range: [0, 2 * Math.PI], start: H, end: H, sameSense: true,
+    tolerance: 1e-3 })];
+  } else {
+    const x = hole === 'left' ? 5e-10 : 10 - 5e-10, s = hole === 'left' ? 1 : -1;
+    const T = [[x, 5], [x + 3 * s, 4], [x + 3 * s, 6]], W = [vx(T[0]!, 21), vx(T[1]!), vx(T[2]!)];
+    inner = T.map((p, i) => edge(W[i]!, W[(i + 1) % 3]!, p, T[(i + 1) % 3]!));
+  }
+  const use = (edge: number) => ({ edge, orientation: 'forward' as const });
+  const face = b.addFace({ surface: plane, sameSense: true, id: 1, loops: [{ kind: 'edge', bound: 'outer',
+    coedges: outer.map(use) }, { kind: 'edge', bound: 'inner', coedges: inner.map(use) }] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'sheet', members: [{ ref: b.addShell({ kind: 'open',
+    faces: [{ face, sense: true }] }), sense: true }] }) });
+  return b.finish();
+}
+
+test('vertexOnEdge: a vertex within the gate past the edge\'s box either way in x, or a hole of one vertex: split',
+  () => {
+  for (const [hole, edge] of [['left', 14], ['right', 12], ['circle', 11]] as const) {
+    const r = mendTouches(module, holed(hole));
+    assert.ok(r, hole);
+    assert.deepEqual(r.touched.map((t) => [t.kind, t.face, t.vertex, t.other]), [['split', 1, 21, edge]], hole);
+    assert.ok(r.touched[0]!.gap < TOUCH * 1e-3, `${hole}: ${r.touched[0]!.gap}`);
+  }
+});

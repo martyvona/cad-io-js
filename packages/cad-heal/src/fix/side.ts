@@ -225,8 +225,47 @@ export function looseSingleLoops(d: BrepData): number[] {
  * above 0 it's across them; NaN where no neighbour's region can be told. `bound` every face's boundary samples,
  * sorted by x.
  */
+/** A k-d tree over boundary samples (indices into the array sorted by x), for vote's nearest within reach. */
+export interface Tree { idx: number[]; axis: number; split: number; left?: Tree; right?: Tree }
+const LEAF = 16;
+export function tree(bound: { p: V }[], idx: number[], depth = 0): Tree {
+  const axis = depth % 3;
+  if (idx.length <= LEAF) return { idx, axis, split: 0 };
+  const s = [...idx].sort((a, b) => bound[a]!.p[axis]! - bound[b]!.p[axis]! || a - b), m = s.length >> 1;
+  return { idx: [], axis, split: bound[s[m]!]!.p[axis]!, left: tree(bound, s.slice(0, m), depth + 1),
+    right: tree(bound, s.slice(m), depth + 1) };
+}
+
+/**
+ * The entry nearest q other than face f's within reach, the first in the array's order among equals; also within
+ * reach in x as the window on x computes it. Undefined where none.
+ */
+export function nearestIn(t: Tree, bound: { x: number; f: number; p: V }[], q: V, f: number, reach: number):
+  number | undefined {
+  let best: number | undefined, bd = Infinity;
+  const xlo = q[0] - reach, xhi = q[0] + reach;
+  const visit = (n: Tree) => {
+    if (!n.left) {
+      for (const j of n.idx) {
+        const b = bound[j]!;
+        if (b.f === f || b.x < xlo || b.x > xhi) continue;
+        const dd = Math.hypot(...sub(b.p, q));
+        if (!(dd <= reach)) continue;
+        if (dd < bd || dd === bd && j < best!) bd = dd, best = j;
+      }
+      return;
+    }
+    const off = q[n.axis]! - n.split, [near, far] = off < 0 ? [n.left, n.right!] : [n.right!, n.left];
+    visit(near);
+    // (The far side's points are at least |off| away along the axis; a margin for hypot's rounding.)
+    if (Math.abs(off) <= Math.min(bd, reach) * (1 + 1e-9)) visit(far);
+  };
+  visit(t);
+  return best;
+}
+
 function vote(g: Geometry, d: BrepData, f: number, bound: { x: number; f: number; c: number; p: V }[],
-  region: (h: number) => number): number {
+  region: (h: number) => number, kd?: Tree): number {
   const l = d.face.firstLoop[f]!, pts: V[] = [], tans: V[] = [];
   for (let c = d.loop.first[l]!; c < d.loop.first[l]! + d.loop.count[l]!; c++) {
     const x = samples(g, d, c, 32);
@@ -243,18 +282,23 @@ function vote(g: Geometry, d: BrepData, f: number, bound: { x: number; f: number
   at.forEach((i, k) => {
     const q = pts[i]!, n1 = own[k];
     if (!n1) return;
-    // The nearest other face's boundary sample within reach, by a window on x.
-    let lo = 0, hi = bound.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (bound[mid]!.x < q[0] - reach) lo = mid + 1; else hi = mid;
-    }
+    // The nearest other face's boundary sample within reach: by the tree, else by a window on x.
     let best: (typeof bound)[number] | undefined, bd = Infinity;
-    for (let j = lo; j < bound.length && bound[j]!.x <= q[0] + reach; j++) {
-      const b = bound[j]!;
-      if (b.f === f) continue;
-      const dd = Math.hypot(...sub(b.p, q));
-      if (dd < bd) bd = dd, best = b;
+    if (kd) {
+      const j = nearestIn(kd, bound, q, f, reach);
+      if (j !== undefined) best = bound[j]!, bd = Math.hypot(...sub(best.p, q));
+    } else {
+      let lo = 0, hi = bound.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bound[mid]!.x < q[0] - reach) lo = mid + 1; else hi = mid;
+      }
+      for (let j = lo; j < bound.length && bound[j]!.x <= q[0] + reach; j++) {
+        const b = bound[j]!;
+        if (b.f === f) continue;
+        const dd = Math.hypot(...sub(b.p, q));
+        if (dd < bd) bd = dd, best = b;
+      }
     }
     if (!best || bd > reach) return;
     const sg = region(best.f);
@@ -304,11 +348,13 @@ function byNeighbours(module: GeomModule, d: BrepData, faces: number[]) {
       }
     }
     bound.sort((a, b) => a.x - b.x);
+    // (The tree where every sample is a point: a NaN sorts the array as it may, and the window's scan is the rule.)
+    const kd = bound.every((x) => x.p.every(Number.isFinite)) ? tree(bound, bound.map((_, i) => i)) : undefined;
     const regions = new Map<number, number>();
     const part = tolerances(d).part;
     const region = (h: number) => regions.get(h) ?? regions.set(h, regionSign(g, d, h, part)).get(h)!;
     for (const f of faces) {
-      const v = vote(g, d, f, bound, region);
+      const v = vote(g, d, f, bound, region, kd);
       if (v >= TIE) reversed.push(f);
       else if (!(v <= -TIE)) undecided.push(f);
       else kept.push(f);

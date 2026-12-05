@@ -370,3 +370,29 @@ test('nesting by the body\'s members, not the shell table\'s rows: the void\'s s
   using o = new Oracle(await init(), b.finish().buffer);
   assert.deepEqual(o.nesting(0), [-1, 0]);
 });
+
+test('nesting: a box inside another a hair above its bottom, past the tolerance: held; a point past a box\'s bottom '
+  + 'by less than that classified, not taken as outside', { skip }, async () => {
+  // The unit box 3e-4 above the floor of a 2 x 2 x 2 one (uncertainty 1e-4): its bottom face's points inside the outer
+  // (past twice the tolerance, where they'd be on it) but within 4 x the tolerance of the outer's box.
+  const b = new BrepBuilder({ uncertainty: 1e-4 });
+  const outer = box(b, [2, 2, 2]), inner = box(b, [1, 1, 1], [0.5, 3e-4, 0.5], 100);
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'solid', members: [{ ref: outer, sense: true },
+    { ref: inner, sense: false }] }) });
+  using o = new Oracle(await init(), b.finish().buffer);
+  assert.deepEqual(o.nesting(0), [-1, 0]);
+});
+
+test('classify: a shell with no finite box unknown, said why, however often asked', { skip }, async () => {
+  // A closed shell of one face on a plane with no loops: the plane's whole extent, no box.
+  const b = new BrepBuilder();
+  const plane = b.addSurface({ kind: 'plane', position: { origin: [0, 0, 0], axis: [0, 0, 1], xDir: [1, 0, 0] } });
+  const face = b.addFace({ surface: plane, sameSense: true, loops: [] });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: 'solid', members: [{ ref: b.addShell({ kind: 'closed',
+    faces: [{ face, sense: true }] }), sense: true }] }) });
+  using o = new Oracle(await init(), b.finish().buffer);
+  for (let k = 0; k < 2; k++) {
+    const c = o.classify(0, [0, 0, 1]);
+    assert.deepEqual([c.side, c.why], ['unknown', 'the shell has no finite box'], `asked ${k + 1}`);
+  }
+});

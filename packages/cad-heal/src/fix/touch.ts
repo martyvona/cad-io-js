@@ -72,43 +72,108 @@ function loopsOf(d: BrepData, f: number): { vs: Set<number>; es: number[] }[] {
 type Hit = { kind: 'merged'; f: number; u: number; w: number; gap: number }
   | { kind: 'split'; f: number; u: number; e: number; t: number; range: [number, number]; gap: number; tol: number };
 
+/**
+ * Of a face's loops (their vertex rows, `points` x, y, z per row), the first pair of rows of two loops within the gate
+ * of each other (`gate(u, w)`: within TOUCH x the larger tolerance), neither in the other's loop and not `joined`, as
+ * a scan of every pair takes it: by the loops, then each one's vertices, in their order. A sweep over the rows sorted
+ * by x within `reach` (no gate past it), each point with a NaN coordinate paired with every other as the scan would.
+ */
+export function firstCoincident(loops: { vs: Set<number> }[], points: ArrayLike<number>,
+  gate: (u: number, w: number) => number, reach: number, joined: (u: number, w: number) => boolean):
+  { u: number; w: number; gap: number } | undefined {
+  const entries: { i: number; k: number; u: number }[] = [];
+  loops.forEach((loop, i) => {
+    let k = 0;
+    for (const u of loop.vs) entries.push({ i, k: k++, u });
+  });
+  const X = (u: number) => points[3 * u]!;
+  const bad = (u: number) => [0, 1, 2].some((a) => Number.isNaN(points[3 * u + a]!));
+  const sorted = entries.filter((x) => !bad(x.u)).sort((a, b) => X(a.u) - X(b.u));
+  let best: { i: number; j: number; ku: number; kw: number; u: number; w: number; gap: number } | undefined;
+  const before = (x: NonNullable<typeof best>, y: NonNullable<typeof best>) =>
+    x.i - y.i || x.j - y.j || x.ku - y.ku || x.kw - y.kw;
+  const pair = (x: (typeof entries)[number], y: (typeof entries)[number]) => {
+    const [A, B] = x.i < y.i ? [x, y] : [y, x];
+    if (A.i === B.i) return;
+    const u = A.u, w = B.u;
+    if (u === w || loops[A.i]!.vs.has(w) || loops[B.i]!.vs.has(u)) return;
+    const gap = sub(points, 3 * u, points, 3 * w);
+    if (gap > gate(u, w)) return;
+    const c = { i: A.i, j: B.i, ku: A.k, kw: B.k, u, w, gap };
+    if (best && before(best, c) < 0 || joined(u, w)) return;
+    best = c;
+  };
+  for (let a = 0; a < sorted.length; a++) {
+    for (let b = a + 1; b < sorted.length && X(sorted[b]!.u) - X(sorted[a]!.u) <= reach; b++) {
+      pair(sorted[a]!, sorted[b]!);
+    }
+  }
+  entries.forEach((x, a) => {
+    if (bad(x.u)) entries.forEach((y, b) => { if (b !== a && (!bad(y.u) || b > a)) pair(x, y); });
+  });
+  const m = best as { u: number; w: number; gap: number } | undefined;
+  return m && { u: m.u, w: m.w, gap: m.gap };
+}
+
+/**
+ * Rows `all` (x, y, z per row in `points`) by x: `within(lo, hi)` those whose x is in [lo, hi], in `all`'s order (a
+ * NaN x in none).
+ */
+export function xIndex(all: number[], points: ArrayLike<number>): (lo: number, hi: number) => number[] {
+  const X = (u: number) => points[3 * u]!, order = new Map(all.map((u, i) => [u, i]));
+  const sorted = all.filter((u) => !Number.isNaN(X(u))).sort((a, b) => X(a) - X(b) || a - b), xs = sorted.map(X);
+  return (lo, hi) => {
+    let a = 0, b = xs.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (xs[m]! < lo) a = m + 1;
+      else b = m;
+    }
+    const out: number[] = [];
+    for (let k = a; k < xs.length && xs[k]! <= hi; k++) out.push(sorted[k]!);
+    return out.sort((x, y) => order.get(x)! - order.get(y)!);
+  };
+}
+
 /** The first touch in d (rows), merges before splits per face, or undefined. */
 function firstTouch(g: Geometry, d: BrepData, params: Params): Hit | undefined {
   const tol = tolerances(d);
+  // (Each search is a sweep over the face's vertices sorted by x, its hits taken in the order of the loops' and their
+  // vertices' that a scan of every pair would take: a face with many holes otherwise pairs every hole's vertices with
+  // every other's.)
+  let ends: Set<string> | undefined;
+  const joined = (u: number, w: number) => {
+    if (!ends) {
+      ends = new Set();
+      for (let e = 0; e < rowCount(d, 'edge'); e++) ends.add(`${d.edge.start[e]}:${d.edge.end[e]}`);
+    }
+    return ends.has(`${u}:${w}`) || ends.has(`${w}:${u}`);
+  };
   for (let f = 0; f < rowCount(d, 'face'); f++) {
     if (d.face.loopCount[f]! < 2) continue;
     const loops = loopsOf(d, f);
     if (loops.length < 2) continue;
+    // Each vertex once, in the order first met.
+    const all = [...new Set(loops.flatMap((l) => [...l.vs]))];
+    const maxTol = all.reduce((m, u) => Math.max(m, tol.vertex(u)), 0);
     // Two vertex rows of different loops at one point (neither in the other's loop, no edge joining them).
-    for (let i = 0; i < loops.length; i++) for (let j = i + 1; j < loops.length; j++) {
-      for (const u of loops[i]!.vs) for (const w of loops[j]!.vs) {
-        if (u === w || loops[i]!.vs.has(w) || loops[j]!.vs.has(u)) continue;
-        const gap = sub(d.vertex.point, 3 * u, d.vertex.point, 3 * w);
-        if (gap > TOUCH * Math.max(tol.vertex(u), tol.vertex(w))) continue;
-        let joined = false;
-        for (let e = 0; e < rowCount(d, 'edge') && !joined; e++) {
-          const s = d.edge.start[e]!, x = d.edge.end[e]!;
-          joined = s === u && x === w || s === w && x === u;
-        }
-        if (!joined) return { kind: 'merged', f, u, w, gap };
-      }
-    }
+    const m = firstCoincident(loops, d.vertex.point, (u, w) => TOUCH * Math.max(tol.vertex(u), tol.vertex(w)),
+      TOUCH * maxTol, joined);
+    if (m) return { kind: 'merged', f, u: m.u, w: m.w, gap: m.gap };
     // A vertex of one loop on an edge of another, away from the edge's ends: one inversion per edge.
+    const within = xIndex(all, d.vertex.point);
     for (let j = 0; j < loops.length; j++) {
-      const others = new Set<number>();
-      for (let i = 0; i < loops.length; i++) if (i !== j) for (const u of loops[i]!.vs) others.add(u);
-      for (const u of loops[j]!.vs) others.delete(u);
-      if (!others.size) continue;
+      const mine = loops[j]!.vs;
+      if (all.length === mine.size) continue;
       for (const e of new Set(loops[j]!.es)) {
         const cv = d.edge.curve[e]!, r = params(e);
         if (cv < 0 || !r) continue;
         const lo = Math.min(r[0], r[1]), hi = Math.max(r[0], r[1]);
-        // Only the vertices in the curve's box (one that certainly holds it), grown by the gate: a face with many
-        // holes otherwise inverts every hole's vertices on every other hole's edges.
+        // Only the vertices in the curve's box (one that certainly holds it), grown by the gate.
         const bx = g.curveBound(cv, [lo, hi]);
         const box = bx.status === 'ok' && bx.statuses[0] === 0 ? bx.boxes : undefined;
-        const us = [...others].filter((u) => {
-          if (u === d.edge.start[e] || u === d.edge.end[e]) return false;
+        const near = (u: number) => {
+          if (mine.has(u) || u === d.edge.start[e] || u === d.edge.end[e]) return false;
           if (!box) return true;
           const grow = TOUCH * Math.max(tol.edge(e), tol.vertex(u));
           for (let a = 0; a < 3; a++) {
@@ -116,7 +181,9 @@ function firstTouch(g: Geometry, d: BrepData, params: Params): Hit | undefined {
             if (!(p >= box[2 * a]! - grow && p <= box[2 * a + 1]! + grow)) return false;
           }
           return true;
-        });
+        };
+        const grow = TOUCH * Math.max(tol.edge(e), maxTol);
+        const us = (box ? within(box[0]! - grow, box[1]! + grow) : all).filter(near);
         if (!us.length) continue;
         const pts = us.flatMap((u) => [d.vertex.point[3 * u]!, d.vertex.point[3 * u + 1]!, d.vertex.point[3 * u + 2]!]);
         const x = g.invertCurve(cv, pts, lo, hi, TOUCH * tol.part);
