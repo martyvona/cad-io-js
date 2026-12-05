@@ -1952,6 +1952,8 @@ await check('pick list', async () => {
         active: document.activeElement === scroller,
         marks: [viewer.nodeAlerts.count, viewer.nodeAlerts.line.color.getHexString(), viewer.alerts.count] };
     };
+    // (Before the tree's cursor is moved below, which highlights its nodes.)
+    out.opened = state();
     out.title = dialog.querySelector('h2 span').textContent;
     out.modal = dialog.matches(':modal');
     out.drag = dialog.querySelector('h2').classList.contains('drag');
@@ -2130,7 +2132,7 @@ await check('pick list', async () => {
     a.start.marks[1] === '1f3fff' && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
     `the cursor at first: ${j}`);
   // (The highlight the menu's right-click put on its node, in the view and the tree, gone once the list opens.)
-  expect(a.start.outline === 0 && a.start.treeHovered === 0, `no highlight left by the menu: ${j}`);
+  expect(a.opened.outline === 0 && a.opened.treeHovered === 0, `no highlight left by the menu: ${j}`);
   expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
   expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && ring(a.hoverRing, blue) && s(a.hover, 0),
     `hovered: ${j}`);
@@ -6654,8 +6656,10 @@ await check('control folders', async () => {
     const b = ui.gui.controllersRecursive().find((c) => c._name === 'Enter fullscreen');
     const sel = ui.gui.foldersRecursive().find((f) => f._title === 'Selection');
     const t = ui.gui.foldersRecursive().find((f) => f._title === 'Transparency');
-    // Older recordings: Details, and the opacity controls before their folder, replayed as the controls now.
+    // Older recordings: Details, and the opacity controls before their folder, replayed as the controls now. (A part
+    // selected: the opacity buttons are greyed with nothing selected, a press of one then doing nothing.)
     const control = (name) => ui.gui.controllersRecursive().find((c) => c._name === name);
+    ui.select([viewer.nodes.nodes.find((n) => n.kind === 'part').id]);
     cadViewer.record(true);
     control('Selected details').setValue(false);
     control('Selected details')._callOnFinishChange();
