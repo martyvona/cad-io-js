@@ -185,6 +185,23 @@ test('stepconv: --timeout reaches the pool: at 1 ms every part times out, and th
   assert.match(r.stderr, /timed out after 1 ms/);
 });
 
+test('stepconv -v says the pool\'s time per part: the analysis target\'s 900 s, else the pool\'s 120 s; --timeout '
+  + 'wins over the target\'s', { skip }, async () => {
+  const out = path.join(tmp, 'limit.json');
+  const said = async (args: string[]) => {
+    const r = await run([cube, '-o', out, '-j', '1', '-v', ...args]);
+    assert.equal(r.code, 0, r.stderr);
+    return /\ntime per part in a worker: ([^\n]*)\n/.exec(r.stderr)?.[1];
+  };
+  assert.equal(await said(['--target', 'analysis']), '900 s');
+  assert.equal(await said(['--target', 'rendering']), '120 s');
+  assert.equal(await said(['--target', 'none']), '120 s');
+  assert.equal(await said(['--target', 'analysis', '--timeout', '30']), '30 s');
+  assert.equal(await said(['--target', 'analysis', '--timeout', '0']), 'none');
+  const quiet = await run([cube, '-o', out, '-j', '1', '--target', 'analysis']);
+  assert.doesNotMatch(quiet.stderr, /time per part/);
+});
+
 test('stepconv: the cache answers a second run', { skip }, async () => {
   const cache = path.join(tmp, 'cache');
   const out = path.join(tmp, 'cached.json');
@@ -390,7 +407,7 @@ test('stepconv: usage errors and failures', async () => {
   const help = await run(['-h']);
   assert.equal(help.code, 0);
   assert.match(help.stdout, /^Usage: stepconv/);
-  assert.match(help.stdout, /--timeout <s> +per part, in a worker \(default 120\); 0: none/);
+  assert.match(help.stdout, /--timeout <s> +per part, in a worker \(default 120; under the analysis target\n +900\); 0: none/);
   assert.match(help.stdout, /threejs +\.json/);
   assert.match(help.stdout, /glb +\.glb/);
   assert.match(help.stdout, /gltf +\.gltf/);

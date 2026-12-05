@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { AREA, EXPECTED } from '@ncotb/cad-scene';
 import { KerneTessellator } from '@ncotb/tess-kerne';
 import { cube, seamCylinder } from '../../cad-brep/test/models.ts';
+import { bsplineTrough } from '../../tess-kerne/native/test/models.ts';
 import { WorkerTessellator } from '../src/node.ts';
 
 const skip = fs.existsSync(path.join(import.meta.dirname, '..', '..', 'tess-kerne', 'dist', 'tess_kerne.wasm')) ? false
@@ -59,6 +60,22 @@ test('a foreign backend\'s results: each face\'s record, its part size, and its 
     for (const limits of [{ elementaryStretchCap: 4 }, { maxEdge: 0.02 }]) {
       assert.notDeepEqual([...local.expectedCounts(cyl).values()],
         [...local.expectedCounts({ ...cyl, ...limits }).values()], JSON.stringify(limits));
+    }
+    // (Each asked right after the one it differs from by a single option, so a key without it answers wrongly.)
+    const trough = { ...req, data: new Uint8Array(bsplineTrough().finish().buffer) };
+    const capped = { elementaryStretchCap: 1 };
+    // (Not elementaryWidthSize: the counts don't see the width, measured at the first meshing, after them.)
+    for (const [part, runs] of [[cyl, [capped, { ...capped, elementaryStretchBudget: 1 }]],
+    [trough, [{}, { freeFormStretchCap: 1 }, { freeFormStretchCap: 1, freeFormStretchBudget: 1 }]]] as const) {
+      let last: (number | undefined)[] | undefined;
+      for (const limits of runs) {
+        const map = local.expectedCounts({ ...part, ...limits });
+        const rec = (await pool.tessellate({ ...part, ...limits, records: true, recordExpected: true })).records!;
+        const counted = [...rec.entityId].map((id) => map.get(id));
+        assert.deepEqual([...rec.expected], counted, JSON.stringify(limits));
+        assert.notDeepEqual(counted, last, JSON.stringify(limits));
+        last = counted;
+      }
     }
   } finally {
     pool.dispose();

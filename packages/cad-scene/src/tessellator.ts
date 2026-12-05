@@ -60,6 +60,24 @@ export interface TessellationRequest {
    */
   elementaryStretchCap?: number;
   /**
+   * Elementary faces' size held to this times their width (the median distance across the face, along it), for a
+   * backend with a size metric (tess-kerne); others ignore it. Absent: none.
+   */
+  elementaryWidthSize?: number;
+  /**
+   * Free-form faces' (every other kind's) size metric's stretch capped at this from their first meshing, for a backend
+   * with a size metric (tess-kerne); others ignore it. Absent: none.
+   */
+  freeFormStretchCap?: number;
+  /**
+   * Expected triangles past which an elementary face's stretch cap is raised a little (elementaryStretchBudget) and a
+   * free-form face keeps its own stretch, with a warning naming it (freeFormStretchBudget), for a backend with a size
+   * metric (tess-kerne); 0: none; absent: the backend's default. A user who would rather wait for an even mesh of a
+   * screw thread than defeature it raises them.
+   */
+  elementaryStretchBudget?: number;
+  freeFormStretchBudget?: number;
+  /**
    * Each face's interior sides flipped for its facets' shape after meshing (their tilt off the surface, then their
    * least angle), for a backend that can (tess-kerne's flipShape); others ignore it. Absent: the backend's default.
    */
