@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BrepBuilder, type BrepData, rowCount, validateBrep } from '@ncotb/cad-brep';
+import { BrepBuilder, type BrepData, openAnalysis, rowCount, validateBrep } from '@ncotb/cad-brep';
 import { Geometry, init } from '@ncotb/cad-geom';
 import { healPart } from '../src/index.ts';
-import { faceWinding, senseLoops } from '../src/fix/sense.ts';
+import { faceBounds, faceWinding, senseLoops } from '../src/fix/sense.ts';
+import { type FaceMeasure, init as initOracle } from '@ncotb/cad-oracle';
 import { cylinderSide, line2 } from './models.ts';
 
 const module = await init();
@@ -155,10 +156,22 @@ test('a free arc the wrong way round: taken the other way, its sense turned', as
   assert.deepEqual(new Uint8Array(again.model.buffer), new Uint8Array((await healPart(d, off, module)).model.buffer));
 });
 
-test('a cap\'s loop running the wrong way round its pole: left, said (loop or face, not this fix\'s)', async () => {
+test('a cap\'s loop running the wrong way round its pole: no edge to take the other way; its loop reversed, as no '
+  + 'neighbour can say (the rest of the sphere winds)', async () => {
   const r = await healPart(sphereCap({ wrong: true }), on, module);
   assert.deepEqual(said(r), ['loopSense: face #1 left (no edge of it alone on a closed curve makes it bound a region '
-    + 'taken the other way)']);
+    + 'taken the other way)', 'loopSense: 1 face whose loops ran against its sense (a seam use\'s side or a jump '
+    + 'along a pole line, cad-geom\'s loopSense) settled by its neighbours; loops reversed, the sense kept (the '
+    + 'neighbours agreeing with it, or none to tell: #1): #1']);
+  // As the cap built right: the circle backwards, then the seam down and up (rows rotated: the loop's start moves).
+  const uses = (d: BrepData) => {
+    const f = [...d.face.id].indexOf(1), l = d.face.firstLoop[f]!;
+    return Array.from({ length: d.loop.count[l]! }, (_, k) => d.loop.first[l]! + k)
+      .map((c) => `${d.edge.id[d.coedge.edge[c]!]}${d.coedge.orientation[c] ? '-' : '+'}`);
+  };
+  assert.deepEqual(uses(r.model), ['21-', '22-', '22+']);
+  assert.deepEqual(uses(sphereCap()), ['21-', '22-', '22+']);
+  assert.equal(r.analysis!.face.turned[[...r.model.face.id].indexOf(1)], 4);
   // Its circle the cap's alone: a closed edge has no other arc, so still left.
   assert.deepEqual(senseLoops(module, sphereCap({ wrong: true, free: true }))!.refused.map((x) => x.face), [1]);
 });
@@ -180,4 +193,123 @@ test('left: faces that bound a region, and a face two changes would each mend', 
   assert.equal(rowCount(r.model, 'edge'), 4);
   assert.deepEqual(said(await healPart(halfCylinder({ wrong: true, topFree: true }), on, module)),
     ['loopSense: face #1 left (2 edges each make it bound a region taken the other way)']);
+});
+
+/**
+ * A can: the cylinder r 2 about z from z = 0 to 5 (face 1: the bottom circle (edge 11) forward, the seam (13) up at
+ * u = 2 pi, the top circle (12) back, the seam down at u = 0), the top disk (face 2, the plane z = 5 facing +z, the top
+ * circle forward) and the bottom disk (face 3, the plane z = 0 facing -z, the bottom circle back), a solid's closed
+ * shell, every face's loops with its sense. `side`: the side's sense flipped ('sense'), its loop reversed ('loops'),
+ * both; `bottom`: the bottom disk turned whole (sense and loop: its own loop with its sense, the shell's edge used
+ * twice the same way); `alone`: the side alone in a sheet. `dome`: the top a hemisphere (face 2, the sphere r 2 about
+ * (0, 0, 5): the top circle forward, then the meridian in y = 0 (edge 14) up to the pole and back down, as
+ * ec_turbine-A #11034's cap), its loop reversed where `dome` is 'loops'.
+ */
+function can({ side = 'none', bottom = false, alone = false, dome = 'none' }: { side?: 'none' | 'sense' | 'loops'
+  | 'both'; bottom?: boolean; alone?: boolean; dome?: 'none' | 'built' | 'loops' } = {}): BrepData {
+  const b = new BrepBuilder({ uncertainty: 1e-6 });
+  const axis = (z: number) => ({ origin: [0, 0, z], axis: [0, 0, 1], xDir: [1, 0, 0] });
+  const v0 = b.addVertex({ point: [2, 0, 0], id: 1 }), v1 = b.addVertex({ point: [2, 0, 5], id: 2 });
+  const circle = (z: number) => b.addCurve({ kind: 'circle', position: axis(z), radius: 2 });
+  const e11 = b.addEdge({ curve: circle(0), start: v0, end: v0, sameSense: true, range: [0, 2 * Math.PI], id: 11 });
+  const e12 = b.addEdge({ curve: circle(5), start: v1, end: v1, sameSense: true, range: [0, 2 * Math.PI], id: 12 });
+  const e13 = b.addEdge({ curve: b.addCurve({ kind: 'line', point: [2, 0, 0], direction: [0, 0, 1], magnitude: 1 }),
+    start: v0, end: v1, sameSense: true, range: [0, 5], id: 13 });
+  const use = (edge: number, o: 'forward' | 'reversed') => ({ edge, orientation: o });
+  const flip = (o: 'forward' | 'reversed') => o === 'forward' ? 'reversed' as const : 'forward' as const;
+  let uses = [use(e11, 'forward'), use(e13, 'forward'), use(e12, 'reversed'), use(e13, 'reversed')];
+  if (side === 'loops' || side === 'both') uses = uses.reverse().map((u) => use(u.edge, flip(u.orientation)));
+  const faces = [{ face: b.addFace({ surface: b.addSurface({ kind: 'cylinder', position: axis(0), radius: 2 }),
+    sameSense: side !== 'sense' && side !== 'both', id: 1, loops: [{ kind: 'edge', bound: 'outer', coedges: uses }] }),
+  sense: true }];
+  if (!alone && dome !== 'none') {
+    const pole = b.addVertex({ point: [0, 0, 7], id: 3 });
+    const meridian = b.addEdge({ curve: b.addCurve({ kind: 'circle', position: { origin: [0, 0, 5], axis: [0, -1, 0],
+      xDir: [1, 0, 0] }, radius: 2 }), start: v1, end: pole, sameSense: true, range: [0, Math.PI / 2], id: 14 });
+    let cap = [use(e12, 'forward'), use(meridian, 'forward'), use(meridian, 'reversed')];
+    if (dome === 'loops') cap = cap.reverse().map((u) => use(u.edge, flip(u.orientation)));
+    faces.push({ face: b.addFace({ surface: b.addSurface({ kind: 'sphere', position: axis(5), radius: 2 }),
+      sameSense: true, id: 2, loops: [{ kind: 'edge', bound: 'outer', coedges: cap }] }), sense: true });
+  } else if (!alone) {
+    faces.push({ face: b.addFace({ surface: b.addSurface({ kind: 'plane', position: axis(5) }), sameSense: true, id: 2,
+      loops: [{ kind: 'edge', bound: 'outer', coedges: [use(e12, 'forward')] }] }), sense: true });
+  }
+  if (!alone) {
+    const down = { origin: [0, 0, 0], axis: [0, 0, -1], xDir: [1, 0, 0] };
+    faces.push({ face: b.addFace({ surface: b.addSurface({ kind: 'plane', position: down }), sameSense: !bottom, id: 3,
+      loops: [{ kind: 'edge', bound: 'outer', coedges: [use(e11, bottom ? 'forward' : 'reversed')] }] }), sense: true });
+  }
+  const shell = b.addShell({ kind: alone ? 'open' : 'closed', faces });
+  b.addItem({ kind: 'body', ref: b.addBody({ kind: alone ? 'sheet' : 'solid', members: [{ ref: shell, sense: true }] }) });
+  return b.finish();
+}
+
+const om = await initOracle();
+/** faceBounds' sets as face ids. */
+const bounds = (d: BrepData) => {
+  const r = faceBounds(module, om, d);
+  const ids = (xs: number[] | undefined) => (xs ?? []).map((f) => d.face.id[f]!);
+  return { turned: ids(r?.turned), reversed: ids(r?.reversed), alone: ids(r?.alone), left: ids(r?.left) };
+};
+const none = { turned: [], reversed: [], alone: [], left: [] };
+
+test('faceBounds: a face whose loop runs against its sense turned where its neighbours agree with the loop, its loop '
+  + 'reversed where they agree with the sense or none can say, left where they disagree', async () => {
+  // As built, nothing; the side's sense flipped: turned back; its loop reversed: reversed back.
+  assert.deepEqual(bounds(can()), none);
+  assert.deepEqual(bounds(can({ side: 'sense' })), { ...none, turned: [1] });
+  assert.deepEqual(bounds(can({ side: 'loops' })), { ...none, reversed: [1] });
+  // Both: its loop with its sense (each the other way), so nothing to settle here (the shells step's).
+  assert.deepEqual(bounds(can({ side: 'both' })), none);
+  // Alone in a sheet: no neighbour, so its loop reversed and the source's sense kept.
+  assert.deepEqual(bounds(can({ side: 'sense', alone: true })), { ...none, reversed: [1], alone: [1] });
+  // The bottom disk turned whole (its loop with its own sense, but the shared circle used as the side uses it): the
+  // top disk says turn the side, the bottom its loop: left.
+  assert.deepEqual(bounds(can({ side: 'sense', bottom: true })), { ...none, left: [1] });
+  // A neighbour whose own loop runs against its sense doesn't count: the bottom disk's sense alone flipped.
+  // Healed: as built, the analysis's bits saying which, and the source given back by healing again from it.
+  for (const [side, bit] of [['sense', 1], ['loops', 4]] as const) {
+    const r = await healPart(can({ side }), on, module);
+    const f = [...r.model.face.id].indexOf(1);
+    assert.equal(r.model.face.sameSense[f], 1);
+    assert.equal(r.analysis!.face.turned[f], bit);
+    assert.ok(said(r).some((x) => x.includes(side === 'sense' ? '; turned, the loops agreeing with the neighbours\': #1'
+      : '; loops reversed, the sense kept (the neighbours agreeing with it): #1')), said(r).join('\n'));
+    assert.deepEqual(validateBrep(r.model).filter((x) => x.severity === 'error'), []);
+    // The shell's volume as built (pi 2^2 5): the turned side's measures not the ones made before it turned.
+    const v = openAnalysis(new Uint8Array(r.analysis!.buffer)).shell.volume[0]!;
+    assert.ok(Math.abs(v - 20 * Math.PI) < 1e-6, `${side}: ${v}`);
+  }
+  // The measures given (as orientShells' faces step made them) are the ones read: the disks flagged, so they don't
+  // count, and the side's loop is reversed as having no neighbour to tell.
+  const flagged = { area: { status: 'ok', value: 10, error: 0 }, flags: ['orientation'] } as unknown as FaceMeasure;
+  const given = faceBounds(module, om, can({ side: 'sense' }), { measure: () => flagged })!;
+  assert.deepEqual([given.turned, given.reversed, given.alone], [[], [0], [0]]);
+  // Gated: only the faces the gate passes are read (it's told which clash).
+  const clashes: number[] = [];
+  assert.equal(faceBounds(module, om, can({ side: 'sense' }), { gate: (f, c) => (c && clashes.push(f), false) }),
+    undefined);
+  assert.deepEqual(clashes, []);
+  assert.deepEqual(faceBounds(module, om, can({ side: 'loops' }), { gate: (f, c) => c })!.reversed, [0]);
+  // A dome on the can, built right: nothing. The side's loop and the dome's both reversed (the circle between them
+  // still used once each way): one pass reverses the side (the bottom disk counts) and, with no neighbour that counts,
+  // the dome; healing's first pass sees only the side (its edge with the disk clashes), then again the dome, whose
+  // circle now clashes with the side's (which then counts): both reversed, the bits 4.
+  assert.deepEqual(bounds(can({ dome: 'built' })), none);
+  assert.deepEqual(bounds(can({ side: 'loops', dome: 'loops' })), { ...none, reversed: [1, 2], alone: [2] });
+  const both = await healPart(can({ side: 'loops', dome: 'loops' }), on, module);
+  assert.deepEqual(said(both).filter((x) => x.includes('settled')).map((x) => x.replace(/.*: /, '')), ['#1', '#2']);
+  assert.deepEqual([1, 2].map((id) => both.analysis!.face.turned[[...both.model.face.id].indexOf(id)]), [4, 4]);
+  assert.deepEqual(bounds(both.model), none);
+  // Healed again from the analysis with other options, as the source healed with them (the passes' coedge maps
+  // composed in order: the side's first, the dome's after).
+  for (const opts of [{ fixes: { loopSense: false } }, { fixes: { orientShells: false } }]) {
+    const again = await healPart(both.model, opts, module, undefined, both.analysis);
+    const direct = await healPart(can({ side: 'loops', dome: 'loops' }), opts, module);
+    assert.ok(Buffer.from(again.model.buffer).equals(Buffer.from(direct.model.buffer)), JSON.stringify(opts));
+    assert.ok(Buffer.from(again.analysis!.buffer).equals(Buffer.from(direct.analysis!.buffer)), JSON.stringify(opts));
+  }
+  // Off with loopSense.
+  const off = await healPart(can({ side: 'sense' }), { fixes: { loopSense: false } }, module);
+  assert.equal(off.model.face.sameSense[[...off.model.face.id].indexOf(1)], 0);
 });

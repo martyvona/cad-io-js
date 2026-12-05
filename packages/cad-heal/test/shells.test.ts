@@ -319,15 +319,23 @@ test('loopWinding: the loops\' 3D winding about the face\'s normal, either sense
     disputed: [], refused: [], unconfirmed: [0] });
   assert.deepEqual(faceSenses(c, (f) => f === 0, all).inClosed, [0]);
   // Healing a cylinder's side beside its bottom disk, the side's sense flipped: the flag says its loops run against
-  // it and the disk agrees with them, but the side is seen edge-on, so it's left, noted.
+  // it and the disk agrees with them, but the side is seen edge-on, so the faces step leaves it, noted; loopSense's
+  // seam side says so too, so the face bounds turn it (the disk agreeing with the loops). Without loopSense, left.
   const { cylinderSide } = await import('./models.ts');
   const side = openBrep(new Uint8Array(cylinderSide({}, 1e-6, 0, undefined, 2, undefined, true).finish().buffer
     .slice(0)));
   side.face.sameSense[0] = 0;
+  const unconfirmed = 'info orientShells: 1 face whose loops\' signed sum runs against their sense left as built '
+    + '(their winding in 3D can\'t confirm it): #9';
   const hs = await healPart(side, {}, geom);
-  assert.deepEqual(hs.diagnostics.map((x) => `${x.severity} ${x.message}`), ['info orientShells: 1 face whose loops\' '
-    + 'signed sum runs against their sense left as built (their winding in 3D can\'t confirm it): #9']);
-  assert.equal(hs.model.face.sameSense[0], 0);
+  assert.deepEqual(hs.diagnostics.map((x) => `${x.severity} ${x.message}`), ['warning loopSense: 1 face '
+    + 'whose loops ran against its sense (a seam use\'s side or a jump along a pole line, cad-geom\'s loopSense) '
+    + 'settled by its neighbours; turned, the loops agreeing with the neighbours\': #9', unconfirmed]);
+  assert.equal(hs.model.face.sameSense[0], 1);
+  assert.equal(hs.analysis!.face.turned[0], 1);
+  const off = await healPart(side, { fixes: { loopSense: false } }, geom);
+  assert.deepEqual(off.diagnostics.map((x) => `${x.severity} ${x.message}`), [unconfirmed]);
+  assert.equal(off.model.face.sameSense[0], 0);
   // Healing a cube whose face the flag would wrongly call against its sense: nothing flipped (the winding refuses).
   const h = await healPart(c, {}, geom);
   assert.ok(!h.diagnostics.some((x) => x.message.includes('sense flipped')), JSON.stringify(h.diagnostics));

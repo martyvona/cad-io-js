@@ -3,7 +3,7 @@
 // makes them bound one: an edge between two vertices on a circle or ellipse that this face alone uses, its sense
 // turned (Checking_Fixture_Clamping #8400's free circle, running through the half the face doesn't cover). Loops
 // against their face's sense (a source's FACE_BOUND .F. disagreeing with its seams and poles) aren't this fix's: which
-// of the loop and the face to turn is open (the dev notes).
+// of the loop and the face to turn are the neighbours' (faceBounds, below).
 //
 // The test, per face: its loops' winding W round the period, in the face's (u, v): each use's travel in u (its steps
 // each the nearest way round), the steps between uses the nearest way round too, but at a pole or apex as they are
@@ -11,10 +11,21 @@
 // is two periods or more, or one on a surface with no pole or apex that way (bounds() says what it leaves to the
 // mesher). Faces that fail are tried with each candidate; a face with exactly one candidate that passes takes it,
 // else it is left, said. No rows change; the analysis keeps the source whole (senses aren't in its given columns).
+//
+// faceBounds, on the faces as healed, before orientShells: a face a shell uses whose loops run against its sense by
+// cad-geom's loopSense (Geometry.faceSense: a loop against, none agreeing; the rule tess-kerne's mesher reads too)
+// takes its neighbours' reading. A neighbour (a face sharing an edge with it, each using the edge once) counts where
+// its own loops agree with its sense: by loopSense on a periodic surface, else by the oracle's measure (as judging
+// takes it: no orientation flag, its area's sign clear of its error). Where every one that counts uses the shared
+// edges the other way from the face (its loops agree with them), the face is turned (its sense flipped); where every
+// one uses them the same way, or none counts, its loops are reversed (its sense kept, the source's); where they
+// disagree, it is left, said.
 
 import { type BrepData, decode, LOOP_KIND, ORIENTATION, rowCount } from '@ncotb/cad-brep';
 import { Geometry, type GeomModule } from '@ncotb/cad-geom';
+import { type FaceMeasure, JUDGE_PROJECT, JUDGE_REL_TOL, Oracle, type OracleModule } from '@ncotb/cad-oracle';
 import { Topo } from './coincident.ts';
+import { flipSenses, turnFaces } from './shells.ts';
 import type { RowsFrom } from './touch.ts';
 
 /** One face mended or left, as said (ids). */
@@ -176,4 +187,118 @@ function turned(t: Topo, e: number): Topo {
   E.range = [NaN, NaN];
   for (const C of t.c) if (C.edge === e) C.pcurve = -1, C.range = [NaN, NaN];
   return t;
+}
+
+/** faceBounds' result: the model, its coedge rows' map (new to old, its own inverse) and the faces settled (rows). */
+export interface BoundsResult {
+  model: BrepData;
+  perm: Int32Array;
+  /** Faces turned (senses flipped, loops kept): their loops agree with their neighbours'. */
+  turned: number[];
+  /** Faces whose loops were reversed (senses kept): their neighbours use the shared edges as they do, or none counts. */
+  reversed: number[];
+  /** Of `reversed`, those with no neighbour that counts. */
+  alone: number[];
+  /** Faces left: their neighbours disagree. */
+  left: number[];
+}
+
+/** faceBounds' options: where the faces' oracle measures are already made, and the cheap test that gates it. */
+export interface BoundsOptions {
+  /** A face's oracle measure (as JUDGE_REL_TOL and JUDGE_PROJECT make it), where one is made; else faceBounds's own. */
+  measure?: (face: number) => FaceMeasure | undefined;
+  /**
+   * Whether a face may run against its sense, given whether a neighbour uses an edge of it the same way (`clash`):
+   * only these are read by loopSense (its cost, on every face, a tenth of healing's). None: every face a shell uses.
+   */
+  gate?: (face: number, clash: boolean) => boolean;
+}
+
+/**
+ * Faces a shell uses whose loops run against their sense settled by their neighbours (the module comment), or
+ * undefined where there's none.
+ */
+export function faceBounds(module: GeomModule, om: OracleModule, d: BrepData,
+  { measure, gate }: BoundsOptions = {}): BoundsResult | undefined {
+  const nf = rowCount(d, 'face');
+  const inShell = new Uint8Array(nf);
+  for (const f of d.faceUse.face) inShell[f] = 1;
+  // Each edge's uses by the faces' edge loops: the face and the use's orientation; and the faces with an edge a
+  // neighbour uses the same way (a clash: loops reversed, here or there).
+  const uses = new Map<number, { f: number; o: number }[]>();
+  for (let f = 0; f < nf; f++) {
+    for (let l = d.face.firstLoop[f]!; l < d.face.firstLoop[f]! + d.face.loopCount[f]!; l++) {
+      if (d.loop.kind[l] !== LOOP_KIND.edge) continue;
+      for (let c = d.loop.first[l]!; c < d.loop.first[l]! + d.loop.count[l]!; c++) {
+        const e = d.coedge.edge[c]!;
+        (uses.get(e) ?? uses.set(e, []).get(e)!).push({ f, o: d.coedge.orientation[c]! });
+      }
+    }
+  }
+  const clash = new Uint8Array(nf);
+  for (const u of uses.values()) {
+    for (const x of u) for (const y of u) if (x.f !== y.f && x.o === y.o) clash[x.f] = 1;
+  }
+  using g = new Geometry(module, new Uint8Array(d.buffer));
+  let oracle: Oracle | undefined;
+  try {
+    // Each face's loops against its sense, with it, or neither (can't tell, mixed, undecided), periodic or not.
+    const verdicts = new Map<number, { periodic: boolean; v: 1 | 0 | -1 }>();
+    const sense = (f: number) => {
+      let x = verdicts.get(f);
+      if (!x) {
+        const s = g.faceSense(f, d.face.loopCount[f]!);
+        const against = s.against.some((k) => k > 0), agrees = s.against.some((k) => k === 0);
+        x = { periodic: s.status === 'ok' && s.periodic, v: s.status !== 'ok' ? -1 : against ? agrees ? -1 : 1
+          : agrees ? 0 : -1 };
+        verdicts.set(f, x);
+      }
+      return x;
+    };
+    const candidates: number[] = [];
+    for (let f = 0; f < nf; f++) {
+      if (!inShell[f] || (gate && !gate(f, !!clash[f]))) continue;
+      const s = sense(f);
+      if (s.v === 1) candidates.push(f);  // (a surface not periodic is never against: faceSense)
+    }
+    if (!candidates.length) return undefined;
+    // A neighbour's loops with its sense: loopSense's verdict on a periodic surface, else the oracle's sign.
+    const agrees = (f: number) => {
+      const s = sense(f);
+      if (s.periodic) return s.v === 0;
+      const m = measure?.(f) ?? (oracle ??= new Oracle(om, d.buffer, { relTol: JUDGE_REL_TOL,
+        projectMissing: JUDGE_PROJECT })).face(f);
+      return m.area.status === 'ok' && !m.flags.includes('orientation') && m.area.value > 4 * m.area.error;
+    };
+    const turned: number[] = [], reversed: number[] = [], alone: number[] = [], left: number[] = [];
+    for (const f of candidates) {
+      // Per neighbour, whether each shared edge (used once by each) runs the other way (true) or the same.
+      const ways = new Map<number, Set<boolean>>();
+      for (let l = d.face.firstLoop[f]!; l < d.face.firstLoop[f]! + d.face.loopCount[f]!; l++) {
+        if (d.loop.kind[l] !== LOOP_KIND.edge) continue;
+        for (let c = d.loop.first[l]!; c < d.loop.first[l]! + d.loop.count[l]!; c++) {
+          const u = uses.get(d.coedge.edge[c]!)!, mine = u.filter((x) => x.f === f);
+          if (mine.length !== 1 || d.coedge.orientation[c]! > ORIENTATION.reversed) continue;
+          for (const x of u) {
+            if (x.f === f || x.o > ORIENTATION.reversed || u.filter((y) => y.f === x.f).length !== 1) continue;
+            (ways.get(x.f) ?? ways.set(x.f, new Set()).get(x.f)!).add(x.o !== mine[0]!.o);
+          }
+        }
+      }
+      const said = new Set<boolean | undefined>();
+      for (const [n, w] of ways) if (agrees(n)) said.add(w.size === 1 ? [...w][0] : undefined);
+      if (!said.size) reversed.push(f), alone.push(f);
+      else if (said.size > 1 || said.has(undefined)) left.push(f);
+      else (said.has(true) ? turned : reversed).push(f);
+    }
+    if (!turned.length && !reversed.length) {
+      return { model: d, perm: Int32Array.from({ length: rowCount(d, 'coedge') }, (_, i) => i), turned, reversed,
+        alone, left };
+    }
+    const flipped = turned.length ? flipSenses(d, turned) : d;
+    const t = turnFaces(flipped, new Set(reversed), false);
+    return { model: t.model, perm: t.perm, turned, reversed, alone, left };
+  } finally {
+    oracle?.dispose();
+  }
 }

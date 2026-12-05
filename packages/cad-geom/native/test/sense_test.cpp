@@ -238,3 +238,63 @@ TEST_CASE("loopSense: the cases the planted bugs found") {
   part[1].pts.front().x = kP + 0.7;  // its end on the pole line at another u, a part of a period from the other's
   CHECK_EQ(loopSense(part, j3, kCyl, pole, false), kSenseSeam);
 }
+
+/** One verdict of faceLoopSense's, copied out (CHECK_EQ binds a reference to its argument). */
+int at(const std::vector<int>& v, size_t k) { return v[k]; }
+
+TEST_CASE("faceLoopSense: a band's window a hole, several loops none winding not known, one loop the outer one") {
+  const std::vector<SensePole> none;
+  auto loop = [](std::vector<SenseUse> u) { return SenseLoop{u, std::vector<SenseJoint>(u.size())}; };
+  // A band on a cylinder between v = 0 and v = 3 (its circles each one closed edge, winding the period) with a window
+  // u in [0, 1], v in [1, 2] whose side on the seam runs up: clockwise, as a hole runs (the bicycle's #24405).
+  const SenseLoop low = loop({seg({0, 0}, {kP, 0}, 1)}), high = loop({seg({kP, 3}, {0, 3}, 2)});
+  const SenseLoop window = loop({seg({0, 1}, {0, 2}, 10, 0), seg({0, 2}, {1, 2}, 11), seg({1, 2}, {1, 1}, 12),
+    seg({1, 1}, {0, 1}, 13)});
+  CHECK(loopWinds(low, kCyl, none));
+  CHECK(!loopWinds(window, kCyl, none));
+  CHECK_EQ(loopSense(window.uses, window.joints, kCyl, none, true), kSenseSeam);  // as an outer loop: against
+  std::vector<int> v = faceLoopSense({low, high, window}, kCyl, none, true);
+  CHECK_EQ(v[0], kSenseUndecided);
+  CHECK_EQ(v[1], kSenseUndecided);
+  CHECK_EQ(v[2], 0);
+  // The window counterclockwise: a hole against the sense; and either way with the face's sense turned.
+  std::vector<SenseUse> ccw = window.uses;
+  std::vector<SenseJoint> jc = window.joints;
+  reverse(ccw, jc);
+  const SenseLoop back{ccw, jc};
+  CHECK_EQ(at(faceLoopSense({low, high, back}, kCyl, none, true), 2), kSenseSeam);
+  CHECK_EQ(at(faceLoopSense({low, high, window}, kCyl, none, false), 2), kSenseSeam);
+  // The window alone, one loop: the outer one, as loopSense has it.
+  CHECK_EQ(at(faceLoopSense({window}, kCyl, none, true), 0), kSenseSeam);
+  CHECK_EQ(at(faceLoopSense({back}, kCyl, none, true), 0), 0);
+  // A patch with the window in it, none winding: which is the outer one isn't known, so a loop whose test fires is
+  // undecided; one whose tests say nothing (no seam use) is 0.
+  const SenseLoop patch = loop({seg({0, 0}, {3, 0}, 20), seg({3, 0}, {3, 3}, 21), seg({3, 3}, {0, 3}, 22),
+    seg({0, 3}, {0, 0}, 23, 0)});
+  const SenseLoop inner = loop({seg({1, 1}, {1, 2}, 30), seg({1, 2}, {2, 2}, 31), seg({2, 2}, {2, 1}, 32),
+    seg({2, 1}, {1, 1}, 33)});
+  v = faceLoopSense({patch, inner}, kCyl, none, true);
+  CHECK_EQ(v[0], kSenseUndecided);
+  CHECK_EQ(v[1], 0);
+  CHECK_EQ(at(faceLoopSense({patch}, kCyl, none, true), 0), 0);
+  // A loop wholly on a pole line is no loop: the cap's own loop stays the one (outer) loop beside it.
+  const std::vector<SensePole> pole = {{false, -M_PI / 2, 0}};
+  const double c = -0.2, s = -M_PI / 2;
+  std::vector<SenseJoint> j3(3);
+  j3[0].pole = 0;
+  const SenseLoop cap{{seg({0, c}, {0, s}, 9, 0), seg({kP, s}, {kP, c}, 9, 0), seg({kP, c}, {0, c}, 1)}, j3};
+  const SenseLoop atPole = loop({seg({0, s}, {kP, s}, 40)});
+  CHECK(loopWinds(cap, kCyl, pole));
+  CHECK(!loopWinds(atPole, kCyl, pole));
+  v = faceLoopSense({cap, atPole}, kCyl, pole, false);
+  CHECK_EQ(v[0], kSenseSeam | kSensePole);
+  CHECK_EQ(v[1], 0);
+  // A cap through its pole winds: a loop beside it is a hole. Here one with a side on the seam running down, the cap
+  // to its right: clockwise, as a hole runs (as an outer loop, against).
+  const SenseLoop hole = loop({seg({0, -0.5}, {0, -1}, 50, 0), seg({0, -1}, {1, -1}, 51), seg({1, -1}, {1, -0.5}, 52),
+    seg({1, -0.5}, {0, -0.5}, 53)});
+  CHECK_EQ(at(faceLoopSense({hole}, kCyl, pole, true), 0), 0);
+  v = faceLoopSense({cap, hole}, kCyl, pole, true);
+  CHECK_EQ(v[0], 0);
+  CHECK_EQ(v[1], kSenseSeam);
+}
