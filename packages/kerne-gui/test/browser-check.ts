@@ -1944,7 +1944,12 @@ await check('pick list', async () => {
         treeSelected: [...document.querySelectorAll('#tree .tree-row.selected')].map((x) => +x.dataset.id),
         treeHovered: document.querySelectorAll('#tree .tree-row.hovered').length,
         cursorBg: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
-          x.classList.contains('alert'))).backgroundColor, active: document.activeElement === scroller,
+          x.classList.contains('alert'))).backgroundColor,
+        cursorRing: all.find((x) => x.classList.contains('alert')) && getComputedStyle(all.find((x) =>
+          x.classList.contains('alert'))).boxShadow,
+        selectedBg: document.querySelector('#tree .tree-row.selected') &&
+          getComputedStyle(document.querySelector('#tree .tree-row.selected')).backgroundColor,
+        active: document.activeElement === scroller,
         marks: [viewer.nodeAlerts.count, viewer.nodeAlerts.line.color.getHexString(), viewer.alerts.count] };
     };
     out.title = dialog.querySelector('h2 span').textContent;
@@ -2007,7 +2012,7 @@ await check('pick list', async () => {
     };
     await over(1);
     out.hover = state();
-    out.hoverBg = getComputedStyle(rowAt(1)).backgroundColor;
+    out.hoverRing = getComputedStyle(rowAt(1)).boxShadow;
     const click = async (i, o = {}) => {
       rowAt(i).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...o }));
       await frame();
@@ -2115,21 +2120,24 @@ await check('pick list', async () => {
   expect(a.title === `Pick: ${n} items` && !a.modal && a.drag &&
     rows.every((x, i) => x.name === a.names[i] && !!x.icon && x.icon === a.treeIcons[i]), `the dialog, the rows as the tree's: ${j}`);
   const blue = 'rgb(31, 63, 255)';
+  // (A row's highlight an inset outline in the highlight's colour, not its background: the selection's shows.)
+  const ring = (shadow: string, colour: string) => shadow.startsWith(`${colour} `) && shadow.endsWith('inset');
   const s = (o: any, cursor: number) => ids(o.focused) === ids([cursor]) && ids(o.alert) === ids([cursor]) &&
     ids(o.alerted) === ids([rows[cursor]!.id]);
   expect(a.drawn.inside > 20 && a.drawn.outside <= a.drawn.inside * 0.05,
     `the cursor's node drawn in the highlight's colour, where it is: ${JSON.stringify(a.drawn)}`);
-  expect(s(a.start, 0) && a.start.cursorBg === blue && a.start.marks[0] > 0 && a.start.marks[1] === '1f3fff'
-    && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
+  expect(s(a.start, 0) && ring(a.start.cursorRing, blue) && a.start.cursorBg !== blue && a.start.marks[0] > 0 &&
+    a.start.marks[1] === '1f3fff' && a.start.marks[2] === 0 && a.start.active && a.start.selected.length === 0,
     `the cursor at first: ${j}`);
   // (The highlight the menu's right-click put on its node, in the view and the tree, gone once the list opens.)
   expect(a.start.outline === 0 && a.start.treeHovered === 0, `no highlight left by the menu: ${j}`);
   expect(s(a.down, 1) && s(a.bottom, n - 1) && s(a.top, 0), `the arrows: ${j}`);
-  expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && a.hoverBg === 'rgb(31, 63, 255)' && s(a.hover, 0),
+  expect(ids(a.hover.hovered) === '[1]' && a.hover.outline > 0 && ring(a.hoverRing, blue) && s(a.hover, 0),
     `hovered: ${j}`);
   const sel = (from: number, to: number) => ids(rows.slice(from, to + 1).map((x) => x.id));
   expect(s(a.click, 1) && ids(a.click.picked) === sel(1, 1) && ids(a.click.selected) === '[1]' &&
-    ids(a.click.treeSelected) === sel(1, 1), `a click: ${j}`);
+    ids(a.click.treeSelected) === sel(1, 1) && !!a.click.selectedBg && a.click.cursorBg === a.click.selectedBg &&
+    ring(a.click.cursorRing, blue), `a click: ${j}`);
   expect(s(a.shiftClick, n - 1) && ids([...a.shiftClick.picked].sort()) === ids(rows.slice(1).map((x) => x.id)
     .sort()), `a shift-click: ${j}`);
   // (Enter on a selected row: it comes out; shift-enter there: the span from the anchor, row 1, comes out.)
@@ -7569,9 +7577,9 @@ await check('fat edges', async () => {
   expect(a.tint === true && a.hidden === true && a.edgesOff === false, `selection, hiding, edges off: ${j}`);
   return undefined;
 });
-// Hovering in the 3D view: the tree marks the node highlighted, at the pick level, on its row (the highlight's colour,
-// as the tree's own hover), or where it's folded away its nearest ancestor's row drawn, nothing unfolded; a face
-// without the tree's detail its part's row; none once the mouse leaves the view.
+// Hovering in the 3D view: the tree marks the node highlighted, at the pick level, on its row (outlined in the
+// highlight's colour, as the tree's own hover), or where it's folded away its nearest ancestor's row drawn, nothing
+// unfolded; a face without the tree's detail its part's row; none once the mouse leaves the view.
 await check('view hover in the tree', async () => {
   const r = await page(`?url=${encodeURIComponent('/content/as1.stp')}&check`, `(async () => {
     await cadViewer.ready;
@@ -7593,7 +7601,7 @@ await check('view hover in the tree', async () => {
       await frame();
       await frame();
       const rows = [...document.querySelectorAll('#tree .tree-row.hovered')].filter((x) => x.style.display !== 'none');
-      return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
+      return { rows: rows.map((x) => +x.dataset.id), ring: rows[0] && getComputedStyle(rows[0]).boxShadow,
         lit: viewer.highlights.highlight.outline.length + viewer.highlights.highlight.marks.length,
         details: document.getElementById('details').textContent };
     };
@@ -7646,7 +7654,8 @@ await check('view hover in the tree', async () => {
   })()`) as { after: Record<string, any> };
   const a = r.after, j = JSON.stringify(a);
   const one = (s: { rows: number[] }, id: number) => s.rows.length === 1 && s.rows[0] === id;
-  expect(one(a.partRow, a.part) && a.partRow.lit > 0 && a.partRow.bg === 'rgb(255, 225, 0)', `the part's row: ${j}`);
+  expect(one(a.partRow, a.part) && a.partRow.lit > 0 && a.partRow.ring?.startsWith('rgb(255, 225, 0) '),
+    `the part's row: ${j}`);
   expect(one(a.folded, a.root) && a.folded.expanded === 0, `folded: the root's row, nothing unfolded: ${j}`);
   expect(one(a.assembly, a.assembly.parent), `the assembly level: its assembly's row: ${j}`);
   expect(!a.noDetail.detail && one(a.noDetail, a.part), `a face without the tree's detail: its part's row: ${j}`);
@@ -7660,7 +7669,8 @@ await check('view hover in the tree', async () => {
   `Details: with nothing selected the node highlighted, else the selection; nothing once the mouse leaves: ${j}`);
   return undefined;
 });
-// Hovering in the tree: the row under the mouse in the highlight's colour (text dark on yellow, light on blue), its
+// Hovering in the tree: the row under the mouse outlined in the highlight's colour (its background left to the
+// selection), its
 // node highlighted in the 3D view as hovering there would (a part outlined, a face outlined by its ranges, an edge
 // marked, an edges group marked whole); rows scrolled under a still mouse; none once the mouse leaves.
 await check('tree hover', async () => {
@@ -7690,7 +7700,7 @@ await check('tree hover', async () => {
       const part = (o) => { let n = m.nodeOf(o); while (n !== undefined && m.nodes[n].kind !== 'part')
         n = m.nodes[n].parent; return n; };
       return { rows: rows.map((x) => +x.dataset.id), bg: rows[0] && getComputedStyle(rows[0]).backgroundColor,
-        fg: rows[0] && getComputedStyle(rows[0]).color, details: document.getElementById('details').textContent,
+        ring: rows[0] && getComputedStyle(rows[0]).boxShadow, details: document.getElementById('details').textContent,
         outline: h.outline.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })),
         marks: h.marks.map((x) => ({ part: part(x.object), ranges: x.ranges?.length ?? 0 })) };
     };
@@ -7728,7 +7738,9 @@ await check('tree hover', async () => {
   const a = r.after;
   const j = (o: unknown) => JSON.stringify(o);
   const one = (s: { rows: number[] }, id: number) => s.rows.length === 1 && s.rows[0] === id;
-  expect(one(a.part, a.partId) && a.part.bg === 'rgb(255, 225, 0)' && a.part.fg === 'rgb(17, 17, 17)' &&
+  // (Outlined in the highlight's colour, inset; its background left to the selection.)
+  expect(one(a.part, a.partId) && a.part.ring?.startsWith('rgb(255, 225, 0) ') && a.part.ring.endsWith('inset') &&
+    a.part.bg !== 'rgb(255, 225, 0)' &&
     a.part.outline.length > 0 && a.part.outline.every((x: { part: number; ranges: number }) => x.part === a.partId &&
     x.ranges === 0) && a.part.marks.length === 0, `a part's row: ${j(a.part)}`);
   // (Details, nothing selected: the row's node, then nothing once the mouse leaves the tree.)
@@ -7744,7 +7756,7 @@ await check('tree hover', async () => {
     `the edges group's row: ${j(a.edgesRow)}`);
   expect(a.scrolled.rows.length === 1 && a.scrolled.rows[0] !== a.edges && a.scrolled.marks.length +
     a.scrolled.outline.length > 0 && j(a.scrolled.marks) !== j(a.edgesRow.marks), `scrolled: ${j(a.scrolled)}`);
-  expect(a.blue.bg === 'rgb(31, 63, 255)' && a.blue.fg === 'rgb(255, 255, 255)', `blue: ${j(a.blue)}`);
+  expect(a.blue.ring?.startsWith('rgb(31, 63, 255) '), `blue: ${j(a.blue)}`);
   expect(a.left.rows.length === 0 && a.left.outline.length === 0 && a.left.marks.length === 0,
     `the mouse gone: ${j(a.left)}`);
   expect(a.touch.rows.length === 0 && a.touch.outline.length === 0, `touch: ${j(a.touch)}`);

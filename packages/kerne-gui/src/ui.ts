@@ -820,15 +820,10 @@ export function buildUi(viewer: Viewer, status: HTMLElement, treeElement: HTMLEl
   const look = viewer.render;
   // (The selection's colour is the Highlighter's, made below.)
   let recolour = () => {};
-  // A row under the mouse (the tree's, Pick...'s list's) and the list's cursor's row in the highlight's colour (its
-  // node alerted in it too: Viewer.nodeAlerts), their text dark or light to stand out on it.
+  // A row under the mouse (the tree's, Pick...'s list's) and the list's cursor's row outlined in the highlight's
+  // colour (the cursor's node alerted in it too: Viewer.nodeAlerts).
   const rowColours = (el: HTMLElement) => {
-    for (const [name, colour] of [['hovered', look.highlightColor], ['alert', look.highlightColor]] as const) {
-      const c = parseInt(colour.slice(1), 16);
-      const luma = 0.299 * (c >> 16) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
-      el.style.setProperty(`--row-${name}`, colour);
-      el.style.setProperty(`--row-${name}-fg`, luma > 140 ? '#111' : '#fff');
-    }
+    for (const name of ['hovered', 'alert']) el.style.setProperty(`--row-${name}`, look.highlightColor);
   };
   const hoverColours = () => rowColours(treeElement);
   hoverColours();
