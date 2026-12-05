@@ -62,6 +62,18 @@ struct PartOptions {
   int maxPointsPerFace = -1;
   double capFloor = 200000, capMultiple = 64, capCeiling = 10000000;
   /**
+   * The part's memory budget in bytes (0, the default: none): before each face's meshing, what the part holds (its
+   * faces' triangles, all of them, at part.cpp's kKeptBytesPerTriangle; the kept verdicts' verdictBudget where
+   * reuseVerdicts) and what the meshing may take (its point cap at kMeshingBytesPerTriangle) are counted against it,
+   * and where they pass it the face's cap is lowered to fit (FaceMesh::capBeforeMemory): refinement stops there, the
+   * face capped as at any cap, its boundary meshed whatever the cap (at 0, its boundary's mesh alone; the account
+   * doesn't stop a part of many faces past it). Counted from triangles, not the allocator, so the mesh is the same
+   * bits on every host, and the same as without a budget where no face reaches a lowered cap. The C API's default is
+   * WebAssembly's 4 GB less room for the rest (tess_kerne_api.cpp), which every caller of the module (browsers, Node,
+   * stepconv) gets.
+   */
+  double memoryBudget = 0;
+  /**
    * The smallest angle refinement aims for in each face's triangles, in radians, in the criteria's metric (mesh2d.h's
    * MeshOptions::minAngle; clamped to [0, kMaxMinAngle], 30 degrees): the triangles' shape, which neither the
    * deflection nor the angle between normals asks for. 10 degrees by default; 0 for none.
@@ -489,6 +501,8 @@ struct FaceMesh {
   bool curled = false;
   /** Its point cap in triangles (PartOptions::capFloor and the rest) and the expected count it came from. */
   double cap = 0, capExpected = 0;
+  /** The cap PartOptions::memoryBudget lowered its last meshing's from, else 0. */
+  double capBeforeMemory = 0;
   /** The stretch cap PartOptions::elementaryStretchBudget raised its first criteria's to, else 0. */
   double gradedStretch = 0;
   /** Where PartOptions::freeFormStretchBudget left it its own stretch: its capped metric's expected count; else 0. */

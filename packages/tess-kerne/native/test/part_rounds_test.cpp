@@ -522,6 +522,103 @@ TEST_CASE("the rounds end once no split changes an edge: clampedCornerTight's fa
   CHECK(pm.rounds() < o.maxSplitRounds);
 }
 
+TEST_CASE("memoryBudget: past it, faces' caps lowered face by face, each stopping at its own, the part's triangles "
+  "within the budget as counted; a budget never reached the same bytes as none") {
+  cadgeom::Model m = load("sphereGrid");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.01, 0.26);
+  o.verdictBudget = size_t{1} << 20;
+  auto run = [&](double budget) {
+    PartOptions p = o;
+    p.memoryBudget = budget;
+    std::vector<FaceMesh> out;
+    PartMesher pm(m, p);
+    for (int f = 0; f < m.faces(); f++) out.push_back(pm.face(f));
+    return out;
+  };
+  auto triangles = [](const std::vector<FaceMesh>& fs) {
+    size_t n = 0;
+    for (const FaceMesh& f : fs) n += f.triangles.size() / 3;
+    return n;
+  };
+  const std::vector<FaceMesh> none = run(0), ample = run(1e15);
+  const size_t all = triangles(none);
+  REQUIRE(m.faces() > 2);
+  REQUIRE(all > 3000);
+  for (int f = 0; f < m.faces(); f++) {
+    CHECK_EQ(ample[f].capBeforeMemory, 0.0);
+    CHECK(ample[f].triangles == none[f].triangles);
+    CHECK(ample[f].points.size() == none[f].points.size() && std::memcmp(ample[f].points.data(),
+      none[f].points.data(), none[f].points.size() * sizeof(Vec3)) == 0);
+  }
+  // (Budgets in the part's own terms, the account's bytes a triangle: past the kept verdicts, room to keep 80%, then
+  // half, of its triangles at 128 bytes each, the later faces' caps lowered as the earlier fill it.)
+  size_t before = all;
+  int capped = 0;
+  for (double share : {0.8, 0.5}) {
+    const double budget = static_cast<double>(o.verdictBudget) + 128 * (all * share);
+    const std::vector<FaceMesh> got = run(budget);
+    int lowered = 0;
+    for (int f = 0; f < m.faces(); f++) {
+      const FaceMesh& g = got[f];
+      CHECK(g.status == cadgeom::Status::ok);
+      if (g.capBeforeMemory > 0) {
+        lowered++;
+        CHECK(g.cap < g.capBeforeMemory);
+        // (Stopped at its cap, fewer triangles than with no budget; else the same bytes.)
+        if (g.capped) CHECK(g.triangles.size() < none[f].triangles.size());
+        else CHECK(g.triangles == none[f].triangles && g.points.size() == none[f].points.size() &&
+          std::memcmp(g.points.data(), none[f].points.data(), g.points.size() * sizeof(Vec3)) == 0);
+      }
+    }
+    CHECK(lowered >= 2);
+    capped += std::count_if(got.begin(), got.end(), [](const FaceMesh& g) { return g.capped; });
+    const size_t n = triangles(got);
+    // (What the part keeps, as counted: within the budget, as each meshing's cap left room for its triangles, but for
+    // those past a face's cap: its boundary's, meshed whatever the cap.)
+    double past = 0;
+    for (const FaceMesh& g : got) past += std::max(0.0, static_cast<double>(g.triangles.size() / 3) - g.cap);
+    CHECK(static_cast<double>(o.verdictBudget) + 128.0 * (static_cast<double>(n) - past) <= budget);
+    CHECK(n < before);
+    before = n;
+  }
+  CHECK(capped > 10);
+  // (Failed rather than kept, a capped face's cause names the budget.)
+  o.keepDefects = false, o.failCapped = true;
+  const std::vector<FaceMesh> failed = run(static_cast<double>(o.verdictBudget) + 128 * (all * 0.5));
+  int named = 0;
+  for (const FaceMesh& g : failed)
+    if (g.status == cadgeom::Status::noConvergence && g.capBeforeMemory > 0)
+      named += g.cause.find("lowered from 200000 to fit the part's memory budget") != std::string::npos;
+  CHECK(named > 10);
+}
+
+TEST_CASE("memoryBudget's account: the cube's first face, nothing held, capped at the room past the kept verdicts at "
+  "320 bytes a triangle, rounded down; the next at what's left after the first's triangles at 128 bytes each") {
+  cadgeom::Model m = load("cube");
+  REQUIRE(m.ok());
+  PartOptions o = options(0.05, 0.26);
+  o.verdictBudget = size_t{1} << 20;
+  o.d.maxEdge = 0.05;
+  PartMesher plain(m, o);
+  REQUIRE(plain.rounds() == 0);
+  // (Room for 1000.5 triangles of the first face's cap.)
+  const double budget = static_cast<double>(o.verdictBudget) + 320 * 1000.5;
+  o.memoryBudget = budget;
+  int order[2] = {-1, -1}, k = 0;
+  o.progress = [&](const PartProgress& p) {
+    if (p.phase == PartProgress::meshing && k < 2 && (k == 0 || order[0] != p.row)) order[k++] = p.row;
+  };
+  PartMesher pm(m, o);
+  REQUIRE(k == 2);
+  const FaceMesh &first = pm.face(order[0]), &second = pm.face(order[1]);
+  CHECK_EQ(first.cap, 1000.0);
+  CHECK_EQ(first.capBeforeMemory, plain.face(order[0]).cap);
+  const double held = static_cast<double>(first.triangles.size() / 3);
+  CHECK(held > 100);
+  CHECK_EQ(second.cap, std::floor((budget - static_cast<double>(o.verdictBudget) - 128 * held) / 320));
+}
+
 TEST_CASE("each face's point cap: max(capFloor, capMultiple x its expected triangles), at most capCeiling; a face "
   "past it fails, its cap and expected count said") {
   // (The band at 0.001: its expected count in closed form, 176.6 (countExpected's test).)

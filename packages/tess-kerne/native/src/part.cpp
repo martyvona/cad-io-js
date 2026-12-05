@@ -35,6 +35,14 @@ namespace tesskerne {
 constexpr int kDeviationReport = 64;
 /** PartOptions::keepSteiner: a face meshed this many times already is seeded with its last mesh's points. */
 constexpr int kKeepSteinerFrom = 3;
+/**
+ * PartOptions::memoryBudget's account, bytes a triangle: what a part keeps of each face's triangles through its rounds
+ * (its output, its (u, v), the boundary's points and fixed segments, the C API's output buffers), and what a face's
+ * meshing takes of its cap at its height (the mesher's, the flips' and the checks' tables besides). Measured natively
+ * on sit-stand-ap203 #1663 (malloc's bytes in use: about 103 kept, 24 more for the output, and 290 for the meshing,
+ * the verdicts' own budget apart), rounded up; WebAssembly's 32-bit pointers take less.
+ */
+constexpr double kKeptBytesPerTriangle = 128, kMeshingBytesPerTriangle = 320;
 /** PartOptions::retryStretch: the split rounds after the retries past the rounds' own, at most. */
 constexpr int kRetryRounds = 16;
 /** PartOptions::areaBalance's passes over the faces at most. */
@@ -2255,9 +2263,14 @@ struct PartMesher::Impl {
 
   /** A capped face's cause: its cap, and how many triangles it stopped at. */
   static std::string capCause(const FaceMesh& fm) {
-    char why[200];
-    std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f: %.0f expected)",
-      fm.triangles.size() / 3, fm.cap, fm.capExpected);
+    char why[300];
+    if (fm.capBeforeMemory > 0)
+      std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f, lowered from "
+        "%.0f to fit the part's memory budget: %.0f expected)", fm.triangles.size() / 3, fm.cap, fm.capBeforeMemory,
+        fm.capExpected);
+    else
+      std::snprintf(why, sizeof why, "refinement stopped at its point cap, %zu triangles (its cap %.0f: %.0f "
+        "expected)", fm.triangles.size() / 3, fm.cap, fm.capExpected);
     return why;
   }
   /** A failure's cause, led by the cap's where the face was kept past failCapped and so failed for another defect. */
@@ -2528,7 +2541,7 @@ struct PartMesher::Impl {
   std::vector<char> thrown;
 
   void failThrown(int f, const std::exception& e) {
-    const double cap = faces[f].cap, expected = faces[f].capExpected;
+    const double cap = faces[f].cap, expected = faces[f].capExpected, before = faces[f].capBeforeMemory;
     faces[f] = {};
     memos[f].reset();
     dropCaches(f);
@@ -2551,7 +2564,7 @@ struct PartMesher::Impl {
     }
     faces[f].status = Status::noConvergence;
     faces[f].cause = why;
-    faces[f].cap = cap, faces[f].capExpected = expected;
+    faces[f].cap = cap, faces[f].capExpected = expected, faces[f].capBeforeMemory = before;
   }
 
   /** Per model edge, the faces whose loops use it (shippedBeside's neighbours). */
@@ -2784,6 +2797,16 @@ struct PartMesher::Impl {
     if (o.expectedOnly) {
       out.cause = "expected count only (PartOptions::expectedOnly)";
       return;
+    }
+    // (PartOptions::memoryBudget: every face's triangles held, its own last mesh's too until this one replaces it.)
+    out.capBeforeMemory = 0;
+    if (o.memoryBudget > 0) {
+      double held = 0;
+      for (const FaceMesh& g : faces) held += static_cast<double>(g.triangles.size() / 3);
+      const double verdicts = o.reuseVerdicts ? static_cast<double>(o.verdictBudget) : 0;
+      const double room = std::floor((o.memoryBudget - verdicts - kKeptBytesPerTriangle * held) /
+        kMeshingBytesPerTriangle);
+      if (out.cap > room) out.capBeforeMemory = out.cap, out.cap = std::max(0.0, room);
     }
     mo.maxPoints = o.maxPointsPerFace >= 0 ? o.maxPointsPerFace : static_cast<int>(std::min(out.cap / 2, 1e9));
     mo.minAngle = o.minAngle;

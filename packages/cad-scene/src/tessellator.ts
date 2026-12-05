@@ -83,6 +83,12 @@ export interface TessellationRequest {
    */
   flipShape?: boolean;
   /**
+   * The part's memory budget in bytes, for a backend that counts it (tess-kerne's memoryBudget: each face's point cap
+   * lowered to fit what the part holds and its meshing takes, with a warning); 0: none; absent: the backend's default
+   * (tess-kerne's WebAssembly's 4 GB less half a GB). Lower on phones.
+   */
+  memoryBudget?: number;
+  /**
    * The target (targets.ts) a tessellator choosing among backends chooses each face's mesh by (FallbackTessellator,
    * which then asks for records); backends ignore it, and it isn't in a cache's key (its meshing limits, the fields
    * above, are).

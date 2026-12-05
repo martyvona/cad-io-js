@@ -14,7 +14,7 @@ import { ballWithFlat, bsplineCylinder, line2, looseTorusPatch } from '../../cad
 import { areaOracle, init as initOracle } from '../../cad-oracle/src/index.ts';
 import { type BrepData, BrepBuilder, curveEvaluator, openBrep } from '../../cad-brep/src/index.ts';
 import { type KerneFactory, KerneTessellator, EXPECTED_HEAD, INSERTED_HEAD, INSERTED_KINDS, POLES_HEAD,
-  overBudgetMessage, progressReporter,
+  memoryCappedMessage, overBudgetMessage, progressReporter,
   ROUNDS_HEAD, STRETCH_BUDGET, VERSION } from '../src/index.ts';
 import { CAUSES_HEAD, failedCauses, KEPT_HEAD, keptDefects } from '../src/causes.ts';
 import { ANALYSES, MODELS as TESS_MODELS, affineFeetOff, bentApex, bsplineApexHole, bsplineDome, bumpPatch, cap,
@@ -1392,6 +1392,50 @@ test('freeFormStretchBudget: bsplineTrough under the analysis target\'s limits, 
     + 'mesh of it would take about 5,266,210 triangles, past the free-form budget of 200,000 (freeFormStretchBudget); '
     + 'it will likely miss the smallest angle. A screw thread, say: defeature it, or raise the budget for a slow, '
     + 'heavy tessellation');
+});
+
+test('memoryBudget: sphereGrid under a budget it passes has later faces\' caps lowered, a warning naming them; an '
+  + 'ample one, init\'s or a request\'s, the same bytes as none', { skip }, async () => {
+  const data = new Uint8Array(TESS_MODELS.sphereGrid().finish().buffer);
+  const t = new KerneTessellator();
+  await t.init({ memoryBudget: 0 });
+  const run = (extra: object = {}) => t.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01,
+    angularDeflection: 0.26, ...extra });
+  const none = await run();
+  const all = none.indices.length / 3;
+  assert.ok(all > 3000);
+  const warned = (r: Awaited<ReturnType<typeof run>>) => r.diagnostics.find((d) => /memory budget/.test(d.message));
+  assert.equal(warned(none), undefined);
+  const ample = await run({ memoryBudget: 1e15 });
+  assert.deepEqual(ample.positions, none.positions);
+  assert.deepEqual(ample.indices, none.indices);
+  assert.equal(warned(ample), undefined);
+  // (The kept verdicts' 256 MiB, then room to keep half the part's triangles at the account's 128 bytes each.)
+  const budget = 256 * 2 ** 20 + 128 * all / 2;
+  const tight = await run({ memoryBudget: budget });
+  assert.ok(tight.indices.length < none.indices.length);
+  const w = warned(tight);
+  assert.ok(w, JSON.stringify(tight.diagnostics));
+  assert.equal(w.severity, 'warning');
+  assert.match(w.message, /^\d+ faces whose point cap was lowered to fit the part's memory budget \(0\.2\d GiB, /);
+  assert.match(w.message, /#\d+ \([\d,]+ triangles, not 200,000\)/);
+  // (Only faces stopped at their lowered cap, each kept at its point cap; those whose lowered cap their mesh didn't
+  // reach, the earlier faces', unnamed.)
+  // (Counted, not matched: sphereGrid's faces share an id.)
+  const named = [...w.message.matchAll(/#(\d+) \(/g)].length;
+  const atCap = (tight.defects ?? []).filter((d) => /at its point cap/.test(d.what)).length;
+  assert.ok(named > 0);
+  assert.equal(named, atCap);
+  assert.match(w.message, new RegExp(`^${named} faces whose`));
+  // (init's budget the same as a request's.)
+  const u = new KerneTessellator();
+  await u.init({ memoryBudget: budget });
+  const fromInit = await u.tessellate({ format: 'cad-brep', data, linearDeflection: 0.01, angularDeflection: 0.26 });
+  assert.deepEqual(fromInit.indices, tight.indices);
+  assert.equal(memoryCappedMessage([3, 9], [200_000, 200_000], [1_500, 0], 2 ** 31), '2 faces whose point cap was '
+    + 'lowered to fit the part\'s memory budget (2.00 GiB, memoryBudget), refined only to it: #3 (1,500 triangles, '
+    + 'not 200,000), #9 (0 triangles, not 200,000). Defeature them, mesh at a lower stretch cap, or raise the budget '
+    + 'where there is the memory');
 });
 
 test('elementaryStretchBudget: widthCylinder isotropic past a budget of 1 says its graded stretch cap, 1.5, in its '

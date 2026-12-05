@@ -38,6 +38,8 @@ export interface TessellateOptions {
   edgeAngularDeflection?: number;
   /** The smallest angle asked of the triangles, radians (TessellationRequest's minAngle); default the backend's. */
   minAngle?: number;
+  /** Each part's memory budget in bytes (TessellationRequest's memoryBudget); default the backend's. */
+  memoryBudget?: number;
   edges?: boolean;
   /** Only these parts (indices); default every brep part the backend supports. */
   parts?: readonly number[];
@@ -433,7 +435,7 @@ export async function tessellateScene(scene: Scene, tess: Tessellator,
   const requestOf = (part: Part & { brep: Brep }): TessellationRequest => ({
     format: 'cad-brep', data: new Uint8Array(part.brep.model.buffer), origin: part.origin,
     linearDeflection, angularDeflection, edgeAngularDeflection, ...(minAngle !== undefined ? { minAngle } : {}),
-    ...limits,
+    ...limits, ...(opts.memoryBudget !== undefined ? { memoryBudget: opts.memoryBudget } : {}),
     ...(part.brep.analysis ? { analysis: new Uint8Array(part.brep.analysis.buffer) } : {}),
     edges: join || fill || opts.edges,
     ...(((opts.measures ?? true) && !part.measures) || records ? { measures: true } : {}),
