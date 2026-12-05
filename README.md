@@ -149,7 +149,7 @@ node corpus_checks/make_subsets.ts $G/Median_cx-fs01_bicycle.stp test_corpus/sub
 
 Then run any check, for example `node corpus_checks/writer_corpus.ts`; [`corpus_checks/README.md`](corpus_checks/README.md) describes each one.
 
-**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its Mermaid and MathJax options on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are Mermaid (` ```mermaid ` blocks), math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
+**The documents** are GitHub-flavoured Markdown, readable as they are on GitHub and in browser Markdown viewers (such as [markdown-viewer](https://github.com/simov/markdown-viewer), with its MathJax option on). `scripts/md2pdf.sh README.md` (or any other document) makes a PDF with Typst, with no other tools: no pandoc, LaTeX or browser; it fetches Typst, pinned, the first time (`scripts/fetch-typst.sh`). PDFs are made by hand and not committed; nothing builds or publishes them today. Diagrams are SVG images made from Mermaid source kept in the Markdown beside them (`scripts/diagrams.ts`, which says how they're written; `npm run diagrams` renders what's changed, `npm run diagrams -- --watch` as you edit, and the pre-commit hook before each commit), so every viewer shows the same drawing; math is LaTeX (`$...$`, `$$...$$`); how a document is written for the PDF is in `scripts/md2pdf.typ`.
 
 Details: [`third_party/README.md`](third_party/README.md) (the pinned dependencies), [`test_corpus/README.md`](test_corpus/README.md), [`corpus_checks/README.md`](corpus_checks/README.md).
 
@@ -194,7 +194,7 @@ Running, the keyboard shortcuts, driving it from links and scripts, recording an
 
 An npm workspace of 25 packages, in seven groups. Arrows point from a group to the groups it uses; the two diagrams after it open the larger groups, package by package.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   apps["Applications: kerne-cli (step2json, stepconv),<br/>kerne-gui (the viewer), vite (@ncotb/vite)"]
   kin["cad-kinematics"]
@@ -207,11 +207,13 @@ flowchart TD
   formats --> step & geom & model
   tess --> geom & model
   geom --> model
-```
+</script>
+
+![The packages in seven groups](docs/diagrams/packages.svg)
 
 **The formats and STEP reading.** Every importer makes a scene and every exporter writes one; STEP's read and write the parts' B-rep models too, and `step-import` heals them at the end of an import.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   si["step-import"]
   se["step-export"]
@@ -229,11 +231,13 @@ flowchart TD
   si & se & mesh --> scene
   si & se --> brep
   scene --> brep
-```
+</script>
+
+![The formats and STEP reading](docs/diagrams/formats-and-step-reading.svg)
 
 **Tessellation and geometry.** The applications mesh through a cache and a worker pool, whose workers load the backends' modules and cad-oracle's (tess-workers itself depends on tess-kerne alone); dashed arrows are C++ compiled into a module (cad-geom's library in tess-kerne's and cad-oracle's).
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   apps["kerne-cli, kerne-gui"]
   cache["tess-cache"]
@@ -252,7 +256,9 @@ flowchart TD
   backends -. "tess-kerne's" .-> cgeom
   oracle -.-> cgeom
   scene --> brep
-```
+</script>
+
+![Tessellation and geometry](docs/diagrams/tessellation-and-geometry.svg)
 
 - **`step-parser`:** Layers 1 to 3 of STEP reading, the Part 21 writer and raw JSON. **`step-schemas`:** the EXPRESS dictionaries, generated from stepcode's EXPRESS schemas. **`lexical-json`:** JSON that keeps integers and reals apart.
 - **`cad-brep`:** a part's B-rep (curves, surfaces, topology) as one typed buffer, with its builder, views, validation, geometry and JSON, and a C header for backends and kernels ([its README](packages/cad-brep/README.md)); `step-import` builds it. **`step-export`:** a part's B-rep model written as STEP, what OCCT is to mesh from the model.

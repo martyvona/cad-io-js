@@ -8,3 +8,12 @@ if git diff --cached --name-only | grep -qx -e packages/kerne-gui/src/tree-panel
   node scripts/doc-icons.ts || { echo 'pre-commit: scripts/doc-icons.ts failed' >&2; exit 1; }
   git add -A packages/cad-brep/icons
 fi
+
+# The Markdown's diagrams (scripts/diagrams.ts): when a Markdown file or what renders them is staged, render those out
+# of date and stage them, and stage the removal of those no Markdown names any more. From the working tree's
+# Markdown, so a commit of part of a file's changes gets the diagrams of all of them.
+if git diff --cached --name-only | grep -q -e '\.md$' -e '^scripts/diagrams\.ts$' -e '^scripts/diagram\.typ$' \
+  -e '^scripts/fetch-typst\.sh$'; then
+  changed=$(node scripts/diagrams.ts) || { echo 'pre-commit: scripts/diagrams.ts failed' >&2; exit 1; }
+  [ -z "$changed" ] || printf '%s\n' "$changed" | while IFS= read -r f; do git add -A -- "$f"; done
+fi

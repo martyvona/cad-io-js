@@ -1,5 +1,5 @@
 <!--
-This is GitHub-flavoured Markdown. It renders as it is on GitHub and in browser Markdown viewers (for example https://github.com/simov/markdown-viewer, with its Mermaid and MathJax options on), and `scripts/md2pdf.sh docs/step_tutorial.md` (from the repository's root) makes a PDF of it with Typst (see scripts/md2pdf.typ). The PDF gets a detailed table of contents from the comment after the contents list, and leaves out the short contents list, which is between the two "typst-...-exclude" comments.
+This is GitHub-flavoured Markdown. It renders as it is on GitHub and in browser Markdown viewers (for example https://github.com/simov/markdown-viewer, with its MathJax option on), and `scripts/md2pdf.sh docs/step_tutorial.md` (from the repository's root) makes a PDF of it with Typst (see scripts/md2pdf.typ). The PDF gets a detailed table of contents from the comment after the contents list, and leaves out the short contents list, which is between the two "typst-...-exclude" comments.
 -->
 
 # STEP in practice: AP203, AP214 and AP242

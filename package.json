@@ -35,6 +35,7 @@
   "scripts": {
     "test": "scripts/build-tests.sh && node scripts/check-dist.ts && node --test --test-timeout=$(( ${TEST_TIMEOUT:-600} * 1000 )) 'packages/*/test/**/*.test.ts' 'test/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "diagrams": "node scripts/diagrams.ts",
     "viewer": "node packages/kerne-gui/bin/viewer.ts",
     "deploy-demo": "scripts/deploy-demo.sh",
     "deploy-viewer": "scripts/deploy-viewer.sh",

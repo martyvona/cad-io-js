@@ -78,7 +78,7 @@ Each name below is exported by the package; the sections after say what each doe
 
 The types are in `src/scene.ts`. A scene is a tree of **components** (product and assembly definitions), each stored once and placed by any number of **occurrences**; the leaves are **part references**, each placing a **part**, which holds geometry. Materials, layers and overrides are tables the rest refer to by index.
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   scene["Scene (millimetres)"] --> roots["roots: Occurrence[]"]
   scene --> rootParts["rootParts: PartRef[]"]
@@ -94,7 +94,9 @@ flowchart TD
   parts --> brep["brep: Brep<br/>model (cad-brep), analysis"]
   parts --> lods["lods: Lod[]<br/>a Mesh each, finest first"]
   parts --> measures["measures: by face id"]
-```
+</script>
+
+![The scene model](diagrams/the-scene-model.svg)
 
 ### Units and frames
 
@@ -326,7 +328,7 @@ STEP's parts get their B-rep models (and source levels where the file has AP242 
 
 ### Reading
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   step["file.stp or .stpZ"] --> si["step-import, through step-parser:<br/>scanned, bound to its schema,<br/>products and placements read"]
   si --> heal["healed (cad-heal)"]
@@ -339,7 +341,9 @@ flowchart TD
   mi -- "other files" --> scene
   tree --> sft["sceneFromTree"]
   sft --> scene["the scene"]
-```
+</script>
+
+![Reading](diagrams/reading.svg)
 
 - **STEP** (`step-import`, through `step-parser`'s layers: the bytes scanned once into an index, bound to the `FILE_SCHEMA`'s dictionary, then products, occurrences and placements, units, styles, layers and properties read) builds the scene directly: components placed by occurrences, parts (one per shape representation, each with its B-rep model, the geometry and topology parsed into one buffer, and an origin), materials resolved from styles, layers, overrides, names and properties; then it heals the parts' models (cad-heal, on by default). Its parts have no meshes until they're tessellated, but where the file has AP242 tessellated geometry, a level from it.
 - **glTF and three.js JSON** are read into a neutral tree of nodes, meshes and materials, which `sceneFromTree` makes the scene from (below). **3MF** already separates definitions (mesh and components objects) from uses (components and build items), so `3mf-import` builds the scene from them directly, a mesh object a part and a components object a component; only our own files with extras go through `sceneFromTree`, which rebuilds the tree they were written from.
@@ -387,14 +391,16 @@ A kernel backend works on one part at a time: the interface is per part, the par
 
 ### The stack: fallback, cache, pool and backend
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   ts["tessellateScene"] -->|"a request per brep part"| fb["FallbackTessellator<br/>(optional)"]
   fb -->|"the primary, then the fallback<br/>if the primary's result fails"| cache["CachedTessellator<br/>(tess-cache), one per backend"]
   cache -->|miss| pool["WorkerTessellator<br/>(tess-workers)"]
   pool --> backend["KerneTessellator, SmlibTessellator<br/>or OcctTessellator, in each worker"]
   backend --> result["TessellationResult"]
-```
+</script>
+
+![The stack: fallback, cache, pool and backend](diagrams/the-stack-fallback-cache-pool-and-backend.svg)
 
 Each layer is itself a `Tessellator`, so they compose, and each can be used alone (a backend on the main thread, a pool without a cache). A backend that reads STEP (OCCT's STEP route) goes behind step-export's `StepTessellator`, between the cache and the pool, which writes the model as STEP.
 
@@ -564,7 +570,7 @@ Rendering is for interactive viewing (the viewer's default), collision meshes an
 
 ### Choosing a mesh
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   p["the primary's result (tess-kerne by default):<br/>joined, filled, oriented, its records classed under the target"] --> fail{"the part failed<br/>(an error, no triangles)?"}
   fail -->|"yes"| whole["the fallback's whole result,<br/>where it has triangles"]
@@ -576,7 +582,9 @@ flowchart TD
   compose --> wh["tessellateScene: a face in error under the target withheld<br/>(no triangles), each bad face a diagnostic"]
   keep --> wh
   whole --> wh
-```
+</script>
+
+![Choosing a mesh](diagrams/choosing-a-mesh.svg)
 
 Only the faces the trigger names choose between the two meshes; a face merely warned of under rendering or manufacturing keeps the primary's. The fallback's whole mesh is never taken where the primary has one. Without a target, `FallbackTessellator` uses the rules before targets (`judgeResult`, `compareVerdicts`: [The fallback](#the-fallback-fallbacktessellator)), which the corpus checks still use.
 

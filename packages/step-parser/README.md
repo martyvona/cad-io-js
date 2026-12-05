@@ -66,7 +66,7 @@ Also: `file.instanceAt(p)` and `file.sourceBytesAt(p)` (an instance by position,
 
 ## How it works
 
-```mermaid
+<script type="text/x-mermaid">
 flowchart TD
   bytes --> scan["scan.ts: pass 1"]
   scan --> index["InstanceIndex"]
@@ -77,7 +77,9 @@ flowchart TD
   file --> subset["subset.ts: subsets"]
   file --> bind["bind.ts: StepModel"]
   bind --> extract["extract/: semantics"]
-```
+</script>
+
+![How it works](diagrams/how-it-works.svg)
 
 - **`scan.ts`** (pass 1, about 230 MB/s) finds the sections, the header and every instance: per instance its id, start, end and type, and all references in one `Uint32Array`; ids are looked up in a dense table or by binary search.
 - **`decode.ts`, `strings.ts`** (pass 2, about 140 MB/s, on demand): an `Instance` is `{id, type, attrs: Value[]}`, a `Value` one of `int`, `real`, `str`, `enum`, `ref`, `bin`, `unset`, `derived`, `list`, `reals`, `ints`, `refs`, `typed` (lists of one kind of number, or of references, are typed arrays from 16 elements).
