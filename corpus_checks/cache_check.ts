@@ -1,5 +1,6 @@
-// Phase 3 step 4: the tessellation cache over phase 0's subsets (test_corpus/subsets/out and out_bike, made by
-// make_subsets.ts; each the model of its part as step-import reads its source file), with each backend,
+// Phase 3 step 4: the tessellation cache over the parts of 31 corpus files (FILES: 30 assorted ones and the bicycle;
+// each part whose shape representation refers to a solid-bearing item, its model as step-import reads it: 188 parts,
+// FTC 08's tessellated file none), with each backend,
 // single-threaded, at 0.05 file units (0.5 rad) with edges: every result through a file store (written, then read by a
 // new store) and the memory store must equal the backend's own; and the time of the backend alone, of a first run
 // through the file store (key, encoding, write), and of a second (key, read, decoding). Failed parts' results
@@ -10,40 +11,60 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { failedPart, type Scene, type TessellationRequest, type TessellationResult, type Tessellator }
+import { failedPart, type TessellationRequest, type TessellationResult, type Tessellator }
   from '../packages/cad-scene/src/index.ts';
 import { importStep } from '../packages/step-import/src/index.ts';
+import { parseStep } from '../packages/step-parser/src/index.ts';
 import { CachedTessellator, FileStore, MemoryStore } from '../packages/tess-cache/src/node.ts';
 import { OcctTessellator } from '../packages/kerne-occt/src/index.ts';
 import { SmlibTessellator } from '../packages/kerne-smlib/src/index.ts';
-import { corpusFiles, repoDir } from './corpus.ts';
+import { corpusFiles } from './corpus.ts';
 import { hostLine } from '../scripts/host.ts';
 
 console.log(await hostLine());
 
-/**
- * A subset's part as a model request: the part of its source file (the corpus file its name starts with) whose
- * representation is the one its name gives (a bare subset has no product, so isn't a part itself); undefined where
- * that representation isn't a part of its file's scene (one of several of a product's, say).
- */
-const sources = new Map(corpusFiles().map((f) => [path.basename(f), f]));
-const scenes = new Map<string, Promise<Scene>>();
-async function request(file: string): Promise<TessellationRequest | undefined> {
-  const [, source, rootText] = /^(.*)\.absr\.(\d+)\.stp$/.exec(path.basename(file))!;
-  const root = Number(rootText), from = sources.get(source!);
-  assert.ok(from, `${file}: no corpus file ${source}`);
-  if (!scenes.has(from)) scenes.set(from, importStep(new Uint8Array(fs.readFileSync(from))).then((r) => r.scene));
-  const p = (await scenes.get(from)!).parts.find((q) => q.brep && q.sources[0]?.id === root);
-  if (!p?.brep) return undefined;
-  return { format: 'cad-brep', data: new Uint8Array(p.brep.model.buffer), linearDeflection: 0.05,
-    angularDeflection: 0.5, edges: true };
+/** The files, by their paths in the corpus: the NIST PMI models, some of gkv311's, and the bicycle. */
+const FILES = [/\/NIST-PMI-STEP-Files\/[^/]+\.stp$/, /\/trj2_as1-(id-203|tc-214)\.stp$/, /\/bug21802_as1-oc-214\.stp$/,
+  /\/trj7_k1-[^/]*-214\.stp$/, /\/sp7_04-dx-242\.stp$/, /\/bug32049_sp7_10nx_242\.stp$/, /\/bug33569\.stp$/,
+  /\/Median_cx-fs01_bicycle\.stp$/];
+const SOLIDISH = ['MANIFOLD_SOLID_BREP', 'BREP_WITH_VOIDS', 'SHELL_BASED_SURFACE_MODEL', 'FACETED_BREP'];
+
+/** A file's shape representations (their ids) that refer to a solid-bearing item. */
+function solidReps(bytes: Uint8Array): Set<number> {
+  const file = parseStep(bytes), ix = file.index;
+  const types = (p: number): string[] => {
+    const t = ix.typeName(p);
+    if (t !== undefined) return [t];
+    const inst = file.instanceAt(p);
+    return 'parts' in inst ? inst.parts.map((r) => r.type) : [inst.type];
+  };
+  const out = new Set<number>();
+  for (let p = 0; p < ix.count; p++) {
+    if (!types(p).some((t) => t.endsWith('SHAPE_REPRESENTATION'))) continue;
+    if (Array.from(ix.refsOf(p)).some((id) => {
+      const q = ix.position(id);
+      return q >= 0 && types(q).some((t) => SOLIDISH.includes(t));
+    })) out.add(ix.ids[p]!);
+  }
+  return out;
 }
-const files = ['out', 'out_bike'].flatMap((d) => {
-  const dir = path.join(repoDir, 'test_corpus/subsets', d);
-  return fs.readdirSync(dir).filter((f) => /\.absr\.\d+\.stp$/.test(f)).sort().map((f) => path.join(dir, f));
-});
-const all = await Promise.all(files.map(request));
-const reqs = all.filter((r) => r !== undefined);
+
+/**
+ * A file's parts to mesh, as model requests: those of its scene whose representation is one of solidReps' (a
+ * representation that's no part of the scene, one of several of a product's say, counted as left out).
+ */
+let leftOut = 0;
+async function requests(from: string): Promise<TessellationRequest[]> {
+  const bytes = new Uint8Array(fs.readFileSync(from));
+  const reps = solidReps(bytes), { scene } = await importStep(bytes);
+  const parts = scene.parts.filter((p) => p.brep && reps.has(p.sources[0]?.id ?? -1));
+  leftOut += reps.size - new Set(parts.map((p) => p.sources[0]!.id)).size;
+  return parts.map((p) => ({ format: 'cad-brep', data: new Uint8Array(p.brep!.model.buffer), linearDeflection: 0.05,
+    angularDeflection: 0.5, edges: true }));
+}
+const chosen = corpusFiles().filter((f) => FILES.some((re) => re.test(f)));
+assert.equal(chosen.length, 31, `${chosen.length} files chosen, not 31`);
+const reqs = (await Promise.all(chosen.map(requests))).flat();
 /** A result read back from the cache, without the note a cached failure carries. */
 const unnoted = (r: TessellationResult): TessellationResult => (
   { ...r, diagnostics: r.diagnostics.filter((d) => !/^a cached failure from /.test(d.message)) });
@@ -56,8 +77,8 @@ async function run(t: Tessellator): Promise<{ ms: number; results: TessellationR
   return { ms: performance.now() - t0, results };
 }
 
-console.log(`${reqs.length} parts, ${(payload / 2 ** 20).toFixed(1)} MB of payload (${all.length - reqs.length} `
-  + 'subsets left out: their representations are no part of their files\' scenes)');
+console.log(`${reqs.length} parts of ${chosen.length} files, ${(payload / 2 ** 20).toFixed(1)} MB of payload (`
+  + `${leftOut} representations left out: no part of their files' scenes)`);
 for (const C of [OcctTessellator, SmlibTessellator]) {
   const backend: Tessellator = new C();
   await backend.init();
